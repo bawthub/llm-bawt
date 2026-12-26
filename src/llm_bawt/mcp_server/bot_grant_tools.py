@@ -180,12 +180,12 @@ async def ops_approval_resolve(request_id: str, decision: str, reason: str) -> s
     name="ops_approval_withdraw",
     access=Access.NOT_HISTORY,  # the route hides private requesters' and other users' cards
     description=(
-        "Cancel your own pending ops approval with a reason, no grant required; never "
-        "approves or cancels approved/running work."
+        "Cancel your own pending approval (ops_run or a gated tool call) once you no longer "
+        "need it; no grant required. Never approves or cancels approved/running work."
     ),
 )
 async def ops_approval_withdraw(request_id: str, reason: str) -> str:
-    """Cancel your own pending ops approval without an approve_ops grant.
+    """Cancel your own pending approval without an approve_ops grant.
 
     The signed calling bot and user must match the requester. This cannot
     approve or withdraw another bot's card, or cancel approved/running work.

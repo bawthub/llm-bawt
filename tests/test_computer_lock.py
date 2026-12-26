@@ -288,7 +288,21 @@ def test_the_request_tool_only_ever_asks(monkeypatch, state, kind, status):
     monkeypatch.setattr(computer_tools, "trusted_caller", lambda: SimpleNamespace(kind=kind))
     monkeypatch.setattr(computer_tools, "get_shared_engine", lambda config: None)
     monkeypatch.setattr(access, "lock_state", lambda engine: state)
-    assert asyncio.run(computer_tools.computer_access_request("find a model")).status == status
+    asked = AsyncMock(return_value='{"status": "requested", "task": "TASK-7"}')
+    monkeypatch.setattr(computer_tools, "_forward", asked)
+    reply = asyncio.run(computer_tools.computer_access_request("find a model"))
+    assert reply.status == status
+    assert asked.await_count == (status == "requested")
+    assert "find a model" not in str(asked.await_args)  # what it is for stays in the chat
+    assert ("TASK-7" in (reply.next_step or "")) == (status == "requested")
+
+
+def test_a_request_that_was_not_recorded_is_not_called_requested(monkeypatch):
+    monkeypatch.setattr(computer_tools, "trusted_caller", lambda: SimpleNamespace(kind="turn"))
+    monkeypatch.setattr(computer_tools, "get_shared_engine", lambda config: None)
+    monkeypatch.setattr(access, "lock_state", lambda engine: lock.LOCKED)
+    monkeypatch.setattr(computer_tools, "_forward", AsyncMock(return_value='{"error": "unavailable"}'))
+    assert asyncio.run(computer_tools.computer_access_request("find a model")).status == "unavailable"
 
 
 # ---- only a person turns it on -------------------------------------------------
@@ -296,18 +310,25 @@ def test_the_request_tool_only_ever_asks(monkeypatch, state, kind, status):
 
 @pytest.fixture
 def client(monkeypatch):
-    written = []
-    monkeypatch.setattr(route, "_read", lambda: {"allowed": False})
-    monkeypatch.setattr(route, "_write", lambda body: written.append(body.allowed) or {"allowed": body.allowed})
+    written, dismissed = [], []
+    monkeypatch.setattr(route.changes, "read_state", lambda: {"allowed": False, "requests": []})
+
+    async def set_allowed(allowed, *, actor):
+        written.append(allowed)
+        return {"allowed": allowed, "requests": []}
+
+    async def dismiss(*, bot_id, user_id):
+        dismissed.append((bot_id, user_id))
+        return {"allowed": False, "requests": []}
+
+    monkeypatch.setattr(route.changes, "set_allowed", set_allowed)
+    monkeypatch.setattr(route.changes, "dismiss", dismiss)
     monkeypatch.setattr(service_auth, "service_token_source", lambda: SimpleNamespace(
         check=lambda header: TokenCheck.OK if header == "Bearer person" else TokenCheck.INVALID))
-    events = AsyncMock()
-    monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(
-        _redis_subscriber=SimpleNamespace(publish_global_config_event=events)))
     app = FastAPI()
     app.include_router(route.router)
     with TestClient(app) as client:
-        client.written, client.events = written, events
+        client.written, client.dismissed = written, dismissed
         yield client
 
 
@@ -320,7 +341,9 @@ def test_the_route_refuses_a_bot_whatever_the_admin_setting(client, monkeypatch,
     body = {"allowed": True, "actor": "sam"}
     assert client.put("/v1/admin/computer-access", json=body, headers=headers).status_code == 401
     assert client.get("/v1/admin/computer-access", headers=headers).status_code == 401
-    assert client.written == []
+    assert client.post("/v1/admin/computer-access/dismiss", json={"bot_id": "loopy", "actor": "sam"},
+                       headers=headers).status_code == 401
+    assert client.written == client.dismissed == []
 
 
 def test_the_route_is_not_among_those_opened_to_bots():
@@ -333,7 +356,9 @@ def test_a_signed_in_person_turns_it_on_and_off(client):
         reply = client.put("/v1/admin/computer-access", json={"allowed": allowed, "actor": "sam"}, headers=person)
         assert reply.status_code == 200
     assert client.written == [True, False]
-    assert [call.args[0]["access"]["allowed"] for call in client.events.await_args_list] == [True, False]
+    assert client.post("/v1/admin/computer-access/dismiss", json={"bot_id": "loopy", "actor": "sam"},
+                       headers=person).status_code == 200
+    assert client.dismissed == [("loopy", "sam")]
     assert client.put("/v1/admin/computer-access", json={"allowed": "yes", "actor": "sam"},
                       headers=person).status_code == 422
 

@@ -601,6 +601,17 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             ),
         },
     ),
+    "agents.computer_access_granted": PromptDefinition(
+        key="agents.computer_access_granted",
+        title="Agent Computer Access Granted",
+        category="agent_execution",
+        metadata={
+            "notes": (
+                "Sent to each bot that asked for computer access when a person turns it "
+                "on, as a turn of its own. TASK-4520."
+            ),
+        },
+    ),
     "agents.room_freeze_notice": PromptDefinition(
         key="agents.room_freeze_notice",
         title="Agent In-the-Room Freeze Notice",

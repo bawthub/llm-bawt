@@ -13,6 +13,7 @@ from mcp.types import CallToolResult
 from ..agent_backends.agent_bridge import get_agent_subscriber
 from ..approvals.models import (
     CONT_DELIVERED, CONT_DISPATCHING, CONT_PENDING, EXEC_FAILED, EXEC_SKIPPED, EXEC_SUCCEEDED, KIND_MCP,
+    KIND_ORCHESTRATION,
     REQ_APPROVED, REQ_CANCELLED, REQ_DENIED, REQ_PENDING, REQ_RESPONDED, RESOLVED_VIA_USER,
     awaits_ops_admission, decode_stored_mcp_result, is_approved_ops_run,
 )
@@ -268,6 +269,38 @@ async def resolve_mcp_card(store, row, *, outcome: str, message: str, resolved_b
         resolver=final,
     )
     return result, final
+
+
+async def cancel_request(store, row, *, reason: str, resolved_by: str, resolved_via: str,
+                         resolved_turn_id: str | None = None):
+    """Take back a pending tool approval nobody needs to decide; the persisted row.
+
+    The bot isn't told: its call ended when it asked. A resolver that got there
+    first keeps its decision.
+    """
+    if row.request_kind == KIND_ORCHESTRATION:
+        raise ValueError("the server owns this request's follow-up")
+    if row.request_kind == KIND_MCP:
+        _result, final = await resolve_mcp_card(
+            store, row, outcome="cancel", message=reason, resolved_by=resolved_by,
+            resolved_via=resolved_via, resolved_turn_id=resolved_turn_id)
+        return final
+    final = await asyncio.to_thread(
+        store.requests.resolve_request, row.id, status=REQ_CANCELLED, resolved_by=resolved_by, message=reason,
+        continuation_owner="none", resolved_via=resolved_via, resolved_turn_id=resolved_turn_id)
+    if final is None:
+        raise HTTPException(status_code=404, detail="Request disappeared during resolve")
+    if (final.resolved_via, final.resolved_by) != (resolved_via, resolved_by):
+        return final  # the winner stamps its card and tells the windows
+    try:
+        await asyncio.to_thread(
+            get_turn_log_store().set_approval_status,
+            tool_use_id=row.id, approval_request_id=row.id, approval_status=final.status)
+    except Exception:
+        log.debug("Could not stamp approval tool card %s", row.id, exc_info=True)
+    await publish_approval_resolved(approval_subscriber(), row.bot_id, row.user_id, row.id, row.turn_id,
+                                    final.status, resolver=final)
+    return final
 
 
 def approval_subscriber():

@@ -252,6 +252,23 @@ def test_withdraw_cannot_cross_user_or_approve_or_cancel_approved_work(ops):
     assert ops.store.requests.get_request(request_id).status == REQ_APPROVED
 
 
+def test_a_bot_takes_back_its_own_gated_tool_call(ops):
+    from llm_bawt.approvals.models import REQ_CANCELLED, RESOLVED_VIA_REQUESTER
+
+    row = ops.store.requests.record_request(
+        request_id="fixture-tool-use", bot_id=REQUESTER, user_id=USER, turn_id="fixture-turn",
+        backend="claude-code", tool_name="Bash", tool_arguments={"command": "rm -r build"},
+        subject="rm -r build", grant_key="fixture", policy_id=None, severity="high", prompt="Allow?")
+    assert _withdraw(ops, HOLDER, row.id).status_code == 404
+    response = _withdraw(ops, REQUESTER, row.id)
+    assert response.status_code == 200, response.text
+    final = ops.store.requests.get_request(row.id)
+    assert (final.status, final.resolved_via, final.continuation_owner) == (
+        REQ_CANCELLED, RESOLVED_VIA_REQUESTER, "none")
+    assert [(e["request_id"], e["status"]) for _, e in ops.events] == [(row.id, REQ_CANCELLED)]
+    assert _withdraw(ops, REQUESTER, row.id).status_code == 409
+
+
 def test_withdraw_obeys_the_winning_concurrent_approval(ops, monkeypatch):
     request_id = ops.card()
     stale = ops.store.requests.get_request(request_id)

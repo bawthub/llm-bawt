@@ -9,6 +9,7 @@ from .internal_connections import router as internal_connections_router
 from .live_voice import router as live_voice_router
 from .bot_grants import router as bot_grants_router
 from .bot_admin_access import router as bot_admin_access_router
+from .computer_access import bot_router as computer_access_bot_router
 from .computer_access import router as computer_access_router
 from .bawthub_relay import router as bawthub_relay_router
 from .houses import router as houses_router
@@ -123,6 +124,7 @@ all_routers = [
     bot_grants_router,
     bot_admin_access_router,
     computer_access_router,
+    computer_access_bot_router,
     topic_reports_router,
     dreams_router,
     bawthub_relay_router,

@@ -10,6 +10,7 @@ and read files on the computer BawtHub runs on. See :mod:`llm_bawt.computer_acce
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from typing import Annotated, Any, Literal
@@ -25,6 +26,7 @@ from llm_bawt.utils.config import Config
 from llm_bawt.utils.db import get_shared_engine
 
 from .bot_access_identity import current_turn_id, signed_caller, trusted_caller
+from .bot_grant_tools import _forward
 from .registry import mcp
 from .tool_access import Access
 from ..redis_clients import connect_async, redis_url
@@ -130,13 +132,16 @@ async def computer_use(
     return [Image(data=image, format="jpeg"), info] if image else [info]
 
 
+_ALREADY_ON = "Computer access is on. Your next turn has the tools."
+
+
 class AccessRequestResult(BaseModel):
     status: Literal["requested", "already_on", "unauthorized", "unavailable"]
     next_step: str | None = None
 
 
 @mcp.tool(
-    access=Access.NOT_HISTORY,  # TASK-4073: puts a card in the caller's own chat; changes nothing
+    access=Access.NOT_HISTORY,  # TASK-4073: asks the caller's own user; never changes the switch
     description=(
         "Computer access off? Puts a card in chat asking the user to turn it on. purpose: one "
         "plain line on what for. Then end your turn; their answer comes as a message."
@@ -149,7 +154,8 @@ async def computer_access_request(
     """Ask the user to let bots use the computer, through a card in chat.
 
     The chat renders this call as the card (``ComputerAccessCard``). The card
-    calls the signed-in route; this tool has no way to change the state.
+    calls the signed-in route; this tool has no way to change the switch.
+    The app also shows it on Home and on the card the turn works on.
     """
     try:
         caller = trusted_caller()
@@ -161,8 +167,13 @@ async def computer_access_request(
     if state == computer_access.UNKNOWN:
         return AccessRequestResult(status="unavailable")
     if state is None:
-        return AccessRequestResult(
-            status="already_on", next_step="Computer access is on. Your next turn has the tools.")
-    return AccessRequestResult(
-        status="requested",
-        next_step="The card is in the user's chat. Leave this task waiting and end your turn.")
+        return AccessRequestResult(status="already_on", next_step=_ALREADY_ON)
+    reply = json.loads(await _forward("POST", "/v1/computer-access/requests", None, unknown="try again"))
+    status = reply.get("status")
+    if status == "already_on":
+        return AccessRequestResult(status=status, next_step=_ALREADY_ON)
+    if status != "requested":
+        return AccessRequestResult(status="unavailable")
+    card = f" {reply['task']} is under “Needs you” until then; leave its status." if reply.get("task") else ""
+    return AccessRequestResult(status="requested", next_step=(
+        f"The user has it in chat and on Home.{card} End your turn; you get a turn when they allow it."))

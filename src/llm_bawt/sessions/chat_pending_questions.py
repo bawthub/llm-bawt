@@ -315,7 +315,7 @@ class PendingQuestionStore(DatabaseStore):
         closed = []
         for row in self.list_awaiting(bot_id=bot_id, user_id=user_id, limit=200):
             # The status it was read with rides the UPDATE: a late answer wins.
-            if self._asked_in_left_chat(row.turn_id) and self._transition(
+            if self.asked_in_left_chat(row.turn_id) and self._transition(
                 PendingQuestion.tool_use_id == row.tool_use_id, row.status,
                 {"status": UNANSWERED, "answered_at": datetime.now(timezone.utc)},
             ):
@@ -323,7 +323,8 @@ class PendingQuestionStore(DatabaseStore):
         return closed
 
     @store_errors("read the question's chat")
-    def _asked_in_left_chat(self, turn_id: str) -> bool:
+    def asked_in_left_chat(self, turn_id: str) -> bool:
+        """Whether that turn ran in the chat a new one replaces (see :meth:`close_left`)."""
         with Session(self.engine) as session:
             chat = session.execute(sa_text("""
                 SELECT s.status, s.session_metadata FROM turn_logs t

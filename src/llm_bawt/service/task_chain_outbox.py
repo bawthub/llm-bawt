@@ -13,6 +13,7 @@ import time
 
 from ..delivery.notice import announcer
 from ..task_chain.checker import ChainChecker
+from .user_requests import closed_cards
 from .dependencies import get_runtime_settings_store
 
 log = logging.getLogger(__name__)
@@ -52,6 +53,10 @@ async def run_task_chain_outbox(service, *, idle_seconds: float = 30.0) -> str:
             checker = checker or build_checker(service)
             if checker is None:
                 return "no PostgreSQL"
+            try:
+                await closed_cards.settle(service, checker.engine)
+            except Exception:  # tidying up never holds back the chain check
+                log.exception("Requests of closed cards not taken back this pass")
             await asyncio.to_thread(checker.run_pass, recheck_breaks=recheck)
             if recheck:
                 breaks_checked = time.monotonic()

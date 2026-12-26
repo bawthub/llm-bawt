@@ -504,7 +504,8 @@ class ToolApprovals:
             decision, tool_name, tool_input, tool_use_id,
             request_id, session_key, seq_holder, cwd=cwd,
         )
-        return hook_deny(bridge_prompt("bridge.approval_pending"))
+        return hook_deny(f"{bridge_prompt('bridge.approval_pending')} "
+                         f"{bridge_prompt('bridge.approval_withdraw', request_id=tool_use_id)}")
 
     async def _listen_for_reloads(self, redis_url: str) -> None:
         """Drop the cached bundle on an approval:policies:reload broadcast.

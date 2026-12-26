@@ -329,6 +329,9 @@ OPEN_WRITES = {
     "POST /v1/dreams/now",
     # computer_access: not open; require_person takes only the bearer, never a bot
     "PUT /v1/admin/computer-access",
+    "POST /v1/admin/computer-access/dismiss",
+    # takes the calling bot's signed turn; asks, never changes the switch
+    "POST /v1/computer-access/requests",
 }
 
 

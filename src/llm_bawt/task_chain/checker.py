@@ -130,17 +130,22 @@ def post_activity(task_ref: str, kind: str, meta: dict[str, Any]) -> None:
         logger.warning("chain check activity %s on %s not recorded", kind, task_ref, exc_info=True)
 
 
-def block_card(task_ref: str, reason: str) -> None:
-    """Mark the card BLOCKED, which shows ``reason`` as what the user must do."""
+def patch_card(task_ref: str, fields: dict[str, Any]) -> None:
+    """Change the card as BawtHub itself, not as a bot."""
     import httpx
 
     from ..bawthub_auth import service_auth
 
     resp = httpx.patch(f"{web_url()}{API_PREFIX}/tasks/{task_ref}",
-                       json={"status": "BLOCKED", "blockedReason": reason}, auth=service_auth(),
+                       json=fields, auth=service_auth(),
                        headers={ACTIVITY_CALLER_HEADER: ACTIVITY_CALLER},
                        timeout=BOARD_TIMEOUT_SECONDS)
     resp.raise_for_status()
+
+
+def block_card(task_ref: str, reason: str) -> None:
+    """Mark the card BLOCKED, which shows ``reason`` as what the user must do."""
+    patch_card(task_ref, {"status": "BLOCKED", "blockedReason": reason})
 
 
 # -- the pass ----------------------------------------------------------------------
@@ -447,4 +452,4 @@ class ChainChecker:
 
 
 __all__ = ["COORDINATOR_CAPABILITY", "ChainChecker", "RELEASE_SETTING", "RESTART_SETTING",
-           "block_card", "post_activity"]
+           "block_card", "patch_card", "post_activity"]

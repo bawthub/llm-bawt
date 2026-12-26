@@ -84,6 +84,8 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
     "bridge.external_error": ("External Tool Error", "bridge", ("source",), "Marks a tool error from outside."),
     "bridge.question_deferred": ("Question Sent", "bridge", (), "Answers a question form the user hasn't answered yet."),
     "bridge.approval_pending": ("Approval Requested", "bridge", (), "Answers a tool call that waits for the user's approval."),
+    "bridge.approval_withdraw": ("Approval Can Be Taken Back", "bridge", ("request_id",),
+        "Follows bridge.approval_pending: how the bot takes back a request it no longer needs."),
     "bridge.policy_blocked": ("Blocked by Policy", "bridge", ("action",), "Answers a tool call an approval policy denies."),
     "bridge.policy_unavailable": ("Approval Policies Unavailable", "bridge", (), "Answers a tool call while the policies can't be read."),
     "bridge.policy_error": ("Approval Check Failed", "bridge", (), "Answers a tool call whose approval check failed."),

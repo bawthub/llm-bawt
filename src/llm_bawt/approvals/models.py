@@ -145,6 +145,11 @@ REQ_SUPERSEDED = "superseded"
 RESOLVED_VIA_USER = "user"
 RESOLVED_VIA_BOT_GRANT = "bot_grant"
 RESOLVED_VIA_REQUESTER = "requester"
+# Nobody decided: the work the request was for is over (its task closed, or the
+# user started a new chat).
+RESOLVED_VIA_SYSTEM = "system"
+#: ``resolved_by`` of those rows; BawtHub shows it as "No longer needed".
+NOT_NEEDED_BY = "system:not-needed"
 # The human route refuses resolved_by values carrying this prefix, so no
 # unattested row can look like a bot's decision.
 BOT_RESOLVER_PREFIX = "bot:"

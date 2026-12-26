@@ -1,9 +1,13 @@
-"""Drop the old chat's open questions when the user starts a new one (TASK-4464).
+"""Drop what the old chat still asks for when the user starts a new one (TASK-4464, TASK-4520).
 
 A question form belongs to the chat it was asked in. A new chat must not show
 it, and the bot must not keep waiting for its answer. The old chat keeps it as
 "not answered". Only the user's own new chat counts: a reset by a schedule, an
 idle gap or another bot leaves the form open, since nobody chose to drop it.
+
+The same goes for a tool call waiting for approval and a request for computer
+access. An ``ops_run`` approval stays: it can be another bot's to decide, and
+the operation doesn't belong to the chat.
 """
 from __future__ import annotations
 
@@ -45,3 +49,23 @@ async def drop_questions_for_new_chat(service: Any, bot_id: str, user_id: str) -
             log.info("Question %s left unanswered: %s started a new chat with %s", row.tool_use_id, user_id, bot_id)
     except Exception:
         log.exception("Could not close the questions %s left open for %s", bot_id, user_id)
+    try:
+        await _drop_requests(service, bot_id, user_id)
+    except Exception:
+        log.exception("Could not close the requests %s left open for %s", bot_id, user_id)
+
+
+async def _drop_requests(service: Any, bot_id: str, user_id: str) -> None:
+    from ...approvals.models import KIND_HARNESS, NOT_NEEDED_BY, REQ_PENDING, RESOLVED_VIA_SYSTEM
+    from ..approval_resolution import cancel_request
+    from ..user_requests.computer_access import drop_left
+    from ..dependencies import get_tool_approval_policy_store
+
+    left = service._pending_question_store.asked_in_left_chat
+    store = get_tool_approval_policy_store(service.config)
+    for row in await asyncio.to_thread(store.requests.list_requests, status=REQ_PENDING,
+                                       bot_id=bot_id, user_id=user_id, limit=200):
+        if row.request_kind == KIND_HARNESS and await asyncio.to_thread(left, row.turn_id):
+            await cancel_request(store, row, reason="You started a new chat.", resolved_by=NOT_NEEDED_BY,
+                                 resolved_via=RESOLVED_VIA_SYSTEM)
+    await drop_left(bot_id, user_id, left)
