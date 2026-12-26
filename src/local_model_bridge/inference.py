@@ -5,7 +5,7 @@ model *alias* into a live ``LLMClient`` (``LlamaCppClient`` for gguf,
 ``VLLMClient`` for vllm or gguf-with-backend=vllm).
 
 Local endpoints are resolved from the normalized catalog:
-    GET {app_api_url}/v1/models/catalog/endpoints?model={alias}&harness=chat
+    GET {app_api_url}/v1/models/catalog/endpoints?model={model}&access_path={path}&harness=chat
 The endpoint's ``serving_config`` carries repo/filename/chat-format/runtime
 fields, while model/endpoint columns carry context and tool capabilities.
 Results are cached for a minute, so edited model settings apply on the next
@@ -53,9 +53,14 @@ class _ModelEndpointCache:
         if not self._app_api_url:
             return None
         url = f"{self._app_api_url}/v1/models/catalog/endpoints"
+        # The app names a bot's pinned endpoint "model@access-path".
+        model_key, _, access_path = alias.partition("@")
+        params = {"model": model_key, "harness": "chat"}
+        if access_path:
+            params["access_path"] = access_path
         try:
             with httpx.Client(timeout=10) as client:
-                resp = client.get(url, params={"model": alias, "harness": "chat"})
+                resp = client.get(url, params=params)
                 resp.raise_for_status()
                 rows = (resp.json() or {}).get("endpoints") or []
         except Exception as e:

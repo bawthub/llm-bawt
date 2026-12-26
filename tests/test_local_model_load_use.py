@@ -267,3 +267,30 @@ def test_changed_settings_reload_the_model_and_a_failed_lookup_keeps_it(monkeypa
 
     loader._defs.LIFETIME = 60
     assert loader.get_client("A") is changed  # no further lookup
+
+
+def test_a_pinned_endpoint_is_looked_up_by_model_and_connection(monkeypatch):
+    from local_model_bridge import inference
+
+    asked = []
+
+    class Client:
+        def __init__(self, **_): pass
+        def __enter__(self): return self
+        def __exit__(self, *_): return False
+
+        def get(self, _url, params):
+            asked.append(params)
+            return Mock(json=lambda: {"endpoints": [
+                {"upstream_model_id": "tiny", "engine_kind": "llama-cpp",
+                 "serving_config": {"max_tokens": 60}}]})
+
+    monkeypatch.setattr(inference.httpx, "Client", Client)
+    cache = inference._ModelEndpointCache("http://app")
+
+    assert cache.get("tiny@local-llamacpp") == {"max_tokens": 60, "type": "gguf", "model_id": "tiny"}
+    assert cache.get("tiny")["type"] == "gguf"
+    assert asked == [
+        {"model": "tiny", "harness": "chat", "access_path": "local-llamacpp"},
+        {"model": "tiny", "harness": "chat"},
+    ]
