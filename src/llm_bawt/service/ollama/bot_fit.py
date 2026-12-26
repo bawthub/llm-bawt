@@ -4,7 +4,8 @@ A bot reads about :data:`FIRST_PROMPT_TOKENS` of instructions and tools before
 its first word. Stock Ollama gives every model 4096 tokens and silently cuts the
 rest away, so a model can pass a short test and still never see a real message.
 Setup therefore gives an Ollama model enough context itself, and measures how
-fast the computer reads: a model on a plain processor can need minutes.
+fast the computer reads: a model on a plain processor can need minutes. It also
+says when a model is too small to follow a bot's instructions (TASK-4438).
 """
 from __future__ import annotations
 
@@ -33,6 +34,8 @@ HOPELESS_SECONDS = 540
 _SLOWDOWN = 1.8
 #: Loaded size to peak size: a model that loaded at 5.0 GB was killed at 5.9 GB, still growing.
 _GROWTH = 1.3
+#: Models with fewer parameters than this get a warning. PROVISIONAL
+SMALL_PARAMETERS = 2_000_000_000
 _PROBE_LINE = "The quick brown fox jumps over the lazy dog while the band plays on. "
 _PROBE_LINES = 64  # about a thousand tokens
 
@@ -40,7 +43,8 @@ _PROBE_LINES = 64  # about a thousand tokens
 class Unfit(RuntimeError):
     """Setup shouldn't connect this model by itself. ``status`` and ``more`` go to the page.
 
-    ``too_slow`` with ``can_continue`` is a warning the person may accept.
+    With ``can_continue`` it is a warning the person may accept; ``small`` says the
+    model is also likely to answer badly.
     """
 
     def __init__(self, status: str, model: str, detail: str | None = None, **more: Any) -> None:
@@ -53,11 +57,23 @@ def _probe() -> str:
     return f"{uuid.uuid4().hex}\n{_PROBE_LINE * _PROBE_LINES}\nSay hello."
 
 
-def _require_speed(model: str, tokens_per_second: float | None, accept_slow: bool) -> None:
+def is_small(row: Mapping[str, Any]) -> bool:
+    """An unknown size is not a small one."""
+    return 0 < (row.get("parameters") or 0) < SMALL_PARAMETERS
+
+
+def _require_size(row: Mapping[str, Any], accepted: bool) -> None:
+    """Asked last, so a model that is also slow gets one warning that says both."""
+    if is_small(row) and not accepted:
+        raise Unfit("very_small", row["id"], small=True, can_continue=True)
+
+
+def _require_speed(row: Mapping[str, Any], tokens_per_second: float | None, accepted: bool) -> None:
     """Unknown speed passes: the test message still has to be answered."""
     seconds = FIRST_PROMPT_TOKENS * _SLOWDOWN / tokens_per_second if tokens_per_second else 0
-    if seconds > (HOPELESS_SECONDS if accept_slow else SLOW_SECONDS):
-        raise Unfit("too_slow", model, minutes=math.ceil(seconds / 60), can_continue=seconds <= HOPELESS_SECONDS)
+    if seconds > (HOPELESS_SECONDS if accepted else SLOW_SECONDS):
+        raise Unfit("too_slow", row["id"], minutes=math.ceil(seconds / 60), small=is_small(row),
+                    can_continue=seconds <= HOPELESS_SECONDS)
 
 
 def sizes_of(model: str) -> set[str]:
@@ -72,7 +88,7 @@ def without_sized_bases(rows: Mapping[str, dict]) -> dict[str, dict]:
 
 
 def _fit_ollama(root: str, headers: dict[str, str], row: dict, memory_gb: float | None,
-                accept_slow: bool = False) -> dict:
+                accepted: bool = False) -> dict:
     model = row["id"]
     # The model's own setting only: a window reported by a loaded model ends when it unloads.
     own = window_of(root, headers, model) or 0
@@ -89,14 +105,15 @@ def _fit_ollama(root: str, headers: dict[str, str], row: dict, memory_gb: float 
         # Spilling out of the graphics card is only worth it for the smallest size, which was fast enough.
         if too_big or (best is not None and got["spilled"] and not got["cpu"]):
             break
-        _require_speed(model, got["read_speed"], accept_slow)
+        _require_speed(row, got["read_speed"], accepted)
         best = size
     if best is None:
         raise Unfit("no_room", model, f"This computer may not have enough memory to run {model} with your bots.")
+    _require_size(row, accepted)
     return {**row, "id": set_size(root, headers, model, best), "context_length": best, "context_estimated": False}
 
 
-def _fit_llama_server(root: str, row: dict, accept_slow: bool = False) -> dict:
+def _fit_llama_server(root: str, row: dict, accepted: bool = False) -> dict:
     window = row.get("context_length")
     if window and window < MIN_WINDOW:
         raise Unfit("no_room", row["id"], (
@@ -107,24 +124,28 @@ def _fit_llama_server(root: str, row: dict, accept_slow: bool = False) -> dict:
             "model": row["id"], "messages": [{"role": "user", "content": _probe()}], "max_tokens": 1})
         speed = response.json()["timings"]["prompt_per_second"]
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        return row  # the test message reports a server that doesn't answer
-    _require_speed(row["id"], speed if isinstance(speed, (int, float)) else None, accept_slow)
+        speed = None  # the test message reports a server that doesn't answer
+    _require_speed(row, speed if isinstance(speed, (int, float)) else None, accepted)
+    _require_size(row, accepted)
     return row
 
 
 def fit(config: Any, connection: Connection, row: dict, facts: Mapping[str, Any], *,
-        accept_slow: bool = False) -> dict:
-    """The row to run bots on, or :class:`Unfit`. An Ollama model may come back as its sized version."""
+        accepted: bool = False) -> dict:
+    """The row to run bots on, or :class:`Unfit`. An Ollama model may come back as its sized version.
+
+    ``accepted``: the person saw the warning and wants the model anyway.
+    """
     if connection.billing != "local" or row.get("remote"):
         return row
     if connection.provider_id != "ollama":
         from ...providers.llama_server import LlamaServerAdapter
 
         root = LlamaServerAdapter(config).server_root()
-        return _fit_llama_server(root, row, accept_slow) if root else row
+        return _fit_llama_server(root, row, accepted) if root else row
     from ...providers.ollama import access_server
     from ..model_failure import on_this_computer
 
     root, headers = access_server(config, connection.access_key)
     return _fit_ollama(root, headers, row, facts.get("memory_gb") if on_this_computer(root) else None,
-                       accept_slow)
+                       accepted)

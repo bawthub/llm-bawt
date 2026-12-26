@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
@@ -103,6 +104,12 @@ class ModelDiscoveryProvider(ABC):
         """Return normalized ``id`` / ``description`` model entries."""
 
 
+def _parameters(label: object) -> int | None:
+    """Ollama's "1.2B" or "567.5M" as a number; None when it says nothing readable."""
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([KMBT])", str(label or "").strip().upper())
+    return round(float(match[1]) * {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}[match[2]]) if match else None
+
+
 def _normalize(models: Iterable[object]) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     for item in models:
@@ -137,9 +144,10 @@ def _normalize(models: Iterable[object]) -> list[dict[str, Any]]:
         if item.get(CURATED_KEY) is True:
             row[CURATED_KEY] = True
         # What a local server says about a model, for setup's pick (TASK-4077).
-        size = item.get("size_bytes")
-        if isinstance(size, int) and not isinstance(size, bool) and size > 0:
-            row["size_bytes"] = size
+        for fact in ("size_bytes", "parameters"):
+            size = item.get(fact)
+            if isinstance(size, int) and not isinstance(size, bool) and size > 0:
+                row[fact] = size
         for fact in ("tools", "remote"):
             if item.get(fact) is True:
                 row[fact] = True
@@ -699,6 +707,7 @@ class OllamaDiscoveryProvider(ModelDiscoveryProvider):
                 # The most this model can be set to (TASK-3744). A cloud model runs elsewhere.
                 "context_max": None if item.get("remote_host") else limit,
                 "size_bytes": item.get("size"),
+                "parameters": _parameters(details.get("parameter_size")),
                 "tools": isinstance(capabilities, list) and "tools" in capabilities,
                 "remote": bool(item.get("remote_host")),
             })

@@ -219,7 +219,7 @@ def local(env, monkeypatch):
     monkeypatch.setattr(sc.first_run, "install_facts", lambda _c: {"memory_gb": 64})
     monkeypatch.setattr(sc, "_register", lambda _c, _conn, row: {"big": 10, "small": 11}.get(row["id"], 20))
     env.fits = lambda row: {**row, "id": f"{row['id']}:64k"}
-    monkeypatch.setattr(sc, "fit", lambda _c, _conn, row, _f, accept_slow: env.fits(row))
+    monkeypatch.setattr(sc, "fit", lambda _c, _conn, row, _f, accepted: env.fits(row))
     return env
 
 
@@ -228,6 +228,11 @@ def test_a_local_model_is_used_at_the_size_that_fits(local):
     assert (result["status"], result["model_id"], result["endpoint_id"]) == ("ready", "big:64k", 20)
     assert [o["model_id"] for o in result["options"]] == ["big:64k", "small"]
     assert "largest" in result["options"][0]["reason"]
+
+
+def test_a_very_small_model_is_not_suggested_beside_a_larger_one(local):
+    local.listed["small"]["parameters"] = 1_200_000_000
+    assert [o["model_id"] for o in check("ollama")["options"]] == ["big:64k"]
 
 
 def test_a_smaller_model_is_tried_when_the_first_is_too_slow(local):
@@ -239,6 +244,18 @@ def test_a_smaller_model_is_tried_when_the_first_is_too_slow(local):
     local.fits = fits
     result = check("ollama")
     assert (result["model_id"], [o["model_id"] for o in result["options"]]) == ("small", ["small", "big"])
+
+
+@pytest.mark.parametrize("can_continue, offered", [(True, "big"), (False, "small")])
+def test_a_slow_model_is_offered_before_a_very_small_one(local, can_continue, offered):
+    def fits(row):
+        if row["id"] == "big":
+            raise sc.Unfit("too_slow", "big", minutes=6, small=False, can_continue=can_continue)
+        raise sc.Unfit("very_small", "small", small=True, can_continue=True)
+
+    local.fits = fits
+    assert check("ollama")["model_id"] == offered
+    assert local.stored == {}
 
 
 def test_a_model_this_computer_cannot_run_is_never_connected(local):

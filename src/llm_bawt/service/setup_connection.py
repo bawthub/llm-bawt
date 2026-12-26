@@ -21,7 +21,7 @@ from ..seeding import FIRST_BOT_AGENT_BACKEND
 from . import first_run
 from .dependencies import get_runtime_settings_store
 from .maintenance_default import _DEFAULT_CONTEXT_WINDOW, _reload_catalog, reset_cache
-from .ollama.bot_fit import Unfit, fit, sizes_of, without_sized_bases
+from .ollama.bot_fit import Unfit, fit, is_small, sizes_of, without_sized_bases
 from .setup_models import CONNECTIONS, Connection, display_name, recommend
 
 log = logging.getLogger(__name__)
@@ -159,16 +159,21 @@ def _small_jobs(config: Any) -> bool:
 
 
 def _first_fit(config: Any, connection: Connection, rows: list[dict], facts: dict[str, Any],
-               accept_slow: bool) -> dict:
-    """The first of these models this computer can run a bot on; a model that can't is followed only by smaller ones."""
+               accepted: bool) -> dict:
+    """The first of these models this computer can run a bot on; a model that can't is followed only by smaller ones.
+
+    A slow model that still answers is a better offer than one too small to answer well.
+    """
     unfit: Unfit | None = None
     tried = 0
     for row in rows:
         if unfit and (row.get("size_bytes") or 0) >= tried:
             continue
         try:
-            return fit(config, connection, row, facts, accept_slow=accept_slow)
+            return fit(config, connection, row, facts, accepted=accepted)
         except Unfit as error:
+            if error.more.get("small") and unfit and unfit.more.get("can_continue"):
+                break
             unfit, tried = error, row.get("size_bytes") or 0
     raise unfit
 
@@ -177,7 +182,7 @@ def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None 
           endpoint_id: int | None = None, accept_slow: bool = False) -> dict[str, Any]:
     """Pick (or take) a model on this connection, test it and make it setup's choice.
 
-    ``accept_slow``: the person was told how long its first answer takes and wants it anyway.
+    ``accept_slow``: the person was warned that this model is slow, very small or both, and wants it anyway.
     """
     from .model_discovery import ModelDiscoveryError, empty_hint
 
@@ -197,7 +202,8 @@ def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None 
     facts = first_run.install_facts(config)
     picks = recommend(connection, without_sized_bases(rows) if local else rows, facts)
     options = [{"model_id": p.model_id, "name": display_name(p.model_id, rows[p.model_id], local=local),
-                "reason": p.reason} for p in picks]
+                "reason": p.reason} for p in picks
+               if p is picks[0] or not is_small(rows[p.model_id])]  # tried if need be, never suggested
     candidates: list[str] = []
     if endpoint_id is not None:
         endpoint, _harness = _agent_route(config, endpoint_id)

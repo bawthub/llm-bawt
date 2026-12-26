@@ -161,6 +161,7 @@ def list_models(root: str) -> list[dict[str, Any]]:
             "id": _model_name(str(row["id"])),
             "description": "",
             "context_length": window if isinstance(window, int) and window > 0 else None,
+            "parameters": meta.get("n_params"),
         })
     return models
 

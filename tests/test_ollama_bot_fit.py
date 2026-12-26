@@ -1,13 +1,15 @@
 """Setup only says "connected" for a local model that can run a bot (TASK-4419)."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from llm_bawt.service.ollama import bot_fit as sf
 from llm_bawt.service.setup_models import GB
 
 K = 1024
-ROW = {"id": "granite:3b", "size_bytes": 2 * GB, "context_max": 128 * K}
+ROW = {"id": "granite:3b", "size_bytes": 2 * GB, "context_max": 128 * K, "parameters": 3_400_000_000}
 
 
 @pytest.fixture
@@ -64,16 +66,16 @@ def test_a_slow_computer_is_told_so_after_one_trial_and_may_be_used_anyway(ollam
     ollama.trials = {size: {"read_speed": 75.0, "cpu": True} for size in sf.WINDOWS}
     with pytest.raises(sf.Unfit) as error:
         fit()
-    assert (error.value.status, error.value.more) == ("too_slow", {"model_id": "granite:3b", "minutes": 6, "can_continue": True})
+    assert (error.value.status, error.value.more) == ("too_slow", {"model_id": "granite:3b", "minutes": 6, "small": False, "can_continue": True})
     assert ollama.tried == [32 * K]
-    assert fit(accept_slow=True)[1] == 64 * K
+    assert fit(accepted=True)[1] == 64 * K
 
 
 def test_an_answer_that_would_miss_the_turn_limit_is_not_offered(ollama):
     ollama.trials[32 * K] = {"read_speed": 45.0, "cpu": True}
-    for accept_slow in (False, True):
+    for accepted in (False, True):
         with pytest.raises(sf.Unfit) as error:
-            fit(accept_slow=accept_slow)
+            fit(accepted=accepted)
         assert error.value.more["can_continue"] is False
 
 
@@ -82,7 +84,7 @@ def test_a_model_on_the_processor_must_leave_memory_to_grow(ollama):
     with pytest.raises(sf.Unfit) as error:
         fit(memory_gb=12)  # this one was killed for its memory
     assert error.value.status == "no_room"
-    assert fit(memory_gb=None, accept_slow=True)[1] == 64 * K  # another computer's memory is unknown
+    assert fit(memory_gb=None, accepted=True)[1] == 64 * K  # another computer's memory is unknown
 
 
 def test_the_list_shows_the_sized_version_instead_of_its_original():
@@ -94,3 +96,37 @@ def test_a_small_llama_server_says_how_to_restart_it():
     with pytest.raises(sf.Unfit) as error:
         sf._fit_llama_server("http://host", {"id": "m", "context_length": 8 * K})
     assert error.value.status == "no_room" and "-c 65536" in error.value.detail
+
+
+def test_a_very_small_model_is_a_warning_before_anything_is_made_for_it(ollama, monkeypatch):
+    made = []
+    monkeypatch.setattr(sf, "set_size", lambda _r, _h, model, size: made.append(size) or model)
+    tiny = {**ROW, "parameters": sf.SMALL_PARAMETERS - 1}
+    with pytest.raises(sf.Unfit) as error:
+        fit(tiny)
+    assert (error.value.status, error.value.more, made) == (
+        "very_small", {"model_id": "granite:3b", "small": True, "can_continue": True}, [])
+    fit(tiny, accepted=True)
+    assert made == [64 * K]
+
+
+def test_a_very_small_model_that_is_also_slow_gets_one_warning(ollama):
+    ollama.trials[32 * K] = {"read_speed": 75.0, "cpu": True}
+    with pytest.raises(sf.Unfit) as error:
+        fit({**ROW, "parameters": sf.SMALL_PARAMETERS - 1})
+    assert (error.value.status, error.value.more["small"], error.value.more["minutes"]) == ("too_slow", True, 6)
+
+
+@pytest.mark.parametrize("size", [{"parameters": sf.SMALL_PARAMETERS}, {"parameters": None}])
+def test_a_large_enough_or_unknown_size_is_not_called_small(ollama, size):
+    assert fit({**ROW, **size})[1] == 64 * K
+
+
+def test_a_very_small_model_on_llama_server_is_a_warning_too(monkeypatch):
+    monkeypatch.setattr(sf.httpx, "post", lambda *_a, **_k: SimpleNamespace(
+        json=lambda: {"timings": {"prompt_per_second": 2000.0}}))
+    row = {"id": "m", "context_length": 64 * K, "parameters": 1_200_000_000}
+    with pytest.raises(sf.Unfit) as error:
+        sf._fit_llama_server("http://host", row)
+    assert error.value.status == "very_small"
+    assert sf._fit_llama_server("http://host", row, True) == row

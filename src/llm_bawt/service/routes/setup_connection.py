@@ -29,7 +29,7 @@ class ConnectionCheck(BaseModel):
     model_id: str | None = Field(default=None, max_length=300)
     #: A model added from the full list.
     endpoint_id: int | None = None
-    #: Use it although setup said this computer runs it slowly.
+    #: Use it although setup warned that it is slow here, very small or both.
     accept_slow: bool = False
 
 

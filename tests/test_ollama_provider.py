@@ -497,9 +497,16 @@ def test_discovery_lists_chat_models_with_context(monkeypatch, path_url):
     assert seen == ["http://box:11434/api/tags", "http://box:11434/api/ps"]
     assert rows == [
         {"id": "qwen:27b", "description": "27B · Q4_K_M", "context_length": 65536, "context_max": 262144,
-         "tools": True},
-        {"id": "old:7b", "description": "7B", "context_length": 8192, "context_estimated": True, "context_max": 8192},
+         "parameters": 27_000_000_000, "tools": True},
+        {"id": "old:7b", "description": "7B", "context_length": 8192, "context_estimated": True, "context_max": 8192,
+         "parameters": 7_000_000_000},
     ]
+
+
+@pytest.mark.parametrize("label, count", [
+    ("1.2B", 1_200_000_000), ("567.54M", 567_540_000), ("8x7B", None), ("", None), (None, None)])
+def test_a_models_size_is_read_from_ollamas_label(label, count):
+    assert model_discovery._parameters(label) == count
 
 
 def test_discovery_estimates_when_show_fails(monkeypatch, path_url):

@@ -12,7 +12,7 @@ from llm_bawt.providers import llama_server, ollama
 from tests.test_model_catalog import _endpoint
 from tests.test_ollama_provider import _Store
 
-MODEL = {"id": "/models/tiny.gguf", "owned_by": "llamacpp", "meta": {"n_ctx": 8192}}
+MODEL = {"id": "/models/tiny.gguf", "owned_by": "llamacpp", "meta": {"n_ctx": 8192, "n_params": 1_235_814_432}}
 
 
 @pytest.fixture
@@ -121,6 +121,7 @@ def test_switched_off_server_is_offline(server):
 def test_lists_the_file_name_and_the_window_one_chat_gets(server):
     [model] = llama_server.list_models("http://box:8080")
     assert model["id"] == "tiny.gguf" and model["context_length"] == 2048
+    assert model["parameters"] == 1_235_814_432
 
 
 @pytest.mark.parametrize(("raw", "name"), [
