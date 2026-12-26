@@ -32,6 +32,7 @@ OUT_OF_ROOM_TAIL = "_Lower its Effort in the chat menu, then try again._"
 #: How a model failure's message ends: what the user can do.
 PICK_ANOTHER_MODEL = "or pick another model"
 RESEND = "then send your message again."
+NEW_CHAT_MAY_HELP = "If this is a long chat, starting a new one may also help."
 
 
 def _any(texts) -> str:
@@ -50,7 +51,7 @@ _FAILURE_NOTE = re.compile(
     rf"⚠️ \*\*{FAILED_TITLE}\*\*(?: —)?{_MARK}"
     rf"|⚠️ \*\*{FAILED_TITLE}\*\* — (?:(?!\n\n⚠️ \*\*).)*?(?:{_any((FAILED_TAIL, OUT_OF_ROOM_TAIL))}|{_MARK})"
     rf"|{_MODEL_NOTE}[^\n]+'s model [^\n]*(?:didn't answer|isn't answering)[^\n]*"
-    rf"(?:{re.escape(PICK_ANOTHER_MODEL)}\.|{re.escape(RESEND)})(?:\n\n{re.escape(DONE_STAYS_DONE)}_)?"
+    rf"(?:{re.escape(PICK_ANOTHER_MODEL)}\.|{re.escape(RESEND)}|{re.escape(NEW_CHAT_MAY_HELP)})(?:\n\n{re.escape(DONE_STAYS_DONE)}_)?"
     rf"|{_MODEL_NOTE}[^\n]+'s(?: model\b[^\n]*(?:\n\n_Anything[^\n]*)?)?{_MARK}"
     rf")\s*\Z", re.DOTALL)
 

@@ -18,7 +18,7 @@ import httpx
 from agent_bridge.subscriber import INACTIVITY_TIMEOUT_MARKER
 
 from ..agent_backends.registry import list_backends
-from ..memory.cut_off_text import MODEL_FAILURE_TITLES, PICK_ANOTHER_MODEL, RESEND, failure_note
+from ..memory.cut_off_text import MODEL_FAILURE_TITLES, NEW_CHAT_MAY_HELP, PICK_ANOTHER_MODEL, RESEND, failure_note
 from .logging import get_service_logger
 
 log = get_service_logger(__name__)
@@ -135,10 +135,9 @@ def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str)
     model = route.get("upstream_model_id") or route.get("model_key")
     name = f" ({model})" if model else ""
     if _TOO_LONG.search(error_text):
-        fix = f"Start a new chat, {PICK_ANOTHER_MODEL}"
         return ModelFailure(NO_ROOM, (
-            f"{bot_name}'s model{name} didn't answer, because your message and {bot_name}'s instructions are more than it can read at once. "
-            f"{fix}, {RESEND}"))
+            f"{bot_name}'s model{name} didn't answer. There's more text than it can read at once. "
+            f"Pick a model that can read more, {RESEND} {NEW_CHAT_MAY_HELP}"))
     if _EXPLAINED.search(error_text):
         return None
     silent = _SILENT.search(error_text)

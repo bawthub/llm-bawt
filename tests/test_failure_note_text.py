@@ -28,7 +28,8 @@ def _model_failures():
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(model_failure, "_server", lambda *_: ("http://model.test", "http://model.test/v", {}))
         for answers, route, error in ((False, ollama, "refused"), (True, ollama, silent),
-                                      (True, {}, silent), (True, {}, "HTTP 503")):
+                                      (True, {}, silent), (True, {}, "HTTP 503"),
+                                      (True, ollama, "Prompt is too long")):
             patch.setattr(model_failure, "_answers", lambda *_, up=answers: up)
             yield classify(None, route, "Al", error)
 

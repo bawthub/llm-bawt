@@ -90,7 +90,7 @@ def _fit_ollama(root: str, headers: dict[str, str], row: dict, memory_gb: float 
         _require_speed(model, got["read_speed"], accept_slow)
         best = size
     if best is None:
-        raise Unfit("no_room", model, "There isn’t enough free memory to give it the room your bots need.")
+        raise Unfit("no_room", model, f"This computer may not have enough memory to run {model} with your bots.")
     return {**row, "id": set_size(root, headers, model, best), "context_length": best, "context_estimated": False}
 
 
