@@ -7,7 +7,9 @@ import pytest
 from openai import APIConnectionError
 
 from llm_bawt.clients.openai_client import OpenAIClient
-from llm_bawt.clients.responses_client import ResponsesClient
+from llm_bawt.clients.responses_client import (
+    PROVIDER_FAILED_ERROR, STOPPED_EARLY_ERROR, ResponsesClient,
+)
 from llm_bawt.service.model_failure import ModelFailure
 from tests.support.turn_context import running_turn, stream_worker, turn_log_store
 
@@ -91,23 +93,27 @@ def _tool_events():
     ]
 
 
-@pytest.mark.parametrize("terminal", ["response.failed", "response.incomplete", "error"])
+TERMINALS = [("response.failed", PROVIDER_FAILED_ERROR), ("response.incomplete", STOPPED_EARLY_ERROR),
+             ("error", PROVIDER_FAILED_ERROR)]
+
+
+@pytest.mark.parametrize("terminal, message", TERMINALS)
 @pytest.mark.parametrize("with_tools", [False, True])
-def test_responses_failed_terminal_does_not_emit_calls(terminal, with_tools):
+def test_responses_failed_terminal_does_not_emit_calls(terminal, message, with_tools):
     events = [NS(type="response.output_text.delta", delta="Partial answer")]
     if with_tools:
         events += _tool_events()
     events.append(NS(type=terminal, response=NS(error=NS(message="sensitive upstream payload"))))
     stream = _responses(events).stream_with_tools([])
     assert next(stream) == "Partial answer"
-    with pytest.raises(RuntimeError, match=terminal) as raised:
+    with pytest.raises(RuntimeError) as raised:
         next(stream)
-    assert "sensitive upstream payload" not in str(raised.value)
+    assert str(raised.value) == message  # plain words, none of the provider's
 
 
-@pytest.mark.parametrize("terminal", ["response.failed", "response.incomplete"])
-def test_responses_raw_empty_failure_propagates(terminal):
-    with pytest.raises(RuntimeError, match=terminal):
+@pytest.mark.parametrize("terminal, message", TERMINALS)
+def test_responses_raw_empty_failure_propagates(terminal, message):
+    with pytest.raises(RuntimeError, match=message):
         list(_responses([NS(type=terminal)]).stream_raw([]))
 
 

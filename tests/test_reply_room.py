@@ -8,12 +8,16 @@ import pytest
 import llm_bawt.runtime_setting_resolution as rsr
 from llm_bawt.shared import openrouter_models
 from llm_bawt.clients.openai_client import OpenAIClient
-from llm_bawt.clients.responses_client import ResponsesClient
+from llm_bawt.clients.responses_client import (
+    CUT_OFF_ERROR, FILTERED_ERROR, PROVIDER_FAILED_ERROR, STOPPED_EARLY_ERROR, TOOL_CUT_OFF_ERROR,
+    ResponsesClient,
+)
 from llm_bawt.clients.usage_hook import last_finish_reason, ran_out_of_room
 from llm_bawt.models.message import Message
 from llm_bawt.shared.openrouter_models import PublishedModel
 from llm_bawt.tools import blank_reply, streaming
 from llm_bawt.utils.config import Config, config
+from llm_bawt.utils.provider_errors import ProviderError
 from tests.test_job_request_options import _bare
 
 HELLO = [Message(role="user", content="hi")]
@@ -82,17 +86,57 @@ def _responses(*events, reason="max_output_tokens"):
     return client
 
 
-def test_a_responses_stream_cut_off_before_any_answer_is_an_empty_reply():
+def _text(delta):
+    return SimpleNamespace(type="response.output_text.delta", delta=delta)
+
+
+CALL = SimpleNamespace(type="function_call", id="item", call_id="call", name="read", arguments='{"path": "/tm')
+HALF_A_CALL = SimpleNamespace(type="response.output_item.added", item=CALL)
+
+
+@pytest.mark.parametrize("before", [[], [_text("\n\n")]])
+def test_a_responses_stream_cut_off_before_any_answer_is_an_empty_reply(before):
     last_finish_reason.set(None)
-    assert list(_responses().stream_with_tools(HELLO)) == []
+    assert "".join(_responses(*before).stream_with_tools(HELLO)).strip() == ""
     assert ran_out_of_room()
 
 
-def test_other_incomplete_responses_still_fail():
-    text = SimpleNamespace(type="response.output_text.delta", delta="Half an")
-    for client in (_responses(text), _responses(reason="content_filter")):
-        with pytest.raises(RuntimeError, match="response.incomplete"):
-            list(client.stream_with_tools(HELLO))
+@pytest.mark.parametrize("events, reason, message", [
+    ([_text("Half an")], "max_output_tokens", CUT_OFF_ERROR),
+    ([_text("Half an"), HALF_A_CALL], "max_output_tokens", TOOL_CUT_OFF_ERROR),
+    ([HALF_A_CALL], "max_output_tokens", TOOL_CUT_OFF_ERROR),
+    ([_text("Half an")], "content_filter", FILTERED_ERROR),
+    ([], "content_filter", FILTERED_ERROR),
+    ([_text("Half an")], "something_new", STOPPED_EARLY_ERROR),
+])
+def test_an_unfinished_responses_reply_keeps_its_text_and_says_why(events, reason, message):
+    received = []
+    with pytest.raises(ProviderError) as raised:
+        for item in _responses(*events, reason=reason).stream_with_tools(HELLO):
+            received.append(item)
+    assert str(raised.value) == message
+    assert received == [e.delta for e in events if e is not HALF_A_CALL]  # and no tool call
+
+
+@pytest.mark.parametrize("status, output, message", [
+    ("incomplete", [CALL], TOOL_CUT_OFF_ERROR),
+    ("failed", [CALL], PROVIDER_FAILED_ERROR),
+    ("failed", [], PROVIDER_FAILED_ERROR),
+    ("completed", [CALL], None),
+    ("incomplete", [], None),  # no answer: the caller asks ran_out_of_room()
+])
+def test_a_whole_responses_reply_that_did_not_finish_runs_no_tool(status, output, message):
+    client = _bare(ResponsesClient)
+    client.client = None
+    details = SimpleNamespace(reason="max_output_tokens") if status == "incomplete" else None
+    client._create = lambda _sdk, _payload: SimpleNamespace(
+        status=status, output=output, incomplete_details=details, usage=None)
+    if message is None:
+        assert len(client.query_with_tools(HELLO)[0]["tool_calls"]) == len(output)
+        return
+    with pytest.raises(ProviderError) as raised:
+        client.query_with_tools(HELLO)
+    assert str(raised.value) == message
 
 
 def test_the_text_tool_loop_does_not_repeat_a_cut_off():

@@ -10,9 +10,10 @@ from llm_bawt.clients.base import LLMClient
 from llm_bawt.clients.direct_usage import DirectTurnUsage
 from llm_bawt.clients.grok_client import GrokClient
 from llm_bawt.clients.openai_client import OpenAIClient
-from llm_bawt.clients.responses_client import ResponsesClient
+from llm_bawt.clients.responses_client import PROVIDER_FAILED_ERROR, ResponsesClient
 from llm_bawt.models.message import Message
 from llm_bawt.service.turn_lifecycle import TurnLifecycleMixin
+from llm_bawt.utils.provider_errors import ProviderError
 
 DEFINITION = {
     "access_path": "xai-chat", "access_vendor": "xai", "protocol": "responses",
@@ -161,7 +162,7 @@ def test_failed_responses_stream_keeps_measured_spend_but_never_releases_tools()
         NS(type="response.failed", response=response()),
     ]))
     client = make_client(ResponsesClient, create)
-    with pytest.raises(RuntimeError, match="response.failed"):
+    with pytest.raises(ProviderError, match=PROVIDER_FAILED_ERROR):
         list(client.stream_with_tools(MESSAGES))
     assert client.get_token_usage()["total_cost_usd"] == pytest.approx(0.0023)
 

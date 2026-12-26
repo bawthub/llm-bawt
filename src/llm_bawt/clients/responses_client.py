@@ -16,9 +16,31 @@ from .usage_hook import finish_reason, report_usage
 from ..models.message import Message
 from ..prompts.text import system_message
 from ..utils.config import Config
+from ..utils.provider_errors import ProviderError
 from llm_bawt.settings_locations import MODELS_SETTINGS
 
 logger = logging.getLogger(__name__)
+
+# Why a reply ended early, as chat shows it. The provider's own words stay out.
+CUT_OFF_ERROR = "the model ran out of room, so this reply is cut off"
+TOOL_CUT_OFF_ERROR = "the model ran out of room while asking for a tool, so that tool did not run"
+FILTERED_ERROR = "the provider's content filter stopped this reply"
+STOPPED_EARLY_ERROR = "the provider stopped this reply before it was finished"
+PROVIDER_FAILED_ERROR = "the provider had a problem and could not finish this reply"
+
+
+def _ended_early(response: Any, *, incomplete: bool, calling_tool: bool) -> ProviderError:
+    """The error for a Responses reply that failed or was left incomplete."""
+    reason = finish_reason(response) if incomplete else None
+    if not incomplete:
+        message = PROVIDER_FAILED_ERROR
+    elif reason == "max_output_tokens":
+        message = TOOL_CUT_OFF_ERROR if calling_tool else CUT_OFF_ERROR
+    elif reason == "content_filter":
+        message = FILTERED_ERROR
+    else:
+        message = STOPPED_EARLY_ERROR
+    return ProviderError(message)
 
 
 class ResponsesClient(LLMClient):
@@ -266,15 +288,21 @@ class ResponsesClient(LLMClient):
                 etype = getattr(event, "type", "")
                 if etype in {"response.completed", "response.failed", "response.incomplete"}:
                     usage_response = getattr(event, "response", None)
-                if (etype == "response.incomplete" and not content_buffer and not func_calls
+                if (etype == "response.incomplete" and not content_buffer.strip() and not func_calls
                         and finish_reason(usage_response) == "max_output_tokens"):
                     # Thinking used the whole limit: an empty reply, whose stop
                     # reason tells the caller why (TASK-4311).
                     break
                 if etype in {"response.failed", "response.incomplete", "error"}:
                     # Never release accumulated tool calls from a failed response.
-                    # Keep provider error payloads out of the raised message.
-                    raise RuntimeError(f"Responses stream ended with {etype}")
+                    # Text already streamed stays; the error says why it stops there.
+                    # The log gets the provider's code, never its message.
+                    logger.warning(
+                        "Responses stream for model '%s' ended with %s (reason=%s, code=%s)",
+                        self.model, etype, finish_reason(usage_response),
+                        getattr(getattr(usage_response, "error", event), "code", None))
+                    raise _ended_early(usage_response, incomplete=etype == "response.incomplete",
+                                       calling_tool=bool(func_calls))
 
                 if logger.isEnabledFor(logging.DEBUG) and (
                     etype.startswith("response.function_call") or etype in (
@@ -396,6 +424,12 @@ class ResponsesClient(LLMClient):
                         "arguments": getattr(item, "arguments", "{}"),
                     },
                 })
+
+        # As in the stream: a reply that didn't finish never runs its tool calls.
+        status = getattr(response, "status", None)
+        if status == "failed" or (status == "incomplete" and tool_calls_payload):
+            raise _ended_early(response, incomplete=status == "incomplete",
+                               calling_tool=bool(tool_calls_payload))
 
         return {"content": content, "tool_calls": tool_calls_payload}, None
 
