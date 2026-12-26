@@ -6,6 +6,10 @@ from unittest.mock import Mock
 
 import pytest
 
+from llm_bawt.agent_backends.claude_code import ClaudeCodeBackend
+from llm_bawt.agent_backends.codex import CodexBackend
+from llm_bawt.agent_backends.local_model import LocalModelBackend
+from llm_bawt.clients.agent_backend_client import AgentBackendClient
 from llm_bawt.service.turn_execution import TurnExecutionDetached
 from llm_bawt.service.turn_terminal_sessions import bind_terminal_session
 
@@ -98,6 +102,21 @@ def test_agent_without_final_binding_never_creates_an_active_session():
         bind(guard, llm, is_agent=True)
     backend.resolve.assert_not_called()
     guard.protocol.bind_history_session.assert_not_called()
+
+
+@pytest.mark.parametrize("backend_class", [LocalModelBackend, ClaudeCodeBackend, CodexBackend])
+def test_only_a_bridge_that_keeps_no_history_continues_the_active_session(backend_class):
+    guard, llm, backend = setup()
+    client = object.__new__(AgentBackendClient)
+    client._backend = object.__new__(backend_class)
+    llm.client = client
+    if backend_class is LocalModelBackend:
+        assert bind(guard, llm, is_agent=True) == "canonical-database-session"
+        backend.resolve.assert_called_once_with(bot_id="test-terminal", user_id="test-user")
+        return
+    with pytest.raises(ValueError, match="final request-local"):
+        bind(guard, llm, is_agent=True)
+    backend.resolve.assert_not_called()
 
 
 @pytest.mark.parametrize("field", ["bot_id", "user_id"])

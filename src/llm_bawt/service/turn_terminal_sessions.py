@@ -9,7 +9,8 @@ def bind_terminal_session(
     """Bind canonical DB ownership and return the user/assistant write pin.
 
     Call only after admission and the existing reset/selected-thread setup.
-    An agent must supply its final binding; a native continuous turn resolves
+    An agent whose harness keeps the history must supply its final binding; any
+    other continuous turn (a native or local-bridge model) resolves
     its canonical active row directly, never the cached/fallback UUID property.
     The protocol performs the authoritative DB existence/owner check.
     """
@@ -21,7 +22,11 @@ def bind_terminal_session(
         raise ValueError("terminal history backend does not match the turn owner")
     session_id = resolved_session_id
     if session_id is None:
-        if is_agent:
+        # A local model runs behind a bridge but keeps no session of its own, so
+        # it continues the active one like any other chat bot.
+        if is_agent and getattr(
+            getattr(llm_bawt, "client", None), "harness_keeps_history", True,
+        ):
             raise ValueError("agent terminal history requires the final request-local session")
         resolve = getattr(backend, "get_or_create_active_session", None)
         if not callable(resolve):
