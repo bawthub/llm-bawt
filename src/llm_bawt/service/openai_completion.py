@@ -20,7 +20,7 @@ from .schemas import (
     UsageInfo,
 )
 from .turn_handle import TurnHandle
-from .turn_stream_context import EMPTY_RESPONSE_ERROR, TurnStreamContext
+from .turn_stream_context import TurnStreamContext
 
 log = get_service_logger(__name__)
 
@@ -97,4 +97,4 @@ def _raise_if_failed(ctx: TurnStreamContext, failure: Exception | None) -> None:
     if ctx.progress.terminal_error_text:
         raise FailedModelReply(without_bridge_detail(ctx.progress.terminal_error_text))
     if ctx.progress.empty_response and not ctx.progress.text:
-        raise FailedModelReply(EMPTY_RESPONSE_ERROR)
+        raise FailedModelReply(ctx.progress.empty_error)

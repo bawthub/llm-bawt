@@ -29,15 +29,27 @@ def finish_reason(response: Any) -> str | None:
     return str(reason) if reason else None
 
 
-def report_usage(client: Any, response: Any) -> None:
+#: Every provider's word for "stopped at the reply or context limit".
+_LENGTH_STOPS = frozenset({
+    "length", "max_tokens", "max_output_tokens", "model_context_window_exceeded",
+})
+
+
+def ran_out_of_room() -> bool:
+    """True when the last reply in this context was cut off at a token limit."""
+    return last_finish_reason.get() in _LENGTH_STOPS
+
+
+def report_usage(client: Any, response: Any, *, stopped: str | None = None) -> None:
     """Hand a completed non-streaming response to ``client.usage_observer``.
 
+    ``stopped`` is why it ended, for a stream whose usage chunk doesn't say.
     Never raises: a spend-recording failure must not fail the call that paid.
     """
     if response is None:
         return
     try:
-        last_finish_reason.set(finish_reason(response))
+        last_finish_reason.set(stopped or finish_reason(response))
     except Exception:  # noqa: BLE001
         logger.warning("finish reason capture failed", exc_info=True)
     try:

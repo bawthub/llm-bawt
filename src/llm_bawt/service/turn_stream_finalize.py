@@ -11,7 +11,7 @@ from agent_bridge.house_move import moved_into_house
 from .chat_stream_worker import put_queue_item_threadsafe
 from .logging import get_service_logger
 from .model_failure import ModelFailure, without_bridge_detail
-from .turn_stream_context import EMPTY_RESPONSE_ERROR, QUESTION_NOT_SAVED_ERROR, TurnStreamContext
+from .turn_stream_context import QUESTION_NOT_SAVED_ERROR, TurnStreamContext
 from ..working_memory.session_state import bump_after_finalize
 from ..utils.error_text import StoreUnavailable
 from .session_lifecycle.auto_new import stamp_auto_new
@@ -178,7 +178,7 @@ class TurnStreamFinalizer:
                 "approval_persist_failed" if ctx.progress.approval_persist_failure else "stop"
             )
         elif ctx.progress.empty_response:
-            status, reason, error_text = "error", "empty_response", EMPTY_RESPONSE_ERROR
+            status, reason, error_text = "error", "empty_response", ctx.progress.empty_error
         else:
             status, reason = "timeout", "error"
 

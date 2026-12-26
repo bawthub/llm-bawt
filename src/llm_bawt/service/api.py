@@ -162,12 +162,11 @@ async def lifespan(app):
     config.install_model_catalog(normalized_catalog)
     log.info("Loaded %d normalized model endpoints", len(normalized_catalog))
 
-    # Hold the list prices before the first turn that needs one finishes.
-    from ..openrouter_models import warm_list_rates
+    # Hold the published prices and reply limits before the first turn that needs one.
+    from ..openrouter_models import warm_published_models
 
-    for vendor, auth in {(e.access_path.vendor, e.access_path.auth_mechanism)
-                         for e in normalized_catalog.endpoints() if not e.pricing}:
-        warm_list_rates(vendor, auth)
+    warm_published_models((e.access_path.vendor, e.access_path.auth_mechanism)
+                          for e in normalized_catalog.endpoints())
 
     # TASK-216: warm the sentence-transformer used by the animation
     # classifier in the background so the first

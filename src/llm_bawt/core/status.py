@@ -240,8 +240,8 @@ def _collect_model_info(config: Config, model_alias: str) -> ModelStatusInfo | N
     model_def = config.resolve_model(model_alias)
     model_type = model_def.get("type", "unknown")
 
-    effective_max_tokens = model_def.get("max_tokens", config.get_model_max_tokens(model_alias))
-    max_tokens_source = "model" if "max_tokens" in model_def else "global"
+    effective_max_tokens = config.get_model_max_tokens(model_alias)
+    max_tokens_source = "model" if model_def.get("max_tokens") is not None else "global"
 
     info = ModelStatusInfo(
         alias=model_alias,

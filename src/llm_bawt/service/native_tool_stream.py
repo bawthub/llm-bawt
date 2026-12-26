@@ -44,10 +44,14 @@ def retry_empty_reply(open_stream, *, may_retry, on_empty, turn_id=None):
     A call that ends with no visible text and no tool call (some reasoning
     models occasionally stop after their reasoning) is repeated once while
     ``may_retry()`` allows it. Whitespace-only text is held back until real
-    output arrives so the retry stays invisible. ``on_empty`` runs when the
-    final attempt is still empty.
+    output arrives so the retry stays invisible. A call cut off at the reply
+    limit is not repeated: the same limit would cut it off again. ``on_empty``
+    runs when the final attempt is still empty.
     """
+    from ..clients.usage_hook import last_finish_reason, ran_out_of_room
+
     for attempt in (1, 2):
+        last_finish_reason.set(None)
         held: list = []
         produced = False
         for item in open_stream():
@@ -64,8 +68,10 @@ def retry_empty_reply(open_stream, *, may_retry, on_empty, turn_id=None):
             yield item
         if produced:
             return
-        if attempt == 1 and may_retry():
-            log.warning("Empty model reply for turn %s; retrying once", turn_id)
+        retrying = attempt == 1 and not ran_out_of_room() and may_retry()
+        log.warning("Empty model reply for turn %s (finish_reason=%s); %s",
+                    turn_id, last_finish_reason.get(), "retrying once" if retrying else "giving up")
+        if retrying:
             continue
         on_empty()  # held whitespace is dropped: it would read as a blank reply
         return
@@ -181,7 +187,6 @@ class NativeToolStream:
                 if llm_bawt._ha_mode else float("inf")
             )
             limit_reason = None
-            turn_streamed = False  # any visible text or tool call so far
 
             for iteration in range(max_iterations + 1):
                 if cancel_event.is_set():
@@ -243,9 +248,11 @@ class NativeToolStream:
                         ),
                         current_msgs,
                     ),
-                    # Invisible only while nothing of this turn has streamed.
-                    may_retry=lambda: not (turn_streamed or final_pass or cancel_event.is_set()),
-                    on_empty=lambda: setattr(ctx.progress, "empty_response", True),
+                    # Asks this one call again: it already carries the results
+                    # of earlier rounds, so no tool runs twice (TASK-4311).
+                    may_retry=lambda: not (final_pass or cancel_event.is_set()),
+                    # The final pass answers for itself with TOOL_LIMIT_REPLY.
+                    on_empty=lambda: None if final_pass else ctx.progress.note_empty_reply(),
                     turn_id=turn_log_id,
                 ):
                     if cancel_event.is_set():
@@ -255,7 +262,6 @@ class NativeToolStream:
                     if isinstance(item, str):
                         # Stream immediately — no buffering.
                         emitted_text = emitted_text or bool(item.strip())
-                        turn_streamed = turn_streamed or emitted_text
                         yield item
                     elif isinstance(item, dict) and item.get("event") == "reasoning":
                         # Model thinking (TASK-3175): the interceptor publishes
@@ -280,7 +286,6 @@ class NativeToolStream:
                         # TASK-215: trigger_animation interception removed.
                         # All tool calls in this stream are real.
                         real_tool_calls = tool_calls
-                        turn_streamed = True
                         yield round_response_item(
                             llm_bawt.client, response_id=response_id,
                             round_index=iteration, requests_before=requests_before,

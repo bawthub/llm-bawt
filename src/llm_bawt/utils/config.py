@@ -25,6 +25,11 @@ PROVIDER_ANTHROPIC_MESSAGES = "anthropic-messages"  # chat bots on a Messages AP
 PROVIDER_OPENAI_COMPATIBLE = "openai-compatible"  # catalog chat-completions paths (OpenRouter, custom)
 PROVIDER_UNKNOWN = "Unknown"
 
+#: Reply limit of a model with none of its own: one part in this many of its
+#: context window, at most MAX_DEFAULT_OUTPUT tokens.
+OUTPUT_WINDOW_SHARE = 8
+MAX_DEFAULT_OUTPUT = 32_768
+
 logger = logging.getLogger(__name__)
 console = Console()
 
@@ -413,15 +418,25 @@ class Config(BaseSettings):
         Resolution order (TASK-602 — settings-driven, no env):
         1. Per-model catalog `max_tokens`.
         2. The global ``max_output_tokens`` runtime setting (global
-           runtime_settings row -> its declared default). Retires the direct
-           read of the ``MAX_OUTPUT_TOKENS`` BaseSettings env field.
+           runtime_settings row -> its declared default), raised for a large
+           window (TASK-4311): thinking counts against this limit, and a small
+           one ends the call before any answer. Never more than OpenRouter
+           publishes for its model, which it would refuse.
         """
         model_def = self.resolve_model(model_alias or "", default={})
         def_val = model_def.get("max_tokens")
         if def_val is not None:
             return int(def_val)
         from ..runtime_setting_resolution import resolve_global_runtime_setting
-        return int(resolve_global_runtime_setting(self, "max_output_tokens") or 4096)
+        limit = int(resolve_global_runtime_setting(self, "max_output_tokens") or 4096)
+        share = self.get_model_context_window(model_alias) // OUTPUT_WINDOW_SHARE
+        limit = max(limit, min(share, MAX_DEFAULT_OUTPUT))
+        if model_def.get("access_vendor") == "openrouter":
+            from ..openrouter_models import published_max_output
+            published = published_max_output(
+                model_def.get("upstream_model_id") or model_def.get("model_id"))
+            limit = min(limit, published or limit)
+        return limit
 
     def resolve_context_budget(
         self, model_alias: str | None = None

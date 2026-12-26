@@ -12,7 +12,7 @@ from typing import List, Iterator, Any
 from rich.json import JSON
 from rich.rule import Rule
 from ..clients.base import PROVIDER_MAX_RETRIES, LLMClient, api_error_text as _api_error_text, provider_call
-from .usage_hook import report_usage
+from .usage_hook import finish_reason, report_usage
 from .reasoning_stream import StreamedReasoning
 from ..utils.config import Config
 from ..models.message import Message
@@ -210,14 +210,16 @@ class OpenAIClient(LLMClient):
 
     def _usage_chunks(self, stream: Iterator) -> Iterator:
         """Observe one completed invocation, including usage-only empty choices."""
-        measured = None
+        measured = stopped = None
         try:
             for chunk in stream:
                 if getattr(chunk, "usage", None) is not None:
                     measured = chunk
+                # The usage chunk usually comes after the one that says why it stopped.
+                stopped = finish_reason(chunk) or stopped
                 yield chunk
         finally:
-            report_usage(self, measured if measured is not None else {"usage": {}})
+            report_usage(self, measured if measured is not None else {"usage": {}}, stopped=stopped)
 
     def _log_http_error(self, err: httpx.HTTPStatusError, payload: dict) -> None:
         response = getattr(err, "response", None)

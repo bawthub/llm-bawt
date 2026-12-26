@@ -839,7 +839,8 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_MODELS,
         label="Max output tokens",
         help=(
-            "Longest reply, in tokens, a model may write, when the model list sets no limit."
+            "Longest reply, in tokens, a model may write, when the model list sets no limit. "
+            "Models with a large context window get more, so thinking doesn't use it all up."
         ),
         legacy_keys=("max_output_tokens",),
     ),

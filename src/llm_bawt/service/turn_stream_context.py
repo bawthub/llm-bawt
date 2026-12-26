@@ -46,6 +46,8 @@ _CARD_PERSIST_BACKOFF_S = 0.25
 # TASK-2872: shown when a model reply has no text and no tool call (for
 # example reasoning-only output) even after the one silent retry.
 EMPTY_RESPONSE_ERROR = "the model returned an empty reply"
+# TASK-4311: the same, when the reply limit is what ended it.
+OUT_OF_ROOM_ERROR = "the model ran out of room while thinking, before it could answer"
 QUESTION_NOT_SAVED_ERROR = "the bot asked you a question, but it could not be saved, so you can't answer it here"
 
 
@@ -95,9 +97,25 @@ class TurnProgress:
     # TASK-2872: the model's last reply had no text or tool call, even after
     # the silent retry; finalize records end_reason "empty_response".
     empty_response: bool = False
+    empty_error: str = EMPTY_RESPONSE_ERROR
     # TASK-1750: a reset's stored ``{refs, tokens}`` skill facts, set by
     # apply_session_pin and forwarded to the bridge's /new acknowledgement.
     reset_skill_facts: dict | None = None
+
+    def note_empty_reply(self) -> None:
+        """Record that the model's last call gave nothing, and why.
+
+        A model may end silently after saying its piece before a tool. One cut
+        off at its limit had more to do, so that fails the turn even then.
+        """
+        from ..clients.usage_hook import ran_out_of_room
+        from ..utils.provider_errors import FailedModelReply
+
+        self.empty_response = True
+        if ran_out_of_room():
+            self.empty_error = OUT_OF_ROOM_ERROR
+            if self.text.strip():
+                raise FailedModelReply(OUT_OF_ROOM_ERROR)
 
 
 @dataclass(frozen=True, kw_only=True)

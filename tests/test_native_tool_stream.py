@@ -1,16 +1,18 @@
 """Behavioral contract for the native-tool loop extracted from the worker."""
 from __future__ import annotations
 
-from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from llm_bawt.models.message import Message
+from llm_bawt.service import native_tool_stream
 from llm_bawt.service.native_tool_stream import NativeToolStream
 from llm_bawt.service.pending_tool_calls import PendingToolCallCorrelator
 from llm_bawt.service.tool_event_interceptor import ToolEventInterceptor
+from llm_bawt.service.turn_stream_context import EMPTY_RESPONSE_ERROR, OUT_OF_ROOM_ERROR
+from llm_bawt.utils.provider_errors import FailedModelReply
 from tests.support.turn_context import turn_context
 
 
@@ -481,12 +483,68 @@ def test_whitespace_only_reply_is_held_back_and_retried(rig):
     assert rig.client.stream_with_tools.call_count == 2
 
 
-def test_no_retry_after_text_or_tool_call_has_streamed(rig):
-    replies = iter([iter([tool_result()]), iter([])])
-    rig.client.stream_with_tools.side_effect = lambda *_a, **_k: next(replies)
-    assert list(rig.stream.stream(rig.messages, {})) == []
-    assert rig.client.stream_with_tools.call_count == 2  # tool round + empty answer, no retry
+@pytest.mark.parametrize("last, answered", [(["72 degrees"], True), ([], False)])
+def test_empty_reply_after_tools_is_asked_again_without_running_them_again(rig, last, answered):
+    seen = []
+    replies = iter([[tool_result()], [], last])
+
+    def stream(messages, **_k):
+        seen.append([(m.role, m.content) for m in messages])
+        return iter(next(replies))
+    rig.client.stream_with_tools.side_effect = stream
+    text = "".join(i for i in rig.stream.stream(rig.messages, {}) if isinstance(i, str))
+    assert text.strip() == "".join(last)
+    assert len(seen) == 3 and seen[1] == seen[2]  # the retry carries the same results
+    assert ("tool", "72 degrees") in seen[2]
+    rig.executor.execute.assert_called_once()
+    assert rig.ctx.progress.empty_response is not answered
+
+
+def _length_stop(rig, *before):
+    """A client whose last call hits the reply limit while thinking."""
+    from llm_bawt.clients.usage_hook import report_usage
+
+    replies = iter([*before, None])
+
+    def stream(*_a, **_k):
+        items = next(replies)
+        if items is not None:
+            yield from items
+            return
+        yield {"event": "reasoning", "text": "Still thinking"}
+        report_usage(rig.client, {"usage": {}}, stopped="length")
+    rig.client.stream_with_tools.side_effect = stream
+
+
+@pytest.mark.parametrize("before", [[], [[tool_result()]]])
+def test_a_reply_cut_off_while_thinking_is_not_repeated_and_says_why(rig, monkeypatch, before):
+    logged = []
+    monkeypatch.setattr(native_tool_stream.log, "warning", lambda text, *args: logged.append(text % args))
+    _length_stop(rig, *before)
+    assert "".join(i for i in rig.stream.stream(rig.messages, {}) if isinstance(i, str)) == ""
+    assert rig.client.stream_with_tools.call_count == len(before) + 1
     assert rig.ctx.progress.empty_response is True
+    assert rig.ctx.progress.empty_error == OUT_OF_ROOM_ERROR
+    assert "finish_reason=length" in logged[-1]
+
+
+def test_a_cut_off_after_earlier_text_fails_the_turn_instead_of_ending_quietly(rig):
+    _length_stop(rig, ["Let me check.", tool_result()])
+    with pytest.raises(FailedModelReply, match=OUT_OF_ROOM_ERROR):
+        for item in rig.stream.stream(rig.messages, {}):
+            if isinstance(item, str):
+                rig.ctx.progress.text += item  # as the worker's consumer does
+    assert rig.ctx.progress.text.strip() == "Let me check."
+
+
+def test_an_old_length_stop_does_not_blame_a_later_empty_reply(rig):
+    from llm_bawt.clients.usage_hook import report_usage
+
+    report_usage(rig.client, {"usage": {}}, stopped="length")
+    rig.client.stream_with_tools.side_effect = lambda *_a, **_k: iter([])
+    list(rig.stream.stream(rig.messages, {}))
+    assert rig.client.stream_with_tools.call_count == 2
+    assert rig.ctx.progress.empty_error == EMPTY_RESPONSE_ERROR
 
 
 def test_cancelled_turn_is_not_retried(rig):

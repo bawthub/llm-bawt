@@ -9,6 +9,7 @@ import uuid
 from typing import TYPE_CHECKING, Iterator, Callable
 
 from . import blank_reply
+from ..clients.usage_hook import last_finish_reason, ran_out_of_room
 from .executor import ToolExecutor
 from .formats import ToolFormat, get_format_handler
 from ..adapters import ModelAdapter, DefaultAdapter
@@ -159,6 +160,7 @@ def stream_with_tools(
 
         log.debug(f"Starting stream_fn with {len(current_messages)} messages")
         chunk_count = 0
+        last_finish_reason.set(None)
         for chunk in stream_showing_images(
                 lambda: stream_fn(current_messages, current_stop_sequences), current_messages):
             if cancelled():
@@ -189,12 +191,14 @@ def stream_with_tools(
                 return
             # Nothing visible (empty reply, or only scaffolding such as a lone
             # Thought or a malformed Action): retry once, then say so.
-            if not blank_retried:
+            # Cut off at its limit, it would be cut off again: say so at once.
+            cut_off = ran_out_of_room()
+            if not (blank_retried or cut_off):
                 blank_retried = True
                 current_messages = blank_reply.retry_messages(
                     current_messages, full_response, iteration=iteration)
                 continue
-            if "action:" in full_response.lower():
+            if "action:" in full_response.lower() and not cut_off:
                 log.warning(f"Model attempted invalid tool call ({len(full_response)} chars)")
                 yield f"[Model tried to use a tool but the format was invalid. Raw output: {full_response}]"
                 return

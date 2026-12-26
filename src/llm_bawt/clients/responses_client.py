@@ -12,7 +12,7 @@ import logging
 from typing import Any, Iterator, List
 
 from .base import PROVIDER_MAX_RETRIES, LLMClient, provider_call
-from .usage_hook import report_usage
+from .usage_hook import finish_reason, report_usage
 from ..models.message import Message
 from ..prompts.text import system_message
 from ..utils.config import Config
@@ -266,6 +266,11 @@ class ResponsesClient(LLMClient):
                 etype = getattr(event, "type", "")
                 if etype in {"response.completed", "response.failed", "response.incomplete"}:
                     usage_response = getattr(event, "response", None)
+                if (etype == "response.incomplete" and not content_buffer and not func_calls
+                        and finish_reason(usage_response) == "max_output_tokens"):
+                    # Thinking used the whole limit: an empty reply, whose stop
+                    # reason tells the caller why (TASK-4311).
+                    break
                 if etype in {"response.failed", "response.incomplete", "error"}:
                     # Never release accumulated tool calls from a failed response.
                     # Keep provider error payloads out of the raised message.

@@ -13,6 +13,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 from . import blank_reply
+from ..clients.usage_hook import last_finish_reason, ran_out_of_room
 from .executor import ToolExecutor
 from .formats import ToolFormat, get_format_handler
 from .result_images import drop_refused_images, images_message
@@ -161,7 +162,7 @@ class ToolLoop:
         def blank(raw: str):
             """Retry a blank reply once (new messages), else the visible notice."""
             nonlocal blank_retried
-            if blank_retried:
+            if blank_retried or ran_out_of_room():
                 return blank_reply.give_up(raw, iteration=iteration)
             blank_retried = True
             return blank_reply.retry_messages(current_messages, raw, iteration=iteration)
@@ -181,6 +182,7 @@ class ToolLoop:
                 use_native=self._using_native_tools,
                 skip_stop_sequences=has_executed_tools,  # Don't stop early if already have tool results
             )
+            last_finish_reason.set(None)
             try:
                 response = ask()
             except Exception as error:

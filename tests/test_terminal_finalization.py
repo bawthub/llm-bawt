@@ -209,15 +209,22 @@ def test_empty_stream_still_commits_explicit_terminal(protocol, stream_case, can
     assert frozen["completion"]["status"] == ("cancelled" if cancelled else "timeout")
 
 
-def test_empty_model_reply_commits_empty_response_error(protocol, stream_case):
+@pytest.mark.parametrize("stopped, error", [
+    ("stop", "the model returned an empty reply"),
+    ("length", "the model ran out of room while thinking, before it could answer"),
+])
+def test_empty_model_reply_commits_empty_response_error(protocol, stream_case, stopped, error):
+    from llm_bawt.clients.usage_hook import last_finish_reason
+
     ctx, finalizer, *_ = stream_case
     ctx.progress.text = ""
-    ctx.progress.empty_response = True
+    last_finish_reason.set(stopped)
+    ctx.progress.note_empty_reply()
     finalizer.finalize(prepared_messages=[])
     frozen = snapshot(protocol, ctx)
     assert frozen["completion"]["status"] == "error"
     assert frozen["completion"]["end_reason"] == "empty_response"
-    assert frozen["completion"]["error_text"] == "the model returned an empty reply"
+    assert frozen["completion"]["error_text"] == error
     assert frozen["response_text"] == ""
 
 

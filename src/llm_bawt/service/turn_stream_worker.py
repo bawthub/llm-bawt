@@ -340,7 +340,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                         trigger_message_id=trigger_message_id,
                         turn_id=turn_log_id,
                         cancel_event=cancel_event,
-                        on_empty=lambda: setattr(progress, "empty_response", True),
+                        on_empty=progress.note_empty_reply,
                         **mcp_tool_kwargs(llm_bawt, ctx.mcp_turn_capability),
                     )
             else:
@@ -401,7 +401,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     stream_iter = retry_empty_reply(
                         _open_plain_stream,
                         may_retry=lambda: not cancel_event.is_set(),
-                        on_empty=lambda: setattr(progress, "empty_response", True),
+                        on_empty=progress.note_empty_reply,
                         turn_id=turn_log_id,
                     )
 
