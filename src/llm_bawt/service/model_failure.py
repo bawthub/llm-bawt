@@ -17,6 +17,7 @@ import httpx
 
 from agent_bridge.subscriber import INACTIVITY_TIMEOUT_MARKER
 
+from ..agent_backends.registry import list_backends
 from ..memory.cut_off_text import MODEL_FAILURE_TITLES, PICK_ANOTHER_MODEL, RESEND, failure_note
 from .logging import get_service_logger
 
@@ -25,11 +26,16 @@ log = get_service_logger(__name__)
 #: OFFLINE: a server the user runs isn't there, so they start it or change model.
 #: TOO_SLOW: it is there, but the reply never started in time.
 #: UNAVAILABLE: a provider's fault, usually over in minutes.
-OFFLINE, TOO_SLOW, UNAVAILABLE = MODEL_FAILURE_TITLES
+#: NO_ROOM: the conversation, or just the bot's instructions, is bigger than the model can read.
+OFFLINE, TOO_SLOW, UNAVAILABLE, NO_ROOM = MODEL_FAILURE_TITLES
 TITLES = MODEL_FAILURE_TITLES
 
 _PROBE_TIMEOUT = 3.0
 _BRIDGE_DETAIL = re.compile(r"\s*\[bridge abort: [^\]]*\]")
+#: Which program ran the turn, put before its error (``bridge_run_events``).
+_DRIVER = re.compile(rf"(?:^|(?<=: ))(?:{'|'.join(map(re.escape, list_backends()))}) error: (?:upstream API: )?")
+_TOO_LONG = re.compile(r"prompt is too long|automatic compaction failed|exceed_context_size|context_length_exceeded",
+                       re.IGNORECASE)
 # The bridge or the app gave up on a silent model.
 _SILENT = re.compile(rf"{re.escape(INACTIVITY_TIMEOUT_MARKER)} (\d+)|No SDK messages for (\d+)")
 _SERVER_FAULT = re.compile(r"HTTP 5\d\d\b|Proxy retry budget exhausted")
@@ -46,7 +52,7 @@ class ModelFailure:
     @property
     def needs_user(self) -> bool:
         """Nothing changes until the user starts the server or picks another model."""
-        return self.title in (OFFLINE, TOO_SLOW)
+        return self.title in (OFFLINE, TOO_SLOW, NO_ROOM)
 
     @property
     def task_message(self) -> str:
@@ -65,8 +71,9 @@ def failure_in(response_text: str | None) -> ModelFailure | None:
     return ModelFailure(*matches[-1]) if matches else None
 
 
-def without_bridge_detail(error_text: str | None) -> str:
-    return _BRIDGE_DETAIL.sub("", error_text or "").strip()
+def shown_error(error_text: str | None) -> str:
+    """A turn's error for the user, without the parts only its log needs."""
+    return _DRIVER.sub("", _BRIDGE_DETAIL.sub("", error_text or "").strip())
 
 
 def turn_route(llm_bawt: Any) -> dict[str, Any]:
@@ -109,10 +116,14 @@ def _answers(url: str, headers: dict[str, str]) -> bool:
     return True
 
 
-def _place(root: str) -> str:
+def on_this_computer(root: str) -> bool:
     from ..providers.ollama import HOST_ALIAS
 
-    return "this computer" if urlsplit(root).hostname == HOST_ALIAS else root
+    return urlsplit(root).hostname == HOST_ALIAS
+
+
+def _place(root: str) -> str:
+    return "this computer" if on_this_computer(root) else root
 
 
 def _minutes(seconds: int) -> str:
@@ -121,15 +132,20 @@ def _minutes(seconds: int) -> str:
 
 
 def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str) -> ModelFailure | None:
+    model = route.get("upstream_model_id") or route.get("model_key")
+    name = f" ({model})" if model else ""
+    if _TOO_LONG.search(error_text):
+        fix = f"Start a new chat, {PICK_ANOTHER_MODEL}"
+        return ModelFailure(NO_ROOM, (
+            f"{bot_name}'s model{name} didn't answer, because your message and {bot_name}'s instructions are more than it can read at once. "
+            f"{fix}, {RESEND}"))
     if _EXPLAINED.search(error_text):
         return None
     silent = _SILENT.search(error_text)
     waited = f" for {_minutes(int(silent[1] or silent[2]))}" if silent else ""
-    model = route.get("upstream_model_id") or route.get("model_key")
     if not is_self_hosted(route):
         if not silent and not _SERVER_FAULT.search(error_text):
             return None
-        name = f" ({model})" if model else ""
         return ModelFailure(UNAVAILABLE, (
             f"{bot_name}'s model{name} didn't answer{waited}. This is usually temporary. "
             f"Send your message again in a few minutes, {PICK_ANOTHER_MODEL}."))
@@ -162,5 +178,5 @@ def explain(llm_bawt: Any, error_text: str) -> ModelFailure | None:
         return None
 
 
-__all__ = ["ModelFailure", "OFFLINE", "TITLES", "TOO_SLOW", "UNAVAILABLE", "classify", "explain",
-           "failure_in", "is_self_hosted", "turn_route", "without_bridge_detail"]
+__all__ = ["ModelFailure", "NO_ROOM", "OFFLINE", "TITLES", "TOO_SLOW", "UNAVAILABLE", "classify", "explain",
+           "failure_in", "is_self_hosted", "on_this_computer", "shown_error", "turn_route"]

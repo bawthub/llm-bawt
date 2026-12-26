@@ -21,6 +21,7 @@ from ..seeding import FIRST_BOT_AGENT_BACKEND
 from . import first_run
 from .dependencies import get_runtime_settings_store
 from .maintenance_default import _DEFAULT_CONTEXT_WINDOW, _reload_catalog, reset_cache
+from .ollama.bot_fit import Unfit, fit, sizes_of, without_sized_bases
 from .setup_models import CONNECTIONS, Connection, display_name, recommend
 
 log = logging.getLogger(__name__)
@@ -120,6 +121,9 @@ test_reply.__test__ = False  # not a pytest test
 
 def _why_failed(connection: Connection, error: Exception) -> dict[str, Any]:
     """Classify the error. Its own words can quote the request, so they are neither shown nor logged."""
+    if isinstance(error, Unfit):
+        log.warning("setup check: %s %s %s", connection.provider_id, error.status, error.more)
+        return _failure(error.status, connection, error.detail, **error.more)
     message = str(error)
     code = getattr(error, "error_code", None)
     if code == "usage_exhausted" or _NO_CREDIT.search(message):
@@ -130,6 +134,16 @@ def _why_failed(connection: Connection, error: Exception) -> dict[str, Any]:
         status = "no_answer"
     log.warning("setup check: %s %s (%s, code %s)", connection.provider_id, status, type(error).__name__, code)
     return _failure(status, connection)
+
+
+def _with_choice(options: list[dict[str, str]], model_id: str) -> list[dict[str, str]]:
+    """The short list once ``model_id`` is the one that fits: it stands in for the model it was made from."""
+    def is_it(option: dict[str, str]) -> bool:
+        return option["model_id"] == model_id or model_id in sizes_of(option["model_id"])
+
+    chosen = next((option for option in options if is_it(option)), {"reason": "It fits this computer."})
+    return [{**chosen, "model_id": model_id, "name": display_name(model_id, local=True)},
+            *(option for option in options if not is_it(option))]
 
 
 def _small_jobs(config: Any) -> bool:
@@ -144,9 +158,27 @@ def _small_jobs(config: Any) -> bool:
         return False
 
 
+def _first_fit(config: Any, connection: Connection, rows: list[dict], facts: dict[str, Any],
+               accept_slow: bool) -> dict:
+    """The first of these models this computer can run a bot on; a model that can't is followed only by smaller ones."""
+    unfit: Unfit | None = None
+    tried = 0
+    for row in rows:
+        if unfit and (row.get("size_bytes") or 0) >= tried:
+            continue
+        try:
+            return fit(config, connection, row, facts, accept_slow=accept_slow)
+        except Unfit as error:
+            unfit, tried = error, row.get("size_bytes") or 0
+    raise unfit
+
+
 def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None = None,
-          endpoint_id: int | None = None) -> dict[str, Any]:
-    """Pick (or take) a model on this connection, test it and make it setup's choice."""
+          endpoint_id: int | None = None, accept_slow: bool = False) -> dict[str, Any]:
+    """Pick (or take) a model on this connection, test it and make it setup's choice.
+
+    ``accept_slow``: the person was told how long its first answer takes and wants it anyway.
+    """
     from .model_discovery import ModelDiscoveryError, empty_hint
 
     connection = CONNECTIONS.get(provider_id)
@@ -162,9 +194,11 @@ def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None 
         rows = _listed(config, connection)
     except ModelDiscoveryError as error:
         return _why_failed(connection, error)
-    picks = recommend(connection, rows, first_run.install_facts(config))
+    facts = first_run.install_facts(config)
+    picks = recommend(connection, without_sized_bases(rows) if local else rows, facts)
     options = [{"model_id": p.model_id, "name": display_name(p.model_id, rows[p.model_id], local=local),
                 "reason": p.reason} for p in picks]
+    candidates: list[str] = []
     if endpoint_id is not None:
         endpoint, _harness = _agent_route(config, endpoint_id)
         if endpoint.access_path.key != connection.access_key:
@@ -176,14 +210,20 @@ def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None 
         if not picks:
             return _failure("no_models", connection, empty_hint(connection.listing))
         model_id = picks[0].model_id
+        candidates = [pick.model_id for pick in picks] if local else []
     elif model_id not in rows:
         raise UnknownChoice("That model isn't on this connection's list.")
     if all(option["model_id"] != model_id for option in options):
         options.append({"model_id": model_id, "name": display_name(model_id, rows[model_id], local=local),
                         "reason": "You picked this one."})
     try:
+        row = _first_fit(config, connection, [rows[i] for i in candidates or [model_id]], facts, accept_slow)
+        if row["id"] != model_id:
+            # A smaller model, or this one's version with room for a bot.
+            endpoint_id, model_id = None, row["id"]
+            options = _with_choice(options, model_id)
         if endpoint_id is None:
-            endpoint_id = _register(config, connection, rows[model_id])
+            endpoint_id = _register(config, connection, row)
         test_reply(config, endpoint_id, local=local)
     except Exception as error:  # noqa: BLE001 - every failure is an answer the page explains
         return _why_failed(connection, error)

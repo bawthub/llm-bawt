@@ -100,3 +100,22 @@ def test_bridge_detail_never_reaches_chat():
 
 def test_explaining_never_raises():
     assert mf.explain(SimpleNamespace(), GATEWAY) is None
+
+
+@pytest.mark.parametrize("error", [
+    "claude-code error: Prompt is too long",
+    "claude-code error: upstream API: API Error: 400 context_length_exceeded",
+])
+def test_a_prompt_the_model_cannot_hold_is_explained(error):
+    from llm_bawt.service.model_failure import NO_ROOM, classify, failure_in
+
+    failure = classify(None, {"upstream_model_id": "granite4.1:3b"}, "Rook", error)
+    assert failure.title == NO_ROOM
+    assert "claude-code" not in failure.message and "granite4.1:3b" in failure.message
+
+
+def test_a_shown_error_leaves_out_what_only_the_log_needs():
+    from llm_bawt.service.model_failure import shown_error
+
+    assert shown_error("claude-code error: Something broke [bridge abort: tombstoned session]") == "Something broke"
+    assert shown_error("Turn failed: codex error: no") == "Turn failed: no"

@@ -29,6 +29,8 @@ class ConnectionCheck(BaseModel):
     model_id: str | None = Field(default=None, max_length=300)
     #: A model added from the full list.
     endpoint_id: int | None = None
+    #: Use it although setup said this computer runs it slowly.
+    accept_slow: bool = False
 
 
 @router.get("/v1/setup/connection", tags=["Setup"])
@@ -52,7 +54,8 @@ async def check_connection(body: ConnectionCheck):
     try:
         return await run_in_threadpool(
             setup_connection.check, get_service().config, body.provider_id,
-            check_id=body.check_id, model_id=body.model_id, endpoint_id=body.endpoint_id)
+            check_id=body.check_id, model_id=body.model_id, endpoint_id=body.endpoint_id,
+            accept_slow=body.accept_slow)
     except setup_connection.UnknownChoice as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001

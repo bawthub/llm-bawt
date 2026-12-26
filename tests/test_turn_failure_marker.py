@@ -16,7 +16,8 @@ ERR = "claude-code error: upstream API: API Error: Proxy stream failed: ChatGPTE
 def test_partial_reply_gets_separated_marker():
     suffix = turn_failure_suffix("Echo now uses Node 24.", ERR)
     assert suffix.startswith("\n\n⚠️ **Turn failed** — ")
-    assert ERR in suffix
+    assert "API Error: Proxy stream failed: ChatGPTEventTimeout" in suffix
+    assert "claude-code" not in suffix  # which program ran the turn is for the log
 
 
 def test_empty_reply_is_marker_only():

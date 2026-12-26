@@ -15,6 +15,7 @@ from typing import Any, AsyncIterator
 from ..utils.speech_text import StreamingEmoteFilter
 from .http_errors import client_error_text, safe_error_text
 from .logging import get_service_logger
+from .model_failure import shown_error
 from .turn_handle import TurnHandle
 from .turn_stream_finalize import turn_failure_suffix
 
@@ -160,7 +161,7 @@ async def openai_stream(turn: TurnHandle) -> AsyncIterator[str]:
             for event in held_text():
                 yield event
             yield fmt.warning(
-                f"stream_interrupted: {client_error_text(item, 'Streaming backend failed', 'Stream interrupted')}")
+                f"stream_interrupted: {shown_error(client_error_text(item, 'Streaming backend failed', 'Stream interrupted'))}")
             # The same marker finalize saves; the UI drops the warning whenever
             # partial text exists.
             yield fmt.text(turn_failure_suffix(

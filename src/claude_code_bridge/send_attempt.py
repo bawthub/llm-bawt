@@ -281,7 +281,7 @@ class SendAttempt:
         turn.phase.on_turn_start()
         self._responses.on_turn_start()  # TASK-2114 wait boundary
         self._watchdog = TurnWatchdog(
-            self.bridge._request_timeout,
+            turn.route.idle_timeout(self.bridge._request_timeout),
             on_health=self._on_turn_health,
             resolve_parent=self._subagents.host_parent,
             liveness=self._workers,

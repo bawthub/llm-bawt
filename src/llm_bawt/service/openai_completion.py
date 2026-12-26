@@ -11,7 +11,7 @@ from ..utils.provider_errors import FailedModelReply, ReplyReplaced
 from .chat_message_text import message_content_text
 from .http_errors import client_error_text
 from .logging import get_service_logger
-from .model_failure import without_bridge_detail
+from .model_failure import shown_error
 from .schemas import (
     ChatCompletionChoice,
     ChatCompletionRequest,
@@ -95,6 +95,6 @@ def _raise_if_failed(ctx: TurnStreamContext, failure: Exception | None) -> None:
     if failure is not None:
         raise FailedModelReply(client_error_text(failure, "Turn failed", "Reply interrupted")) from failure
     if ctx.progress.terminal_error_text:
-        raise FailedModelReply(without_bridge_detail(ctx.progress.terminal_error_text))
+        raise FailedModelReply(shown_error(ctx.progress.terminal_error_text))
     if ctx.progress.empty_response and not ctx.progress.text:
         raise FailedModelReply(ctx.progress.empty_error)

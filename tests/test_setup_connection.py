@@ -210,3 +210,45 @@ def test_an_empty_connection_and_unknown_choices(env):
     result = check("ollama")
     assert result["status"] == "no_models" and "No models are installed" in result["detail"]
     env.reply.assert_not_called()
+
+
+@pytest.fixture
+def local(env, monkeypatch):
+    env.listed.clear()
+    env.listed.update({n: {"id": n, "size_bytes": s * GB, "tools": True} for n, s in (("big", 9), ("small", 2))})
+    monkeypatch.setattr(sc.first_run, "install_facts", lambda _c: {"memory_gb": 64})
+    monkeypatch.setattr(sc, "_register", lambda _c, _conn, row: {"big": 10, "small": 11}.get(row["id"], 20))
+    env.fits = lambda row: {**row, "id": f"{row['id']}:64k"}
+    monkeypatch.setattr(sc, "fit", lambda _c, _conn, row, _f, accept_slow: env.fits(row))
+    return env
+
+
+def test_a_local_model_is_used_at_the_size_that_fits(local):
+    result = check("ollama")
+    assert (result["status"], result["model_id"], result["endpoint_id"]) == ("ready", "big:64k", 20)
+    assert [o["model_id"] for o in result["options"]] == ["big:64k", "small"]
+    assert "largest" in result["options"][0]["reason"]
+
+
+def test_a_smaller_model_is_tried_when_the_first_is_too_slow(local):
+    def fits(row):
+        if row["id"] == "big":
+            raise sc.Unfit("too_slow", "big", minutes=9)
+        return row
+
+    local.fits = fits
+    result = check("ollama")
+    assert (result["model_id"], [o["model_id"] for o in result["options"]]) == ("small", ["small", "big"])
+
+
+def test_a_model_this_computer_cannot_run_is_never_connected(local):
+    def fits(row):
+        raise sc.Unfit("too_slow", row["id"], minutes=6)
+
+    local.fits = fits
+    result = check("ollama")
+    assert (result["status"], result["model_id"], result["minutes"]) == ("too_slow", "small", 6)
+    local.reply.assert_not_called()
+    assert local.stored == {}
+    # A model the person picked is never swapped for another.
+    assert check("ollama", model_id="big")["model_id"] == "big"

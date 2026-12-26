@@ -1,0 +1,128 @@
+"""Whether a local model can really run a bot, checked before setup says so (TASK-4419).
+
+A bot reads about :data:`FIRST_PROMPT_TOKENS` of instructions and tools before
+its first word. Stock Ollama gives every model 4096 tokens and silently cuts the
+rest away, so a model can pass a short test and still never see a real message.
+Setup therefore gives an Ollama model enough context itself, and measures how
+fast the computer reads: a model on a plain processor can need minutes.
+"""
+from __future__ import annotations
+
+import math
+import uuid
+from collections.abc import Mapping
+from typing import Any
+
+import httpx
+
+from .context import set_size, sized_name, try_size, window_of
+from ..setup_models import GB, Connection
+
+#: The coordinator's instructions, tools and first message, as Ollama counted them (13-15k).
+FIRST_PROMPT_TOKENS = 15_000
+#: Below this the first message already fills the window.
+MIN_WINDOW = 32 * 1024
+#: Tried smallest first. Under 64k a bot has to summarise after a few messages.
+WINDOWS = (MIN_WINDOW, 48 * 1024, 64 * 1024)
+#: Slower than this and the person decides, knowing how long the first answer takes.
+SLOW_SECONDS = 120
+#: Slower than this and a turn's own limit (600 s) ends it before the first word.
+#: Lower than the limit, because reading slows as the prompt gets longer.
+HOPELESS_SECONDS = 450
+#: Loaded size to peak size: a model that loaded at 5.0 GB was killed at 5.9 GB, still growing.
+_GROWTH = 1.3
+_PROBE_LINE = "The quick brown fox jumps over the lazy dog while the band plays on. "
+_PROBE_LINES = 64  # about a thousand tokens
+
+
+class Unfit(RuntimeError):
+    """Setup shouldn't connect this model by itself. ``status`` and ``more`` go to the page.
+
+    ``too_slow`` with ``can_continue`` is a warning the person may accept.
+    """
+
+    def __init__(self, status: str, model: str, detail: str | None = None, **more: Any) -> None:
+        super().__init__(status)
+        self.status, self.detail, self.more = status, detail, {"model_id": model, **more}
+
+
+def _probe() -> str:
+    # Starts differently every time: a server skips the part it has read before.
+    return f"{uuid.uuid4().hex}\n{_PROBE_LINE * _PROBE_LINES}\nSay hello."
+
+
+def _require_speed(model: str, tokens_per_second: float | None, accept_slow: bool) -> None:
+    """Unknown speed passes: the test message still has to be answered."""
+    seconds = FIRST_PROMPT_TOKENS / tokens_per_second if tokens_per_second else 0
+    if seconds > (HOPELESS_SECONDS if accept_slow else SLOW_SECONDS):
+        raise Unfit("too_slow", model, minutes=math.ceil(seconds / 60), can_continue=seconds <= HOPELESS_SECONDS)
+
+
+def sizes_of(model: str) -> set[str]:
+    """The names setup gives this model's sized versions."""
+    return {sized_name(model, window) for window in WINDOWS}
+
+
+def without_sized_bases(rows: Mapping[str, dict]) -> dict[str, dict]:
+    """The list without models that already have a version sized for bots."""
+    return {model: row for model, row in rows.items()
+            if model in sizes_of(model) or sizes_of(model).isdisjoint(rows)}
+
+
+def _fit_ollama(root: str, headers: dict[str, str], row: dict, memory_gb: float | None,
+                accept_slow: bool = False) -> dict:
+    model = row["id"]
+    # The model's own setting only: a window reported by a loaded model ends when it unloads.
+    own = window_of(root, headers, model) or 0
+    most = row.get("context_max")
+    sizes = [own] if own >= MIN_WINDOW else [size for size in WINDOWS if not most or size <= most]
+    if not sizes:
+        raise Unfit("no_room", model, f"It can work with {most // 1024}K of text at a time, and your bots need "
+                                      f"at least {MIN_WINDOW // 1024}K.")
+    best = None
+    for size in sizes:
+        got = try_size(root, headers, model, size, prompt=_probe())
+        too_big = not got["loaded"] or bool(
+            got["cpu"] and memory_gb and got["bytes"] and got["bytes"] * _GROWTH > memory_gb / 2 * GB)
+        # Spilling out of the graphics card is only worth it for the smallest size, which was fast enough.
+        if too_big or (best is not None and got["spilled"] and not got["cpu"]):
+            break
+        _require_speed(model, got["read_speed"], accept_slow)
+        best = size
+    if best is None:
+        raise Unfit("no_room", model, "There isn’t enough free memory to give it the room your bots need.")
+    return {**row, "id": set_size(root, headers, model, best), "context_length": best, "context_estimated": False}
+
+
+def _fit_llama_server(root: str, row: dict, accept_slow: bool = False) -> dict:
+    window = row.get("context_length")
+    if window and window < MIN_WINDOW:
+        raise Unfit("no_room", row["id"], (
+            f"llama-server gives it {window // 1024}K of context, and your bots need at least "
+            f"{MIN_WINDOW // 1024}K. Restart llama-server with -c {WINDOWS[-1]}, then try again."))
+    try:
+        response = httpx.post(f"{root}/v1/chat/completions", timeout=240.0, json={
+            "model": row["id"], "messages": [{"role": "user", "content": _probe()}], "max_tokens": 1})
+        speed = response.json()["timings"]["prompt_per_second"]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return row  # the test message reports a server that doesn't answer
+    _require_speed(row["id"], speed if isinstance(speed, (int, float)) else None, accept_slow)
+    return row
+
+
+def fit(config: Any, connection: Connection, row: dict, facts: Mapping[str, Any], *,
+        accept_slow: bool = False) -> dict:
+    """The row to run bots on, or :class:`Unfit`. An Ollama model may come back as its sized version."""
+    if connection.billing != "local" or row.get("remote"):
+        return row
+    if connection.provider_id != "ollama":
+        from ...providers.llama_server import LlamaServerAdapter
+
+        root = LlamaServerAdapter(config).server_root()
+        return _fit_llama_server(root, row, accept_slow) if root else row
+    from ...providers.ollama import access_server
+    from ..model_failure import on_this_computer
+
+    root, headers = access_server(config, connection.access_key)
+    return _fit_ollama(root, headers, row, facts.get("memory_gb") if on_this_computer(root) else None,
+                       accept_slow)

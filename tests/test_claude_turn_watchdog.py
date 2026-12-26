@@ -372,3 +372,10 @@ def test_turn_health_log_levels_follow_policy(caplog) -> None:
         wd._log_health(request_id="r1", session_key="al:operator", phase="waiting", remaining=idle / 2 - 0.01)
     levels = [r.levelname for r in caplog.records if r.getMessage().startswith("turn_health")]
     assert levels == ["INFO", "DEBUG", "WARNING"]
+
+
+def test_a_local_model_may_read_longer_than_a_cloud_one():
+    from claude_code_bridge.send_route import TurnRoute
+
+    assert TurnRoute("local/m", "ollama-anthropic", "local").idle_timeout(300) == 600
+    assert TurnRoute("claude-opus", None, None).idle_timeout(300) == 300

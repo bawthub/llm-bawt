@@ -17,8 +17,9 @@ CUT_OFF_NOTE = (
 )
 DONE_STAYS_DONE = "_Anything already done stays done."
 FAILED_TITLE = "Turn failed"
-#: The model itself is the cause: its server is off, slow, or its provider is down.
-MODEL_FAILURE_TITLES = ("Model not answering", "Model too slow", "Model temporarily unavailable")
+#: The model itself is the cause: its server is off, slow, its provider is down, or it can't read that much.
+MODEL_FAILURE_TITLES = ("Model not answering", "Model too slow", "Model temporarily unavailable",
+                        "Model out of room")
 
 
 def failure_note(title: str, message: str) -> str:

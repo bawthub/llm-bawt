@@ -23,6 +23,9 @@ from .routes import _tagged
 #: A cold load reads the whole model from disk.
 LOAD_TIMEOUT = 240.0
 _TRIAL_TOKENS = 32
+_TRIAL_PROMPT = "Count from one to fifty in words."
+#: A shorter prompt is read too quickly to say how fast.
+_READ_SAMPLE = 500
 #: A reported size below this share of the model's file is not the whole model.
 _PLAUSIBLE_SHARE = 0.4
 _SIZE_SUFFIX = re.compile(r"-\d+[km]$", re.I)
@@ -77,15 +80,18 @@ def _size_of(models: list[dict[str, Any]], name: str) -> dict[str, Any]:
     return next((item for item in models if _tagged(str(item.get("name") or "")) == _tagged(name)), {})
 
 
-def try_size(root: str, headers: dict[str, str], model: str, tokens: int) -> dict[str, Any]:
-    """Load ``model`` at ``tokens`` and report ``{loaded, bytes, spilled, cpu, speed}``.
+def try_size(
+    root: str, headers: dict[str, str], model: str, tokens: int, *, prompt: str = _TRIAL_PROMPT,
+) -> dict[str, Any]:
+    """Load ``model`` at ``tokens`` and report ``{loaded, bytes, spilled, cpu, speed, read_speed}``.
 
-    ``bytes`` and ``speed`` (tokens per second) are None when unknown.
+    ``bytes``, ``speed`` and ``read_speed`` (tokens written and read per second)
+    are None when unknown; reading needs a long ``prompt`` to be measured.
     ``cpu`` means none of the model is on a GPU; None means Ollama's answer
     doesn't say, so nothing may be claimed about the GPU either way.
     """
     response = _post(root, headers, "/api/generate", {
-        "model": model, "prompt": "Count from one to fifty in words.", "stream": False, "keep_alive": "30s",
+        "model": model, "prompt": prompt, "stream": False, "keep_alive": "30s",
         "options": {"num_ctx": tokens, "num_predict": _TRIAL_TOKENS, "temperature": 0},
     }, LOAD_TIMEOUT)
     if response.status_code == 404:
@@ -95,9 +101,10 @@ def try_size(root: str, headers: dict[str, str], model: str, tokens: int) -> dic
         raise OllamaContextError(f"Ollama refused to run {model} (HTTP {response.status_code}).")
     if response.is_error or body.get("error"):
         # Too big to load at all is an answer, not a failure.
-        return {"loaded": False, "bytes": None, "spilled": True, "cpu": False, "speed": None}
+        return {"loaded": False, "bytes": None, "spilled": True, "cpu": False, "speed": None, "read_speed": None}
     count, duration = body.get("eval_count"), body.get("eval_duration")
     speed = count / duration * 1e9 if count and duration else None
+    read, reading = body.get("prompt_eval_count") or 0, body.get("prompt_eval_duration")
     running = _size_of(_models(root, headers, "/api/ps"), model)
     size, on_gpu = running.get("size"), running.get("size_vram")
     known = isinstance(size, int) and size > 0
@@ -112,10 +119,11 @@ def try_size(root: str, headers: dict[str, str], model: str, tokens: int) -> dic
         "spilled": cpu is not None and on_gpu < size,
         "cpu": cpu,
         "speed": round(speed, 1) if speed else None,
+        "read_speed": round(read / reading * 1e9, 1) if read >= _READ_SAMPLE and reading else None,
     }
 
 
-def _num_ctx(root: str, headers: dict[str, str], model: str) -> int | None:
+def window_of(root: str, headers: dict[str, str], model: str) -> int | None:
     """The model's own ``num_ctx``, 0 when it sets none, None when there is no such model."""
     response = _post(root, headers, "/api/show", {"model": model}, 15.0)
     if response.status_code == 404:
@@ -131,13 +139,13 @@ def _num_ctx(root: str, headers: dict[str, str], model: str) -> int | None:
 
 def set_size(root: str, headers: dict[str, str], model: str, tokens: int) -> str:
     """The name of ``model`` served at ``tokens``, made on the server when needed."""
-    current = _num_ctx(root, headers, model)
+    current = window_of(root, headers, model)
     if current is None:
         raise OllamaContextError(f"{model} is no longer on this Ollama server.")
     if current == tokens:
         return model
     name = sized_name(model, tokens)
-    existing = _num_ctx(root, headers, name)
+    existing = window_of(root, headers, name)
     if existing == tokens:
         return name
     if existing is not None:

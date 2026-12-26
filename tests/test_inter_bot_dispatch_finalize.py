@@ -119,7 +119,7 @@ def test_terminal_error_replay_fails_on_first_attempt_with_real_cause(raise_in_s
     if not raise_in_stream:
         # A clean drain reports the finalized row's own terminal cause; a
         # raising stream keeps reporting the exception it raised.
-        assert REAL_CAUSE in harness.failed[0][2]
+        assert harness.failed[0][2] in REAL_CAUSE
 
 
 def test_finalize_wait_is_bounded_and_keeps_prior_retry_behaviour():

@@ -33,7 +33,7 @@ from ..delivery.dispatcher_steer import (
     NOT_READY_BOUND,
     SteerGeneration,
 )
-from .model_failure import failure_in
+from .model_failure import failure_in, shown_error
 from .owned_thread import run_in_thread
 from .run_stream_retention import shorten_settled_runs
 from .schemas import ChatCompletionRequest
@@ -1017,7 +1017,7 @@ class InterBotDeliveryDispatcher:
             # TASK-3843: say it as chat does when the model was the cause.
             failure = failure_in(getattr(turn, "response_text", None))
             await self._commit(self.store.fail_claim, record.id, claim_token,
-                               failure.message if failure else error)
+                               failure.message if failure else shown_error(error))
         else:
             await self._commit(self.store.requeue, record.id, claim_token, error,
                                delay_seconds=_retry_delay(current, cap=60.0))

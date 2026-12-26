@@ -30,6 +30,15 @@ class TurnRoute:
     def use_proxy(self) -> bool:
         return self.proxy_provider is not None
 
+    def idle_timeout(self, default: float) -> float:
+        """How long the turn may stay silent. A model on the user's own computer can spend
+        minutes reading its first prompt, so it gets as long as its proxy adapter waits."""
+        if self.proxy_provider != "local":
+            return default
+        from .proxy.adapters.local import LocalAdapter
+
+        return max(default, LocalAdapter.stream_idle_timeout)
+
     @classmethod
     def plan(cls, bridge: Any, model: str, access_path: str | None) -> TurnRoute:
         """The route before its credential is checked, so a failure in
