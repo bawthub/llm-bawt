@@ -16,7 +16,7 @@ from .usage_hook import finish_reason, report_usage
 from .reasoning_stream import StreamedReasoning
 from ..utils.config import Config
 from ..models.message import Message
-from ..openrouter_models import job_effort
+from ..shared.openrouter_models import job_effort
 from ..prompts.text import system_message
 from ..tools.formats.dsml import (
     START_RE as DSML_START_RE,

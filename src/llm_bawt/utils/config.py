@@ -432,7 +432,7 @@ class Config(BaseSettings):
         share = self.get_model_context_window(model_alias) // OUTPUT_WINDOW_SHARE
         limit = max(limit, min(share, MAX_DEFAULT_OUTPUT))
         if model_def.get("access_vendor") == "openrouter":
-            from ..openrouter_models import published_max_output
+            from ..shared.openrouter_models import published_max_output
             published = published_max_output(
                 model_def.get("upstream_model_id") or model_def.get("model_id"))
             limit = min(limit, published or limit)

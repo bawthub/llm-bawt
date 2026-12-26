@@ -31,7 +31,7 @@ from typing import Any, Callable
 
 from sqlalchemy import text
 
-from ...openrouter_models import list_rates, warm_list_rates
+from ...shared.openrouter_models import list_rates, warm_list_rates
 from ...utils.commit_wake import notify_in_transaction
 from . import utility_usage
 from .balance import SOURCE_MAINTENANCE, _CENT_FRACTION, balance_adapter_for_path, charge_ledger_entry

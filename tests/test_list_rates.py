@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from llm_bawt import openrouter_models
+from llm_bawt.shared import openrouter_models
 from llm_bawt.clients.direct_usage import DirectTurnUsage
 from llm_bawt.service.turn_usage import encode_token_usage
 from llm_bawt.service.usage import background_spend as bs

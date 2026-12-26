@@ -6,12 +6,12 @@ from types import SimpleNamespace
 import pytest
 
 import llm_bawt.runtime_setting_resolution as rsr
-from llm_bawt import openrouter_models
+from llm_bawt.shared import openrouter_models
 from llm_bawt.clients.openai_client import OpenAIClient
 from llm_bawt.clients.responses_client import ResponsesClient
 from llm_bawt.clients.usage_hook import last_finish_reason, ran_out_of_room
 from llm_bawt.models.message import Message
-from llm_bawt.openrouter_models import PublishedModel
+from llm_bawt.shared.openrouter_models import PublishedModel
 from llm_bawt.tools import blank_reply, streaming
 from llm_bawt.utils.config import Config, config
 from tests.test_job_request_options import _bare

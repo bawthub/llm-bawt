@@ -8,7 +8,7 @@ import time
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from ..openrouter_models import list_rates
+from ..shared.openrouter_models import list_rates
 
 log = logging.getLogger(__name__)
 

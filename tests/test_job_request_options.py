@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from llm_bawt import openrouter_models
+from llm_bawt.shared import openrouter_models
 from llm_bawt.clients.anthropic_messages_client import AnthropicMessagesClient
 from llm_bawt.clients.base import LLMClient
 from llm_bawt.clients.grok_client import GrokClient

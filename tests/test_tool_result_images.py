@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 from rich.console import Console
 
-from llm_bawt import openrouter_models
+from llm_bawt.shared import openrouter_models
 from llm_bawt.clients.anthropic_chat_client import AnthropicChatClient
 from llm_bawt.clients.openai_client import OpenAIClient
 from llm_bawt.clients.responses_client import ResponsesClient

@@ -22,7 +22,7 @@ from anthropic import Anthropic, BadRequestError
 from .base import PROVIDER_MAX_RETRIES, LLMClient, provider_call
 from .usage_hook import report_usage
 from ..models.message import Message
-from ..openrouter_models import job_effort
+from ..shared.openrouter_models import job_effort
 from ..utils.config import Config
 
 logger = logging.getLogger(__name__)

@@ -38,7 +38,6 @@ mcp_result_envelope
 message_authorship
 model_catalog
 model_switch_notice
-openrouter_models
 orphan_partitions
 persona_markers
 profiles

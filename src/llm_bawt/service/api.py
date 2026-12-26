@@ -163,7 +163,7 @@ async def lifespan(app):
     log.info("Loaded %d normalized model endpoints", len(normalized_catalog))
 
     # Hold the published prices and reply limits before the first turn that needs one.
-    from ..openrouter_models import warm_published_models
+    from ..shared.openrouter_models import warm_published_models
 
     warm_published_models((e.access_path.vendor, e.access_path.auth_mechanism)
                           for e in normalized_catalog.endpoints())

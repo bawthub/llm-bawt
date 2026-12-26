@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..openrouter_models import openrouter_accepts_images
+from ..shared.openrouter_models import openrouter_accepts_images
 
 MAX_IMAGES = 8
 

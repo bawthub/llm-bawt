@@ -40,7 +40,7 @@ class DirectTurnUsage:
                  max_output_tokens: int | None = None) -> None:
         # Reuse the maintenance path's provider normalization and rates: the
         # catalog's, else the published list price. No rate is unknown, not a guess.
-        from ..openrouter_models import warm_list_rates
+        from ..shared.openrouter_models import warm_list_rates
         from ..providers.registry import access_path_billing_mode
 
         self.definition = definition
