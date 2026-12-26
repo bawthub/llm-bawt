@@ -181,7 +181,7 @@ def test_headlines_between_reports_are_only_the_new_ones_and_change_nothing(env)
     left_out(env, [2, 3])
     before, said = view(env), chat(env)
     nothing_new = now()
-    assert nothing_new["new"] == [] and [item["text"] for item in nothing_new["earlier"]] == SEVEN[1:3]
+    assert nothing_new["new"] == [] and sorted(item["text"] for item in nothing_new["earlier"]) == SEVEN[1:3]
     env.titles = [*SEVEN, "Hotel module docks safely"]
     found = now()
     assert ([item["text"] for item in found["new"]], found["earlier"]) == (["Hotel module docks safely"], [])

@@ -49,9 +49,9 @@ def _call(bot_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
     access=Access.NOT_HISTORY,  # TASK-4073: the signed caller's own watch
     description=(
         "Read (no arguments) or change your user's news report, which the app writes and posts. Starting needs "
-        "topic (a few words) and local_time (HH:MM, their time zone by default); the first comes right away. "
-        "If stories_today is 0, say so. Asked for another one or what's new: call once with headlines=true "
-        "and list those, linked, in your reply. A day has one report; never restart or reschedule to force one."
+        "topic and local_time (HH:MM, their time zone by default); the first comes right away. "
+        "If stories_today is 0, say so. Asked for another one: call once with headlines=true and list "
+        "those, linked, in your reply. Never restart or reschedule to force one."
     ),
     annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False),
 )
