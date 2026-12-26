@@ -35,8 +35,6 @@ from .summarization import _extract_json_object
 
 TABLE = "companion_memory_updates"
 PROMPT_KEY = "companion.nightly_update"
-#: What older releases kept instead: read once by a person's first update, then deleted.
-DIGESTS = "companion_person_digests"
 
 NIGHT = clock(3)
 FIRST_DAYS = 30
@@ -72,16 +70,12 @@ class Stretch:
     through_ts: float
     day: date
     zone: str
-    #: ``(message id or None, who, text)``, oldest first; None is a digest.
-    lines: list[tuple[str | None, str, str]]
-
-    @property
-    def is_first(self) -> bool:
-        return self.from_ts == 0
+    #: ``(message id, who, text)``, oldest first.
+    lines: list[tuple[str, str, str]]
 
     @property
     def messages(self) -> int:
-        return sum(1 for message_id, _, _ in self.lines if message_id)
+        return len(self.lines)
 
     @property
     def ends(self) -> datetime:
@@ -180,12 +174,13 @@ def next_stretch(conn, bot_id: str, user_id: str, *, until: float, zone: str,
                  max_chars: int = MAX_STRETCH_CHARS) -> Stretch | None:
     """The oldest stretch not gone over yet, or None when there is nothing said to read.
 
-    A day too long for one reading is cut, and its rest is the next stretch.
+    A day too long for one reading is cut, and its rest is the next stretch. A
+    person's first is empty: it only marks where reading starts.
     """
     after = read_through(conn, bot_id, user_id)
     if after is None:
         start = until - FIRST_DAYS * DAY_SECONDS
-        return Stretch(0.0, start, _night_after(start, zone)[1], zone, _digests(conn, bot_id, user_id))
+        return Stretch(0.0, start, _night_after(start, zone)[1], zone, [])
     first = next_said(conn, bot_id, user_id, after, until)
     if first is None:
         return None
@@ -205,16 +200,6 @@ def next_stretch(conn, bot_id: str, user_id: str, *, until: float, zone: str,
         if said:
             lines.append((row.id, row.role, said))
     return Stretch(after, end, day, zone, lines)
-
-
-def _digests(conn, bot_id: str, user_id: str) -> list[tuple[str | None, str, str]]:
-    if conn.execute(text("SELECT to_regclass(:t)"), {"t": DIGESTS}).scalar() is None:
-        return []
-    return [(None, "digest", f"{r.period} of {r.period_start}: {' '.join(r.content.split())}")
-            for r in conn.execute(text(
-                f"SELECT period, period_start, content FROM {DIGESTS} WHERE bot_id = :b AND user_id = :u"
-                " AND btrim(content) <> '' ORDER BY period_start, period"),
-                {"b": bot_id, "u": memories.person_key(user_id)})]
 
 
 _FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
@@ -299,7 +284,7 @@ def build_prompt(bot_id: str, user_name: str, stretch: Stretch, known: list[dict
     listed = "\n".join(
         f"{n}. ({memories.day_told(m, stretch.zone)}) {m['what']}" + (" [leave as it is]" if is_locked(m, stretch) else "")
         for n, m in enumerate(known, 1)) or "(none yet)"
-    names = {"user": user_name, "assistant": "you", "digest": "your old note"}
+    names = {"user": user_name, "assistant": "you"}
     said = "\n".join(f"[{n}] {names[who]}: {what}" for n, (_, who, what) in enumerate(stretch.lines, 1))
     return prompt_text(PROMPT_KEY, bot_id, {
         "user": user_name, "today": f"{stretch.day:%A, %B} {stretch.day.day}, {stretch.day.year}",
@@ -384,9 +369,6 @@ def apply(conn, held: Claim, reply: dict[str, list[dict[str, Any]]], known: list
         return changes
 
     changes = _carry_out(conn, held.id, held.bot_id, held.user_id, plan, current)
-    if stretch.is_first and stretch.lines:
-        conn.execute(text(f"DELETE FROM {DIGESTS} WHERE bot_id = :b AND user_id = :u"),
-                     {"b": held.bot_id, "u": memories.person_key(held.user_id)})
     _finish(conn, held.id, changes, now=now, messages_read=stretch.messages)
     _forget_deleted(conn, held.bot_id, held.user_id)
     return changes
@@ -435,13 +417,12 @@ def _plan(stretch: Stretch, reply: dict[str, list[dict[str, Any]]], known: list[
 
     revise: dict[str, dict[str, Any]] = {}
     drop: dict[str, dict[str, Any]] = {}
-    # What older releases kept only adds: it can't be newer than a memory.
-    for item in [] if stretch.is_first else reply["revise"]:
+    for item in reply["revise"]:
         memory = pick(item)
         new = memory and worded(item, memory["significance"])
         if new and new["what"] != memory["what"]:
             revise.setdefault(memory["id"], {"id": memory["id"], "before": memory["what"], **new})
-    for item in [] if stretch.is_first else reply["drop"]:
+    for item in reply["drop"]:
         memory = pick(item)
         if memory and memory["id"] not in revise:
             drop.setdefault(memory["id"], {"id": memory["id"], "before": memory["what"],
@@ -530,7 +511,7 @@ def _forget_deleted(conn, bot_id: str, user_id: str) -> None:
 
 
 def _message_ids(cited: set[int], stretch: Stretch) -> list[str]:
-    return [mid for n in sorted(cited) if (mid := stretch.lines[n - 1][0])]
+    return [stretch.lines[n - 1][0] for n in sorted(cited)]
 
 
 def _changed_that_day(conn, held: Claim) -> dict[str, set[str]]:

@@ -8,7 +8,6 @@ This enables:
 Uses SQLModel ORM with PostgreSQL for storage.
 """
 
-import json
 import logging
 from datetime import datetime, timezone
 from enum import Enum
@@ -22,16 +21,10 @@ logger = logging.getLogger(__name__)
 
 
 STATUS_LIVE = "live"
-STATUS_CANDIDATE = "candidate"
-STATUS_RETIRED = "retired"
 
 # TASK-2723: list readers default to every row (the operator's view); pass a
 # bot slug, or None for shared rows only, to apply private-trait scoping.
 ALL_ROWS: Any = object()
-
-
-class CurationConflict(RuntimeError):
-    """A row changed between the curation model's snapshot and apply."""
 
 
 class EntityType(str, Enum):
@@ -67,8 +60,8 @@ class ProfileAttribute(SQLModel, table=True):
     source: str | None = Field(default=None, max_length=50)  # "explicit", "inferred", "system"
     source_message_id: str | None = Field(default=None, max_length=100)  # Message that led to this
 
-    # TASK-1720: extracted facts land as ``candidate`` and are not rendered
-    # until curation promotes them to ``live``; curation retires the rest.
+    # Only ``live`` rows are used. Older releases marked facts they reviewed and
+    # turned down ``retired``, with the reason, and those rows are kept.
     status: str = Field(default=STATUS_LIVE, max_length=16,
                         sa_column_kwargs={"server_default": STATUS_LIVE})
     retire_reason: str | None = Field(default=None, sa_column=Column(Text))
@@ -415,109 +408,6 @@ class ProfileManager:
             
             logger.info(f"Set attribute {entity_type}/{entity_id}: {category}.{key} (id={attr.id})")
             return attr
-
-    def add_candidate(
-        self,
-        entity_type: EntityType,
-        entity_id: str,
-        category: str,
-        key: str,
-        value: Any,
-        confidence: float,
-        source: str,
-        source_message_id: str | None = None,
-        *,
-        idempotent: bool = False,
-        owner_bot_id: str | None = None,
-    ) -> ProfileAttribute:
-        """Record an unreviewed fact; it isn't rendered until curation promotes it.
-
-        ``idempotent`` returns an existing row with the same key, source
-        message and value instead of adding another, so a retried extraction
-        batch doesn't duplicate a fact; distinct facts from one message stay
-        separate.
-        """
-        entity_id = entity_id.lower().strip()
-        category = category.lower().strip()
-        key = key.lower().strip()
-        self.get_or_create_profile(entity_type, entity_id)
-        with Session(self.engine) as session:
-            if idempotent:
-                existing = session.exec(select(ProfileAttribute).where(
-                    ProfileAttribute.entity_type == entity_type,
-                    ProfileAttribute.entity_id == entity_id,
-                    ProfileAttribute.category == category,
-                    ProfileAttribute.key == key,
-                    ProfileAttribute.source == source,
-                    ProfileAttribute.source_message_id == source_message_id,
-                    ProfileAttribute.owner_bot_id == owner_bot_id
-                    if owner_bot_id else ProfileAttribute.owner_bot_id.is_(None),  # type: ignore[union-attr]
-                )).all()
-                for row in existing:
-                    if row.value == value:
-                        return row
-            attr = ProfileAttribute(
-                entity_type=entity_type, entity_id=entity_id,
-                category=category, key=key, value=value,
-                confidence=confidence, source=source, source_message_id=source_message_id,
-                status=STATUS_CANDIDATE, owner_bot_id=owner_bot_id,
-            )
-            session.add(attr)
-            session.commit()
-            session.refresh(attr)
-            return attr
-
-    def attributes_with_status(
-        self, entity_type: EntityType, entity_id: str, statuses: tuple[str, ...],
-    ) -> list[ProfileAttribute]:
-        entity_id = entity_id.lower().strip()
-        with Session(self.engine) as session:
-            statement = select(ProfileAttribute).where(
-                ProfileAttribute.entity_type == entity_type,
-                ProfileAttribute.entity_id == entity_id,
-                ProfileAttribute.status.in_(statuses),  # type: ignore[attr-defined]
-            ).order_by(ProfileAttribute.id)
-            return list(session.exec(statement).all())
-
-    @staticmethod
-    def curation_snapshot(attr: ProfileAttribute) -> tuple[Any, ...]:
-        """Row state a curation plan was based on; apply refuses if it changed."""
-        return (attr.status, attr.category, attr.key, json.dumps(attr.value, sort_keys=True,
-                default=str), attr.updated_at)
-
-    def apply_curation(self, entity_type: EntityType, entity_id: str,
-                       changes: list[dict[str, Any]],
-                       expected: dict[int, tuple[Any, ...]]) -> None:
-        """Apply validated curation changes in one transaction.
-
-        Each change: ``{"id", "status", "value"?, "category"?, "key"?,
-        "source_message_id"?, "retire_reason"?}`` for an existing row of this entity.
-        ``expected`` maps every changed id to its ``curation_snapshot`` when the
-        model saw it. If any row changed since (a manual edit or another run),
-        nothing is applied and ``CurationConflict`` is raised.
-        """
-        entity_id = entity_id.lower().strip()
-        now = datetime.now(timezone.utc)
-        ids = sorted(change["id"] for change in changes)
-        with Session(self.engine) as session:
-            rows = {a.id: a for a in session.exec(
-                select(ProfileAttribute).where(ProfileAttribute.id.in_(ids))  # type: ignore[union-attr]
-                .order_by(ProfileAttribute.id).with_for_update()).all()}
-            for change in changes:
-                attr = rows.get(change["id"])
-                if attr is None or attr.entity_type != entity_type or attr.entity_id != entity_id:
-                    raise ValueError(f"attribute {change['id']} is not part of {entity_id}")
-                if change["id"] not in expected or self.curation_snapshot(attr) != expected[change["id"]]:
-                    raise CurationConflict(f"attribute {change['id']} changed during curation")
-            for change in changes:
-                attr = rows[change["id"]]
-                for field in ("status", "value", "category", "key", "source_message_id",
-                              "retire_reason"):
-                    if field in change:
-                        setattr(attr, field, change[field])
-                attr.updated_at = now
-                session.add(attr)
-            session.commit()
 
     def get_attribute(
         self,

@@ -1,4 +1,4 @@
-"""TASK-2543: manual, subject-specific summary saves, not fact curation."""
+"""TASK-2543: summaries written on demand, one profile at a time."""
 
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, create_engine
 
-from llm_bawt.profiles import STATUS_CANDIDATE, EntityProfile, EntityType, ProfileAttribute, ProfileManager
+from llm_bawt.profiles import EntityProfile, EntityType, ProfileAttribute, ProfileManager
 from llm_bawt.service import profile_summary
 from llm_bawt.service.routes import profiles, service_auth
 
@@ -46,14 +46,13 @@ def setup(monkeypatch):
     engine.dispose()
 
 
-def regenerate(client, entity="fixture"):
-    return client.post(PATH, headers={"Authorization": "Bearer fixture-only"}, json={"entity_id": entity})
+def regenerate(client, entity="fixture", **body):
+    return client.post(PATH, headers={"Authorization": "Bearer fixture-only"}, json={"entity_id": entity, **body})
 
 
-def test_zero_candidates_regenerates_and_reloads_only_the_target_summary(setup):
+def test_regenerates_and_reloads_only_the_target_summary(setup):
     client, manager, model, mark = setup
     before = manager.get_profile(U, "fixture")
-    assert manager.attributes_with_status(U, "fixture", (STATUS_CANDIDATE,)) == []
     response = regenerate(client)
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
@@ -66,10 +65,20 @@ def test_zero_candidates_regenerates_and_reloads_only_the_target_summary(setup):
     assert manager.get_profile(U, "other").summary == "Previous summary"
     assert reloaded["display_name"] == "Avery"
     assert [attribute["value"] for attribute in reloaded["attributes"]] == ["Garden walks"]
-    assert manager.attributes_with_status(U, "fixture", (STATUS_CANDIDATE,)) == []
     prompt = model.query_bounded.call_args.args[0][0].content
     assert "Garden walks" in prompt and "Other profile detail" not in prompt and "Previous summary" not in prompt
     mark.assert_called_once()
+
+
+def test_a_bots_profile_is_summarized_apart_from_the_user_with_its_name(setup):
+    client, manager, model, _ = setup
+    manager.set_attribute(EntityType.BOT, "fixture", "interest", "hobby", "Star charts", source="explicit")
+    assert regenerate(client, entity_type="bot").status_code == 200
+    prompt = model.query_bounded.call_args.args[0][0].content
+    assert "Star charts" in prompt and "Garden walks" not in prompt
+    assert manager.get_profile(EntityType.BOT, "fixture").summary == "Interests: Enjoys garden walks."
+    assert manager.get_profile(U, "fixture").summary == "Previous summary"
+    assert regenerate(client, entity_type="house").status_code == 422
 
 
 @pytest.mark.parametrize("raw", ["failed", "{}", '{"name": []}'])

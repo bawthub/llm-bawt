@@ -23,7 +23,7 @@ def api(monkeypatch):
     ScheduledJob.__table__.create(engine)
     JobRun.__table__.create(engine)
     shared = SimpleNamespace(
-        DEFAULT_USER="owner", SCHEDULER_ENABLED=False, PROFILE_MAINTENANCE_INTERVAL_MINUTES=31,
+        DEFAULT_USER="owner", SCHEDULER_ENABLED=False,
         HISTORY_SUMMARIZATION_INTERVAL_MINUTES=30,
         resolve_summarization_job=lambda: {
             "session_gap_seconds": 3600, "min_messages_per_session": 2,

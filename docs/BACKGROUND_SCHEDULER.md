@@ -21,7 +21,6 @@ and the API surface is in
 | Job type | Scope | Runs | What it does |
 |---|---|---|---|
 | `history_summarization` | every bot | every 30 min | Summarizes older messages |
-| `profile_maintenance` | every bot | every 60 min | Rebuilds user profile summaries |
 | `playground_expiry` | system | every 5 min | Deletes Playground items that have been in Trash too long, and retries failed file deletes |
 | `media_gc` | system | daily, 04:00 UTC | Deletes media files nothing refers to |
 | `tool_result_gc` | system | daily, 04:30 UTC | Deletes old saved tool results |
@@ -40,7 +39,6 @@ The scheduler skips work when there is nothing new to process. Current
 examples:
 
 - `history_summarization` skips unless there are unsummarized sessions or new messages.
-- `profile_maintenance` skips unless profile attributes changed.
 - `media_gc` always runs when due.
 
 Skipped runs are still written to `job_runs` with `status="skipped"`.
@@ -52,7 +50,7 @@ Skipped runs are still written to `job_runs` with `status="skipped"`.
 curl -s http://localhost:8642/v1/jobs | jq
 
 # Trigger a job immediately
-curl -s -X POST http://localhost:8642/v1/jobs/profile_maintenance/trigger | jq
+curl -s -X POST http://localhost:8642/v1/jobs/media_gc/trigger | jq
 
 # Inspect recent runs
 curl -s 'http://localhost:8642/v1/jobs/runs?job_type=media_gc&include_result=true&limit=5' | jq
@@ -64,7 +62,6 @@ Defined in [src/llm_bawt/utils/config.py](../src/llm_bawt/utils/config.py):
 
 - `SCHEDULER_ENABLED`
 - `SCHEDULER_CHECK_INTERVAL_SECONDS`
-- `PROFILE_MAINTENANCE_INTERVAL_MINUTES`
 - `HISTORY_SUMMARIZATION_INTERVAL_MINUTES`
 
 Each job's own interval and parameters (for example the media grace period, `grace_days`) are saved on its row and edited there, in the app or with `PATCH /v1/jobs/{id}`.

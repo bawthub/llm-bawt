@@ -16,7 +16,7 @@ and changed-file records.
 
 Derived rows go too: summaries covering the turn (their other sources are
 marked unsummarized to rebuild), traits and companion moments sourced from the
-wiped messages, the companion digests over a deleted summary, and the dreams
+wiped messages, digests an older release made from a deleted summary, and the dreams
 that followed or drew on a wiped message. Agent bots (Claude/Codex bridges) also keep
 their own SDK transcript, which this does not rewrite.
 """
@@ -152,8 +152,7 @@ def _wipe_derived(conn: Any, bot_id: str, partition: str, ids: list[str]) -> dic
     Summaries covering them are deleted and their other source messages marked
     unsummarized, so the normal summarizer rebuilds them without the wiped turn.
     Traits and companion moments pointing at a wiped message (or at a deleted
-    summary) are deleted, and the companion digests built over a deleted
-    summary are dropped so they rebuild from what's left.
+    summary) are deleted, and so are digests an older release built over one.
     """
     empty = {"summaries_deleted": 0, "messages_resummarize": 0, "traits_deleted": 0,
              "moments_deleted": 0, "digests_deleted": 0, "dreams_deleted": 0}
@@ -190,15 +189,14 @@ def _wipe_derived(conn: Any, bot_id: str, partition: str, ids: list[str]) -> dic
     dreams = wipe_for_messages(conn, bots, ids) if _has(conn, "bot_dreams") else 0
     digests = 0
     # companion_digests exists only if v0.1.222 or older ran again after 0023.
-    tables = [t for t in ("companion_person_digests", "companion_digests") if summaries and _has(conn, t)]
-    for table in tables:
+    if summaries and _has(conn, "companion_digests"):
         from datetime import UTC, datetime, timedelta
         for r in summaries:
             if r.timestamp is None:
                 continue
             day = datetime.fromtimestamp(float(r.timestamp), tz=UTC).date()
             digests += conn.execute(text(
-                f"DELETE FROM {table} WHERE bot_id = ANY(:bots) AND ("
+                "DELETE FROM companion_digests WHERE bot_id = ANY(:bots) AND ("
                 "(period = 'week' AND period_start = :week) OR (period = 'month' AND period_start = :month))"),
                 {"bots": bots, "week": day - timedelta(days=day.weekday()),
                  "month": day.replace(day=1)}).rowcount or 0

@@ -135,10 +135,10 @@ def test_background_client_is_wrapped_with_job_labels(monkeypatch):
     with patch.object(InstanceManagerMixin, "_resolve_background_endpoint",
                       return_value=(inner, "grok-4.3", {})), \
          patch.object(InstanceManagerMixin, "_background_credential_labels", return_value=("xai", "Default")):
-        client, alias = svc._get_background_client("grok-4.3", job="profile_maintenance")
+        client, alias = svc._get_background_client("grok-4.3", job="profile_summary")
     assert alias == "grok-4.3" and client.wrapped is inner
     client.query(messages=[])
-    assert _only(health) == [{"name": "profile_maintenance", "status": "ok", "reason": None}]
+    assert _only(health) == [{"name": "profile_summary", "status": "ok", "reason": None}]
 
 
 def _missing_primary_service(monkeypatch, backup_setting: str | None):

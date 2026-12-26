@@ -114,7 +114,6 @@ fallback.
 
 | Job | Options (defaults) |
 | --- | --- |
-| Profile maintenance | `entity_id` and `entity_type` (user/user), `dry_run` (false), `model` |
 | History summarization | `user_id` (system), `model`, `use_heuristic_fallback` (true), `max_tokens_per_chunk` (4000; zero or less never splits). `session_gap_seconds`, `min_messages_per_session`, `protected_recent_turns` and `trigger_tokens` inherit the shared summarization settings; a zero trigger uses the model's context budget. |
 | Media GC | `grace_days` (7), `dry_run` (false) |
 | Tool-result GC | `retention_days` (14), `dry_run` (false) |

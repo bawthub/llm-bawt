@@ -156,10 +156,10 @@ def test_background_task_failure_result_hides_driver_text():
     from llm_bawt.service.tasks import Task, TaskStatus, TaskType
 
     class Processor(BackgroundTasksMixin):
-        def _process_profile_maintenance(self, _task):
+        def _process_history_summarization(self, _task):
             raise _driver_error()
 
-    task = Task(task_type=TaskType.PROFILE_MAINTENANCE, payload={}, bot_id="example", user_id="u")
+    task = Task(task_type=TaskType.HISTORY_SUMMARIZATION, payload={}, bot_id="example", user_id="u")
     result = Processor()._run_task(task)
 
     assert result.status == TaskStatus.FAILED
@@ -252,27 +252,6 @@ def test_status_memory_error_hides_driver_text(monkeypatch):
     _assert_clean(info.postgres_error)
 
 
-def test_profile_maintenance_error_hides_driver_text():
-    from llm_bawt.memory.profile_maintenance import ProfileCurationService
-
-    class Failing:
-        def __getattr__(self, _name):
-            def call(*_args, **_kwargs):
-                raise _driver_error()
-            return call
-
-    attr = SimpleNamespace(id=1, status="candidate", category="fact", key="k", value="v",
-                           source="extracted", source_message_id=None, confidence=0.9)
-    profiles = SimpleNamespace(attributes_with_status=lambda *_a: [attr])
-    from unittest.mock import patch
-    with patch("llm_bawt.memory.profile_maintenance.get_profile_curation_prompt",
-               return_value="prompt"):
-        result = ProfileCurationService(profiles, Failing()).run("u")
-
-    assert REF_TEXT.search(result.error)
-    _assert_clean(result.error)
-
-
 # --- Round 3 (Loopy review cmw7r0x7c02000mojjjvjx01s) -------------------------
 
 
@@ -295,7 +274,7 @@ def test_summarize_thread_load_failure_hides_driver_text():
 
 @pytest.mark.real_process(reason="starts a fresh interpreter to import the base-install modules without FastAPI")
 def test_sanitizer_imports_without_the_web_stack():
-    """core.status and the profile jobs are used by the base install (no FastAPI)."""
+    """core.status and the summarizer are used by the base install (no FastAPI)."""
     import subprocess
     import sys
 
@@ -307,7 +286,7 @@ def test_sanitizer_imports_without_the_web_stack():
         "            raise ModuleNotFoundError(name)\n"
         "sys.meta_path.insert(0, Block())\n"
         "import llm_bawt.utils.error_text, llm_bawt.core.status\n"
-        "import llm_bawt.memory.profile_maintenance\n"
+        "import llm_bawt.memory.summarization\n"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=Path.cwd(), check=False)
     assert done.returncode == 0, done.stderr[-2000:]

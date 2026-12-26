@@ -458,22 +458,6 @@ def test_a_worker_that_lost_its_claim_saves_nothing(chat):
     assert "Sam fixed the gate." in chat.texts()
 
 
-def test_old_digests_are_read_once_and_then_deleted(chat):
-    with chat.engine.begin() as conn:
-        for who, what in (("sam", "Sam painted the shed."), ("kim", "Kim's week")):
-            conn.execute(text("INSERT INTO companion_person_digests"
-                              " (bot_id, user_id, period, period_start, content, source_hash)"
-                              " VALUES (:b, :u, 'week', '2026-10-05', :c, 'h')"), {"b": chat.bot, "u": who, "c": what})
-    chat.keep("Sam has a sister")
-    chat.tell("10 12:00")
-    chat.night("11 03:00", {"add": [add("Sam painted the shed.", 1)], "drop": [{"memory": 1}]})
-    assert "Sam painted the shed." in chat.asked[0] and "Kim" not in chat.asked[0]
-    assert chat.texts() == ["Sam has a sister", "Sam painted the shed."]
-    with chat.engine.connect() as conn:
-        assert conn.execute(text("SELECT user_id FROM companion_person_digests WHERE bot_id = :b"),
-                            {"b": chat.bot}).scalars().all() == ["kim"]
-
-
 # --------------------------------------------------------------- the user's say
 
 @pytest.fixture

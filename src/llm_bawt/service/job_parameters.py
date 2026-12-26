@@ -8,12 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
-from ..default_user import default_user_id
 from ..setting_definitions import HISTORY_SCOPES
 from .tasks import TaskType
-
-# What a profile maintenance job names until the owner account exists.
-PROFILE_OWNER_PLACEHOLDER = "user"
 
 # Scheduled-reset continuity: the bot's own ``history_scope`` or one explicit
 # canonical scope for this job's resets only. Titles ride the JSON schema
@@ -37,14 +33,6 @@ class JobParameters(BaseModel):
     @classmethod
     def blank_inherits(cls, value):
         return "" if value is None else value
-
-
-class ProfileMaintenanceParameters(JobParameters):
-    entity_id: str = Field(default="user", min_length=1, title="Profile owner")
-    entity_type: Literal["user", "bot"] = Field(default="user", title="Profile type")
-    dry_run: StrictBool = Field(default=False, title="Dry run")
-    model: str = Field(default="", title="Model",
-                       description="Blank inherits the shared profile/maintenance model.")
 
 
 class HistorySummarizationParameters(JobParameters):
@@ -176,7 +164,6 @@ class JobSeed:
 class JobSpec:
     parameters: type[JobParameters]
     task_type: TaskType | None = None  # None runs inside the scheduler itself
-    priority: int = -1
     explicit_pair: bool = False  # runs only for one named bot and person
     seed: JobSeed | None = None
 
@@ -189,13 +176,6 @@ JOB_SPECS: dict[str, JobSpec] = {
         5, enabled=False, wildcard=True,
         parameters=lambda _config: IdleContextResetParameters().model_dump(mode="json"),
     )),
-    "profile_maintenance": JobSpec(
-        ProfileMaintenanceParameters, TaskType.PROFILE_MAINTENANCE, priority=5, seed=JobSeed(
-            60, wildcard=True, interval_env="PROFILE_MAINTENANCE_INTERVAL_MINUTES",
-            parameters=lambda config: {
-                "entity_id": default_user_id(config) or PROFILE_OWNER_PLACEHOLDER, "entity_type": "user",
-            },
-        )),
     "history_summarization": JobSpec(
         HistorySummarizationParameters, TaskType.HISTORY_SUMMARIZATION, seed=JobSeed(
             30, wildcard=True, absorbs_per_bot_rows=True,

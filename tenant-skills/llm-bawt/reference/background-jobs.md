@@ -53,13 +53,13 @@ and idle context reset were checked against this rule for TASK-1358.
 | ChatGPT/Codex OAuth refresher | check every 300s, refresh 20 min before expiry | no | Codex credential bundle | `usage/codex_oauth.py` |
 | Scheduler: DB jobs | checks every `SCHEDULER_CHECK_INTERVAL_SECONDS` (default 30s) | no | see next table | `scheduler.py` `_run_loop` |
 | Scheduler: prompt sweep | every 5s, independent of maintenance | no | `prompt_occurrences`; sends scheduled prompts | `scheduler.py` `_run_prompt_loop` |
-| Background task worker | queue-driven | no | memory/history/profile maintenance from `POST /v1/tasks` and scheduler jobs. Each job runs whole on `_bg_executor`, never the loop (TASK-1358; live only after the app restart that ships it) | `background_service.py` `worker_loop`, `background_tasks.py` `process_task` |
+| Background task worker | queue-driven | no | memory and history work from `POST /v1/tasks` and scheduler jobs. Each job runs whole on `_bg_executor`, never the loop (TASK-1358; live only after the app restart that ships it) | `background_service.py` `worker_loop`, `background_tasks.py` `process_task` |
 
 ### Scheduler jobs (rows in `scheduled_jobs`, not code)
 
 The schedule is data. Read the live set instead of trusting this snapshot:
 `pgq llm-bawt -c "select job_type, bot_id, enabled, interval_minutes, next_run_at from scheduled_jobs order by 1,2"`.
-Each run is recorded in `job_runs`. Job types include `IDLE_CONTEXT_RESET` (resets idle agent sessions; appears as `/new` from `system` in delivery lists), `HISTORY_SUMMARIZATION`, `PROFILE_MAINTENANCE`, `MEDIA_GC`, `TOOL_RESULT_GC` and `SEND_PROMPT`. `bot_id='*'` expands to every bot at run time.
+Each run is recorded in `job_runs`. Job types include `IDLE_CONTEXT_RESET` (resets idle agent sessions; appears as `/new` from `system` in delivery lists), `HISTORY_SUMMARIZATION`, `MEDIA_GC`, `TOOL_RESULT_GC` and `SEND_PROMPT`. `bot_id='*'` expands to every bot at run time.
 
 | Job | Cadence / owner | Writes and fences | Code |
 |---|---|---|---|
@@ -103,4 +103,4 @@ Each run is recorded in `job_runs`. Job types include `IDLE_CONTEXT_RESET` (rese
 
 **→ `reference/background-jobs.md`** first for "what is X doing / is X running", and before adding or changing anything on a timer. It covers every loop that writes prod state with no user action (dispatcher and `recover_expired`, approval outbox, scheduler rows, OAuth refreshers, ops-reconciler) with its cadence, whether it's leader-only and what it writes. The TASK-1232 startup recovery check (runs once per dispatcher leadership term — app start or a re-acquired lock, TASK-1311 — never on a timer) has its own section, and coded-but-unwired jobs are listed separately. A new job gets a row there in the same change.
 
-On-demand tasks: queue via `POST /v1/tasks`, poll `GET /v1/tasks/{id}?wait=true`. Types: `MEMORY_CONSOLIDATION`, `MEMORY_MAINTENANCE`, `CONTEXT_COMPACTION`, `HISTORY_SUMMARIZATION`, `PROFILE_MAINTENANCE`, `EMBEDDING_GENERATION`, `MEANING_UPDATE`. Fire-and-forget with optional polling — don't block on them.
+On-demand tasks: queue via `POST /v1/tasks`, poll `GET /v1/tasks/{id}?wait=true`. Types: `MEMORY_CONSOLIDATION`, `MEMORY_MAINTENANCE`, `CONTEXT_COMPACTION`, `HISTORY_SUMMARIZATION`, `EMBEDDING_GENERATION`, `MEANING_UPDATE`. Fire-and-forget with optional polling — don't block on them.

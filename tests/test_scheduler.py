@@ -17,12 +17,12 @@ class TestScheduledJobModel:
     
     def test_scheduled_job_creation_defaults(self):
         job = ScheduledJob(
-            job_type=JobType.PROFILE_MAINTENANCE,
+            job_type=JobType.TOOL_RESULT_GC,
             bot_id="test",
         )
         assert job.enabled is True
         assert job.interval_minutes == 60
-        assert job.job_type == JobType.PROFILE_MAINTENANCE
+        assert job.job_type == JobType.TOOL_RESULT_GC
         assert job.bot_id == "test"
         assert job.last_run_at is None
         assert job.next_run_at is None
@@ -38,7 +38,7 @@ class TestScheduledJobModel:
     
     def test_scheduled_job_can_be_disabled(self):
         job = ScheduledJob(
-            job_type=JobType.PROFILE_MAINTENANCE,
+            job_type=JobType.TOOL_RESULT_GC,
             bot_id="test",
             enabled=False,
         )
@@ -72,7 +72,7 @@ class TestJobTypes:
     """Tests for JobType enum."""
     
     def test_job_types_available(self):
-        assert JobType.PROFILE_MAINTENANCE.value == "profile_maintenance"
+        assert JobType.MEDIA_GC.value == "media_gc"
         assert JobType.HISTORY_SUMMARIZATION.value == "history_summarization"
 
 

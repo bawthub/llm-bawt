@@ -9,13 +9,12 @@ from typing import Optional
 from uuid import uuid4
 
 from sqlmodel import Field, SQLModel, Session, select
-from sqlalchemy import Column, DateTime, Index, Text, text
+from sqlalchemy import Column, DateTime, Index, String, Text, cast, text
 from sqlalchemy import delete as sa_delete, update as sa_update
 from ..bot_identities import SYSTEM_BOT_ID, WILDCARD_BOT_ID
 from ..bot_tags import BehaviorTag, BotTags
-from ..default_user import default_user_id
 from ..utils.bot_partition import sanitize_table_name
-from .job_parameters import JOB_SPECS, PROFILE_OWNER_PLACEHOLDER, JobParameterRegistry, JobSeed
+from .job_parameters import JOB_SPECS, JobParameterRegistry, JobSeed
 from .tasks import Task
 
 logger = logging.getLogger(__name__)
@@ -35,7 +34,6 @@ class JobStatus(str, Enum):
 
 class JobType(str, Enum):
     """Types of scheduled jobs."""
-    PROFILE_MAINTENANCE = "profile_maintenance"
     HISTORY_SUMMARIZATION = "history_summarization"
     MEDIA_GC = "media_gc"
     TOOL_RESULT_GC = "tool_result_gc"
@@ -46,6 +44,9 @@ class JobType(str, Enum):
     THREAD_AUTO_ARCHIVE = "thread_auto_archive"
     GUIDANCE_RUN = "guidance_run"
 
+
+# Jobs earlier releases seeded, as their stored type names.
+RETIRED_JOB_TYPES = ("PROFILE_MAINTENANCE",)
 
 MAX_CONCURRENT_JOBS = 2
 
@@ -575,17 +576,6 @@ class JobScheduler:
                 return None
             return float(latest_ts)
 
-    def _profile_facts_waiting(self, entity_id: str, entity_type: str) -> tuple[bool, str | None]:
-        """Whether the profile has new facts to curate, the job's only work."""
-        from ..profiles import STATUS_CANDIDATE, EntityType
-        from .dependencies import get_profile_manager
-
-        waiting = get_profile_manager(self.task_processor.config).attributes_with_status(
-            EntityType(entity_type), entity_id, (STATUS_CANDIDATE,))
-        if waiting:
-            return True, f"{len(waiting)} new profile fact(s) to review"
-        return False, "No new profile facts to review"
-
     def _has_pending_history_summaries(
         self,
         bot_id: str,
@@ -652,13 +642,6 @@ class JobScheduler:
                 if self._heuristic_summaries_waiting(job.bot_id, config):
                     return True, "Stored heuristic summaries can be replaced"
                 return False, "No new conversation activity since last run"
-
-            if job.job_type == JobType.PROFILE_MAINTENANCE:
-                entity_type = config.get("entity_type", "user")
-                entity_id = profile_entity(config.get("entity_id"), entity_type)
-                if not entity_id:
-                    return False, "This install has no owner account yet"
-                return self._profile_facts_waiting(entity_id, entity_type)
         except Exception as e:
             logger.warning(
                 "Activity-gate check failed for job %s (%s); falling back to run: %s",
@@ -681,15 +664,11 @@ class JobScheduler:
             job.bot_id in ("", WILDCARD_BOT_ID) or not config["user_id"].strip()
         ):
             return None
-        if job.job_type == JobType.PROFILE_MAINTENANCE:
-            config["entity_id"] = (
-                profile_entity(config["entity_id"], config["entity_type"]) or config["entity_id"])
         return Task(
             task_type=spec.task_type,
             bot_id=job.bot_id or SYSTEM_BOT_ID,
-            # A profile job has no user of its own; it runs as the profile it covers.
-            user_id=config["user_id"] if "user_id" in config else config["entity_id"],
-            priority=spec.priority,
+            user_id=config["user_id"],
+            priority=-1,
             payload=config,
         )
 
@@ -733,32 +712,19 @@ def _ensure_job(session: Session, job_type: JobType, make_job, *, absorb: bool =
     return created
 
 
-def profile_entity(entity_id: str | None, entity_type: str) -> str:
-    """Whose profile a maintenance job covers; ``""`` when there is no owner yet.
+def _delete_retired_jobs(session: Session) -> None:
+    """Delete jobs this release no longer has, with their runs.
 
-    A job seeded before the owner account existed names a placeholder.
+    One unknown type makes every job unreadable. This runs at each start, not
+    in a migration, because an install that goes back a release seeds them again.
     """
-    if entity_type == "user" and (entity_id or PROFILE_OWNER_PLACEHOLDER) == PROFILE_OWNER_PLACEHOLDER:
-        return default_user_id()
-    return entity_id or ""
-
-
-def _name_profile_owner(session: Session, job: ScheduledJob, config) -> None:
-    """Replace a stored placeholder with the owner, so the job shows a real person."""
-    try:
-        stored = json.loads(job.config_json) if job.config_json else {}
-    except ValueError:
-        return  # reported by the job API; never overwritten here
-    if not isinstance(stored, dict) or stored.get("entity_type", "user") != "user":
-        return
-    owner = default_user_id(config)
-    if not owner or stored.get("entity_id") != PROFILE_OWNER_PLACEHOLDER \
-            or owner == PROFILE_OWNER_PLACEHOLDER:
-        return
-    job.config_json = json.dumps({**stored, "entity_id": owner})
-    session.add(job)
+    retired = select(ScheduledJob.id).where(cast(ScheduledJob.job_type, String).in_(RETIRED_JOB_TYPES))
+    # Read first: most starts find none, and some callers have no runs table.
+    if ids := session.exec(retired).all():
+        session.execute(sa_delete(JobRun).where(JobRun.job_id.in_(ids)))
+        session.execute(sa_delete(ScheduledJob).where(ScheduledJob.id.in_(ids)))
+        logger.info("Deleted %d retired scheduled job(s)", len(ids))
     session.commit()
-    logger.info("Profile maintenance now covers the install owner")
 
 
 def _seed_job(job_type: JobType, seed: JobSeed, config) -> ScheduledJob:
@@ -781,15 +747,14 @@ def _seed_job(job_type: JobType, seed: JobSeed, config) -> ScheduledJob:
 
 
 def init_default_jobs(engine, config) -> None:
-    """Create each job of ``JOB_SPECS`` that this install doesn't have yet."""
+    """Create each job of ``JOB_SPECS`` that this install doesn't have yet, and delete retired ones."""
     with Session(engine) as session:
+        _delete_retired_jobs(session)
         for name, spec in JOB_SPECS.items():
             if spec.seed is None:
                 continue
             job_type, seed = JobType(name), spec.seed
-            job = _ensure_job(
+            _ensure_job(
                 session, job_type, lambda: _seed_job(job_type, seed, config),
                 absorb=seed.absorbs_per_bot_rows,
             )
-            if job_type == JobType.PROFILE_MAINTENANCE:
-                _name_profile_owner(session, job, config)

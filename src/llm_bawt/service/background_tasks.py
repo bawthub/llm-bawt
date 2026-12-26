@@ -1,7 +1,7 @@
 """Background task processing mixin.
 
 Extracted from background_service.py — handles all _process_* methods
-for profile maintenance, history summarization and housekeeping jobs.
+for history summarization, memory updates and housekeeping jobs.
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ class BackgroundTasksMixin:
     """
 
     TASK_HANDLERS: dict[TaskType, str] = {
-        TaskType.PROFILE_MAINTENANCE: "_process_profile_maintenance",
         TaskType.HISTORY_SUMMARIZATION: "_process_history_summarization",
         TaskType.MEDIA_ASSETS_GC: "_process_media_assets_gc",
         TaskType.TOOL_RESULT_GC: "_process_tool_result_gc",
@@ -97,64 +96,6 @@ class BackgroundTasksMixin:
         from .jobs.memory_update import run
 
         return run(self, task.bot_id, **task.payload)
-
-    def _process_profile_maintenance(self, task: Task) -> dict:
-        """Process profile maintenance - curate candidate facts into a cited diff.
-
-        Makes no model call when the entity has no candidate facts.
-        """
-        from ..memory.profile_maintenance import ProfileCurationService
-        from ..profiles import STATUS_CANDIDATE, EntityType
-        from ..runtime_settings import resolve_job_model
-
-        entity_id = task.payload.get("entity_id", task.user_id)
-        entity_type = task.payload.get("entity_type", "user")
-        dry_run = task.payload.get("dry_run", False)
-
-        # Reuse the process-wide ProfileManager singleton — see TASK-202.
-        # Each ProfileManager owns its own 5-connection pool, so creating
-        # one per task on the executor leaks connections.
-        from .dependencies import get_profile_manager
-        profile_manager = get_profile_manager(self.config)
-        kind = EntityType.USER if entity_type == "user" else EntityType.BOT
-        if not profile_manager.attributes_with_status(kind, entity_id, (STATUS_CANDIDATE,)):
-            return {"entity_id": entity_id, "candidates": 0, "applied": [], "rejected": [],
-                    "error": None}
-
-        requested_model = (
-            task.payload.get("model")
-            or resolve_job_model(self.config, "profile_maintenance_model")
-            or resolve_job_model(self.config, "maintenance_model")
-        )
-        if not requested_model:
-            from .health.maintenance import record_unconfigured
-            record_unconfigured("profile_maintenance", "maintenance_model", fallback=False)
-            return {"error": "No model configured for profile maintenance"}
-
-        # Job models are global, not bot models. Resolving through the task's
-        # agent bot overrides this setting with its chat endpoint; the background
-        # factory instead resolves the requested model with the chat harness.
-        llm_client, model_to_use = self._get_background_client(
-            model_override=requested_model, job="profile_maintenance",
-            allow_fallback=not task.payload.get("model"),
-        )
-        if not llm_client:
-            return {"error": f"Profile maintenance model '{requested_model}' is unavailable as a background client"}
-        log.info(f"🔧 Profile maintenance: {entity_type}/{entity_id} (model={model_to_use})")
-
-        # Remote API call (grok/openai background client). Already on the
-        # bounded background pool via process_task, never the default pool
-        # interactive turns use (bot stall 2026-06-15, TASK-274/283).
-        result = ProfileCurationService(profile_manager, llm_client).run(
-            entity_id, entity_type, dry_run)
-
-        return {
-            "entity_id": result.entity_id,
-            "candidates": result.candidates,
-            "applied": result.applied,
-            "rejected": result.rejected,
-            "error": result.error,
-        }
 
     def _process_history_summarization(self, task: Task) -> dict:
         """Process proactive history summarization for a bot."""

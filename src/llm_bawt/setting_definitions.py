@@ -710,8 +710,9 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_MODELS,
-        label="Profile maintenance model",
-        help="Model that keeps user and bot profiles up to date. Empty uses the background job model.",
+        label="Profile summary model",
+        help="Model that writes a profile's summary when you choose Rebuild profile. "
+             "Empty uses the background job model.",
         legacy_keys=("PROFILE_MAINTENANCE_MODEL",),
         ui_widget="model",
     ),

@@ -11,8 +11,6 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, create_engine, select
 
 from llm_bawt import default_user
 from llm_bawt.delivery.ledger import delivery_audience
@@ -29,14 +27,12 @@ from llm_bawt.service import (
     bridge_down_alert,
     chat_response_adapter,
     chat_streaming,
-    scheduler,
     stream_execution_selection,
     voice_step,
 )
 from llm_bawt.service.inter_bot_delivery_events import delivery_event
 from llm_bawt.service import history_scheduler
 from llm_bawt.service.routes import agent_context, history_approval_notice, sessions
-from llm_bawt.service.scheduler import JobScheduler, JobType, ScheduledJob
 from llm_bawt.service.schemas import ChatCompletionRequest
 from llm_bawt.task_turn_context import mint_task_turn_context
 from tests.service_stub import ServiceStub
@@ -136,63 +132,6 @@ def test_live_relay_and_saved_receipt_reach_the_same_person(configured, expected
     live = delivery_event(record, default_user=configured)
     saved = delivery_audience(record, default_user=configured)
     assert (live["user_id"], live["bot_id"]) == (saved.user_id, saved.bot_id) == (expected, "alpha")
-
-
-# ---- profile maintenance ----
-
-@pytest.fixture
-def engine():
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    ScheduledJob.__table__.create(engine)
-    return engine
-
-
-def _boot(engine, monkeypatch):
-    """Start once and return the profile job."""
-    config = SimpleNamespace(DEFAULT_USER=None, SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60,
-                             HISTORY_SUMMARIZATION_INTERVAL_MINUTES=30,
-                             THREADS_AUTO_ARCHIVE_DAYS=30)
-    scheduler.init_default_jobs(engine, config)
-    with Session(engine) as session:
-        return session.exec(select(ScheduledJob).where(
-            ScheduledJob.job_type == JobType.PROFILE_MAINTENANCE)).one()
-
-
-def test_a_new_install_seeds_the_owner(owner, engine, monkeypatch):
-    assert json.loads(_boot(engine, monkeypatch).config_json) == {"entity_id": "casey", "entity_type": "user"}
-
-
-def test_a_row_seeded_before_the_owner_existed_is_corrected(owner, engine, monkeypatch):
-    owner.id = ""
-    assert json.loads(_boot(engine, monkeypatch).config_json)["entity_id"] == "user"
-    owner.id = "casey"
-    default_user._owner = ("", 0.0)
-    assert json.loads(_boot(engine, monkeypatch).config_json) == {"entity_id": "casey", "entity_type": "user"}
-
-
-@pytest.mark.parametrize("stored", [
-    {"entity_id": "sam", "entity_type": "user"},
-    {"entity_id": "user", "entity_type": "bot"},
-])
-def test_a_chosen_entity_is_left_alone(owner, engine, monkeypatch, stored):
-    with Session(engine) as session:
-        session.add(ScheduledJob(job_type=JobType.PROFILE_MAINTENANCE, bot_id="*", config_json=json.dumps(stored)))
-        session.commit()
-    assert json.loads(_boot(engine, monkeypatch).config_json) == stored
-
-
-def test_the_job_covers_the_owner_even_before_a_restart(owner, engine):
-    job = ScheduledJob(job_type=JobType.PROFILE_MAINTENANCE, bot_id="*",
-                       config_json=json.dumps({"entity_id": "user", "entity_type": "user"}))
-    jobs = JobScheduler(engine=engine, task_processor=MagicMock())
-    jobs._profile_facts_waiting = MagicMock(return_value=(True, None))
-    assert jobs._has_new_activity_for_job(job) == (True, None)
-    jobs._profile_facts_waiting.assert_called_once_with("casey", "user")
-    assert jobs._create_task_for_job(job).payload["entity_id"] == "casey"
-
-    owner.id = ""
-    default_user._owner = ("", 0.0)
-    assert jobs._has_new_activity_for_job(job) == (False, "This install has no owner account yet")
 
 
 # ---- bot tools ----

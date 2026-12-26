@@ -1,15 +1,10 @@
 """TASK-2723: a trait learned with a personal bot stays private to that bot."""
 
-from types import SimpleNamespace
-
 import pytest
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine
 
-from llm_bawt.memory import profile_maintenance
-from llm_bawt.profiles import (
-    STATUS_CANDIDATE, STATUS_LIVE, EntityProfile, EntityType, ProfileAttribute, ProfileManager,
-)
+from llm_bawt.profiles import EntityProfile, EntityType, ProfileAttribute, ProfileManager
 
 U = EntityType.USER
 
@@ -21,10 +16,10 @@ def manager():
     m = ProfileManager.__new__(ProfileManager)
     m.engine = engine
     m.set_attribute(U, "sam", "fact", "time_zone", "Eastern Time")
-    private = m.add_candidate(U, "sam", "fact", "family", "Has two sisters", 0.9, "extracted",
-                              owner_bot_id="companion")
-    m.apply_curation(U, "sam", [{"id": private.id, "status": STATUS_LIVE}],
-                     {private.id: ProfileManager.curation_snapshot(private)})
+    with Session(engine) as session:
+        session.add(ProfileAttribute(entity_type=U, entity_id="sam", category="fact", key="family",
+                                     value="Has two sisters", owner_bot_id="companion"))
+        session.commit()
     yield m
     engine.dispose()
 
@@ -51,24 +46,3 @@ def test_list_readers_scope_when_asked_and_operator_sees_all(manager):
     assert keys(manager.get_all_attributes(U, "sam", None)) == {"time_zone"}
     assert manager.get_attribute(U, "sam", "fact", "family", "helper") is None
     assert manager.get_attribute(U, "sam", "fact", "family", "companion") is not None
-
-
-def test_curation_never_mixes_owners(manager):
-    shared = manager.add_candidate(U, "sam", "fact", "family", "Visited family", 0.9, "extracted")
-    seen: list[set[str]] = []
-
-    def query(messages, **_kw):
-        text = messages[0].content
-        seen.append({k for k in ("two sisters", "Visited family", "Eastern") if k in text})
-        return '{"ops": []}'
-
-    service = profile_maintenance.ProfileCurationService(manager, SimpleNamespace(query=query))
-    monkeypatch_prompt = profile_maintenance.get_profile_curation_prompt
-    try:
-        profile_maintenance.get_profile_curation_prompt = lambda live, candidates: live + candidates
-        service.run("sam")
-    finally:
-        profile_maintenance.get_profile_curation_prompt = monkeypatch_prompt
-    # Only the shared group has a candidate; it never sees the private live trait.
-    assert seen == [{"Visited family", "Eastern"}]
-    assert shared.status == STATUS_CANDIDATE

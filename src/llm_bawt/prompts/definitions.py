@@ -82,13 +82,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         required_vars=("attributes",),
         format="json_instruction",
     ),
-    "profile.curation": PromptDefinition(
-        key="profile.curation",
-        title="Profile Curation",
-        category="profile",
-        required_vars=("live", "candidates"),
-        format="json_instruction",
-    ),
     "chat.tts_output_instructions": PromptDefinition(
         key="chat.tts_output_instructions",
         title="TTS Output Instructions",

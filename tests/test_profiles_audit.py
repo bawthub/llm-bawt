@@ -7,7 +7,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from llm_bawt.profiles import (
     EntityProfile, EntityType, ProfileAttribute, ProfileManager,
-    STATUS_CANDIDATE, STATUS_LIVE, STATUS_RETIRED,
+    STATUS_LIVE,
 )
 
 
@@ -41,7 +41,7 @@ def test_deletion_invalidates_summary_and_preserves_hidden_rows(manager, method)
         row = session.get(EntityProfile, profile.id)
         row.summary = "Lives in Boston"
         session.add(row)
-        for status in (STATUS_RETIRED, STATUS_CANDIDATE, STATUS_LIVE):
+        for status in ("retired", "candidate", STATUS_LIVE):
             session.add(ProfileAttribute(entity_type=EntityType.USER, entity_id="fixture",
                                          category="fact", key="city", value="Boston", status=status))
         session.commit()
@@ -54,5 +54,5 @@ def test_deletion_invalidates_summary_and_preserves_hidden_rows(manager, method)
     with Session(manager.engine) as session:
         assert session.get(EntityProfile, profile.id).summary is None
         assert {row.status for row in session.exec(select(ProfileAttribute)).all()} == {
-            STATUS_CANDIDATE, STATUS_RETIRED,
+            "candidate", "retired",
         }

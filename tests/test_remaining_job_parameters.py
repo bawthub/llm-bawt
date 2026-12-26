@@ -58,7 +58,6 @@ def test_retired_extraction_controls_are_rejected():
     ("history_summarization", {"trigger_tokens": -1}),
     ("media_gc", {"grace_days": -1}),
     ("tool_result_gc", {"dry_run": "false"}),
-    ("profile_maintenance", {"entity_type": "unknown"}),
     ("harness_version_check", {"packages": [""]}),
 ])
 def test_invalid_parameters_are_rejected(job, values):
@@ -67,8 +66,6 @@ def test_invalid_parameters_are_rejected(job, values):
 
 
 @pytest.mark.parametrize(("job_type", "stored", "expected"), [
-    (JobType.PROFILE_MAINTENANCE, {"entity_id": "owner", "model": "chosen", "dry_run": True},
-     {"entity_id": "owner", "model": "chosen", "dry_run": True}),
     (JobType.MEDIA_GC, {"grace_days": 0}, {"grace_days": 0, "dry_run": False}),
     (JobType.TOOL_RESULT_GC, {"retention_days": 21}, {"retention_days": 21}),
     (JobType.HISTORY_SUMMARIZATION, {"trigger_tokens": 0, "max_tokens_per_chunk": 0},
@@ -84,8 +81,8 @@ def test_scheduled_task_consumes_the_effective_policy(job_type, stored, expected
     task = scheduler._create_task_for_job(job)
     assert {key: task.payload[key] for key in expected} == expected
     assert task.bot_id == "fixture"
-    assert task.user_id == ("owner" if job_type == JobType.PROFILE_MAINTENANCE else "system")
-    assert task.priority == (5 if job_type == JobType.PROFILE_MAINTENANCE else -1)
+    assert task.user_id == "system"
+    assert task.priority == -1
     assert job.config_json == before
     snapshot = json.loads(Registry.run_snapshot(job_type, before, 37, config=config()))
     assert snapshot["interval_minutes"] == 37

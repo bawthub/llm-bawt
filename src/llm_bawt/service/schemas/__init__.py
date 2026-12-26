@@ -655,6 +655,7 @@ class ProfileDetail(BaseModel):
 
 
 class ProfileSummaryRegenerateRequest(BaseModel):
+    entity_type: Literal["user", "bot"] = "user"
     entity_id: str = Field(min_length=1, max_length=100)
 
 

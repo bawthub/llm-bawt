@@ -22,7 +22,7 @@ from llm_bawt.utils import alembic_state, schema
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0053_drop_release_runs"
+HEAD = "0054_memory_leftovers"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
                 "quiesce_run_sightings", "ops_host_access")

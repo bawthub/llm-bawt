@@ -31,9 +31,8 @@ the newest active session of each pair and builds the index.
 `0022_messages` owns `messages`, `forgotten_messages`, `memory_ownership_activations`, the
 `vector` and `pg_trgm` extensions, and the stored search column with its functions, trigger
 and index. Where message search is missing or broken, it re-indexes every message.
-`0023_companion_memory` owns `companion_moments`, `companion_moment_cursors` and
-`companion_person_digests`. It drops `companion_digests`, whose digests mixed people; the next
-roll-up writes them per person. v0.1.222 creates that table again after a rollback. Moments from then are given to the person who was talking.
+`0023_companion_memory` owns `companion_moments`. It drops `companion_digests`, whose digests mixed people.
+It also made `companion_moment_cursors` and `companion_person_digests`, which 0054 drops. v0.1.222 creates that table again after a rollback. Moments from then are given to the person who was talking.
 `0024_approvals` owns `tool_approval_policies`, `tool_approval_policy_revisions`,
 `tool_approval_requests`, `tool_approval_decisions` and `approval_approver_fanout`. Where the
 check on pending MCP requests is missing, it closes the ones nothing could carry out, then adds it.
@@ -75,6 +74,8 @@ It also gives every scope that had `companion_memory` on the new `companion_styl
 `0048_gate_stopped_user` owns `user_stop_hold_owners`, whose turn a queue hold is from.
 `0050_media_models` owns `media_models`, the picture and video models in the library and each kind's default.
 `0053_drop_release_runs` drops `ops_release_runs` and `ops_release_events`; the ops job records a release.
+`0054_memory_leftovers` drops the two tables the nightly memory update replaced, and deletes the profile
+maintenance job with its runs, prompt and interval setting.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.

@@ -104,11 +104,10 @@ def test_purge_takes_private_facts_captured_requests_and_unshared_result_files(d
 def test_purge_takes_digests_an_older_release_wrote_after_a_rollback(db):
     """Migration 0023 drops companion_digests once; v0.1.222 running again recreates it."""
     with db.begin() as conn:
-        for table in ("companion_digests", "companion_person_digests"):
-            conn.exec_driver_sql(f"CREATE TABLE {table} (bot_id TEXT)")
-            conn.exec_driver_sql(f"INSERT INTO {table} VALUES ('source'),('dash')")
+        conn.exec_driver_sql("CREATE TABLE companion_digests (bot_id TEXT)")
+        conn.exec_driver_sql("INSERT INTO companion_digests VALUES ('source'),('dash')")
     deleted = run(db, delete_profile=False)["deleted_rows"]
-    assert deleted["companion_digests"] == deleted["companion_person_digests"] == 1
+    assert deleted["companion_digests"] == 1
     assert count(db, "SELECT bot_id FROM companion_digests") == "dash"
 
 

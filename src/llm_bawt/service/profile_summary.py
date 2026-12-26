@@ -1,4 +1,4 @@
-"""On-demand profile summaries, separate from background candidate curation."""
+"""On-demand summaries of a user's or bot's profile."""
 
 import json
 import re
@@ -48,18 +48,18 @@ def _format_summary(raw: str) -> str:
     return summary
 
 
-def regenerate_summary(service, entity_id: str) -> ProfileSummaryRegenerated:
+def regenerate_summary(service, entity_type: EntityType, entity_id: str) -> ProfileSummaryRegenerated:
     """Run in the route's worker thread; accept one model call at a time per app."""
     if not _slot.acquire(blocking=False):
         raise HTTPException(409, "A profile summary is already being regenerated. Try again shortly.")
     try:
         deadline = time.monotonic() + 45
         manager = get_profile_manager(service.config)
-        snapshot = manager.get_profile(EntityType.USER, entity_id)
+        snapshot = manager.get_profile(entity_type, entity_id)
         if not snapshot or snapshot.is_service:
-            raise HTTPException(404, "User profile not found.")
+            raise HTTPException(404, "Profile not found.")
 
-        facts = manager.get_profile_summary(EntityType.USER, snapshot.entity_id, use_summary=False)
+        facts = manager.get_profile_summary(entity_type, snapshot.entity_id, use_summary=False)
         if not facts:
             raise HTTPException(409, "There are no saved profile details to summarize yet.")
         requested_model = resolve_job_model(service.config, "profile_maintenance_model") or resolve_job_model(
@@ -82,7 +82,7 @@ def regenerate_summary(service, entity_id: str) -> ProfileSummaryRegenerated:
             raise HTTPException(504, "Profile summary generation timed out.")
         saved_at = manager.save_regenerated_summary(snapshot, summary)
         if saved_at is None:
-            raise HTTPException(409, "Your profile summary changed during generation. Refresh before trying again.")
+            raise HTTPException(409, "This profile's summary changed during generation. Refresh before trying again.")
         mark(service, PROFILE_SUMMARY)
         return ProfileSummaryRegenerated(entity_id=snapshot.entity_id, summary=summary, summary_updated_at=saved_at)
     except HTTPException:

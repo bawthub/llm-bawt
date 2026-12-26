@@ -12,7 +12,6 @@ import uuid
 
 class TaskType(Enum):
     """Types of tasks the background service can handle."""
-    PROFILE_MAINTENANCE = "profile_maintenance"
     HISTORY_SUMMARIZATION = "history_summarization"
     MEDIA_ASSETS_GC = "media_assets_gc"
     TOOL_RESULT_GC = "tool_result_gc"

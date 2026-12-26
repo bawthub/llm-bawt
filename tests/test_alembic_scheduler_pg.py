@@ -114,7 +114,7 @@ def test_an_early_install_gets_everything_added_since_and_keeps_its_rows(existin
     assert _rows(existing, "SELECT id FROM scheduled_jobs WHERE next_run_at IS NULL") == [("paused",)]
     assert len(_rows(existing, "SELECT 1 FROM prompt_schedules")) == 4
     labels = {label for label, in _rows(existing, "SELECT unnest(enum_range(NULL::jobtype))::text")}
-    assert labels == {member.name for member in JobType} | {"MEMORY_DECAY"}
+    assert labels == {member.name for member in JobType} | {"MEMORY_DECAY", "PROFILE_MAINTENANCE"}
 
 
 def test_a_newer_row_that_copies_a_wake_up_name_gets_no_creator(existing):
@@ -130,8 +130,7 @@ def test_the_previous_release_can_read_every_job_this_one_keeps(existing):
     known = {label for label, in _rows(existing, "SELECT unnest(enum_range(NULL::jobtype))::text")}
     assert alembic_state.upgrade_on_startup(existing) == HEAD
     scheduler.init_default_jobs(existing, SimpleNamespace(
-        SCHEDULER_ENABLED=True, PROFILE_MAINTENANCE_INTERVAL_MINUTES=60,
-        HISTORY_SUMMARIZATION_INTERVAL_MINUTES=30, THREADS_AUTO_ARCHIVE_DAYS=30))
+        SCHEDULER_ENABLED=True, HISTORY_SUMMARIZATION_INTERVAL_MINUTES=30, THREADS_AUTO_ARCHIVE_DAYS=30))
     kept = {job_type for job_type, in _rows(existing, "SELECT job_type::text FROM scheduled_jobs")}
     assert "HISTORY_SUMMARIZATION" in kept and kept <= known
 
@@ -148,3 +147,37 @@ def test_the_dreams_job_of_an_earlier_build_goes_with_its_runs(existing):
     assert alembic_state.upgrade_on_startup(existing) == HEAD
     assert _rows(existing, "SELECT id FROM scheduled_jobs") == [("upkeep",)]
     assert _rows(existing, "SELECT id FROM job_runs") == [("upkeep-run",)]
+
+
+def _profile_job(engine) -> None:
+    """The job as v0.1.224 leaves it, beside one that stays."""
+    with engine.begin() as conn:
+        for job_id, job_type in (("profiles", "PROFILE_MAINTENANCE"), ("upkeep", "MEDIA_GC")):
+            conn.exec_driver_sql("INSERT INTO scheduled_jobs (id, job_type, bot_id, enabled, interval_minutes)"
+                                 f" VALUES ('{job_id}', '{job_type}', '*', true, 60)")
+            conn.exec_driver_sql("INSERT INTO job_runs (id, job_id, bot_id, status, started_at)"
+                                 f" VALUES ('{job_id}-run', '{job_id}', '*', 'SUCCESS', now())")
+
+
+def test_the_profile_job_goes_with_its_runs_prompt_and_setting(existing):
+    _profile_job(existing)
+    with existing.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO runtime_settings (scope_type, scope_id, key, value_json, updated_at) VALUES"
+                             " ('global', '*', 'profile_maintenance_interval_minutes', '60', now()),"
+                             " ('global', '*', 'profile_maintenance_model', '\"kept\"', now())")
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    assert _rows(existing, "SELECT id FROM scheduled_jobs") == [("upkeep",)]
+    assert _rows(existing, "SELECT id FROM job_runs") == [("upkeep-run",)]
+    assert _rows(existing, "SELECT key FROM runtime_settings WHERE key LIKE 'profile_maint%%'") == [
+        ("profile_maintenance_model",)]
+    assert _rows(existing, "SELECT key FROM prompt_templates WHERE key = 'profile.curation'") == []
+
+
+def test_a_profile_job_an_older_release_brought_back_goes_at_the_next_start(fresh):
+    """The migration doesn't run again, and one unknown job type makes every job unreadable."""
+    _profile_job(fresh)
+    scheduler.init_default_jobs(fresh, SimpleNamespace(
+        SCHEDULER_ENABLED=True, HISTORY_SUMMARIZATION_INTERVAL_MINUTES=30, THREADS_AUTO_ARCHIVE_DAYS=30))
+    kept = {job_type for job_type, in _rows(fresh, "SELECT job_type::text FROM scheduled_jobs")}
+    assert "PROFILE_MAINTENANCE" not in kept and {"MEDIA_GC", "HISTORY_SUMMARIZATION"} <= kept
+    assert _rows(fresh, "SELECT id FROM job_runs") == [("upkeep-run",)]

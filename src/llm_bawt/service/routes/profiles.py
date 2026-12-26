@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from ..dependencies import attribute_to_response, get_profile_manager, get_service
 from ..logging import get_service_logger
 from ..http_errors import internal_error
+from ...profiles import EntityType
 from ...sessions.private_attachments import bot_is_private
 from ..profile_summary import regenerate_summary
 from .bot_visibility import current_view
@@ -39,10 +40,10 @@ log = get_service_logger(__name__)
     dependencies=[Depends(require_service_token)],
     tags=["Profiles"],
 )
-def regenerate_user_profile_summary(request: ProfileSummaryRegenerateRequest, response: Response):
-    """Regenerate a user's summary for the trusted caller that bound the subject."""
+def regenerate_profile_summary(request: ProfileSummaryRegenerateRequest, response: Response):
+    """Regenerate a user's or bot's summary for the trusted caller, which checked who may change it."""
     response.headers.update(NO_STORE)
-    return regenerate_summary(get_service(), request.entity_id)
+    return regenerate_summary(get_service(), EntityType(request.entity_type), request.entity_id)
 
 
 def _hidden(limited: str | None, entity_id) -> bool:
@@ -107,7 +108,6 @@ def list_profiles(entity_type: str | None = None, entity_id: str | None = None, 
     service = get_service()
 
     try:
-        from ...profiles import EntityType
 
         manager = get_profile_manager(service.config)
         normalized_entity_type = _normalize_entity_type(entity_type)
@@ -170,7 +170,7 @@ def list_profile_attributes(
     service = get_service()
 
     try:
-        from ...profiles import EntityType, ProfileAttribute
+        from ...profiles import ProfileAttribute
 
         manager = get_profile_manager(service.config)
         normalized_entity_type = _normalize_entity_type(entity_type)
@@ -258,7 +258,6 @@ def get_profile(entity_id: str, limited: LimitedTo = None):
     service = get_service()
 
     try:
-        from ...profiles import EntityType
 
         manager = get_profile_manager(service.config)
 
@@ -283,7 +282,6 @@ def get_typed_profile(entity_type: str, entity_id: str, limited: LimitedTo = Non
     service = get_service()
 
     try:
-        from ...profiles import EntityType
 
         normalized_entity_type = _normalize_entity_type(entity_type)
         if normalized_entity_type is None:
@@ -387,7 +385,6 @@ def update_typed_profile(entity_type: str, entity_id: str, request: ProfileUpdat
     service = get_service()
 
     try:
-        from ...profiles import EntityType
 
         normalized_entity_type = _normalize_entity_type(entity_type)
         if normalized_entity_type is None:
@@ -445,7 +442,6 @@ def upsert_profile_attribute(request: ProfileAttributeUpsertRequest):
     service = get_service()
 
     try:
-        from ...profiles import EntityType
 
         manager = get_profile_manager(service.config)
         entity_type = EntityType.USER if request.entity_type == "user" else EntityType.BOT
