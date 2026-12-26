@@ -106,20 +106,16 @@ def _probe(root: str, *, timeout: float) -> tuple[str | None, bool]:
 
 def _same_computer_help(root: str) -> str:
     """What to do when llama.cpp on this computer didn't answer."""
-    text = f"Couldn't reach llama.cpp on this computer ({root}). Check that llama-server is running."
-    if _local._docker_desktop():
-        return text
-    if _local._on_windows():
-        return f"{text} {_local.windows_help(8080)}"
     gateway = _local.container_gateway()
     if gateway is None:
-        return f"{text} It must also accept connections from BawtHub's containers. Keep it closed to other devices."
-    return (
-        f"{text} On Linux, BawtHub's containers can't reach it until you change where it listens.\n\n"
-        "The setting below lets only this computer and its containers use it, not other devices on your "
-        "network. Add it to your llama-server command, restart it, then select Save again:\n\n"
-        f"--host {gateway}"
-    )
+        step = "It must also accept connections from BawtHub's containers. Keep it closed to other devices."
+    else:
+        step = (
+            "The setting below lets only this computer and its containers use it, not other devices on your "
+            "network. Add it to your llama-server command, restart it, then try again:\n\n"
+            f"--host {gateway}"
+        )
+    return _local.same_computer_help("llama.cpp", root, 8080, step)
 
 
 def _stored_url(config: Any) -> str | None:

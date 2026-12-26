@@ -229,7 +229,8 @@ def test_unreachable_server_saves_nothing(monkeypatch, path_url):
     assert path_url["url"] is None and adapter.store.load("ollama") is None
 
 
-def _host_only(monkeypatch, *, answers, release="6.8.0-generic", container=True, port=11434, alias="172.17.0.1"):
+def _host_only(monkeypatch, *, answers, release="6.8.0-generic", container=True, port=11434, alias="172.17.0.1",
+               relay=False):
     """Only the computer's address answers (or nothing does), as seen from the app container."""
     def fake_get(url, headers=None, timeout=None):
         if answers and url.startswith(f"http://host.docker.internal:{port}/"):
@@ -240,6 +241,7 @@ def _host_only(monkeypatch, *, answers, release="6.8.0-generic", container=True,
     monkeypatch.setattr(ollama, "_in_container", lambda: container)
     monkeypatch.setattr(ollama.platform, "release", lambda: release)
     monkeypatch.setattr(ollama.socket, "gethostbyname", lambda _host: alias)
+    monkeypatch.setattr(ollama, "_relay_answers", lambda _port: relay)
 
 
 @pytest.mark.parametrize("raw", ["http://localhost:11434", "127.0.0.1:11434", "http://[::1]:11434", "0.0.0.0:11434"])
@@ -258,6 +260,7 @@ def test_linux_failure_gives_the_exact_step(monkeypatch, path_url, raw):
     # The warning comes first; the command stands alone at the end, easy to copy.
     before, command = result.detail.rsplit("\n\n", 1)
     assert "without a password" in before and "restarts Ollama" in before
+    assert "run the BawtHub installer again" in before and before.endswith(":")
     assert command.startswith("sudo mkdir") and command.endswith("sudo systemctl restart ollama")
     assert "\n" not in command
     assert "printf '[Service]\\nEnvironment=\"OLLAMA_HOST=0.0.0.0\"\\n'" in result.detail
@@ -267,23 +270,32 @@ def test_linux_failure_gives_the_exact_step(monkeypatch, path_url, raw):
 def test_docker_desktop_failure_only_asks_if_ollama_runs(monkeypatch, path_url, release):
     _host_only(monkeypatch, answers=False, release=release, alias="192.168.65.254")
     detail = _adapter().connect_endpoint("http://localhost:11434").detail
-    assert detail.endswith("Check that Ollama is running.")
+    assert detail.endswith("Check that it's running.")
 
 
 _WSL = "6.6.87.2-microsoft-standard-WSL2"
 
 
+@pytest.mark.parametrize("release", [_WSL, "6.8.0-generic"])
 @pytest.mark.parametrize("raw", ["http://localhost:11434", "http://host.docker.internal:11434"])
-def test_windows_connects_through_the_installers_relay(monkeypatch, path_url, raw):
-    # Docker Engine inside WSL: nothing answers on Ollama's own port (TASK-4043).
-    _host_only(monkeypatch, answers=True, release=_WSL, port=21434)
+def test_connects_through_the_installers_relay(monkeypatch, path_url, raw, release):
+    # A default Ollama listens on localhost only, so its own port stays closed (TASK-4043, TASK-4370).
+    _host_only(monkeypatch, answers=True, release=release, port=21434)
     result = _adapter().connect_endpoint(raw)
     assert result.ok and path_url["url"] == "http://host.docker.internal:21434/v1"
 
 
-def test_the_relay_is_only_tried_on_windows(monkeypatch, path_url):
-    _host_only(monkeypatch, answers=True, port=21434)
-    assert not _adapter().connect_endpoint("http://localhost:11434").ok
+@pytest.mark.parametrize("release", [_WSL, "6.8.0-generic"])
+def test_a_relay_without_a_server_says_ollama_is_off(monkeypatch, path_url, release):
+    _host_only(monkeypatch, answers=False, release=release, relay=True)
+    detail = _adapter().connect_endpoint("http://localhost:11434").detail
+    assert detail.startswith("Nothing is running on port 11434") and "sudo" not in detail
+
+
+def test_linux_help_for_another_port_does_not_blame_the_installer(monkeypatch, path_url):
+    _host_only(monkeypatch, answers=False)
+    detail = _adapter().connect_endpoint("http://localhost:11500").detail
+    assert "usual port, 11434" in detail and "installer" not in detail and "sudo mkdir" in detail
 
 
 def test_windows_failure_names_the_usual_port(monkeypatch, path_url):

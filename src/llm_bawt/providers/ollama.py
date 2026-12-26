@@ -304,7 +304,7 @@ def _probe(url: str, api_key: str | None, *, timeout: float) -> tuple[str | None
     except httpx.TimeoutException:
         return None, f"Ollama at {url} did not answer within {timeout:g}s", True
     except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
-        # RemoteProtocolError: the relay on Windows (RELAY_PORTS) answers for a
+        # RemoteProtocolError: the installer's relay (RELAY_PORTS) answers for a
         # server that is off, then hangs up.
         return None, f"Couldn't reach Ollama at {url} ({type(exc).__name__})", True
     except httpx.HTTPError as exc:
@@ -332,18 +332,17 @@ def _version_from(url: str, response: httpx.Response) -> tuple[str | None, str |
 #: This computer, as seen from inside the app container.
 HOST_ALIAS = "host.docker.internal"
 
-#: Windows, with Docker Engine inside WSL (what install.ps1 sets up): containers
-#: can't reach a server listening on the PC's own localhost, and WSL won't let
-#: Linux reuse its port. The installer (bootstrap.sh, local_model_relays) relays
-#: these ports from Docker's private address instead: server port -> relay port.
+#: Linux, and Windows with Docker Engine inside WSL (what install.ps1 sets up):
+#: containers can't reach a server listening on the computer's own localhost. The
+#: installer (bootstrap.sh, local_model_relays) relays these ports from Docker's
+#: private address instead: server port -> relay port.
 RELAY_PORTS = {11434: 21434, 8080: 28080}
 
 _LINUX_LISTEN_STEP = (
-    "On Linux, Ollama only accepts connections from the computer itself until you change it.\n\n"
-    "If Ollama runs as a Linux systemd service (the normal install), the command below changes that. "
+    "If Ollama runs as a Linux systemd service (the normal install), the command below lets BawtHub in. "
     "It restarts Ollama and may let other devices use it without a password, "
     "so only continue if you trust your network or a firewall limits access. "
-    "Run it on the computer running Ollama, then select Save again:\n\n"
+    "Run it on the computer running Ollama, then try again:\n\n"
     "sudo mkdir -p /etc/systemd/system/ollama.service.d && "
     "printf '[Service]\\nEnvironment=\"OLLAMA_HOST=0.0.0.0\"\\n' | "
     "sudo tee /etc/systemd/system/ollama.service.d/bawthub.conf && "
@@ -403,7 +402,7 @@ def this_computer_roots(root: str) -> list[str]:
     roots = [host_root] if host_root else []
     parts = urlsplit(host_root or root)
     relay = RELAY_PORTS.get(parts.port or 0)
-    if parts.hostname == HOST_ALIAS and relay and _on_windows():
+    if parts.hostname == HOST_ALIAS and relay:
         roots.append(urlunsplit(parts._replace(netloc=f"{HOST_ALIAS}:{relay}")))
     return roots
 
@@ -412,20 +411,39 @@ def is_this_computer(root: str) -> bool:
     return urlsplit(root).hostname == HOST_ALIAS or _host_root(root) is not None
 
 
-def windows_help(port: int) -> str:
-    """The step for Docker Engine inside WSL, where only the usual port is relayed."""
-    return (
-        f"BawtHub on Windows can only use it on its usual port, {port}. "
-        "If it's running there, run the BawtHub installer again, then select Save."
-    )
+def _relay_answers(port: int) -> bool:
+    """Whether the installer's relay for ``port`` is there, with or without a server behind it."""
+    try:
+        socket.create_connection((HOST_ALIAS, RELAY_PORTS[port]), timeout=2).close()
+    except OSError:
+        return False
+    return True
 
 
-def _same_computer_help(root: str) -> str:
-    """What to do when Ollama on this computer didn't answer."""
-    text = f"Couldn't reach Ollama on this computer ({root}). Check that Ollama is running."
+def same_computer_help(name: str, root: str, usual_port: int, linux_step: str) -> str:
+    """What to do when ``name`` on this computer didn't answer at ``root``.
+
+    A command to run comes last, alone in its paragraph after a colon: the
+    setup page gives it a Copy button.
+    """
+    port = urlsplit(root).port or 80
+    if port in RELAY_PORTS and _relay_answers(port):
+        return (
+            f"Nothing is running on port {port} of this computer. Start {name}, then try again. "
+            "If it uses another port, change the address."
+        )
+    text = f"Couldn't reach {name} on this computer ({root}). Check that it's running."
     if _docker_desktop():
         return text
-    return f"{text} {windows_help(11434) if _on_windows() else _LINUX_LISTEN_STEP}"
+    again = "run the BawtHub installer again, then try again."
+    if _on_windows():
+        return f"{text} BawtHub on Windows can only use it on its usual port, {usual_port}. If it's running there, {again}"
+    if port != usual_port:
+        return f"{text}\n\nOn Linux, BawtHub finds it by itself only on its usual port, {usual_port}. {linux_step}"
+    return (
+        f"{text}\n\nIf it is, {again} That connects BawtHub to it. A firewall on this computer must also let "
+        f"Docker's containers reach port {RELAY_PORTS[port]}.\n\nStill nothing? {linux_step}"
+    )
 
 
 class OllamaAdapter(ProviderAdapter):
@@ -469,7 +487,7 @@ class OllamaAdapter(ProviderAdapter):
             root = candidate
             version, detail, unreachable = _probe(root, key, timeout=_PROBE_TIMEOUT)
         if unreachable and is_this_computer(asked):
-            detail = _same_computer_help(asked)
+            detail = same_computer_help("Ollama", asked, 11434, _LINUX_LISTEN_STEP)
         if version is None:
             return ValidateResult(ok=False, detail=detail)
         account = f"Ollama {version} · {root}"

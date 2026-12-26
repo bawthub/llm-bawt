@@ -40,6 +40,7 @@ def server(monkeypatch):
     monkeypatch.setattr(ollama, "_catalog_engine", lambda _c: SimpleNamespace(begin=lambda: nullcontext(None)))
     monkeypatch.setattr(ollama, "_in_container", lambda: True)
     monkeypatch.setattr(ollama.platform, "release", lambda: "6.8.0-generic")
+    monkeypatch.setattr(ollama, "_relay_answers", lambda _port: False)
     llama_server.clear_health_cache()
     yield state
     llama_server.clear_health_cache()
@@ -71,8 +72,9 @@ def test_localhost_means_the_computer_running_the_containers(server):
     assert server["url"] == "http://host.docker.internal:8080"
 
 
-def test_windows_connects_through_the_installers_relay(server, monkeypatch):
-    monkeypatch.setattr(ollama.platform, "release", lambda: "6.6.87.2-microsoft-standard-WSL2")
+@pytest.mark.parametrize("release", ["6.6.87.2-microsoft-standard-WSL2", "6.8.0-generic"])
+def test_connects_through_the_installers_relay(server, monkeypatch, release):
+    monkeypatch.setattr(ollama.platform, "release", lambda: release)
     server["host"] = "http://host.docker.internal:28080"
     assert _adapter().connect_endpoint("http://localhost:8080").ok
     assert server["url"] == "http://host.docker.internal:28080"
