@@ -537,6 +537,32 @@ def test_a_cut_off_after_earlier_text_fails_the_turn_instead_of_ending_quietly(r
     assert rig.ctx.progress.text.strip() == "Let me check."
 
 
+def test_the_last_call_after_the_tool_limit_also_says_it_ran_out_of_room(rig):
+    rig.llm.config = SimpleNamespace(MAX_TOOL_CALLS_PER_TURN=1)
+    _length_stop(rig, [tool_result()])
+    assert "".join(i for i in rig.stream.stream(rig.messages, {}) if isinstance(i, str)).strip() == ""
+    assert rig.client.stream_with_tools.call_args.kwargs["tool_choice"] == "none"
+    assert rig.client.stream_with_tools.call_count == 2  # not asked again
+    assert rig.ctx.progress.empty_response is True
+    assert rig.ctx.progress.empty_error == OUT_OF_ROOM_ERROR
+
+
+@pytest.mark.parametrize("last, answer", [
+    (["72 degrees"], "72 degrees"),
+    ([], "I reached the tool limit before completing the request."),
+])
+def test_a_blank_last_call_after_the_tool_limit_is_asked_once_more(rig, last, answer):
+    rig.llm.config = SimpleNamespace(MAX_TOOL_CALLS_PER_TURN=1)
+    replies = iter([[tool_result()], [], last])
+    rig.client.stream_with_tools.side_effect = lambda *_a, **_k: iter(next(replies))
+    text = "".join(i for i in rig.stream.stream(rig.messages, {}) if isinstance(i, str))
+    assert text.strip() == answer
+    choices = [c.kwargs["tool_choice"] for c in rig.client.stream_with_tools.call_args_list]
+    assert choices == ["auto", "none", "none"]
+    rig.executor.execute.assert_called_once()
+    assert rig.ctx.progress.empty_response is False
+
+
 def test_an_old_length_stop_does_not_blame_a_later_empty_reply(rig):
     from llm_bawt.clients.usage_hook import report_usage
 

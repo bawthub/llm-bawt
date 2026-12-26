@@ -172,6 +172,7 @@ class NativeToolStream:
 
         def native_stream_with_tool_loop():
             """Stream with native tool support, handling tool calls inline."""
+            from ..clients.usage_hook import ran_out_of_room
             from ..tools.parser import strip_tool_result_tags, tool_result_is_error
             from ..tools.tool_round import (
                 TOOL_LIMIT_REPLY, native_call, restore_loaded_tools, run_round, tool_round_limit,
@@ -250,9 +251,12 @@ class NativeToolStream:
                     ),
                     # Asks this one call again: it already carries the results
                     # of earlier rounds, so no tool runs twice (TASK-4311).
-                    may_retry=lambda: not (final_pass or cancel_event.is_set()),
-                    # The final pass answers for itself with TOOL_LIMIT_REPLY.
-                    on_empty=lambda: None if final_pass else ctx.progress.note_empty_reply(),
+                    may_retry=lambda: not cancel_event.is_set(),
+                    # An ordinary blank final pass answers with TOOL_LIMIT_REPLY;
+                    # one cut off at its reply limit fails like any other call.
+                    on_empty=lambda: (
+                        None if final_pass and not ran_out_of_room()
+                        else ctx.progress.note_empty_reply()),
                     turn_id=turn_log_id,
                 ):
                     if cancel_event.is_set():
@@ -376,7 +380,7 @@ class NativeToolStream:
                     # (pure content response). TASK-216: tokens
                     # were already yielded inline above, so
                     # nothing left to flush.
-                    if final_pass and not emitted_text:
+                    if final_pass and not (emitted_text or ctx.progress.empty_response):
                         yield TOOL_LIMIT_REPLY
                     return
 
