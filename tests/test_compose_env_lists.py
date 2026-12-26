@@ -139,7 +139,7 @@ _OPTIONAL_NAMES = (
     "LLM_BAWT_MCP_AUTH_MODE",
     "LLM_BAWT_MCP_AUTH_MODE_FORCE",
 )
-_FALLBACK = "PYTHONDONTWRITEBYTECODE=1"
+_FALLBACK = "PYTHONUNBUFFERED=1"
 
 
 def _optional_entries(service):
@@ -198,8 +198,8 @@ def test_compose_resolves_optional_names_without_nulls(tmp_path):
                                      "enforce", "log", "enforce", "log"), strict=True))
     for inputs in (all_set, {_OPTIONAL_NAMES[0]: ""}, {_OPTIONAL_NAMES[1]: all_set[_OPTIONAL_NAMES[1]]}):
         actual = json.loads(render(wired, inputs | {"UNRELATED": "fixture"}, "--format", "json"))
-        assert actual["services"]["app"]["environment"] == {"PYTHONDONTWRITEBYTECODE": "1", **inputs}
-        actual["services"]["app"]["environment"] = {"PYTHONDONTWRITEBYTECODE": "1"}
+        assert actual["services"]["app"]["environment"] == {"PYTHONUNBUFFERED": "1", **inputs}
+        actual["services"]["app"]["environment"] = {"PYTHONUNBUFFERED": "1"}
         assert actual == json.loads(before)
 
 

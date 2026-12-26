@@ -236,6 +236,16 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         self.content_provenance = ToolContentProvenance(content_store_provider)
         self.published_fields: dict[str, frozenset[str]] = {}
 
+    def end_listen_streams(self) -> None:
+        """End every open ``subscriptions/listen`` stream, for a server stop.
+
+        Claude clients hold one open to notice when this server goes away. The
+        library doesn't end them at shutdown, so an open one blocks the exit.
+        """
+        entry = self._lowlevel_server.get_request_handler("subscriptions/listen")
+        if entry is not None:
+            entry.handler.close()
+
     def add_tool(self, fn, name=None, *, access: Access, description: str | None = None,
                  published_fields: Iterable[str] | None = None, **kwargs):
         """Register one tool with everything the server needs to know about it.

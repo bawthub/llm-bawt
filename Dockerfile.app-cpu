@@ -39,9 +39,10 @@ WORKDIR /app
 
 # --- Dependency layer (cached independently of source changes) ---
 # Resolve + install deps for the CPU extras WITHOUT the project so this layer
-# stays cached when only src/ changes.
+# stays cached when only src/ changes. Compile here and below: the app runs as
+# a user who can't save bytecode in /app, so it would recompile at every start.
 COPY pyproject.toml setup.cfg uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project \
+RUN UV_COMPILE_BYTECODE=1 uv sync --locked --no-dev --no-install-project \
         --extra mcp --extra service --extra search
 
 # --- Project layer ---
@@ -55,7 +56,8 @@ COPY migrations/ ./migrations/
 # The ops entrypoint checks the baked source and migration bytes against this pin.
 COPY docker/ops-reconciler-entrypoint.py /usr/local/libexec/ops-reconciler-entrypoint.py
 RUN printf '%s\n' "$SOURCE_SHA" > /app/.image-source-sha && chmod +x server.sh
-RUN uv sync --locked --no-dev --extra mcp --extra service --extra search
+RUN uv sync --locked --no-dev --extra mcp --extra service --extra search \
+    && .venv/bin/python -m compileall -q src
 
 # Runtime dirs. The entrypoint gives them to the user it runs the command as.
 RUN mkdir -p /app/.run /app/.logs /app/storage /app/models /root/.config/llm-bawt \

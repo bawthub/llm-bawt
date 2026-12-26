@@ -549,6 +549,9 @@ def serve(*, transport: str = "http", host: str = "0.0.0.0", port: int = 8001) -
             host=host,
             port=port,
             log_level=mcp.settings.log_level.lower(),
+            # A slow tool call must not hold a stop until server.sh kills this
+            # process. Same limit as the app (service/api.py).
+            timeout_graceful_shutdown=3,
         )
         # TASK-2523: inspect_bawthub_tasks signs with this process's key, so
         # only the instance that owns the listener may publish it. A start that
@@ -566,7 +569,13 @@ def serve(*, transport: str = "http", host: str = "0.0.0.0", port: int = 8001) -
             sock.close()
             raise
         export_inspection_key()
-        uvicorn.Server(config).run(sockets=[sock])
+
+        class Server(uvicorn.Server):
+            async def shutdown(self, sockets=None) -> None:
+                mcp.end_listen_streams()
+                await super().shutdown(sockets)
+
+        Server(config).run(sockets=[sock])
 
 
 def ensure_tools_registered() -> None:
