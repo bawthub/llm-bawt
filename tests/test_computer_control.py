@@ -322,6 +322,28 @@ def test_a_late_off_leaves_a_newer_bots_hold_alone(status):
     _run(scenario)
 
 
+def test_a_claim_still_being_checked_counts_as_later_than_a_request_asked_meanwhile(monkeypatch):
+    async def scenario(client):
+        await _act(client, "vex")
+        late = {}
+
+        async def slow_check(_turn_id):
+            if not late:  # nova asks, and its companion sees "off", while byte's claim waits
+                late["waiter"] = asyncio.create_task(control.ask(
+                    client, bot_id="nova", user_id=USER, action={"kind": "screenshot"}))
+                while not (rows := await client.xrange(f"events:nova:{USER}")):
+                    await asyncio.sleep(0.005)
+                late["event"] = json.loads(rows[0][1]["payload"])
+            return True
+
+        monkeypatch.setitem(globals(), "_turn_ended", slow_check)
+        assert (await _act(client, "byte"))["status"] == "done"
+        assert await _reply(client, late["event"], "off", bot="nova", computer="desk")
+        await late["waiter"]
+        assert json.loads(await client.get(control.hold_key(USER, "desk")))["bot_id"] == "byte"
+    _run(scenario)
+
+
 def test_the_refusal_is_plain(monkeypatch):
     _tool(monkeypatch, {"status": "busy", "computer": "desk", "held_by": "nova", "since": time.time() - 185})
     [info] = asyncio.run(computer_tools.computer_use("vex", "screenshot"))

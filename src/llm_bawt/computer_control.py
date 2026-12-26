@@ -62,10 +62,13 @@ def hold_key(user_id: str, computer: str) -> str:
     return f"computer:hold:{json.dumps([user_id, computer.lower()])}"
 
 
-async def redis_time(client) -> float:
-    """Redis's own clock, so times written by different processes compare."""
-    seconds, micros = await client.time()
-    return seconds + micros / 1_000_000
+def claims_key(user_id: str) -> str:
+    """Counts the user's claims, going up in the same transaction as each one.
+
+    A request notes the count when it is asked, so a claim numbered above it
+    was made later. Never expires: a restart from 0 would reorder them.
+    """
+    return f"computer:claims:{json.dumps(user_id)}"
 
 
 def valid_request_id(value: str) -> bool:
@@ -117,7 +120,7 @@ async def ask(client, *, bot_id: str, user_id: str, action: dict, computer: str 
     event = new_event(bot_id=bot_id, user_id=user_id, action=action, computer=target)
     rid = event["request_id"]
     await client.hset(request_key(rid), mapping=owner_fields(bot_id, user_id) | {
-        "turn_id": turn_id or "", "asked": await redis_time(client)})
+        "turn_id": turn_id or "", "asked": await client.get(claims_key(user_id)) or 0})
     await client.expire(request_key(rid), KEY_TTL_SECONDS)
     try:
         await publish_user_event(client, bot_id, user_id, json.dumps(event, ensure_ascii=False))
@@ -199,7 +202,10 @@ async def _record(pipe, *, request_id: str, owner: dict, claim: str, reply: dict
         return False
     raw = await pipe.get(hold)
     held = json.loads(raw) if raw else None
-    now = await redis_time(pipe)
+    claims = claims_key(owner["user_id"])
+    if status == "claimed":
+        await pipe.watch(claims)
+        number = int(await pipe.get(claims) or 0) + 1
     accepted = True
     if status == "claimed" and held and held["bot_id"] != owner["bot_id"]:
         accepted = bool(held["turn_id"]) and await turn_ended(held["turn_id"])
@@ -211,12 +217,13 @@ async def _record(pipe, *, request_id: str, owner: dict, claim: str, reply: dict
         mine = {"bot_id": owner["bot_id"], "turn_id": row.get("turn_id") or ""}
         same = held and {k: held[k] for k in mine} == mine
         pipe.hset(key, "claim", claim)
+        pipe.set(claims, number)
         pipe.set(hold, json.dumps(mine | {"since": held["since"] if same else time.time(),
-                                          "request": request_id, "claimed": now}), ex=HOLD_SECONDS)
+                                          "request": request_id, "number": number}), ex=HOLD_SECONDS)
     elif status == OFF or reply.get("on") is False:
         # Switched off, whoever had it. The companion looked after this request
         # was asked, so a late reply says nothing about a claim made since.
-        if held and (held["request"] == request_id or held["claimed"] < float(row["asked"])):
+        if held and (held["request"] == request_id or held["number"] <= int(row["asked"])):
             pipe.delete(hold)
     elif held and held["bot_id"] == owner["bot_id"]:
         pipe.expire(hold, HOLD_SECONDS)
