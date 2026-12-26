@@ -24,6 +24,7 @@ model iteration, so pricing it would understate the cost.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import time
@@ -209,6 +210,20 @@ class ApiBalanceStore:
             row = self._select(conn, provider)
         return BalanceRow(*row) if row is not None else None
 
+    def confirm_absent(self, provider: str, *, connection=None) -> tuple[BalanceRow | None, float]:
+        """Re-read a missing row under the write lock: (row, unix time that orders it).
+
+        Every write stamps its time under this lock, so a balance set after this
+        read always carries a later time, and a clear before it an earlier one.
+        """
+        with contextlib.nullcontext(connection) if connection is not None else self.engine.begin() as conn:
+            _lock_provider(conn, provider)
+            row = self._select(conn, provider)
+            if row is not None:
+                row = BalanceRow(*row)
+                return row, row.updated_at.timestamp()
+            return None, time.time()
+
     def set_anchor(self, provider: str, amount: Decimal) -> BalanceRow:
         """Anchor = amount as of now (app clock, like turn created_at); counter restarts.
 
@@ -320,9 +335,12 @@ def balance_update_for_turn(engine, token_usage_json: Any, *, connection=None) -
             # that transaction's new counter, not a second connection's old one.
             raw = ApiBalanceStore._select(connection, adapter.provider)
             row = BalanceRow(*raw) if raw is not None else None
+        if row is None:
+            row, updated = ApiBalanceStore(engine).confirm_absent(adapter.provider, connection=connection)
+        else:
+            updated = row.updated_at.timestamp()
         balance, _reason = anchored_balance(row, adapter.credential_connected_at())
     except Exception:
         logger.warning("balance_update read failed for %s; sending refresh", adapter.provider, exc_info=True)
         return refresh
-    updated = row.updated_at.timestamp() if row is not None else time.time()
     return {**update, "balance": balance.model_dump() if balance else None, "updated_at": updated}

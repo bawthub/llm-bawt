@@ -45,7 +45,10 @@ Support level differs by adapter. The canonical response carries `kind`:
 `subscription_windows` uses `limits[]`, while `balance` uses `balance` (and
 `spend` where reported) with `balance_supported=true`. Every report, including
 error and no-balance reports, also carries `manual_balance_supported`: true
-only when the balance write routes accept an anchor (anchor mode). Unrecognized
+only when the balance write routes accept an anchor (anchor mode).
+Anchor-mode reports also carry `balance_updated_at`, stamped under the
+provider's write lock even when no balance is set, so clients can order a clear
+against saves and turns. Unrecognized
 paths are unavailable; a model name alone never selects a subscription
 credential. Local engines and the custom `openai-compatible` path have no
 known billing account and stay unavailable.

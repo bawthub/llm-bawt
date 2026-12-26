@@ -171,8 +171,13 @@ def _with_anchored_balance(adapter: UsageAdapter, snap: ProviderUsage) -> Provid
 
     out = snap.model_copy(deep=True)
     try:
-        balance, reason = anchored_balance(adapter.anchored_balance_row(_balance_store()),
-                                           adapter.credential_connected_at())
+        store = _balance_store()
+        row = adapter.anchored_balance_row(store)
+        if row is None:
+            row, out.balance_updated_at = store.confirm_absent(adapter.provider)
+        else:
+            out.balance_updated_at = row.updated_at.timestamp()
+        balance, reason = anchored_balance(row, adapter.credential_connected_at())
     except Exception as exc:  # noqa: BLE001 — unknown credit is shown as unknown, never as zero
         logger.warning("Balance read failed for %s: %s", adapter.provider, type(exc).__name__)
         balance, reason = None, "API balance unavailable"

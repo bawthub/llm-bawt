@@ -102,6 +102,9 @@ class ProviderUsage(BaseModel):
     limits: list[UsageLimit] = Field(default_factory=list)
     spend: UsageSpend | None = None
     balance: UsageBalance | None = None
+    # Anchored balances, set or not: fractional unix seconds that order this
+    # report's balance against other writes and turn_complete updates.
+    balance_updated_at: float | None = None
     balance_supported: bool = False  # new-server capability; older spend servers must not accept an anchor
     # True only when PUT/DELETE /v1/usage/{provider}/balance accept a manual anchor
     # (balance_mode "anchor"); false when the provider's own API is authoritative.

@@ -121,6 +121,47 @@ def test_zero_is_a_known_balance_and_clear_restores_unset(rig):
     assert anchored_balance(None, None)[0] is None
 
 
+def _balance_report(rig, monkeypatch):
+    from llm_bawt.service import usage as usage_registry
+
+    adapter = usage_registry.get_adapter(PROVIDER)
+    monkeypatch.setattr(usage_registry, "_balance_store", lambda: rig[1])
+    monkeypatch.setattr(adapter, "credential_connected_at", lambda: None)
+    return usage_registry._with_anchored_balance(adapter, adapter._base(status="ok", available=True))
+
+
+def test_reports_order_a_clear_between_the_balances_around_it(rig, monkeypatch):
+    # TASK-4348: all of this happens within one second.
+    before = rig[1].set_anchor(PROVIDER, Decimal("20"))
+    assert _balance_report(rig, monkeypatch).balance_updated_at == before.updated_at.timestamp()
+    rig[1].clear(PROVIDER)
+    cleared = _balance_report(rig, monkeypatch)
+    turn = balance_update_for_turn(rig[0].engine, _usage(0.5))
+    after = rig[1].set_anchor(PROVIDER, Decimal("30"))
+    assert cleared.balance is None and turn["balance"] is None
+    assert before.updated_at.timestamp() < cleared.balance_updated_at <= turn["updated_at"] < after.updated_at.timestamp()
+
+
+def test_a_missing_balance_waits_for_a_save_in_flight(rig, monkeypatch):
+    from llm_bawt.service.usage import balance as balance_module
+
+    saving = {}
+    real_recount = balance_module._recount
+
+    def read_during_the_save(conn, provider):
+        # The new row is stamped but not committed: this read starts after that stamp.
+        saving["reader"] = pool.submit(_balance_report, rig, monkeypatch)
+        wait_blocked_by(rig[0].engine, conn.execute(text("SELECT pg_backend_pid()")).scalar_one(), saving["reader"])
+        real_recount(conn, provider)
+
+    monkeypatch.setattr(balance_module, "_recount", read_during_the_save)
+    with ThreadPoolExecutor(1) as pool:
+        row = rig[1].set_anchor(PROVIDER, Decimal("20"))
+        report = saving["reader"].result(10)
+    assert report.balance.remaining_usd == 20
+    assert report.balance_updated_at == row.updated_at.timestamp()
+
+
 def test_an_ended_turn_is_charged_once_whatever_a_late_writer_says(rig):
     rig[1].set_anchor(PROVIDER, Decimal("100"))
     turn = _turn(rig, _usage(2.5))

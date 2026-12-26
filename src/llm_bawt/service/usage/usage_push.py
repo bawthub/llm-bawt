@@ -94,7 +94,8 @@ def usage_event(report: Any, access_path_key: str, adapter: Any) -> dict | None:
 
 
 def _fingerprint(event: dict) -> str:
-    report = {key: value for key, value in event["report"].items() if key != "cached"}
+    # A provider with no balance gets a new balance_updated_at on every read.
+    report = {key: value for key, value in event["report"].items() if key not in ("cached", "balance_updated_at")}
     return json.dumps(report, sort_keys=True, default=str)
 
 

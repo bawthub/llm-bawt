@@ -75,7 +75,8 @@ def test_a_cleared_anchor_is_pushed_as_no_balance():
 def test_an_unchanged_report_is_published_once(subscriber):
     adapter = _adapter(None)
     first = usage_push.usage_event(_report(kind="subscription_windows", balance=None), "p", adapter)
-    again = usage_push.usage_event(_report(kind="subscription_windows", balance=None, cached=True), "p", adapter)
+    again = usage_push.usage_event(_report(kind="subscription_windows", balance=None, cached=True,
+                                           balance_updated_at=1_700_000_000.5), "p", adapter)
     assert asyncio.run(usage_push._publish(first, "acme")) is True
     assert asyncio.run(usage_push._publish(again, "acme")) is False
     assert len(subscriber.events) == 1
