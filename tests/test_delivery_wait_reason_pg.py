@@ -89,6 +89,28 @@ def test_hydrate_rows_and_lifecycle_event_carry_the_reason(gated):
     assert event["wait_reason"] == HOLD
 
 
+@pytest.mark.parametrize("evidence", [None, "run", "saved"])
+def test_a_failed_send_says_whether_the_bot_had_it(gated, evidence):
+    """TASK-4468: a turn that broke midway is not a message that never arrived."""
+    bot = gated.bot()
+    deliveries, record = _chat_row(gated, bot)
+    claim = deliveries.claim_next(bot, claim_owner="worker", steer_capable=False)
+    assert deliveries.mark_transport_accepted(record.id, claim.claim_token)
+    with deliveries.engine.begin() as conn:
+        if evidence == "run":
+            conn.execute(sa_text("UPDATE turn_logs SET agent_request_id='req-1' WHERE id=:id"),
+                         {"id": record.turn_id})
+        elif evidence == "saved":
+            conn.execute(sa_text("""
+                INSERT INTO messages (bot_id, id, role, content, timestamp)
+                VALUES (:bot, :id, 'user', 'hi', 1)
+            """), {"bot": bot, "id": record.user_message_id})
+    failed = deliveries.fail_claim(record.id, claim.claim_token, "broke")
+    event = asyncio.run(lifecycle_event(deliveries.engine, failed, default_user="u"))
+    assert event["status"] == "FAILED"
+    assert event["failed_after_start"] is (evidence is not None)
+
+
 def test_a_bot_message_waits_behind_a_user_stop_and_relabels(gated):
     """TASK-4004: the hold the user's own chat runs past does hold a bot's message."""
     from llm_bawt.delivery.store import InterBotDeliveryStore

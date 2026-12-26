@@ -12,6 +12,8 @@ import logging
 import time
 from typing import Any
 
+from sqlalchemy import text as sa_text
+
 from ..delivery.store import DELIVERED, DISPATCHING, FAILED, QUEUED, DeliveryRecord
 from ..delivery.ledger import delivery_audience, proven_schedule
 from ..delivery.steer_fence import steer_uncertain
@@ -23,10 +25,11 @@ _MAINTENANCE_STATES = {QUEUED: "queued", DISPATCHING: "started", DELIVERED: "com
 
 
 async def lifecycle_event(engine, record: DeliveryRecord, *, default_user: str | None) -> dict[str, Any]:
-    """:func:`delivery_event` plus a waiting row's ``wait_reason`` and ``held_message``.
+    """:func:`delivery_event` plus a waiting row's ``wait_reason`` and ``held_message``,
+    and a FAILED row's ``failed_after_start``.
 
     A failed read publishes the event without it: the UI keeps its turn
-    wording, or shows no waiting bubble.
+    wording, shows no waiting bubble, or calls the message not delivered.
     """
     from .delivery_wait_reason import record_wait_reason
     from .held_messages import held_messages
@@ -46,7 +49,29 @@ async def lifecycle_event(engine, record: DeliveryRecord, *, default_user: str |
     # The words go only to the user whose conversation the message is in.
     if held and held["user_id"] == event["user_id"]:
         event["held_message"] = held
+    if record.status == FAILED:
+        try:
+            event["failed_after_start"] = await asyncio.to_thread(_target_got_message, engine, record)
+        except Exception:  # noqa: BLE001 - the lifecycle event still goes out
+            logger.warning("could not read whether a failed delivery had started", exc_info=True)
     return event
+
+
+def _target_got_message(engine, record: DeliveryRecord) -> bool:
+    """Whether a FAILED delivery's target had the message before its turn failed.
+
+    FAILED covers a message that never arrived and a turn that broke midway.
+    The turn is bound to an agent run, or the message is in the conversation,
+    only in the second case. Transport acceptance is stamped before either.
+    """
+    if engine is None:
+        return False
+    with engine.connect() as conn:
+        return bool(conn.execute(sa_text("""
+            SELECT EXISTS (SELECT 1 FROM turn_logs WHERE id=:turn AND agent_request_id IS NOT NULL)
+                OR EXISTS (SELECT 1 FROM messages WHERE bot_id=:bot AND id=:message)
+        """), {"turn": record.turn_id, "bot": record.target_bot_id,
+               "message": record.user_message_id}).scalar_one())
 
 
 def delivery_event(record: DeliveryRecord, *, default_user: str | None,
