@@ -25,6 +25,8 @@ WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 _MONTH = "(?:" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")\.?"
 _DAY = r"(?:[12][0-9]|3[01]|0?[1-9])(?:st|nd|rd|th)?"
 _YEAR = r"(?:19|20)[0-9]{2}"
+# One word that is only a year, a month or a day: 2026, 2026-10, 2026-10-24T10:00Z.
+DATE_TOKEN = re.compile(rf"{_YEAR}(?:-[0-9]{{2}}(?:-[0-9]{{2}}(?:T[0-9:.]+Z?)?)?)?")
 _LEAD = (r"(?:in|during|from|since|after|before|until|till|through|throughout|"
          r"early|mid|late|end\s+of|start\s+of|of)")
 # Range words turn a date into an open range: since/from/after run to now;

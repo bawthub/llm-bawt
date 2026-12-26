@@ -38,6 +38,8 @@ from .http import BoundedHTTP
 from .postgres import utc_iso
 
 MAX_TASKS = 3
+# One spare, so a task the caller may not read doesn't use up a place.
+SEARCH_TASKS = MAX_TASKS + 1
 # A task record, after the provider's own windowing, is still clipped to a
 # token prefix by the service and shares the global input budget with every
 # other source; a short part keeps six of them affordable.
@@ -49,8 +51,8 @@ REVIEW_PAGE = 50
 # KiB on busy tasks; the aggregate covers three tasks and their authority reads.
 RESPONSE_BYTES = 262_144
 TOTAL_BYTES = 1_048_576
-# Search (1) + per task: row, project, associations, audit, reviews (5) x 3.
-MAX_CALLS = 18
+# Search (1) + per task: row, project, associations, audit, reviews (5) x 4.
+MAX_CALLS = 21
 TASK_SEARCH_SECONDS = 4.0
 _QUERY_TASK = re.compile(r"(?<![A-Za-z0-9])TASK-([1-9][0-9]{0,9})(?![0-9])", re.IGNORECASE)
 # Failures inside one task's reads are that task's problem: it is withheld,
@@ -101,7 +103,7 @@ class TaskSource(SourceProvider):
     @staticmethod
     @asynccontextmanager
     async def reader():
-        """One bounded reader per recall: search plus three full authority checks."""
+        """One bounded reader per recall: search plus each candidate's authority checks."""
         async with httpx.AsyncClient(verify=shared_tls(), timeout=4.0, follow_redirects=False,
                                      auth=service_auth()) as client:
             yield BoundedHTTP(client, max_calls=MAX_CALLS, max_bytes=TOTAL_BYTES)
@@ -120,9 +122,9 @@ class TaskSource(SourceProvider):
         # Existing semantic search only embeds the query and SELECTs rows;
         # it does not call the task-embedding reconciler or persist anything.
         payload = await reader.json("POST", f"{web_url()}{API_PREFIX}/tasks/search/semantic",
-                                    json={"query": query, "limit": MAX_TASKS})
+                                    json={"query": query, "limit": SEARCH_TASKS})
         if (not isinstance(payload, dict) or payload.get("mode") not in {"semantic", "keyword"}
-                or not isinstance(payload.get("results"), list) or len(payload["results"]) > MAX_TASKS):
+                or not isinstance(payload.get("results"), list) or len(payload["results"]) > SEARCH_TASKS):
             raise RecallError("source_unavailable")
         found = tuple(row.get("id") if isinstance(row, dict) else None for row in payload["results"])
         if any(task_ref(ref) is None for ref in found):

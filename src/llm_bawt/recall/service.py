@@ -54,7 +54,11 @@ class Synthesis(BaseModel):
 
 UNANSWERED_NOTE = ("Nothing found answers the question. Ask again with the specific names, "
                    "products or identifiers involved before concluding.")
-PARTLY_ANSWERED_NOTE = "Only part of the question is answered. Ask about the missing part on its own."
+# Added to a miss that names cards, so a title is never read as the answer.
+CLOSEST_TASKS_NOTE = " closest_tasks do not answer it; they are only the nearest cards by subject."
+MAX_CLOSEST_TASKS = 3
+MAX_CLOSEST_TITLE_CHARS = 120
+PARTLY_ANSWERED_NOTE ="Only part of the question is answered. Ask about the missing part on its own."
 MAX_MISSING_PARTS = 3
 MAX_MISSING_CHARS = 160
 # Deliberately narrow, high-confidence backstop: "did/has <bot> say,
@@ -660,6 +664,13 @@ class RecallService:
         if packet["status"] == "insufficient_evidence":
             searched = all(item["status"] in {"ok", "no_match"} for item in coverage.values())
             packet["note"] = UNANSWERED_NOTE if searched else COULD_NOT_CHECK_ALL
+            # A task's own record opens with "TASK-N: title"; only rows that
+            # passed the task source's authority checks are in the evidence.
+            closest = [row.text.split("\n", 1)[0][:MAX_CLOSEST_TITLE_CHARS] for row in evidence
+                       if row.source == "tasks" and "#" not in row.id][:MAX_CLOSEST_TASKS]
+            if closest and not findings:
+                packet["closest_tasks"] = closest
+                packet["note"] += CLOSEST_TASKS_NOTE
         admitted_keys = {(row.source, row.id) for row in evidence}
         for entry in read:
             entry["admitted"] = (entry["source"], entry["id"]) in admitted_keys
@@ -726,5 +737,7 @@ class RecallService:
                 packet["status"] = "partial" if answers.degraded else "insufficient_evidence"
                 packet.pop("missing", None)
                 packet.pop("note", None)
+            elif packet.pop("closest_tasks", None):
+                packet["note"] = packet["note"].removesuffix(CLOSEST_TASKS_NOTE)
             else:
                 raise RecallError("retrieval_budget")

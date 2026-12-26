@@ -422,6 +422,15 @@ def test_exact_literals_match_literally_in_one_pass(rig):
     assert {row.id for row in rows} == {answer, either}
 
 
+def test_a_year_does_not_limit_the_search_to_messages_that_write_it(rig):
+    """TASK-4512: with nothing in the named period, the topic still finds its answer."""
+    answer = rig.add("We put the calendar sync on hold until the provider fixes sign-in.", at=rig.now - 3 * DAY)
+    rig.add("Copyright 2021, all rights reserved.", at=rig.now - 60)
+    for when in ("November 16 2021", "2021-11-16", "2021"):
+        rows = rig.recall(f"Why was the calendar sync put on hold in {when}?")
+        assert rows and rows[0].id == answer, when
+
+
 def test_exact_topic_miss_falls_back_to_authorized_identifier(rig):
     answer = rig.add("TASK-42 was completed and verified.", at=rig.now - 3 * DAY)
     rows = rig.recall("What did TASK-42 decide about scope and notice?")

@@ -13,7 +13,7 @@ from llm_bawt.recall.contracts import (
     SourceProvider, Synthesizer,
 )
 from llm_bawt.prompts.synced_defaults import shipped_body
-from llm_bawt.recall.service import UNANSWERED_NOTE, Finding, RecallService, Synthesis
+from llm_bawt.recall.service import CLOSEST_TASKS_NOTE, UNANSWERED_NOTE, AnswerSet, Finding, RecallService, Synthesis
 from llm_bawt.retrieval.handles import HandleStore
 
 DEFAULT_RECALL_SYSTEM_PROMPT = shipped_body("recall.synthesis.system")
@@ -113,6 +113,31 @@ async def test_failure_distinct_from_no_match_and_irrelevant_evidence():
     insufficient = await RecallService([Source()], Model('{"findings":[]}')).recall(request(), SCOPE)
     assert insufficient["status"] == "insufficient_evidence"
     assert insufficient["note"] == UNANSWERED_NOTE
+
+
+@pytest.mark.asyncio
+async def test_a_miss_names_the_closest_cards_and_says_they_are_not_the_answer():
+    title = "TASK-7: " + "Glass relay " * 30
+    source = Source([
+        Evidence("tasks", "TASK-7#response", "reviewer", "operator", "TASK-7 response:\nPRIVATE DETAIL"),
+        Evidence("tasks", "TASK-7", "reviewer", "operator", title + "\nStatus: REVIEW\nPRIVATE DETAIL")])
+    source.source = "tasks"
+    ask = RecallRequest(query="relay background", sources=("tasks",), output_tokens=400)
+    miss = await RecallService([source], Model('{"findings":[]}')).recall(ask, SCOPE)
+    assert miss["status"] == "insufficient_evidence" and miss["findings"] == []
+    assert miss["closest_tasks"] == [title[:120]]
+    assert miss["note"] == UNANSWERED_NOTE + CLOSEST_TASKS_NOTE
+    assert "PRIVATE" not in compact_json(miss)
+    assert miss["metrics"]["parent_tokens"] == tokens(compact_json(miss)) <= 400
+    found = await RecallService([source], Model()).recall(ask, SCOPE)
+    assert found["findings"] and "closest_tasks" not in found
+
+
+def test_closest_cards_are_dropped_before_a_miss_fails_to_fit():
+    packet = {"status": "insufficient_evidence", "findings": [], "note": UNANSWERED_NOTE + CLOSEST_TASKS_NOTE,
+              "closest_tasks": ["TASK-7: glass relay " * 6] * 3, "metrics": {"parent_tokens": 0}}
+    RecallService._fit(packet, 100, AnswerSet(False, 0))
+    assert "closest_tasks" not in packet and packet["note"] == UNANSWERED_NOTE
 
 
 @pytest.mark.asyncio

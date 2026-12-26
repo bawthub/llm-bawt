@@ -26,7 +26,7 @@ from .contracts import (
 )
 
 from .excerpts import sql_window, terms_for
-from .temporal import time_window
+from .temporal import DATE_TOKEN, time_window
 
 logger = logging.getLogger(__name__)
 
@@ -422,9 +422,11 @@ class MessageSource(PostgresSource):
     @staticmethod
     def exact_literals(query: str) -> tuple[str, ...]:
         # messages_find treats abbreviations and clock times as literals for
-        # browsing; recall must not promote them above topical evidence.
+        # browsing; recall must not promote them above topical evidence. Nor a
+        # year or date: it says when, and as a literal it limits the search to
+        # messages that happen to write it (TASK-4512).
         return tuple(token for token in parse(query[:MAX_QUERY_CHARS]).exact
-                     if not re.fullmatch(
+                     if not DATE_TOKEN.fullmatch(token) and not re.fullmatch(
                          r"(?:[A-Za-z]\.)+[A-Za-z]?|\d{1,2}:\d{2}(?::\d{2})?|B[1-9]\d*-B[1-9]\d*",
                          token, re.IGNORECASE))
 

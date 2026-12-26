@@ -52,7 +52,7 @@ async def test_task_discovery_shared_unassigned_and_unmatched_response_stays_out
     assert all("PRIVATE" not in item.text for item in evidence)
     assert len(reader.calls) <= 15
     assert reader.calls[0][0] == "POST" and reader.calls[0][1].endswith("/search/semantic")
-    assert reader.calls[0][2]["json"] == {"query": "find tool cleanup", "limit": 3}
+    assert reader.calls[0][2]["json"] == {"query": "find tool cleanup", "limit": 4}
     assert all(call[0] == "GET" for call in reader.calls[1:])
     assert evidence.search_mode == "semantic"
     assert all("turns" not in call[1] for call in reader.calls)
@@ -94,7 +94,38 @@ async def test_task_semantic_discovery_preserves_realistic_question():
     reader = Reader()
     result = await TaskSource().search_with(reader, question, SCOPE, ())
     assert len(result) == 1
-    assert reader.calls[0][2]["json"] == {"query": question, "limit": 3}
+    assert reader.calls[0][2]["json"] == {"query": question, "limit": 4}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denied,withheld", [((0,), 1), ((), 0)])
+async def test_a_withheld_task_does_not_use_up_one_of_the_three_places(denied, withheld):
+    ids = ["c" + letter * 24 for letter in "abcd"]
+
+    class Four(Reader):
+        async def json(self, method, url, **kwargs):
+            if url.endswith("/search/semantic"):
+                return {"mode": "semantic", "results": [{"id": ref} for ref in ids]}
+            reply = await super().json(method, url, **kwargs)
+            for number, ref in enumerate(ids):
+                if url.endswith(f"/tasks/{ref}"):
+                    return {**reply, "id": ref, "shortId": f"TASK-{number + 1}",
+                            "agentBotId": "excluded" if number in denied else None}
+            return reply
+
+    result = await TaskSource().search_with(Four(), "cleanup", SCOPE, ())
+    first = len(denied) + 1
+    assert {item.id for item in result} == {f"TASK-{first + n}" for n in range(3)}
+    assert result.withheld == withheld
+
+
+@pytest.mark.parametrize("query,exact", [
+    ("what broke on November 16 2026", ()), ("deploys on 2026-11-16", ()), ("since 2026-11", ()),
+    ("failed at 2026-11-16T10:00Z", ()), ("TASK-42 in 2026", ("TASK-42",)),
+    ("notes-2026-11-16.md", ("notes-2026-11-16.md",)), ("error 20261 on 8642", ("20261", "8642")),
+])
+def test_a_date_is_not_an_exact_identifier(query, exact):
+    assert MessageSource.exact_literals(query) == exact
 
 
 @pytest.mark.asyncio

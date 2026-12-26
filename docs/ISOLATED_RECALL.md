@@ -50,6 +50,9 @@ A single compact JSON text block (no duplicate structured-output copy):
   `tool_calls` and `companion_memory_search` failures carry the same text
   (`COULD_NOT_CHECK` in contracts.py). A complete search that didn't answer says
   so instead.
+- `closest_tasks`: on `insufficient_evidence` with no findings, up to three
+  `TASK-N: title` lines of the authorized cards the model read. The note says
+  they are not the answer (TASK-4512). Dropped first when the packet is too big.
 - `findings`: at most six `{source, id, quote}` entries, with source-owned
   `provenance` (`source_bot`, `session_id`, `at`, `follows`, and `review_ref` only
   when present in the authorized excerpt) and offsets for split quotes. Each
@@ -156,7 +159,7 @@ evidence keeps the stricter caller-user/own-bot rule.
 
 The messages_find parser supplies literal identity terms (TASK-N, SHA prefixes,
 paths and snake_case); recall discards dotted prose abbreviations, bare clock
-times and ranges such as B1-B5 from that exact set. Numbered review queries
+times, years and dates, and ranges such as B1-B5 from that exact set. Numbered review queries
 first search the indexed review marker and list endpoints (r9, B1 and B5),
 requiring any explicit identity such as a task ID before capping candidates.
 An empty focused search falls back to exact and lexical tiers.
@@ -217,8 +220,9 @@ corrects or updates earlier evidence on the same point.
 ### Shared tasks
 
 The existing task API's read policy is shared; assignment is not read authority.
-One read-only semantic-search POST discovers at most three candidates (the
+One read-only semantic-search POST discovers at most four candidates (the
 existing endpoint explicitly labels its keyword fallback if embeddings fail).
+At most three are read; the fourth stands in when one is withheld.
 Explicit IDs bypass discovery. Each candidate is fetched through bounded HTTP,
 then checked against current task/project bot ownership, association user/bot
 provenance, and a complete bounded activity audit before admission to the model.
