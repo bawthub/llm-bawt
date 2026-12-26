@@ -24,7 +24,6 @@ from typing import Any, Callable
 
 import logging
 
-from ..memory.dreams import without_told
 from ..redis_clients import app_redis
 
 logger = logging.getLogger(__name__)
@@ -424,6 +423,8 @@ class EphemeralSink(SessionPersistence):
     def add_terminal_reply(self, snapshot) -> None:
         """Add an ended turn's reply to the session it ran in, if that has not
         ended since. Safe to repeat."""
+        # Imported here: the ops service loads this module and not the dream code.
+        from ..memory.dreams import without_told
         from ..memory.heard_cut import PENDING_CUTS
 
         # A cut keeps the whole reply in the turn log so it can be undone; a
