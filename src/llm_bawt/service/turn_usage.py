@@ -106,7 +106,7 @@ def catalog_turn_cost(usage: dict[str, Any], catalog: Any, model_ref: str | None
     if not isinstance(totals, dict) or endpoint is None:
         return None
     pricing = dict(getattr(endpoint, "pricing", None) or list_rates(
-        endpoint.access_path.vendor, endpoint.access_path.auth_mechanism, endpoint.upstream_model_id, wait=False) or {})
+        endpoint.access_path.vendor, endpoint.access_path.auth_mechanism, endpoint.upstream_model_id) or {})
     if not pricing:
         return None
     if "output_tokens" not in totals or "max_request_input_tokens" not in totals:
@@ -145,12 +145,12 @@ def catalog_turn_cost(usage: dict[str, Any], catalog: Any, model_ref: str | None
     if any(peak > tier["above"] for tier in pricing.pop("tiers", ())):
         return None  # sums can't say which requests were long
     cache = usage.get("prompt_cache")
-    if isinstance(cache, dict) and cache.get("sdk_ttl") == "1h" and "cache_write_1h" in pricing:
-        pricing["cache_write"] = pricing["cache_write_1h"]
+    hour_long = isinstance(cache, dict) and cache.get("sdk_ttl") == "1h" and "cache_write_1h" in pricing
     cost = catalog_cost({
         "input_tokens": fresh,
         "cache_read_tokens": cache_read,
         "cache_write_tokens": cache_write,
+        "cache_write_1h_tokens": cache_write if hour_long else 0,
         "output_tokens": output,
     }, pricing)
     return float(cost) if cost is not None else None

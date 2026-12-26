@@ -1,5 +1,6 @@
 """TASK-4295: a metered key whose provider reports tokens, not dollars, is priced from the published list."""
 import json
+import threading
 from decimal import Decimal
 from types import SimpleNamespace as NS
 
@@ -38,6 +39,7 @@ def published(monkeypatch):
     monkeypatch.setattr(openrouter_models.httpx, "get", get)
     monkeypatch.setattr(openrouter_models, "_models", {})
     monkeypatch.setattr(openrouter_models, "_refresh_at", float("-inf"))
+    openrouter_models._known()
     return calls
 
 
@@ -73,14 +75,39 @@ def test_a_direct_claude_turn_is_billed_with_cache_rates():
     assert usage["cost_kind"] == "billed"
 
 
+def test_the_hour_long_part_of_a_cache_write_pays_its_own_rate():
+    usage = bs.normalize_usage(answer(input_tokens=0, output_tokens=0, cache_creation_input_tokens=1000,
+                                      cache_creation={"ephemeral_5m_input_tokens": 400,
+                                                      "ephemeral_1h_input_tokens": 600}))
+    assert bs.catalog_cost(usage, bs.rates_for(CLAUDE)) == Decimal("0.00340000")
+    assert bs.catalog_cost(usage, {"input": 2, "output": 10, "cache_write": 2.5}) is None
+
+
 def test_the_endpoints_own_rates_win():
     assert bs.rates_for({**CLAUDE, "pricing": {"input": 9}}) == {"input": 9}
 
 
-def test_an_unreachable_list_leaves_the_turn_unpriced(monkeypatch):
-    def down(*_args, **_kwargs):
+def test_a_reply_never_waits_for_a_slow_list(monkeypatch):
+    fetching, release = threading.Event(), threading.Event()
+
+    def slow(*_args, **_kwargs):
+        fetching.set()
+        release.wait(10)
         raise OSError
-    monkeypatch.setattr(openrouter_models.httpx, "get", down)
+
+    monkeypatch.setattr(openrouter_models.httpx, "get", slow)
+    monkeypatch.setattr(openrouter_models, "_refresh_at", float("-inf"))
+    try:
+        turn = DirectTurnUsage(CLAUDE)
+        assert fetching.wait(5)
+        turn.record(answer(input_tokens=1_000_000, output_tokens=0))  # the held list still answers
+        assert turn.snapshot()["total_cost_usd"] == 2.0
+    finally:
+        release.set()
+
+
+def test_no_list_leaves_the_turn_unpriced(monkeypatch):
+    monkeypatch.setattr(openrouter_models, "_models", {})
     turn = DirectTurnUsage(CLAUDE)
     turn.record(answer(input_tokens=10, output_tokens=10))
     assert turn.snapshot()["total_cost_usd"] is None
@@ -114,6 +141,8 @@ def bridge_turn(ttl="5m", peak=1000, model="claude-sonnet-5-6", **rates):
 
 def test_an_interrupted_agent_turn_on_the_key_is_priced_without_waiting_for_the_list(monkeypatch):
     started = []
+    monkeypatch.setattr(openrouter_models, "_models", {})
+    monkeypatch.setattr(openrouter_models, "_refresh_at", float("-inf"))
     monkeypatch.setattr(openrouter_models.threading, "Thread",
                         lambda **kwargs: NS(start=lambda: started.append(kwargs["target"])))
     assert bridge_turn() is None  # nothing held yet: fetched off-thread, never inside the transaction
@@ -125,5 +154,4 @@ def test_an_interrupted_agent_turn_on_the_key_is_priced_without_waiting_for_the_
 
 
 def test_a_turn_with_a_long_request_is_not_priced_from_its_sums():
-    openrouter_models._known()
     assert bridge_turn(model="claude-haiku-5-5", peak=100_001) is None

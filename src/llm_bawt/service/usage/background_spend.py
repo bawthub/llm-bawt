@@ -31,7 +31,7 @@ from typing import Any, Callable
 
 from sqlalchemy import text
 
-from ...openrouter_models import list_rates
+from ...openrouter_models import list_rates, warm_list_rates
 from ...utils.commit_wake import notify_in_transaction
 from . import utility_usage
 from .balance import SOURCE_MAINTENANCE, _CENT_FRACTION, balance_adapter_for_path, charge_ledger_entry
@@ -111,6 +111,10 @@ def normalize_usage(response: Any) -> dict | None:
             "output_tokens": output_tokens,
             "reasoning_tokens": _int(details_out.get("reasoning_tokens")),
         })
+        # Anthropic bills the part of the write kept for an hour at its own rate.
+        hour_long = _int(_as_dict(raw.get("cache_creation")).get("ephemeral_1h_input_tokens"))
+        if hour_long:
+            usage["cache_write_1h_tokens"] = min(hour_long, cache_write)
         # OpenAI counts cache writes inside the input and bills them at their own rate.
         written = _int(details_in.get("cache_write_tokens"))
         if written:
@@ -149,7 +153,8 @@ def catalog_cost(usage: dict, pricing: Any) -> Decimal | None:
             pricing = {**pricing, **tier}
     tokens_by_rate = {"input": usage.get("input_tokens") or 0, "output": usage.get("output_tokens") or 0,
                       "cache_read": usage.get("cache_read_tokens") or 0,
-                      "cache_write": usage.get("cache_write_tokens") or 0}
+                      "cache_write_1h": usage.get("cache_write_1h_tokens") or 0}
+    tokens_by_rate["cache_write"] = (usage.get("cache_write_tokens") or 0) - tokens_by_rate["cache_write_1h"]
     for side in ("input", "output"):
         if f"image_{side}" in pricing:
             image_tokens = usage.get(f"image_{side}_tokens") or 0
@@ -216,6 +221,8 @@ class BackgroundSpendRecorder:
         self.path = str(model_def.get("access_path") or "")
         self.model = model_def.get("model_key") or model_def.get("model_id")
         self.model_def = model_def
+        if not model_def.get("pricing"):
+            warm_list_rates(model_def.get("access_vendor"), model_def.get("auth_mechanism"))
         #: Runs on the owner's own hardware: a call costs $0, not an unknown amount.
         self.free = (model_def.get("type") in ("gguf", "vllm") or model_def.get("access_vendor") == "local"
                      or model_def.get("auth_mechanism") == "none")

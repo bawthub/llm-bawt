@@ -133,22 +133,18 @@ def warm_list_rates(vendor: object, auth_mechanism: object) -> None:
         threading.Thread(target=_known, name="published-models", daemon=True).start()
 
 
-def list_rates(vendor: object, auth_mechanism: object, model_id: str | None, *, wait: bool = True) -> dict | None:
+def list_rates(vendor: object, auth_mechanism: object, model_id: str | None) -> dict | None:
     """What the provider's own metered API charges for a model, or None when not published.
 
     Anthropic and OpenAI answer with token counts and never a dollar cost. A
-    subscription or another vendor's key is not priced here. ``wait=False``
-    reads only the list already held, for callers inside a transaction.
+    subscription or another vendor's key is not priced here. Reads only the list
+    already held and refreshes it off-thread, so no reply or transaction waits.
     """
     if not model_id or not _list_priced(vendor, auth_mechanism):
         return None
-    if wait:
-        known = _known()
-    else:
-        warm_list_rates(vendor, auth_mechanism)
-        known = _models
+    warm_list_rates(vendor, auth_mechanism)
     wanted = _plain(f"{vendor}/{model_id}")
-    by_name = {_plain(key): model.rates for key, model in known.items()}
+    by_name = {_plain(key): model.rates for key, model in _models.items()}
     # A dated snapshot ("-20250929", "-2025-09-29") costs what its model costs.
     return by_name.get(wanted) or by_name.get(re.sub(r"-(\d{8}|\d{4}-\d{2}-\d{2}|latest)$", "", wanted))
 
