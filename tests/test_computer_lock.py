@@ -236,11 +236,18 @@ def test_every_agent_turn_carries_the_lock_to_its_bridge(engine, monkeypatch, al
     monkeypatch.setattr("agent_bridge.subscriber.RedisSubscriber", Subscriber)
     backend = module.AgentBridgeBackend()
     config = {"bot_id": "sample", "user_id": "operator", "model": "test-model"}
+    attachment = {"mimeType": "text/csv", "content": "bWFyaWdvbGQ=", "filename": "a.csv", "save_only": True}
     if not allowed:
         with pytest.raises(access.BackendNotLockable):
             list(backend.stream_raw("hello", config))
         assert not sent
     monkeypatch.setattr(backend, "name", "codex")
+    # TASK-4511: a locked bot can't open a saved file, so its text is in the message.
+    list(backend.stream_raw("hello", config, attachments=[attachment]))
+    assert ("marigold" in sent["message"]) is not allowed
+    assert sent["attachments"] == ([attachment] if allowed else [])
+    list(backend.stream_raw("/compact", config, attachments=[attachment]))
+    assert sent["message"] == "/compact" and sent["attachments"] == [attachment]
     list(backend.stream_raw("hello", config))
     assert sent["computer_access"] == (None if allowed else lock.LOCKED)
     assert sent["message"].endswith("hello") and (sent["message"] == "hello") is allowed

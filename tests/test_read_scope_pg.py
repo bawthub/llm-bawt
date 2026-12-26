@@ -134,3 +134,17 @@ def test_lookup_by_id_returns_only_its_scope(rows, user, scope):
         if around:
             seen = [m["id"] for m in (*around["before"], around["message"], *around["after"])]
             assert sorted(seen) == sorted(expected)
+
+
+def test_only_the_user_who_attached_a_file_has_it_in_that_chat(rows):
+    """TASK-4511: what attachment_get may read as text."""
+    with rows.engine.begin() as conn:
+        conn.execute(text("ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachments jsonb"))
+        for row_id, asset in (("human", "ma_mine"), ("reply", "ma_bots"), ("other_user", "ma_theirs"),
+                              ("in_private", "ma_private")):
+            conn.execute(text("UPDATE messages SET attachments = CAST(:refs AS jsonb) WHERE id = :id"),
+                         {"id": row_id, "refs": f'[{{"asset_id": "{asset}", "kind": "file"}}]'})
+    reader = PostgreSQLMessageMixin()
+    reader.engine, reader.bot_id, reader._messages_table_name = rows.engine, "pub", "messages"
+    assert [a for a in ("ma_mine", "ma_bots", "ma_theirs", "ma_private", "ma_none")
+            if reader.user_attached(a, user_id=USER)] == ["ma_mine"]

@@ -30,7 +30,7 @@ from agent_bridge.events import AgentEventKind
 from agent_bridge.logfmt import bind_log_context, carry_log_context
 
 from .base import AgentBackend
-from .bridge_command import bridge_command
+from .bridge_command import _number, bridge_command
 from .bridge_run_events import (
     AgentToolCall,
     RunEventTranslator,
@@ -41,7 +41,7 @@ from ..seed_framing import resolve_seed_framing
 from ..computer_access import turn_lock, with_locked_notice
 from ..setting_definitions import SETTING_DEFINITIONS
 from ..room_freeze_notice import room_freeze_state, with_room_freeze_notice
-from ..turn_cutoff_notice import with_cutoff_notice
+from ..turn_cutoff_notice import is_session_command, with_cutoff_notice
 from ..service.turn_stream_context import (
     SPEECH_IDLE_ITEM,
     SPEECH_IDLE_S,
@@ -374,6 +374,14 @@ class AgentBridgeBackend(AgentBackend):
                 prompt, computer_state, bot_id=str(config.get("bot_id") or "").strip() or None,
                 reset_action=config.get("bridge_reset_action"),
             )
+            # TASK-4511: the bot can't open files then, so it gets their text.
+            if computer_state is not None and attachments and not is_session_command(
+                    prompt, config.get("bridge_reset_action")):
+                from ..service.chat_turn_files import locked_turn_files
+
+                prompt, attachments = locked_turn_files(
+                    prompt, attachments, window=_number(config.get("context_window")),
+                    private_session=bool(_private_session(config.get("thread_session_id"))))
 
         # TASK-1579: a non-empty seed carries its registry framing, resolved
         # here at dispatch so bot overrides apply and bridges hold no copy.

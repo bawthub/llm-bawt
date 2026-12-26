@@ -146,5 +146,5 @@ def stored_files(refs: list[dict] | None, media_store: Any, *, log: Any) -> list
             out.append(_unavailable(getattr(meta, "mime_type", None) or "application/octet-stream",
                                     getattr(meta, "filename", None), "it could not be read from storage"))
             continue
-        out.append(_file_entry(raw, clean_mime(mime), name))
+        out.append({**_file_entry(raw, clean_mime(mime), name), "asset_id": asset_id})
     return out

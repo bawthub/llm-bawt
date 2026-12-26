@@ -1,4 +1,4 @@
-"""``attachment_get``: load an uploaded image into the turn (TASK-471).
+"""``attachment_get``: load an upload into the turn (TASK-471, TASK-4511).
 
 A bot is often handed an image only as a reference: a chat upload id
 (``ma_…``), a chat upload URL, a task-UI serve path
@@ -11,6 +11,8 @@ an MCP image block, which works in every harness and in headless runs.
   which is what vision inlining uses elsewhere).
 - Task-UI uploads are fetched from BawtHub's serve route on its internal
   address (``service_urls.web_url``), which needs no sign-in.
+- A text file or PDF the user attached in the calling bot's own chat comes back
+  as text, a chunk at a time. No other stored file can be read this way.
 - A task reference returns that card's images, up to ``max_images``.
 """
 
@@ -23,10 +25,13 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 from mcp.server.mcpserver import Image
 
+from llm_bawt.bot_access import BotAccessError
 from llm_bawt.media.asset_kinds import image_format
+from llm_bawt.media.file_text import NoText, file_text
 from llm_bawt.service_urls import web_url
 from llm_bawt.task_refs import short_task_ref
 
+from .bot_access_identity import signed_caller
 from .media_generation_tools import may_read_asset
 from .registry import mcp
 from .tool_access import Access
@@ -37,6 +42,45 @@ from mcp.types import ToolAnnotations
 #: Refuse anything larger: an image block this big is not useful in context.
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_IMAGES_CAP = 8
+#: Characters of a file's text one call returns, and the largest file it reads.
+TEXT_CHUNK_CHARS = 20_000
+MAX_FILE_BYTES = 100 * 1024 * 1024
+
+
+def _read_attached_text(asset_id: str, start: int) -> dict[str, Any] | None:
+    """A chunk of an attached file's text, or None when the upload is a picture (or unknown)."""
+    from llm_bawt.media import get_media_store
+    from llm_bawt.media.object_store import BlobBackendUnavailable
+    from llm_bawt.memory.storage import get_storage
+
+    store = get_media_store()
+    asset = store.stat(asset_id)
+    if asset is None or asset.kind == "image":
+        return None
+    try:
+        caller = signed_caller()
+    except BotAccessError as exc:
+        raise ImageRefError("a file's text can only be read by a bot in its own turn") from exc
+    if not may_read_asset(store, asset_id) or not get_storage().get_backend(caller.bot_id).user_attached(
+            asset_id, user_id=caller.user_id):
+        raise ImageRefError(f"upload {asset_id} isn't a file attached in this chat")
+    if (asset.size_bytes or 0) > MAX_FILE_BYTES:
+        raise ImageRefError(f"{asset_id} is larger than 100 MB")
+    end = start + TEXT_CHUNK_CHARS
+    try:
+        raw, mime = store.read_variant(asset_id, "original")
+        text, complete = file_text(raw, mime, asset.filename, enough=end)
+    except NoText as exc:
+        raise ImageRefError(f"can't read {asset.filename or asset_id}: {exc}") from exc
+    except (LookupError, FileNotFoundError) as exc:
+        raise ImageRefError(f"upload {asset_id} has no stored file") from exc
+    except BlobBackendUnavailable as exc:
+        raise ImageRefError(f"upload storage is unavailable for {asset_id}") from exc
+    chunk = {"filename": asset.filename, "mime_type": mime, "text": text[start:end],
+             "text_next": end if len(text) > end else None}
+    if chunk["text_next"] is None and not complete:
+        chunk["note"] = "the file goes on, but no more of it can be read"
+    return chunk
 
 
 def _read_chat_upload(asset_id: str) -> bytes:
@@ -97,17 +141,22 @@ async def _task_image_refs(task_ref: str) -> list[str]:
 @mcp.tool(
     name="attachment_get",
     access=Access.NOT_HISTORY,
-    description="See an uploaded image: ma_ id, upload URL/path, or TASK-N for its card images.",
+    description=(
+        "See an uploaded image (ma_ id, upload URL/path, or TASK-N for its card images) or read a "
+        "text file or PDF attached in this chat."
+    ),
     structured_output=False,
     annotations=ToolAnnotations(readOnlyHint=True),
 )
-async def attachment_get(ref: str, max_images: int = 4) -> list[Any]:
-    """Load an uploaded image into this turn so you can see it.
+async def attachment_get(ref: str, max_images: int = 4, text_from: int = 0) -> list[Any]:
+    """Load an uploaded image, or an attached file's text, into this turn.
 
     ``ref``: a chat upload id (``ma_…``), an upload URL or path (chat upload
     or ``/api/uploads/serve/…``, with or without the BawtHub host), or a
     task (``TASK-N``) to load that card's images (in stored order, at most
     ``max_images``, capped at 8). No host or sign-in needed.
+    A text file or PDF the user attached in your chat with them returns
+    ``text``, 20,000 characters from ``text_from``; pass ``text_next`` to read on.
     Returns image blocks plus a short info entry; a reference that can't be
     loaded comes back as ``{"ref", "error"}`` without failing the others.
     """
@@ -119,6 +168,11 @@ async def attachment_get(ref: str, max_images: int = 4) -> list[Any]:
             if not refs:
                 return [{"ref": value.upper(), "images": 0, "note": "this task has no images"}]
         else:
+            asset_id, _stored = parse_image_ref(value)
+            if asset_id:
+                chunk = await asyncio.to_thread(_read_attached_text, asset_id, max(0, int(text_from or 0)))
+                if chunk is not None:
+                    return [{"ref": value, **chunk}]
             refs = [value]
     except ImageRefError as exc:
         return [{"ref": value, "error": str(exc)}]
