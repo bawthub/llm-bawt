@@ -23,12 +23,10 @@ from llm_bawt.utils import alembic_state, schema
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0057_unshown_stories"
+HEAD = "0058_going_back"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
-                "quiesce_run_sightings", "ops_host_access")
-#: Made by 0002, dropped by 0053.
-DROPPED_TABLES = {"ops_release_runs", "ops_release_events"}
+                "ops_release_runs", "ops_release_events", "quiesce_run_sightings", "ops_host_access")
 
 
 @pytest.fixture
@@ -83,11 +81,11 @@ def test_the_previous_release_and_an_early_install_end_with_the_same_tables(make
     from tests.test_alembic_turn_logs_pg import assert_same, owned
 
     revision = revision_module(name)
-    tables = set(getattr(revision, "TABLES", None) or revision.TABLE) - DROPPED_TABLES
+    tables = getattr(revision, "TABLES", None) or revision.TABLE
     fresh = make_db()
     assert alembic_state.upgrade_on_startup(fresh) == HEAD
     expected = owned(fresh, tables)
-    assert {row[0] for row in expected["columns"]} == tables
+    assert {row[0] for row in expected["columns"]} == set(tables)
 
     def existing_install():
         engine = make_db()
@@ -129,20 +127,23 @@ def test_the_models_match_what_is_created(make_db):
 def test_an_early_install_keeps_its_rows_and_settings(make_db):
     engine = make_db()
     load_previous_release(engine)
-    assert DROPPED_TABLES <= set(inspect(engine).get_table_names())
+    release = revision_module("0002_ops_store")
     with Session(engine) as session:
         for slug, approval in (("asks", True), ("free", False)):
             session.add(OpsOperation(id=slug, slug=slug, title=slug, version=3, approval_required=approval))
         session.commit()
     with engine.begin() as conn:
-        conn.exec_driver_sql("ALTER TABLE ops_operations DROP COLUMN notify_bell")
+        run = conn.exec_driver_sql
+        run("ALTER TABLE ops_operations DROP COLUMN notify_bell")
+        for column in release.REMOVED_RELEASE_COLUMNS:
+            run(f"ALTER TABLE ops_release_runs ADD COLUMN {column} TEXT")
 
     assert alembic_state.upgrade_on_startup(engine) == HEAD
 
     with engine.connect() as conn:
         assert conn.exec_driver_sql("SELECT slug, approval_required, notify_bell FROM ops_operations ORDER BY slug"
                                     ).all() == [("asks", True, False), ("free", False, False)]
-    assert not DROPPED_TABLES & set(inspect(engine).get_table_names())
+    assert not release.REMOVED_RELEASE_COLUMNS & {c["name"] for c in inspect(engine).get_columns("ops_release_runs")}
     for _start in range(2):  # opening the store records each operation's current version, once
         store = ops_store.OpsStore(None, engine=new_process(engine))
         assert [store.list_revisions(slug)[1] for slug in ("asks", "free")] == [1, 1]

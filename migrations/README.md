@@ -32,7 +32,7 @@ the newest active session of each pair and builds the index.
 `vector` and `pg_trgm` extensions, and the stored search column with its functions, trigger
 and index. Where message search is missing or broken, it re-indexes every message.
 `0023_companion_memory` owns `companion_moments`. It drops `companion_digests`, whose digests mixed people.
-It also made `companion_moment_cursors` and `companion_person_digests`, which 0054 drops. v0.1.222 creates that table again after a rollback. Moments from then are given to the person who was talking.
+It also made `companion_moment_cursors` and `companion_person_digests`, which nothing uses since v0.1.226. v0.1.222 creates that table again after a rollback. Moments from then are given to the person who was talking.
 `0024_approvals` owns `tool_approval_policies`, `tool_approval_policy_revisions`,
 `tool_approval_requests`, `tool_approval_decisions` and `approval_approver_fanout`. Where the
 check on pending MCP requests is missing, it closes the ones nothing could carry out, then adds it.
@@ -73,12 +73,12 @@ It also gives every scope that had `companion_memory` on the new `companion_styl
 `0047_missed_dismissed` adds `prompt_occurrences.missed_dismissed_at`.
 `0048_gate_stopped_user` owns `user_stop_hold_owners`, whose turn a queue hold is from.
 `0050_media_models` owns `media_models`, the picture and video models in the library and each kind's default.
-`0053_drop_release_runs` drops `ops_release_runs` and `ops_release_events`; the ops job records a release.
-`0054_memory_leftovers` drops the two tables the nightly memory update replaced, and deletes the profile
-maintenance job with its runs, prompt and interval setting.
+`0053_drop_release_runs` does nothing any more; `ops_release_runs` and `ops_release_events` are unused and stay until a later release.
+`0054_memory_leftovers` deletes the profile maintenance job with its runs, prompt and interval setting.
 `0055_any_report_topic` widens the topic columns of `topic_watches` and `topic_reports`, so a report can be about typed words.
 `0056_open_tools_index` adds the index on tool calls still open, which the startup recovery check looks for.
 `0057_unshown_stories` adds `topic_stories.unshown`, the stories a report had no room for.
+`0058_going_back` puts right a database that ran 0053 and 0054 before they shipped.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.
@@ -123,12 +123,15 @@ revision. `tests/test_schema_ddl_ratchet.py` counts the runtime DDL still left i
 
 ## Changing an ops or gate table
 
-The ops reconciler runs from its own pinned image. Raise the number in
-`migrations/ops_schema_version` in the same change as any migration that alters an
-ops or gate table: each upgrade copies it to `schema_contracts`, an older reconciler
-then reports itself stale, and a source restart onto that commit is refused until the
-ops images are repinned. `tests/test_ops_schema_version_pg.py` fails if you forget.
-Migrations of other tables need no repin.
+An update that fails puts the previous release back on the migrated database, so that
+release's ops service must be able to work there. Remove a table or column in two
+releases: first stop using it, then drop it. Then update the fingerprint in
+`tests/test_ops_schema_version_pg.py`, which fails until you do.
+
+Raising the number in `migrations/ops_schema_version` stops the previous release's
+reconciler, so a failed update can't go back. It also refuses a source restart onto
+that commit until the ops images are repinned. Raise it only where an older ops
+service would do damage.
 
 ## Baseline schema reference
 

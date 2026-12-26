@@ -26,8 +26,8 @@ pytestmark = pytest.mark.integration
 TABLES = set("""
     access_paths agent_content_lineage agent_content_turns agent_content_write_decisions
     api_balance_ledger api_balances approval_approver_fanout bawthub_auth_secrets bot_admin_calls bot_dreams bot_portraits bot_profile_changes bot_profile_tags
-    bot_profiles bot_secret_reveals bot_slug_aliases bot_tag_catalog bridge_run_accepts chat_pending_questions commit_authoring_turns companion_memory_deleted companion_memory_pauses companion_memory_updates
-    companion_moments computer_access delivery_events entity_profile_attributes
+    bot_profiles bot_secret_reveals bot_slug_aliases bot_tag_catalog bridge_run_accepts chat_pending_questions commit_authoring_turns companion_memory_deleted companion_memory_pauses companion_memory_updates companion_moment_cursors
+    companion_moments companion_person_digests computer_access delivery_events entity_profile_attributes
     entity_profiles forgotten_messages gate_escalations gate_members gpu_handoff_plans
     gpu_handoff_resolved_video_jobs gpu_handoff_state gpu_handoff_video_jobs gpu_video_calibrations
     guidance_proposals guidance_run_receipts history_read_cursors
@@ -35,7 +35,7 @@ TABLES = set("""
     llm_response_records mcp_server_grants mcp_servers media_assets media_generations media_models memory_ownership_activations messages
     message_route_eligibility message_routes recall_evidence_ledgers remote_installs remote_outbox
     model_endpoints models new_session_event_outbox notify_log ops_bell_outbox ops_catalog_proposals ops_host_access ops_jobs ops_operation_revisions
-    ops_operations ops_resume_notices playground_artifacts
+    ops_operations ops_release_events ops_release_runs ops_resume_notices playground_artifacts
     playground_retired_blobs playground_versions prompt_occurrences prompt_schedules
     prompt_template_versions prompt_templates quiesce_run_sightings response_audio runtime_settings scheduled_jobs
     schema_contracts schema_revision session_resumption_receipts sessions skill_assignments skill_sources system_events system_gates

@@ -164,8 +164,8 @@ def source_revision(api, spec, container, revision, *, tag, allow_dirty=False):
 
 MIGRATIONS = "migrations"
 #: The one number that says when a pinned ops image is too old for the database.
-#: Raise it with any migration that changes an ops or gate table;
-#: ``tests/test_ops_schema_version_pg.py`` fails until you do.
+#: Raising it also stops an install going back a release; see
+#: "Changing an ops or gate table" in ``migrations/README.md``.
 OPS_SCHEMA_VERSION_PATH = f"{MIGRATIONS}/ops_schema_version"
 
 

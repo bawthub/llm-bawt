@@ -25,11 +25,9 @@ pytestmark = [pytest.mark.integration]
 TABLES = (*OWNED_TABLES, "system_gates", "gate_members", "gate_escalations", "ops_resume_notices")
 
 #: Version -> fingerprint of the ops and gate tables. If this fails, you changed
-#: one of them: raise ``migrations/ops_schema_version`` and ADD a line here.
-#: Never edit an existing line; a pinned ops image relies on it.
+#: one of them: follow "Changing an ops or gate table" in ``migrations/README.md``.
 FINGERPRINTS = {
     1: "35d5b233f4b9372ca31945fcad96fe8e1cef7f1f08ad0653c5be597c82ec9279",
-    2: "e9930caa6094eb4034a2e8bc22902b3d0c86164949ecadcbed50f68fac0787f2",
 }
 
 
@@ -53,6 +51,25 @@ def test_changing_an_ops_table_raises_the_version(make_db):  # noqa: F811
     alembic_state.upgrade_on_startup(engine)
     assert max(FINGERPRINTS) == source_ops_schema_version()
     assert fingerprint(engine) == FINGERPRINTS[source_ops_schema_version()]
+
+
+@pytest.mark.parametrize("start, version", [("0048_gate_stopped_user", 1), ("0057_unshown_stories", 2)])
+def test_the_previous_release_can_come_back_after_a_failed_update(make_db, start, version):  # noqa: F811
+    """From v0.1.225, and from unreleased source that had raised the version and dropped a table."""
+    engine = make_db()
+    stamp(engine, "0001_baseline")
+    alembic_state.upgrade_on_startup(engine)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE schema_contracts SET version = :v"), {"v": version})
+        if version == 2:
+            conn.execute(text("DROP TABLE companion_person_digests"))
+    stamp(engine, start)
+    alembic_state._reset_cache_for_tests()
+    alembic_state.upgrade_on_startup(engine)
+    with engine.connect() as conn:
+        assert database_ops_schema_version(conn) == 1  # what v0.1.225's ops service accepts
+        assert conn.execute(text("SELECT to_regclass('companion_person_digests')")).scalar()  # its memory update's
+    require_ops_schema(engine)
 
 
 def test_upgrade_records_the_version_and_never_lowers_it(make_db):  # noqa: F811

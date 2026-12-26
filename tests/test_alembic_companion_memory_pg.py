@@ -37,10 +37,10 @@ def revision():
 
 
 @pytest.fixture
-def expected(make_db):  # noqa: F811
+def expected(make_db, revision):  # noqa: F811
     fresh = make_db()
     assert alembic_state.upgrade_on_startup(fresh) == HEAD
-    return owned(fresh, ["companion_moments"])
+    return owned(fresh, revision.TABLES)
 
 
 @pytest.fixture
@@ -77,18 +77,26 @@ def _owners(engine) -> dict:
         return dict(conn.execute(text("SELECT id, user_id FROM companion_moments")).tuples().all())
 
 
-def test_old_memories_get_their_person_and_recall_stays_apart(existing, expected):
+def _digests(conn) -> list[str]:
+    return list(conn.exec_driver_sql("SELECT content FROM companion_person_digests ORDER BY 1").scalars())
+
+
+def test_old_memories_get_their_person_and_recall_stays_apart(existing, revision, expected):
     assert alembic_state.upgrade_on_startup(existing) == HEAD
-    assert_same(owned(existing, ["companion_moments"]), expected)
+    assert_same(owned(existing, revision.TABLES), expected)
     assert _owners(existing) == {"sams": "sam", "kims": "kim", "mixed": None, "mixed-old": None}
     with existing.begin() as conn:
-        for table in ("companion_digests", "companion_person_digests", "companion_moment_cursors"):
-            assert conn.exec_driver_sql(f"SELECT to_regclass('{table}')").scalar_one() is None
+        assert conn.exec_driver_sql("SELECT through_ts FROM companion_moment_cursors").scalar_one() == 42
+        assert conn.exec_driver_sql("SELECT to_regclass('companion_digests')").scalar_one() is None
+        conn.execute(text("INSERT INTO companion_person_digests"
+                          " (bot_id, user_id, period, period_start, content, source_hash)"
+                          " VALUES (:b, 'kim', 'week', '2026-11-02', 'kim only', 'h')"), {"b": BOT})
+        assert _digests(conn) == ["kim only"]
         found = {who: [m["id"] for m in memories.search(conn, BOT, who, "garden")] for who in ("Sam", "kim", "guest")}
     assert found == {"Sam": ["sams"], "kim": ["kims"], "guest": []}
 
 
-def test_an_owner_already_chosen_is_kept(existing, revision, expected):
+def test_current_tables_keep_their_rows(existing, revision, expected):
     """An install an unreleased version ran on: per-person digests under the old name."""
     with existing.begin() as conn:
         conn.exec_driver_sql("DROP TABLE companion_digests")
@@ -98,17 +106,19 @@ def test_an_owner_already_chosen_is_kept(existing, revision, expected):
         conn.execute(text("INSERT INTO companion_digests (bot_id, user_id, period, period_start, content, source_hash)"
                           " VALUES (:b, 'kim', 'week', '2026-11-02', 'kept', 'h')"), {"b": BOT})
     assert alembic_state.upgrade_on_startup(existing) == HEAD
-    assert_same(owned(existing, ["companion_moments"]), expected)
+    assert_same(owned(existing, revision.TABLES), expected)
     assert _owners(existing) == {"sams": "chosen", "kims": None, "mixed": None, "mixed-old": None}
+    with existing.connect() as conn:
+        assert _digests(conn) == ["kept"]
 
 
-def test_missing_parts_are_added(existing, expected):
+def test_missing_parts_are_added(existing, revision, expected):
     with existing.begin() as conn:
         conn.exec_driver_sql("DROP TABLE companion_moment_cursors, companion_digests")
         conn.exec_driver_sql("DROP INDEX idx_companion_moments_bot_status")
         conn.exec_driver_sql("ALTER TABLE companion_moments DROP COLUMN origin")
     assert alembic_state.upgrade_on_startup(existing) == HEAD
-    assert_same(owned(existing, ["companion_moments"]), expected)
+    assert_same(owned(existing, revision.TABLES), expected)
     with existing.connect() as conn:
         assert set(conn.exec_driver_sql("SELECT origin FROM companion_moments").scalars()) == {"summary"}
 
@@ -117,6 +127,9 @@ def test_the_previous_release_still_writes_its_digests_after_a_rollback(existing
     """v0.1.222's own statements, run on the upgraded database."""
     assert alembic_state.upgrade_on_startup(existing) == HEAD
     with existing.begin() as conn:
+        conn.execute(text("INSERT INTO companion_person_digests"
+                          " (bot_id, user_id, period, period_start, content, source_hash)"
+                          " VALUES (:b, 'kim', 'week', '2026-11-02', 'kim only', 'h')"), {"b": BOT})
         conn.exec_driver_sql("""
             CREATE TABLE IF NOT EXISTS companion_digests (
                 bot_id VARCHAR(64) NOT NULL,
@@ -138,12 +151,13 @@ def test_the_previous_release_still_writes_its_digests_after_a_rollback(existing
             """), {"b": BOT, "c": content})
         assert conn.execute(text("SELECT content FROM companion_digests WHERE bot_id=:b"),
                             {"b": BOT}).scalars().all() == ["second"]
+        assert _digests(conn) == ["kim only"]
 
     # Upgraded again, 0023 doesn't rerun, so what the old release wrote must still count as the bot's.
     assert alembic_state.upgrade_on_startup(existing) == HEAD
     with existing.connect() as conn:
         rows = {r["key"]: r for r in collect_preview(conn, BOT)["inventory"]}
-        assert rows["companion_digests"]["count"] == 1
+        assert rows["companion_digests"]["count"] == rows["companion_person_digests"]["count"] == 1
 
 
 def test_wiping_a_turn_drops_digests_the_previous_release_wrote(existing):
