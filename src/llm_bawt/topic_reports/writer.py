@@ -120,11 +120,10 @@ def write(ask: Callable[[str], str], *, topic: Topic, stories: list[Story],
     if rows and not items:
         raise ReportFailed("the model named no story it was given")
     items.sort(key=lambda item: not item["update"])
-    left_out = [item.pop("story") for item in items][MAX_ITEMS:]
     repeats, later = (value if isinstance(value, list) else [] for value in (report.get("repeats"), report.get("later")))
-    for number in repeats:
-        named(number)  # named once, so listing it for later too brings nothing back
-    left_out += filter(None, map(named, later))
+    repeated = [stories[number - 1] for number in repeats if type(number) is int and 1 <= number <= len(stories)]
+    left_out = [item.pop("story") for item in items][MAX_ITEMS:] + list(filter(None, map(named, later)))
+    left_out = [story for story in left_out if story not in repeated]
     return items[:MAX_ITEMS], left_out
 
 
@@ -178,7 +177,7 @@ def hello(*, name: str, topic: Topic, status: str, next_at: str, offer: str | No
                       f" I'll try again {next_at}.",
     }[status]
     if earlier:
-        first = (f"Nothing new in {noun} since your last report. The page has earlier stories you haven't seen,"
+        first = (f"Nothing new in {noun} since your last report. The page has earlier stories that didn't make a report,"
                  f" and I'll check again {next_at}.")
     return greeting(name, first, offer=offer, more=f"I can take on more than news. {MORE}")
 
@@ -210,9 +209,10 @@ def message(*, topic: Topic, status: str, items: list[dict[str, Any]], missing: 
     listed = "\n".join(f"- {_escape(item['text'])} [{_escape(item['source'])}]({item['url']})" for item in items)
     weekly_offer = "You haven't opened the last three. I can send these once a week instead if you like."
     if is_earlier(items):
+        # Not "you haven't seen": the page may have shown the headline while the report was being written.
         which = "One earlier story" if len(items) == 1 else "A few earlier stories"
-        return "\n\n".join([f"Nothing new in {_escape(topic.noun)} since your last report. {which} you haven't seen:",
-                            listed, f"I'll check again {next_at}.", *([weekly_offer] if offer_weekly else [])])
+        return "\n\n".join([f"Nothing new in {_escape(topic.noun)} since your last report."
+                            f" {which} that didn't make a report:", listed, f"I'll check again {next_at}.", *([weekly_offer] if offer_weekly else [])])
     local = slot.astimezone(ZoneInfo(zone))
     lines = [f"**{_escape(topic.label)}, {local:%A}, {local:%B} {local.day}**"]
     if status == "headlines":

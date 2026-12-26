@@ -163,6 +163,7 @@ def test_stories_left_out_are_the_ones_past_the_limit_and_those_the_model_lists(
 
     assert left_out(later=[8, 1, 8, 99, "7", True]) == ["Story 6", "Story 8"], "7 and 9 were not listed"
     assert left_out(repeats=[8], later=[8, 9]) == ["Story 6", "Story 9"], "a repeat never counts as left out"
+    assert left_out(repeats=[6, "9", 99], later=[9]) == ["Story 9"], "nor does one past the limit"
     assert left_out() == left_out(later=None) == ["Story 6"], "an edited prompt may not ask for them"
 
 
@@ -221,9 +222,9 @@ def test_earlier_stories_are_never_said_to_be_new():
                               zone="UTC", next_at="tomorrow at 7:00 AM", **more)
 
     assert message(1) == (
-        "Nothing new in space since your last report. One earlier story you haven't seen:\n\n"
+        "Nothing new in space since your last report. One earlier story that didn't make a report:\n\n"
         "- Christmas in orbit [Example](https://news.example/a)\n\nI'll check again tomorrow at 7:00 AM.")
-    assert "A few earlier stories you haven't seen:" in message(3)
+    assert "A few earlier stories that didn't make a report:" in message(3)
     assert message(3, offer_weekly=True).endswith("once a week instead if you like.")
     hello = writer.hello(name="Rowan", topic=SPACE, status="nothing_new", next_at="at 7:00 AM", offer=None,
                          found=True, earlier=True)

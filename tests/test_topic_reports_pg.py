@@ -168,7 +168,7 @@ def test_quiet_days_show_the_stories_left_out_once_each_then_nothing(env):
     left_out(env, [2, 3, 4, 5])
     first = quiet(env)
     assert len(first) == 3 and all(item["earlier"] for item in view(env)["report"]["items"])
-    assert "A few earlier stories you haven't seen:" in chat(env)[-1] and "https://news.example/" in chat(env)[-1]
+    assert "A few earlier stories that didn't make a report:" in chat(env)[-1] and "https://news.example/" in chat(env)[-1]
     second = quiet(env)
     assert len(second) == 1 and sorted(first + second) == SEVEN[1:5], "6 and 7 only repeat another"
     assert quiet(env) == [] and env.calls == 1
