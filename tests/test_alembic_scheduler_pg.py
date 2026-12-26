@@ -82,9 +82,11 @@ def test_the_row_models_match_what_is_created(fresh, revision):
 
 @pytest.mark.parametrize("name, members", [("jobtype", JobType), ("jobstatus", JobStatus)])
 def test_every_job_type_and_status_can_be_stored(fresh, name, members):
-    # Failing for a new member? Add its label in a new revision.
+    # Failing for a new member? Add its label in a new revision. A retired job type
+    # keeps its label, for an install that goes back a release.
     labels = _rows(fresh, f"SELECT unnest(enum_range(NULL::{name}))::text")
-    assert {label for label, in labels} == {member.name for member in members}
+    retired = set(scheduler.RETIRED_JOB_TYPES) if members is JobType else set()
+    assert {label for label, in labels} == {member.name for member in members} | retired
 
 
 def test_an_early_install_gets_everything_added_since_and_keeps_its_rows(existing, revision, expected):
@@ -114,7 +116,7 @@ def test_an_early_install_gets_everything_added_since_and_keeps_its_rows(existin
     assert _rows(existing, "SELECT id FROM scheduled_jobs WHERE next_run_at IS NULL") == [("paused",)]
     assert len(_rows(existing, "SELECT 1 FROM prompt_schedules")) == 4
     labels = {label for label, in _rows(existing, "SELECT unnest(enum_range(NULL::jobtype))::text")}
-    assert labels == {member.name for member in JobType} | {"MEMORY_DECAY", "PROFILE_MAINTENANCE"}
+    assert labels == {member.name for member in JobType} | {"MEMORY_DECAY", *scheduler.RETIRED_JOB_TYPES}
 
 
 def test_a_newer_row_that_copies_a_wake_up_name_gets_no_creator(existing):
