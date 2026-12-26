@@ -166,6 +166,32 @@ def test_either_name_of_the_card_matches(gated, message_card, aliases, turn_card
     assert _row(deliveries, auto.id)["metadata_json"][CLAIMED_GENERATION_KEY] == 0
 
 
+@pytest.mark.integration
+def test_recorded_card_names_are_used_before_asking_bawthub(gated, monkeypatch):
+    import asyncio
+
+    from llm_bawt.delivery.auto import resolve_task_aliases
+
+    asked = []
+
+    def unreachable():
+        asked.append(True)
+        raise TimeoutError
+
+    monkeypatch.setattr("llm_bawt.service_urls.web_url", unreachable)
+    names = ["TASK-990052", "ckCard990052"]
+    deliveries, _ = _send(gated, gated.bot(), "first on the card", task_id=names[0], aliases=names)
+
+    # By either name, in any case of TASK-N, and spelled as recorded.
+    for ref in (names[0], "task-990052", names[1]):
+        assert asyncio.run(resolve_task_aliases(ref, engine=deliveries.engine)) == names
+    assert asked == []
+
+    # A card no delivery has named yet still asks; a failure leaves it unknown.
+    assert asyncio.run(resolve_task_aliases("TASK-990053", engine=deliveries.engine)) == []
+    assert asked == [True]
+
+
 def _requeue_steer(deliveries, delivery_id, *, generation, claimed):
     meta = {"steer_generation": generation, CLAIMED_GENERATION_KEY: claimed}
     with deliveries.engine.begin() as conn:

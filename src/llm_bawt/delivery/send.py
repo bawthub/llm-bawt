@@ -715,7 +715,8 @@ class DeliverySender:
             payload[AUTO_KEY] = True
             if body.task_id:
                 # Both names of the card, resolved here, never under the claim lock.
-                aliases = await resolve_task_aliases(body.task_id)
+                aliases = await resolve_task_aliases(
+                    body.task_id, engine=getattr(self._dispatcher().store, "engine", None))
                 if aliases:
                     payload[ALIASES_KEY] = aliases
         if body.session_id is not None:

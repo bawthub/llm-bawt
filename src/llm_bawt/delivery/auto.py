@@ -143,15 +143,50 @@ def on_same_card(conn, active: Mapping[str, Any] | None, task_id: Any,
     return bool(found) and normalize_task_ref(found[0].task_ref) in wanted
 
 
-async def resolve_task_aliases(task_id: str | None, *, timeout: float = 0.5) -> list[str]:
-    """``[shortId, id]`` for the card, from BawtHub; ``[]`` when unknown.
+# Repeats the predicate of ix_inter_bot_delivery_task_aliases, so it is used.
+NAMES_CARD = (f"payload_json ? '{ALIASES_KEY}'"
+              f" AND payload_json->'{ALIASES_KEY}' ?| CAST(:refs AS text[])")
 
-    Called by the send route before enqueue, never under a lock. A failure
-    leaves the row matching its own name only (it then waits, never steers).
+
+def recorded_aliases(conn, task_ref: str) -> list[str]:
+    """The card's names as an ``auto`` row of the last week recorded them, else ``[]``."""
+    ref = task_ref.strip()
+    found = conn.execute(text(f"""
+        SELECT payload_json->'{ALIASES_KEY}' FROM inter_bot_deliveries
+        WHERE created_at > now() - interval '7 days' AND {NAMES_CARD}
+        ORDER BY created_at DESC LIMIT 1
+    """), {"refs": [ref, ref.upper(), ref.lower()]}).scalar()
+    return [name.strip() for name in found or [] if isinstance(name, str) and name.strip()]
+
+
+def _read_recorded(engine, ref: str) -> list[str]:
+    try:
+        with engine.connect() as conn:
+            return recorded_aliases(conn, ref)
+    except Exception:
+        logger.warning("auto delivery: could not read recorded card names for %s", ref, exc_info=True)
+        return []
+
+
+async def resolve_task_aliases(
+    task_id: str | None, *, engine: Any = None, timeout: float = 0.5,
+) -> list[str]:
+    """``[shortId, id]`` for the card; ``[]`` when unknown.
+
+    A card's names never change, so with an ``engine`` the names an earlier
+    delivery recorded are used, and BawtHub is asked only about a card with
+    none: its web server can take longer than ``timeout`` when busy
+    (TASK-4353). Called by the send route before enqueue, never under a lock.
+    A failure leaves the row matching its own name only (it then waits, never
+    steers).
     """
     ref = (task_id or "").strip()
     if not ref:
         return []
+    if engine is not None:
+        recorded = await asyncio.to_thread(_read_recorded, engine, ref)
+        if len(recorded) > 1:
+            return recorded
     try:
         import httpx
         from agent_bridge.shared_tls import shared_tls

@@ -44,7 +44,7 @@ def test_sweep_queries_use_their_partial_indexes(engine):
     from llm_bawt.mcp_server.review_provenance import _REQUESTER_SQL
     from llm_bawt.delivery.failure_notice import _SETTLED_IDS, _PARAMS
     from llm_bawt.service.quota_fallback_reconcile import _IS_FOLLOWUP, _PENDING_FOLLOWUPS
-    from llm_bawt.service.task_session_route import _NAMES_CARD
+    from llm_bawt.delivery.auto import NAMES_CARD
     from llm_bawt.turn_task import _TASK_TOOL_SQL
 
     settled = _plan(engine, _SETTLED_IDS, {**_PARAMS, "limit": 5})
@@ -59,7 +59,7 @@ def test_sweep_queries_use_their_partial_indexes(engine):
     assert "ix_job_runs_unfinished" in _plan(
         engine, "SELECT id FROM job_runs WHERE finished_at IS NULL AND started_at < now()")
     assert "ix_inter_bot_delivery_task_aliases" in _plan(
-        engine, f"SELECT id FROM inter_bot_deliveries WHERE {_NAMES_CARD}", {"refs": ["TASK-1"]})
+        engine, f"SELECT id FROM inter_bot_deliveries WHERE {NAMES_CARD}", {"refs": ["TASK-1"]})
 
 
 def test_newest_turn_and_unfinished_ops_job_reads_are_indexed(engine):
