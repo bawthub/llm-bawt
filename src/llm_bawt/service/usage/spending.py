@@ -24,6 +24,28 @@ logger = logging.getLogger(__name__)
 MAX_DAYS = 90
 BALANCE_WAIT_SECONDS = 6
 DELETED_CHAT_MODEL = "not kept (the chat was deleted)"
+OTHER_JOBS = "other background work"
+#: BawtHub's own jobs in plain words. ``caller`` is free text on /v1/llm/complete
+#: and may name a bot or a project, so any other value is only ever "other".
+JOB_NAMES = {
+    "bot_prompt": "writing a bot's instructions",
+    "consolidation": "memory upkeep",
+    "dreams": "dreams",
+    "guidance-run": "guidance",
+    "history_summarization": "chat summaries",
+    "history_summary_rebuild": "chat summaries",
+    "image_captions": "image descriptions",
+    "memory_update": "memory upkeep",
+    "profile_maintenance": "profile upkeep",
+    "profile_summary": "profile upkeep",
+    "prompt_expansion": "picture prompts",
+    "recall": "looking up past chats",
+    "session_seed_summary": "chat summaries",
+    "stt-cleanup": "speech cleanup",
+    "task_regenerate": "task writing",
+    "title": "chat titles",
+    "topic_reports": "news reports",
+}
 
 
 def _moment(raw: str, zone: ZoneInfo, *, end: bool) -> datetime:
@@ -47,7 +69,8 @@ def period(*, days: int, since: str | None, until: str | None, zone: ZoneInfo,
         if since:
             start = _moment(since, zone, end=False)
         else:
-            start = _moment((end.astimezone(zone).date() - timedelta(days=days - 1)).isoformat(), zone, end=False)
+            last_day = (end - timedelta(microseconds=1)).astimezone(zone).date()  # midnight ends the day before
+            start = _moment((last_day - timedelta(days=days - 1)).isoformat(), zone, end=False)
     except ValueError:
         raise ValueError("since and until must look like 2026-05-31 or 2026-05-31T21:00") from None
     if start >= end:
@@ -67,8 +90,13 @@ def unmetered_unknown_refs(catalog: Any) -> list[str]:
             and classify_turn_cost({"access_path": access_path_snapshot(catalog, e.ref)})["cost_kind"] == "unknown"]
 
 
-def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str]) -> dict[str, Any]:
-    """Recorded dollars in [start, end): totals, by provider and model, and by background job."""
+def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str],
+             paths: list[str]) -> dict[str, Any]:
+    """Recorded dollars in [start, end): totals, by provider and model, and by background job.
+
+    ``paths`` is :func:`ledgered_paths`, read before ``conn`` is taken: it can
+    need a connection of its own.
+    """
     from . import list_providers
 
     span = {"start": start, "end": end, "maint": SOURCE_MAINTENANCE}
@@ -89,7 +117,6 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str]) -
         """), {**span, "refs": unknown_refs}).scalar_one() if unknown_refs else 0
         for table in ("turn_logs", "utility_usage")
     }
-    paths = _ledgered_paths()
     # Stopped waiting before the provider answered: it may have billed the call, and nothing says how much.
     unknown["utility_usage"] += conn.execute(text("""
         SELECT COUNT(*) FROM utility_usage WHERE created_at >= :start AND created_at < :end
@@ -99,8 +126,14 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str]) -
         SELECT u.caller AS job, COUNT(*) AS calls, SUM(u.cost_usd) AS cost FROM utility_usage u
         WHERE u.created_at >= :start AND u.created_at < :end AND u.cost_usd > 0
           AND split_part(u.model, '@', 2) = ANY(:paths)
-        GROUP BY 1 ORDER BY cost DESC LIMIT 12
+        GROUP BY 1
     """), {**span, "paths": paths}).mappings().all()
+
+    by_job: dict[str, list] = {}
+    for row in jobs:
+        total = by_job.setdefault(JOB_NAMES.get(row["job"], OTHER_JOBS), [0, 0])
+        total[0] += row["calls"]
+        total[1] += row["cost"]
 
     def part(background: bool, count: str, table: str) -> dict[str, Any]:
         mine = [r for r in rows if r["background"] is background]
@@ -112,14 +145,15 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str]) -
     for row in rows:
         by_provider[row["provider"]] = by_provider.get(row["provider"], 0) + row["cost"]
     return {
-        "total_usd": _usd(sum(r["cost"] for r in rows)),
+        "recorded_total_usd": _usd(sum(r["cost"] for r in rows)),
         "chat": part(False, "replies", "turn_logs"),
         "background": part(True, "calls", "utility_usage"),
         "by_provider": {provider: _usd(cost) for provider, cost in by_provider.items()},
         "by_model": [{"model": r["model"], "provider": r["provider"],
                       "kind": "background" if r["background"] else "chat", "calls": r["calls"],
                       "cost_usd": _usd(r["cost"]), "without_a_known_price": r["unpriced"]} for r in rows[:15]],
-        "background_jobs": [{"job": r["job"], "calls": r["calls"], "cost_usd": _usd(r["cost"])} for r in jobs],
+        "background_jobs": [{"job": job, "calls": calls, "cost_usd": _usd(cost)}
+                            for job, (calls, cost) in sorted(by_job.items(), key=lambda item: -item[1][1])],
     }
 
 
@@ -127,7 +161,8 @@ def _usd(amount: Any) -> float:
     return round(float(amount), 6)
 
 
-def _ledgered_paths() -> list[str]:
+def ledgered_paths() -> list[str]:
+    """Access paths whose charges enter the ledger. May read the database."""
     from . import get_adapter, list_providers
 
     return [path for provider in list_providers() if (adapter := get_adapter(provider)).balance_mode
@@ -157,10 +192,13 @@ async def balances(providers: list[str]) -> list[dict[str, Any]]:
 
 
 NOTES = (
-    "This is every pay-per-use model charge BawtHub recorded in the period: chat, background work, pictures and "
-    "live calls. The reply being written now is not in it yet.",
-    "A drop in a provider's balance beyond this total is not explained by BawtHub's records, and BawtHub "
-    "has no further detail anywhere. The provider's own website lists the whole account's activity.",
-    "Calls without a known price (or cut off before the provider gave one) are not in the dollar figures, so with any of those the real cost is higher.",
+    "These are the pay-per-use model charges BawtHub recorded in the period: chat, background work, pictures and "
+    "live calls. Paid web and X searches are not included. The reply being written now is not in it yet.",
+    "A drop in a provider's balance beyond this total is not explained by BawtHub's records: those calls "
+    "without a price, or something else using the account, may be the reason. BawtHub keeps no further detail. The provider's own website lists the whole account's activity.",
+    "Calls without a known price, or cut off before the provider gave one, are counted but add no dollars, so with "
+    "any of those BawtHub's real spending may be higher than the total.",
+    "background_jobs is a separate estimate that leaves out pictures and live calls, so it need not add up to the "
+    "background total.",
     "Subscriptions and models on this computer have no charge per call and are left out.",
 )

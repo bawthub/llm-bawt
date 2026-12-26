@@ -57,20 +57,24 @@ def test_chat_and_background_add_up_and_unknown_prices_are_counted(conn):
     _charge(conn, "earlier", "5", at=NOW - timedelta(days=2))
     _job(conn, "title", "m2@openrouter-chat", 0.002)
     _job(conn, "recall", "m2@openrouter-chat", None, "timeout")
+    _job(conn, "private-bot", "m2@openrouter-chat", 0.001)
+    _job(conn, "secret-project", "m2@openrouter-chat", 0.0005)
     _job(conn, "recall", "sub@openai-oauth", 9)  # what a subscription call would have cost: not spent
 
     found = spending.spending(conn, start=NOW - timedelta(hours=1), end=NOW + timedelta(hours=1),
-                              unknown_refs=["mine@openai-compatible"])
+                              unknown_refs=["mine@openai-compatible"], paths=["openrouter-chat"])
 
-    assert found["total_usd"] == 0.042 and found["by_provider"] == {"openrouter": 0.042}
+    assert found["recorded_total_usd"] == 0.042 and found["by_provider"] == {"openrouter": 0.042}
     assert found["chat"] == {"cost_usd": 0.04, "replies": 4, "without_a_known_price": 2}
     assert found["background"] == {"cost_usd": 0.002, "calls": 2, "without_a_known_price": 1}
     assert [(m["model"], m["kind"], m["cost_usd"]) for m in found["by_model"]] == [
         ("m1", "chat", 0.03), (spending.DELETED_CHAT_MODEL, "chat", 0.01), ("m2", "background", 0.002)]
-    assert found["background_jobs"] == [{"job": "title", "calls": 1, "cost_usd": 0.002}]
-    assert "private-bot" not in str(found)
+    assert found["background_jobs"] == [
+        {"job": "chat titles", "calls": 1, "cost_usd": 0.002},
+        {"job": spending.OTHER_JOBS, "calls": 2, "cost_usd": 0.0015}]
+    assert "private-bot" not in str(found) and "secret" not in str(found)
 
 
 def test_nothing_spent_is_zero(conn):
-    found = spending.spending(conn, start=NOW - timedelta(hours=1), end=NOW, unknown_refs=[])
-    assert found["total_usd"] == 0 and found["chat"]["replies"] == 0 and found["by_model"] == []
+    found = spending.spending(conn, start=NOW - timedelta(hours=1), end=NOW, unknown_refs=[], paths=[])
+    assert found["recorded_total_usd"] == 0 and found["chat"]["replies"] == 0 and found["by_model"] == []

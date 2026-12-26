@@ -21,9 +21,9 @@ from .turn_user import current_user_id
     name="usage_utility_rollup",
     access=Access.NOT_HISTORY,  # aggregate counts, no bot or content
     description=(
-        "What BawtHub spent over a period: total cost of chat replies and background work, by model and job, "
+        "What BawtHub recorded spending over a period: total cost of chat replies and background work, by model and job, "
         "plus the credit left at each provider. Use it for any question about money, API credit or usage cost; "
-        "it is BawtHub's complete record of model charges, so computer access adds nothing. For \"overnight\" or \"since last night\" "
+        "computer access would show no more than this. For \"overnight\" or \"since last night\" "
         "set since."
     ),
     annotations=ToolAnnotations(readOnlyHint=True),

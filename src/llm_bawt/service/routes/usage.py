@@ -88,8 +88,9 @@ async def get_spending(
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
         unknown = spending.unmetered_unknown_refs(service.config.ensure_model_catalog())
+        paths = spending.ledgered_paths()
         with engine.connect() as conn:
-            found = spending.spending(conn, start=start, end=end, unknown_refs=unknown)
+            found = spending.spending(conn, start=start, end=end, unknown_refs=unknown, paths=paths)
         connected = {*found["by_provider"], *providers_with_keys()}
         paid = [p for p in list_providers() if p in connected and get_adapter(p).balance_mode]
         return {"from": spoken_time(start, zone), "to": spoken_time(end, zone), **found}, paid

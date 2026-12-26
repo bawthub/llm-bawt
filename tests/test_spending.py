@@ -27,6 +27,7 @@ def _period(**asked):
     ({"days": 2}, "2026-12-25T05:00:00+00:00", NOW.isoformat()),
     ({"since": "2026-12-25T21:00"}, "2026-12-26T02:00:00+00:00", NOW.isoformat()),
     ({"since": "2026-12-24", "until": "2026-12-24"}, "2026-12-24T05:00:00+00:00", "2026-12-25T05:00:00+00:00"),
+    ({"until": "2026-12-24"}, "2026-12-24T05:00:00+00:00", "2026-12-25T05:00:00+00:00"),
     ({"since": "2026-12-25", "until": "2026-12-31"}, "2026-12-25T05:00:00+00:00", NOW.isoformat()),
 ])
 def test_the_period_is_in_the_users_own_time(asked, start, end):
@@ -79,11 +80,11 @@ async def test_the_tool_asks_in_the_callers_time_and_passes_on_a_bad_period(monk
             request = httpx.Request("GET", "http://app")
             raise httpx.HTTPStatusError("400", request=request, response=httpx.Response(
                 400, json={"detail": "since must look like a date"}, request=request))
-        return {"total_usd": 0.04}
+        return {"recorded_total_usd": 0.04}
 
     monkeypatch.setattr(usage_tools, "_get_json", get_json)
     monkeypatch.setattr(usage_tools, "current_user_id", lambda: "sam")
-    assert await usage_tools.usage_utility_rollup(since="2026-12-25T21:00") == {"total_usd": 0.04}
+    assert await usage_tools.usage_utility_rollup(since="2026-12-25T21:00") == {"recorded_total_usd": 0.04}
     assert asked == ["/v1/usage/spending?days=1&since=2026-12-25T21%3A00&user_id=sam"]
     with pytest.raises(ValueError, match="must look like"):
         await usage_tools.usage_utility_rollup(since="nope")
