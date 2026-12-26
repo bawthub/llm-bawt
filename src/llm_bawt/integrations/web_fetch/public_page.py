@@ -3,11 +3,14 @@
 The page reader a bot keeps while computer access is off. Crawl4AI drives a
 browser inside the home network, where a page's own scripts could reach other
 devices. This makes plain requests, runs nothing, and connects only to an
-address that passed the check (``utils.public_http``), on every redirect.
+address that passed the check (``utils.public_http``), on every redirect. The
+home's own public address is refused too: routers often answer on it from inside.
 """
 from __future__ import annotations
 
+import ipaddress
 import re
+import threading
 import time
 import zlib
 from html.parser import HTMLParser
@@ -15,11 +18,11 @@ from urllib.parse import urljoin
 
 import httpx
 
-from ...utils.public_http import PrivateDestination, PublicIPv4Backend, final_response, public_transport
+from ...utils.public_http import Deadline, PrivateDestination, PublicIPv4Backend, final_response, public_transport
 from .client import DEFAULT_MAX_CONTENT_CHARS, WebFetchError, _bound_output
 
 MAX_PAGE_BYTES = 5 * 1024 * 1024
-#: For the whole page; each connect or read may wait READ_SECONDS of it.
+#: For everything from the first name lookup; one connect or read may wait READ_SECONDS of it.
 TOTAL_SECONDS = 30.0
 READ_SECONDS = 10.0
 #: An HTML page with less text than this was probably meant to be filled in by scripts.
@@ -35,10 +38,41 @@ _TEXT_TYPE = re.compile(r"text/|application/(?:[\w.-]+\+)?(?:json|xml)$")
 _META_CHARSET = re.compile(rb"<meta[^>]{0,200}charset=[\"']?([\w-]{1,40})", re.IGNORECASE)
 
 
-def _client() -> httpx.Client:
+#: Each answers with the address a request came from; the second is asked only if the first fails.
+_ADDRESS_SERVICES = ("https://1.1.1.1/cdn-cgi/trace", "https://checkip.amazonaws.com/")
+_ADDRESS_LINE = re.compile(r"^(?:ip=)?(\d{1,3}(?:\.\d{1,3}){3})\s*$", re.MULTILINE)
+#: A home's address can change, so it is asked for again after this long.
+_OWN_ADDRESS_SECONDS = 300.0
+_own_address: tuple[str, float] | None = None
+_own_address_lock = threading.Lock()
+
+
+def _client(deadline: Deadline, refused: frozenset[str] = frozenset()) -> httpx.Client:
     # trust_env off: a proxy would make the connection for us, unchecked.
-    return httpx.Client(transport=public_transport(PublicIPv4Backend), headers=_HEADERS,
+    return httpx.Client(transport=public_transport(PublicIPv4Backend(deadline, refused)), headers=_HEADERS,
                         timeout=READ_SECONDS, trust_env=False)
+
+
+def _own_public_address(deadline: Deadline) -> str:
+    """The public address this network's requests come from. Without it nothing is opened."""
+    global _own_address
+    with _own_address_lock:
+        known = _own_address
+    if known and time.monotonic() < known[1]:
+        return known[0]
+    for service in _ADDRESS_SERVICES:
+        try:
+            with _client(deadline) as http, final_response(http, service, max_redirects=0) as response:
+                found = _ADDRESS_LINE.search(_body(response)[0].decode("ascii", "replace"))
+            address = str(ipaddress.IPv4Address(found.group(1))) if found and response.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, WebFetchError):
+            continue
+        if address:
+            with _own_address_lock:
+                _own_address = (address, time.monotonic() + _OWN_ADDRESS_SECONDS)
+            return address
+    raise WebFetchError("Not opened: this network's own public address couldn't be checked, so the page "
+                        "might have been on the home network. Try again in a minute.")
 
 
 def read_public_page(url: str) -> str:
@@ -46,8 +80,10 @@ def read_public_page(url: str) -> str:
     url = (url or "").strip()
     if not url.lower().startswith(("http://", "https://")):
         raise WebFetchError(f"Invalid URL: {url}")
+    deadline = Deadline(TOTAL_SECONDS)
+    refused = frozenset({_own_public_address(deadline)})
     try:
-        with _client() as http, final_response(http, url) as response:
+        with _client(deadline, refused) as http, final_response(http, url) as response:
             if response.status_code != 200:
                 raise WebFetchError(f"{response.url.host} answered HTTP {response.status_code}, "
                                     "so the page could not be read.")
@@ -91,11 +127,8 @@ def _body(response: httpx.Response) -> tuple[bytes, bool]:
     if encoding not in ("", "identity", "gzip", "x-gzip"):
         raise WebFetchError(f"The site sent the page in a format that can't be unpacked ({encoding[:20]}).")
     unpack = zlib.decompressobj(wbits=31) if "gzip" in encoding else None
-    deadline = time.monotonic() + TOTAL_SECONDS
     data = bytearray()
     for chunk in response.iter_raw():
-        if time.monotonic() > deadline:
-            raise WebFetchError("The site took too long to send the page.")
         try:
             data += unpack.decompress(chunk, MAX_PAGE_BYTES + 1 - len(data)) if unpack else chunk
         except zlib.error as exc:

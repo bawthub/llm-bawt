@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -13,6 +15,9 @@ from llm_bawt.integrations.web_fetch.client import WebFetchError
 from llm_bawt.integrations.web_fetch.public_page import read_public_page
 from llm_bawt.mcp_server.search_tools import web_fetch
 from llm_bawt.utils import public_http
+
+#: The home's own public address in these tests.
+OWN = "8.8.4.4"
 
 PAGE = """<!doctype html><html><head><title>Lamp &amp; Co</title><style>p{color:red}</style></head>
 <body><script>var hidden = "<p>nope</p>";</script><svg><title>icon</title></svg>
@@ -31,8 +36,19 @@ REPLIES = {
     "/gone": (404, {}, b""),
     "/moved": (302, {"Location": "/page"}, b""),
     "/loop": (302, {"Location": "/loop"}, b""),
+    "/hairpin": (302, {"Location": "http://home.example/"}, b""),
+    "/trace": (200, {"Content-Type": "text/plain"}, b"h=1.1.1.1\nip=203.0.113.9\nts=1.2\n"),
+    "/plain": (200, {"Content-Type": "text/plain"}, b"203.0.113.9\n"),
     "/inside": (302, {"Location": "http://router.example/page"}, b""),
 }
+
+
+NAMES = {"home.example": OWN, OWN: OWN}
+
+
+@pytest.fixture(autouse=True)
+def own_address(monkeypatch):
+    monkeypatch.setattr(public_page, "_own_address", (OWN, float("inf")))
 
 
 @pytest.fixture
@@ -57,9 +73,9 @@ def site(monkeypatch):
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     checked = public_http.public_ipv4_addresses
-    monkeypatch.setattr(public_http, "_addresses", lambda _host: ["127.0.0.1"])
-    monkeypatch.setattr(public_http.PublicIPv4Backend, "resolve", staticmethod(
-        lambda host: ["127.0.0.1"] if host == "shop.example" else checked(host)))
+    monkeypatch.setattr(public_http, "_addresses", lambda host: [NAMES.get(host, "127.0.0.1")])
+    monkeypatch.setattr(public_http, "public_ipv4_addresses",
+                        lambda host: ["127.0.0.1"] if host == "shop.example" else checked(host))
     site = f"http://shop.example:{server.server_port}"
     REPLIES["/inside"][1]["Location"] = f"http://router.example:{server.server_port}/page"
     yield site, asked
@@ -88,7 +104,7 @@ def test_a_page_built_by_scripts_says_so(site):
 
 def test_a_packed_page_is_unpacked_only_to_the_limit(site, monkeypatch):
     monkeypatch.setattr(public_page, "MAX_PAGE_BYTES", 1000)
-    with public_page._client() as http, public_http.final_response(http, f"{site[0]}/bomb") as response:
+    with public_page._client(public_http.Deadline(5)) as http, public_http.final_response(http, f"{site[0]}/bomb") as response:
         data, whole = public_page._body(response)
     assert len(data) == 1000 and not whole
 
@@ -105,6 +121,68 @@ def test_a_redirect_into_the_home_network_is_refused(site):
     with pytest.raises(WebFetchError, match="router.example is not a public address"):
         read_public_page(f"{site[0]}/inside")
     assert site[1] == [("shop.example", "/inside")]
+
+
+@pytest.mark.parametrize("start", ["/hairpin", None])
+def test_the_homes_own_public_address_is_refused(site, start):
+    """A router often answers on it from inside, with its own page or a device's."""
+    with pytest.raises(WebFetchError, match="own address"):
+        read_public_page(site[0] + start if start else f"http://{OWN}/")
+
+
+@pytest.mark.parametrize("paths, asked", [(["/trace", "/plain"], 1), (["/gone", "/plain"], 2)])
+def test_the_own_address_is_asked_for_once_with_a_fallback(site, monkeypatch, paths, asked):
+    monkeypatch.setattr(public_page, "_own_address", None)
+    monkeypatch.setattr(public_page, "_ADDRESS_SERVICES", tuple(site[0] + path for path in paths))
+    for _ in range(2):
+        assert public_page._own_public_address(public_http.Deadline(5)) == "203.0.113.9"
+    assert len(site[1]) == asked
+
+
+def test_nothing_is_opened_when_the_own_address_is_unknown(site, monkeypatch):
+    monkeypatch.setattr(public_page, "_own_address", None)
+    monkeypatch.setattr(public_page, "_ADDRESS_SERVICES", (f"{site[0]}/gone", f"{site[0]}/app"))
+    with pytest.raises(WebFetchError, match="couldn't be checked"):
+        read_public_page(f"{site[0]}/page")
+    assert "/page" not in [path for _host, path in site[1]]
+
+
+@pytest.mark.parametrize("opening", [b"HTTP/1.1 200 OK\r\nX-Slow: ",
+                                     b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n"])
+def test_a_site_that_drips_is_dropped_at_the_deadline(site, monkeypatch, opening):
+    """Bytes keep coming, so no single read ever times out."""
+    monkeypatch.setattr(public_page, "TOTAL_SECONDS", 0.6)
+    done = threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        def drip():
+            connection, _ = listener.accept()
+            with connection:
+                connection.recv(4096)
+                connection.sendall(opening)
+                while not done.wait(0.05):
+                    try:
+                        connection.sendall(b"a")
+                    except OSError:
+                        return
+        threading.Thread(target=drip, daemon=True).start()
+        started = time.monotonic()
+        try:
+            with pytest.raises(WebFetchError, match="too long"):
+                read_public_page(f"http://shop.example:{listener.getsockname()[1]}/")
+        finally:
+            done.set()
+    assert time.monotonic() - started < 5
+
+
+def test_a_stuck_name_lookup_is_dropped_at_the_deadline(monkeypatch):
+    monkeypatch.setattr(public_page, "TOTAL_SECONDS", 0.2)
+    release = threading.Event()
+    monkeypatch.setattr(public_http, "_addresses", lambda _host: release.wait(10) and [])
+    try:
+        with pytest.raises(WebFetchError, match="too long"):
+            read_public_page("http://stuck.example/")
+    finally:
+        release.set()
 
 
 @pytest.mark.parametrize("addresses", [

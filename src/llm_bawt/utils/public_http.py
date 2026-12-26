@@ -11,7 +11,10 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 
 import httpcore
@@ -57,10 +60,13 @@ class PublicBackend(httpcore.SyncBackend):
         error: Exception | None = None
         for address in self.resolve(host):
             try:
-                return super().connect_tcp(address, port, timeout, local_address, socket_options)
+                return self.open(address, port, timeout, local_address, socket_options)
             except httpcore.ConnectError as exc:
                 error = exc
         raise error or httpcore.ConnectError("no address")
+
+    def open(self, address, port, timeout, local_address, socket_options):
+        return super().connect_tcp(address, port, timeout, local_address, socket_options)
 
 
 class _AsyncPublicBackend(httpcore.AnyIOBackend):
@@ -86,13 +92,76 @@ def public_ipv4_addresses(host: str) -> list[str]:
     return addresses
 
 
+class Deadline:
+    """One time limit shared by every step of a request."""
+
+    def __init__(self, seconds: float) -> None:
+        self._ends = time.monotonic() + seconds
+
+    def cap(self, timeout: float | None, error: type[Exception]) -> float:
+        """``timeout``, cut to what is left; raises ``error`` when nothing is."""
+        left = self._ends - time.monotonic()
+        if left <= 0:
+            raise error("out of time")
+        return left if timeout is None else min(timeout, left)
+
+
+class _DeadlineStream(httpcore.NetworkStream):
+    """A connection whose every wait counts against one deadline.
+
+    httpx starts its read timeout again whenever a byte arrives, so on its own a
+    slow server could hold a request open for as long as it likes.
+    """
+
+    def __init__(self, stream: httpcore.NetworkStream, deadline: Deadline) -> None:
+        self._stream, self._deadline = stream, deadline
+
+    def read(self, max_bytes, timeout=None):
+        return self._stream.read(max_bytes, self._deadline.cap(timeout, httpcore.ReadTimeout))
+
+    def write(self, buffer, timeout=None):
+        self._stream.write(buffer, self._deadline.cap(timeout, httpcore.WriteTimeout))
+
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        timeout = self._deadline.cap(timeout, httpcore.ConnectTimeout)
+        return _DeadlineStream(self._stream.start_tls(ssl_context, server_hostname, timeout), self._deadline)
+
+    def close(self):
+        self._stream.close()
+
+    def get_extra_info(self, info):
+        return self._stream.get_extra_info(info)
+
+
+#: Name lookups can't be interrupted, so they run here and the request stops waiting.
+_lookups = ThreadPoolExecutor(max_workers=8, thread_name_prefix="public-lookup")
+
+
 class PublicIPv4Backend(PublicBackend):
-    resolve = staticmethod(public_ipv4_addresses)
+    """Public IPv4 addresses only, none of ``refused``, all within ``deadline``."""
+
+    def __init__(self, deadline: Deadline, refused: frozenset[str] = frozenset()) -> None:
+        super().__init__()
+        self._deadline, self._refused = deadline, refused
+
+    def resolve(self, host: str) -> list[str]:
+        wait = self._deadline.cap(None, httpcore.ConnectTimeout)
+        try:
+            addresses = _lookups.submit(public_ipv4_addresses, host).result(wait)
+        except FutureTimeout as exc:
+            raise httpcore.ConnectTimeout("name lookup") from exc
+        if self._refused.intersection(addresses):
+            raise PrivateDestination(f"{host} is this network's own address")
+        return addresses
+
+    def open(self, address, port, timeout, local_address, socket_options):
+        timeout = self._deadline.cap(timeout, httpcore.ConnectTimeout)
+        return _DeadlineStream(super().open(address, port, timeout, local_address, socket_options), self._deadline)
 
 
-def public_transport(backend: type[PublicBackend] = PublicBackend) -> httpx.HTTPTransport:
+def public_transport(backend: PublicBackend | None = None) -> httpx.HTTPTransport:
     transport = httpx.HTTPTransport(verify=shared_tls())
-    transport._pool._network_backend = backend()
+    transport._pool._network_backend = backend or PublicBackend()
     return transport
 
 
