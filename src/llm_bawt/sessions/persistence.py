@@ -24,6 +24,7 @@ from typing import Any, Callable
 
 import logging
 
+from ..memory.dreams import without_told
 from ..redis_clients import app_redis
 
 logger = logging.getLogger(__name__)
@@ -430,7 +431,7 @@ class EphemeralSink(SessionPersistence):
         PENDING_CUTS.take(snapshot["assistant_message_id"])
         if snapshot.get("tool_context"):
             self.add_memory_message(
-                None, "system", f"[Tool Results]\n{snapshot['tool_context']}",
+                None, "system", f"[Tool Results]\n{without_told(snapshot['tool_context'])}",
                 message_id=snapshot["tools_message_id"], turn_id=snapshot["turn_id"],
             )
         if snapshot.get("response_text"):

@@ -26,6 +26,7 @@ from ..sessions.turn_payload import write_debug_turn_log
 from ..prompts.registry import prompts_read_once
 from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
 from ..memory.context_selection import TOOL_RESULT_PREFIXES, is_tool_result_system
+from ..memory.dreams import without_told
 from ..memory.history import HistoryManager, Message, scope_flags
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
@@ -438,7 +439,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                     from datetime import datetime
                     ts = datetime.now().strftime("%Y-%m-%d %H:%M")
                     persistence.add_history_message(
-                        self.history_manager, "system", f"[Tool Results @ {ts}]\n{tool_context}",
+                        self.history_manager, "system", f"[Tool Results @ {ts}]\n{without_told(tool_context)}",
                     )
             else:
                 # Pass adapter stop sequences even without tools

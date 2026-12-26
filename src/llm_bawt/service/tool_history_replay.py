@@ -14,6 +14,8 @@ import json
 import logging
 from collections.abc import Callable, Sequence
 
+from ..memory.dreams import without_told
+
 logger = logging.getLogger(__name__)
 
 #: Characters kept from one past tool result.
@@ -79,7 +81,7 @@ def structured_replay(calls: list[dict], message_cls) -> list:
             ],
         ))
         out.extend(
-            message_cls(role="tool", content=_cap(c.get("result_text")), tool_call_id=call_id)
+            message_cls(role="tool", content=_cap(without_told(c.get("result_text") or "")), tool_call_id=call_id)
             for call_id, c in zip(ids, batch)
         )
     return out

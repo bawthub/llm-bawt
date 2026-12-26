@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from llm_bawt.memory.dream_recipe import DreamFailed, Scrap, make_dream, repeats_itself
+from llm_bawt.memory.dream_recipe import DreamFailed, Scrap, dream_prompt, make_dream, repeats_itself
 from llm_bawt.memory.dreams import CONTEXT_MARK, Dream
 from llm_bawt.models.message import Message
 from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
@@ -125,3 +125,13 @@ def test_the_bot_is_told_when_it_dreamed():
     assert whole[-2].content == f"{CONTEXT_MARK}\nDreamed {when}.\nI carry a gate."
     line = selected([row("summary", "They talked.", 60, "sum")], replace(a_dream(30, "sum"), when=when))
     assert line[-1].content.endswith(f"I carried a gate. (dreamed {when})")
+
+
+def test_a_bot_that_writes_its_own_dream_gets_the_whole_prompt():
+    scraps = [Scrap("1", "the garden gate is stuck"), Scrap("2", "we fixed the accordion")]
+    prompts = {dream_prompt(bot_id="helper", user_name="Sam", scraps=scraps, recent=[], rng=random.Random(seed))
+               for seed in range(20)}
+    assert len(prompts) == 20
+    assert all('"the garden gate is stuck" / "we fixed the accordion"' in p and "{" not in p for p in prompts)
+    with pytest.raises(DreamFailed):
+        dream_prompt(bot_id="helper", user_name="Sam", scraps=[], recent=[])

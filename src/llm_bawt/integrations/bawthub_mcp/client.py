@@ -62,6 +62,7 @@ TOOL_TIMEOUT_SECONDS = {
     "youtube_upload": 660.0,  # 600 s for the video itself
     "computer_use": 60.0,  # 4 s for a computer to take it, 45 s to finish
     "context_recall": 40.0,  # 30 s
+    "dreams": 165.0,  # 150 s: several calls to the bot's own model
     "monitors_test": 45.0,  # 35 s
     "web_fetch": 40.0,  # 30 s
     # One slow answer from the outside service takes these to 20-30 s.

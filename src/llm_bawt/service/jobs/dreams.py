@@ -22,7 +22,9 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from ...memory import dreams
-from ...memory.dream_recipe import AVOID_LAST, MAX_TOKENS, DreamFailed, draw_scraps, make_dream
+from ...memory.dream_recipe import (
+    AVOID_LAST, MAX_TOKENS, DreamFailed, dream_prompt, draw_scraps, make_dream, write_dream,
+)
 from ...runtime_setting_resolution import resolve_bot_runtime_setting
 from ...user_time_zone import user_time_zone
 from .own_model import CannotAsk, active_chat_bots, can_ask, own_model, user_name
@@ -107,7 +109,7 @@ def run_dreams(service: Any, bot_id: str) -> dict[str, Any]:
 
             def draw():
                 with engine.connect() as conn:
-                    return draw_scraps(conn, held)
+                    return draw_scraps(conn, bot_id, held.user_id, held.anchor_at)
 
             content, gist, recipe = make_dream(
                 own_model(service, bot, job="dreams", max_tokens=MAX_TOKENS),
@@ -129,3 +131,30 @@ def run_dreams(service: Any, bot_id: str) -> dict[str, Any]:
     if result["failed"] and not result["dreamed"]:
         result["error"] = result["failed"][0]
     return result
+
+
+def dream_on_request(service: Any, bot_id: str, user_id: str) -> dict[str, str]:
+    """A dream the user asked for (TASK-4517), whether or not Dreams is on. Saves nothing.
+
+    ``{"dream"}`` from the bot's own model, or for a model that can't be called
+    alone ``{"prompt"}``, with which the bot writes one in its own turn.
+    """
+    from ...bots import BotManager
+    from ...utils.db import get_shared_engine
+
+    engine = get_shared_engine(service.config)
+    bot = BotManager(service.config).get_bot(bot_id)
+    if bot is None:
+        raise DreamFailed("that bot doesn't exist")
+
+    def draw():
+        with engine.connect() as conn:
+            return draw_scraps(conn, bot_id, user_id, time.time())
+
+    with engine.connect() as conn:
+        recent = dreams.recent_recipes(conn, bot_id, user_id, AVOID_LAST)
+    about = {"bot_id": bot_id, "user_name": user_name(service, user_id), "recent": recent}
+    if not can_ask(service, bot):
+        return {"prompt": dream_prompt(scraps=draw(), **about)}
+    ask = own_model(service, bot, job="dreams", max_tokens=MAX_TOKENS)
+    return {"dream": write_dream(ask, draw=draw, **about)[0]}

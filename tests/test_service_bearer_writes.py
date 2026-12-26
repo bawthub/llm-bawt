@@ -324,6 +324,8 @@ OPEN_WRITES = {
     "PUT /v1/topic-reports/{bot_id}/phone-offer",
     "POST /v1/topic-reports/{bot_id}/retry",
     "POST /v1/topic-reports/{bot_id}/opened/{report_id}",
+    # dreams: takes the calling bot's signed turn, saves nothing
+    "POST /v1/dreams/now",
     # computer_access: not open; require_person takes only the bearer, never a bot
     "PUT /v1/admin/computer-access",
 }

@@ -217,6 +217,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         category="dreams",
         metadata={"notes": "Added to a chat bot's prompt once it has had a dream with this user."},
     ),
+    "chat.dream_tool": PromptDefinition(
+        key="chat.dream_tool",
+        title="Dreams: The Tool",
+        category="dreams",
+        metadata={"notes": "Follows chat.dream_guidance, only on turns where the bot has the dreams tool."},
+    ),
     "chat.selfie_guidance": PromptDefinition(
         key="chat.selfie_guidance",
         title="Selfies",
@@ -243,6 +249,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
     "dreams.write": PromptDefinition(
         key="dreams.write", title="Dreams: Write The Dream", category="dreams",
         required_vars=("scraps", "shape", "ending", "extras"),
+    ),
+    "dreams.raw_lines": PromptDefinition(
+        key="dreams.raw_lines", title="Dreams: Lines To Pick From", category="dreams",
+        required_vars=("lines",),
+        metadata={"notes": "Stands in for the boiled-down nouns when a bot on a subscription sign-in is asked for "
+                           "a dream and writes it in its own turn."},
     ),
     "dreams.gist": PromptDefinition(
         key="dreams.gist", title="Dreams: One-Line Version", category="dreams",

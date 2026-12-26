@@ -29,6 +29,7 @@ TOOL_TITLES: dict[str, tuple[str, str]] = {
     "computer_use": ("Use your computer", "See the screen, click and type, when you allow it"),
     "context_get_recent": ("Read recent messages", "The last few messages in a chat"),
     "context_recall": ("Look back at earlier chats", "Find what was said or decided before"),
+    "dreams": ("Tell its dreams", "Its night dreams, or a new one when you ask"),
     "email_draft": ("Draft an email", "Write one for you to check and send"),
     "email_read": ("Read an email", "Open one message"),
     "email_search": ("Search your email", "Find messages in the connected mailbox"),

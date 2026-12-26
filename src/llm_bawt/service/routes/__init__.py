@@ -55,6 +55,7 @@ from .ops_approvals import router as ops_approvals_router
 from .tasks import router as tasks_router
 from .task_events import router as task_events_router
 from .task_chain import router as task_chain_router
+from .dreams import router as dreams_router
 from .topic_reports import router as topic_reports_router
 from .turn_logs import router as turn_logs_router
 from .recall_evidence import router as recall_evidence_router
@@ -123,6 +124,7 @@ all_routers = [
     bot_admin_access_router,
     computer_access_router,
     topic_reports_router,
+    dreams_router,
     bawthub_relay_router,
     houses_router,
     skills_router,

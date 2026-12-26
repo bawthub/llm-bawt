@@ -218,7 +218,7 @@ def test_scraps_are_one_recent_and_one_old_line_of_this_chat(chat):
     held = chat.claim(next(d for d in chat.due() if d["user_id"] == "sam"))
     with chat.engine.connect() as conn:
         for _ in range(5):
-            assert [s.message_id for s in draw_scraps(conn, held)] == [recent, old]
+            assert [s.message_id for s in draw_scraps(conn, chat.bot, "sam", held.anchor_at)] == [recent, old]
 
 
 def _service(chat, reply):
@@ -416,3 +416,49 @@ def test_an_opened_thread_keeps_its_own_dreams_and_other_threads_lines(chat, mon
     assert held(None) == everything
     assert held(here) == [(mine.id, None)]
     assert held(here, [summary]) == everything
+
+
+def test_a_dream_on_request_is_told_and_leaves_no_trace(nights):
+    chat = nights.chat
+    _setting(chat, False)  # asked for, so the nightly setting doesn't matter
+    nights.say("10 20:00")
+    service, calls = _service(chat, lambda p: "gate" if p.startswith("Boil") else f"I hold gate {len(calls)}.")
+    told = [job.dream_on_request(service, chat.bot, "sam")["dream"] for _ in range(3)]
+    written = [c["messages"][-1].content for c in calls if isinstance(c, dict)]
+    assert len(set(told)) == 3 and len({p for p in written if not p.startswith("Boil")}) == 3
+    with chat.engine.connect() as conn:
+        assert not dreams.any_dream(conn, chat.bot, "sam")
+        assert conn.execute(text("SELECT count(*) FROM bot_dreams WHERE bot_id = :b"), {"b": chat.bot}).scalar() == 0
+    assert chat.read() == []
+    _setting(chat, True)
+    assert nights.dreams("11 02:00") == 1
+
+
+def test_a_bot_that_cannot_be_called_alone_is_given_the_prompt(quiet_chat):
+    service, calls = _service(quiet_chat, lambda _: "x")
+    service._resolve_request_model = lambda *_: ("subscription-model", [])
+    assert "the garden gate is stuck again" in job.dream_on_request(service, quiet_chat.bot, "sam")["prompt"]
+    assert calls == []
+    with pytest.raises(job.DreamFailed):
+        job.dream_on_request(service, quiet_chat.bot, "kim")
+
+
+def test_the_tool_lists_and_reads_night_dreams_newest_first(chat, monkeypatch):
+    from llm_bawt.mcp_server import dream_tools
+
+    monkeypatch.setattr("llm_bawt.utils.config.Config", lambda: chat.config)
+    monkeypatch.setattr("llm_bawt.user_time_zone.user_time_zone", lambda *_a, **_k: "America/New_York")
+    assert dream_tools._read(chat.bot, "sam", "latest")["error"]
+    sid = chat.session()
+    chat.say(sid, 60 * 3600)
+    old = chat.dream(chat.now - 48 * 3600)
+    chat.say(sid, 30 * 3600)
+    new = chat.dream()
+    listed = dream_tools._read(chat.bot, "sam", None)
+    assert listed["total"] == 2 and listed["dreams"][1]["id"] == old.id[:8]
+    assert listed["dreams"][:1] == [{"id": new.id[:8], "gist": "I carried a gate.",
+                                              "dreamed": "Tuesday, November 10, 2026 at 3:00 AM EST"}]
+    assert dream_tools._read(chat.bot, "sam", "latest")["id"] == new.id[:8]
+    assert dream_tools._read(chat.bot, "sam", old.id[:8])["dream"] == "I carry a gate."
+    assert "error" in dream_tools._read(chat.bot, "sam", "nope")
+    assert dream_tools._read(chat.bot, "kim", None) == {"total": 0, "dreams": []}

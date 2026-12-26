@@ -5,6 +5,7 @@ import logging
 
 from sqlalchemy import select
 
+from ..memory.dreams import without_told
 from ..message_authorship import AuthorReference
 from ..sessions.turn_log_schema import TurnLog
 from .turn_terminal_protocol import FollowerFenceLost
@@ -50,7 +51,7 @@ def project_terminal_history(snapshot: dict, rows) -> None:
         if snapshot.get("tool_context"):
             rows.insert_terminal(
                 message_id=snapshot["tools_message_id"], role="system",
-                content=f"[Tool Results]\n{snapshot['tool_context']}",
+                content=f"[Tool Results]\n{without_told(snapshot['tool_context'])}",
                 timestamp=timestamp - 0.000001, session_id=session, connection=connection,
             )
         if snapshot.get("response_text") or snapshot.get("reasoning"):

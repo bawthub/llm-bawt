@@ -15,6 +15,7 @@ forgetting it hides the dream, and restoring it brings the dream back.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -31,6 +32,12 @@ TABLE = "bot_dreams"
 CONTEXT_MARK = "[Dream. You dreamed this; it did not happen.]"
 #: Starts a dream's one-line version on a summary.
 GIST_MARK = "Dream, didn't happen:"
+
+#: Around the text of a dream told on request (TASK-4517). It is saved nowhere:
+#: the bot has it in the turn that asked, and later turns only see that there was one.
+TOLD_START, TOLD_END = "[Dream on request]", "[End of dream]"
+_TOLD = re.compile(f"{re.escape(TOLD_START)}.*?(?:{re.escape(TOLD_END)}|\\Z)", re.DOTALL)
+TOLD_STUB = "[A dream told on request. It was not kept.]"
 
 LEASE_SECONDS = 30 * 60
 MAX_ATTEMPTS = 5
@@ -95,6 +102,15 @@ def context_text(dream: Dream) -> str:
 def gist_line(dream: Dream) -> str:
     dreamed = f" (dreamed {dream.when})" if dream.when else ""
     return f"{GIST_MARK} {dream.gist}{dreamed}"
+
+
+def told(dream: str) -> str:
+    return f"{TOLD_START}\n{dream}\n{TOLD_END}"
+
+
+def without_told(tool_results: str) -> str:
+    """Tool results as later turns may read them, without any dream told on request."""
+    return _TOLD.sub(TOLD_STUB, tool_results)
 
 
 def _scope(bot_id: str, user_id: str) -> dict[str, Any]:
