@@ -151,14 +151,15 @@ def test_reminder_names_injected_skills_as_still_in_context():
 
 
 def test_reminder_without_injection_keeps_the_all_skills_warning():
-    text = resume_reminder({"source": "resume"}, {})
+    text = resume_reminder({"source": "compact"}, {})
     assert text["hookSpecificOutput"]["additionalContext"] == shipped_body("bridge.skills_dropped")
     assert resume_reminder({"source": "startup"}, {}) is None
+    assert resume_reminder({"source": "resume"}, {}) is None
 
 
 def test_main_prints_one_decision_and_never_fails():
     out = io.StringIO()
-    assert main(["resume-reminder"], stdin=io.StringIO('{"source": "resume"}'), env={}, stdout=out) == 0
+    assert main(["resume-reminder"], stdin=io.StringIO('{"source": "compact"}'), env={}, stdout=out) == 0
     assert json.loads(out.getvalue())["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     out = io.StringIO()
     assert main(["resume-reminder"], stdin=io.StringIO("not json"), env={}, stdout=out) == 0
@@ -176,8 +177,10 @@ def test_install_replaces_retired_hooks_and_keeps_other_hooks():
         "PreToolUse": [{"matcher": "Bash", "hooks": [guard, legacy]}, *moved],
         "PostToolUse": [{"matcher": "Skill", "hooks": [
             {"type": "command", "command": "/home/bridge/.claude/hooks/skill-load-record.sh"}]}],
-        "SessionStart": [{"hooks": [
-            {"type": "command", "command": "/home/bridge/.claude/hooks/session-resume-reminder.sh"}]}],
+        "SessionStart": [
+            {"hooks": [{"type": "command",
+                        "command": "/home/bridge/.claude/hooks/session-resume-reminder.sh"}]},
+            {"hooks": [{"type": "command", "command": hook_command("resume-reminder"), "timeout": 10}]}],
         "PreCompact": [{"hooks": [{"type": "command", "command": "compact"}]}],
     }, "attribution": {"commit": ""}}
     once = install_settings(settings)
@@ -188,7 +191,9 @@ def test_install_replaces_retired_hooks_and_keeps_other_hooks():
     assert hooks["PreToolUse"] == [{"matcher": "Bash", "hooks": [guard]}]
     assert hooks["PostToolUse"] == [{"matcher": "Skill", "hooks": [
         {"type": "command", "command": hook_command("record"), "timeout": 10}]}]
-    assert hooks["SessionStart"][-1]["hooks"][0]["command"] == hook_command("resume-reminder")
+    # Every turn resumes and waits for this process, so only a compaction may start it.
+    assert hooks["SessionStart"] == [{"matcher": "compact", "hooks": [
+        {"type": "command", "command": hook_command("resume-reminder"), "timeout": 10}]}]
     assert hooks["PreCompact"] == settings["hooks"]["PreCompact"]
     assert once["attribution"] == {"commit": ""}
 

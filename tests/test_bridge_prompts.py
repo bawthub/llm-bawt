@@ -78,7 +78,7 @@ def test_saved_hook_texts_reach_the_hook_process_through_its_env(app, monkeypatc
     refresh(monkeypatch)
     env = bridge_prompts.hook_prompts_env(skill_hooks.HOOK_PROMPT_KEYS)
     assert KEY not in env[bridge_prompts.HOOK_PROMPTS_ENV]
-    answer = skill_hooks.resume_reminder({"source": "resume", "session_id": "s"}, env)
+    answer = skill_hooks.resume_reminder({"source": "compact", "session_id": "s"}, env)
     assert answer["hookSpecificOutput"]["additionalContext"] == "reload your skills"
     assert bridge_prompts.hook_prompt({bridge_prompts.HOOK_PROMPTS_ENV: "not json"},
                                       "bridge.skills_dropped") == shipped_body("bridge.skills_dropped")

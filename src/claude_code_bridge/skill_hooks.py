@@ -4,9 +4,10 @@ These share one command (``python -m claude_code_bridge.skill_hooks <name>``):
 
 * ``record`` (PostToolUse, Skill): appends the loaded skill to a per-session
   marker file.
-* ``resume-reminder`` (SessionStart, resume/compact): warns that skills loaded
-  with the Skill tool did not survive the lossy summary. Injected skills did:
-  the system prompt is sent again on every turn.
+* ``resume-reminder`` (SessionStart, compact): warns that skills loaded with
+  the Skill tool did not survive the lossy summary. Injected skills did: the
+  system prompt is sent again on every turn. It must not match ``resume``:
+  every turn resumes, nothing is lost, and the CLI waits for the process.
 
 :func:`command_gates` runs inside the bridge's own PreToolUse hook
 (``tool_hooks``). :func:`git_gate` denies a mutating git command until a
@@ -290,15 +291,14 @@ def command_gates(data: Mapping, env: Mapping[str, str]) -> dict | None:
 
 
 def resume_reminder(data: Mapping, env: Mapping[str, str]) -> dict | None:
-    if data.get("source") not in ("resume", "compact"):
+    if data.get("source") != "compact":
         return None
-    if data.get("source") == "compact":
-        # TASK-2272: compaction drops tool-loaded skill bodies, so their
-        # markers no longer prove the skill is in context. Resume is lossless.
-        try:
-            _marker(data).unlink()
-        except OSError:
-            pass
+    # TASK-2272: compaction drops tool-loaded skill bodies, so their markers no
+    # longer prove the skill is in context. Resume is lossless.
+    try:
+        _marker(data).unlink()
+    except OSError:
+        pass
     from agent_bridge.bridge_prompts import hook_prompt
 
     injected = injected_skills(env)
@@ -314,7 +314,7 @@ HOOKS = {"record": record, "resume-reminder": resume_reminder}
 #: (event, matcher, hook name) for each settings entry we own.
 _ENTRIES = (
     ("PostToolUse", "Skill", "record"),
-    ("SessionStart", None, "resume-reminder"),
+    ("SessionStart", "compact", "resume-reminder"),
 )
 #: The untracked host scripts these hooks replace; their entries are removed.
 LEGACY_SCRIPTS = ("skill-load-record.sh", "git-skill-gate.sh", "session-resume-reminder.sh")

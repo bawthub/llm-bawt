@@ -88,7 +88,7 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
     "bridge.git_skill_required": ("Git Skill Required", "bridge", (), "Blocks a git change until the bot loads a git skill."),
     "bridge.room_freeze_git": ("Git Held While User Is Present", "bridge", (), "Blocks a git change during a freeze."),
     "bridge.host_environment_blocked": ("Host Environment Blocked", "bridge", (), "Blocks a command that would rewrite the host's Python environment."),
-    "bridge.skills_dropped": ("Reload Skills", "bridge", (), "Sent when a session resumes or is compacted."),
+    "bridge.skills_dropped": ("Reload Skills", "bridge", (), "Sent after a session is compacted."),
     "bridge.skills_dropped_injected": ("Reload Other Skills", "bridge", ("injected",),
         "bridge.skills_dropped for a bot whose prompt carries skills; {injected} names them."),
     "bridge.tool_search_guidance": ("Tool Search Guidance", "bridge", (), "Added to the ToolSearch tool's description."),
