@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 
-from llm_bawt.utils.bounded_worker import BoundedWorker as _BoundedWorker
+from llm_bawt.utils.bounded_worker import BRIEF_WAIT_SECONDS, BoundedWorker as _BoundedWorker
 
 import tiktoken
 
@@ -39,4 +39,4 @@ class BoundedWorker(_BoundedWorker):
     busy_error = RecallError
 
 
-DATABASE_WORKER = BoundedWorker(4, "recall-db")
+DATABASE_WORKER = BoundedWorker(4, "recall-db", wait_seconds=BRIEF_WAIT_SECONDS)

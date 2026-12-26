@@ -7,11 +7,11 @@ from llm_bawt.bot_access import BotAccessError
 from llm_bawt.default_user import default_user_id
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.delivery.query import parse_statuses
-from llm_bawt.utils.bounded_worker import BoundedWorker
+from llm_bawt.utils.bounded_worker import BRIEF_WAIT_SECONDS, BoundedWorker
 from llm_bawt.utils.config import Config
 from ..statuses import DELIVERY_PENDING
 
-_WORKER = BoundedWorker(4, "delivery-reads")
+_WORKER = BoundedWorker(4, "delivery-reads", wait_seconds=BRIEF_WAIT_SECONDS)
 
 
 class ScopedDeliveryReader:

@@ -10,11 +10,11 @@ from agent_bridge.mcp_call_context import canonical_invocation_hash
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..content_provenance import ContentTurn
-from ..utils.bounded_worker import BoundedWorker
+from ..utils.bounded_worker import BRIEF_WAIT_SECONDS, BoundedWorker, WorkerBusy
 from .approval_interceptor import current_approved_caller_context
 from .task_association import current_task_turn_capability, current_task_turn_context
 
-_WORKER = BoundedWorker(4, "content-provenance")
+_WORKER = BoundedWorker(4, "content-provenance", wait_seconds=BRIEF_WAIT_SECONDS)
 
 
 class ToolContentProvenance:
@@ -52,6 +52,10 @@ class ToolContentProvenance:
             )
         except ToolError:
             raise
+        except WorkerBusy:
+            raise ToolError(
+                "Busy: too many tool calls at once. Nothing was executed; try again."
+            ) from None
         except Exception:
             raise ToolError(
                 "Held: verified content provenance is unavailable. Nothing was executed."

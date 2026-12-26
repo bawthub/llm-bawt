@@ -7,12 +7,12 @@ from ...content_provenance import ContentTurn
 from ...task_turn_context import (
     TASK_TURN_CONTEXT_HEADER, TaskTurnContextError, open_task_turn_context,
 )
-from ...utils.bounded_worker import BoundedWorker
+from ...utils.bounded_worker import BRIEF_WAIT_SECONDS, BoundedWorker
 from ...utils.config import Config
 from ..dependencies import get_content_provenance_store
 
 router = APIRouter(prefix="/v1/agent-content", tags=["agent-content"])
-_WORKER = BoundedWorker(4, "content-exposure")
+_WORKER = BoundedWorker(4, "content-exposure", wait_seconds=BRIEF_WAIT_SECONDS)
 
 
 class ExposureRequest(BaseModel):

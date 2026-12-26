@@ -8,13 +8,13 @@ from sqlalchemy import text
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.bot_access.context import bind_bot_access
-from llm_bawt.utils.bounded_worker import BoundedWorker
+from llm_bawt.utils.bounded_worker import BRIEF_WAIT_SECONDS, BoundedWorker
 from llm_bawt.utils.config import Config
 from llm_bawt.utils.db import get_shared_engine
 from .bot_access_identity import identity_only_turn, trusted_caller, trusted_session_owner
 from .tool_access import Access
 
-_METADATA_WORKER = BoundedWorker(4, "bot-ownership")
+_METADATA_WORKER = BoundedWorker(4, "bot-ownership", wait_seconds=BRIEF_WAIT_SECONDS)
 
 
 class ToolBotAccess:

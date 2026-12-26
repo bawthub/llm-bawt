@@ -1,6 +1,7 @@
 """Cross-request taint, callable admission and schema-compatible MCP labels."""
 import asyncio
 import json
+import threading
 import uuid
 from contextlib import contextmanager
 from unittest.mock import Mock
@@ -267,3 +268,63 @@ def test_result_metadata_covers_typed_view_without_breaking_schema_or_images():
         "applies_to": ["content", "structuredContent"],
     }
     assert json.loads(labelled.content[0].text)["data"] == json.dumps(data)
+
+
+class SlowStore:
+    """Holds every check until `gate` opens, so a batch overfills the worker."""
+
+    def __init__(self, error=None):
+        self.gate, self.error, self.exposed = threading.Event(), error, []
+
+    def seen(self, turn):
+        assert self.gate.wait(10)
+        if self.error:
+            raise self.error
+        return False
+
+    def expose(self, turn):
+        self.exposed.append(turn)
+
+
+async def _search_batch(setup, store, count=9):
+    _, _, capability = setup
+    mcp, calls = server(store), []
+
+    async def web_search(query: str) -> dict:
+        calls.append(query)
+        return {"results": []}
+
+    mcp.add_tool(web_search, access=Access.NOT_HISTORY)
+    with identity(capability):
+        batch = [asyncio.create_task(mcp._tool_manager.call_tool(
+            "web_search", {"query": str(n)}, None)) for n in range(count)]
+        # Four checks hold every slot and the rest have found them taken.
+        await asyncio.wait(batch, timeout=0.2)
+        store.gate.set()
+        return calls, await asyncio.gather(*batch, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_more_searches_than_slots_all_run(setup):
+    store = SlowStore()
+    calls, results = await _search_batch(setup, store)
+    assert not [r for r in results if isinstance(r, BaseException)]
+    assert sorted(calls) == [str(n) for n in range(9)] and len(store.exposed) == 9
+
+
+@pytest.mark.asyncio
+async def test_a_real_provenance_failure_is_refused_for_every_waiting_search(setup):
+    store = SlowStore(error=RuntimeError("store down"))
+    calls, results = await _search_batch(setup, store)
+    assert calls == [] and store.exposed == []
+    assert all("Held: verified content provenance is unavailable" in str(r) for r in results)
+
+
+@pytest.mark.asyncio
+async def test_a_check_that_never_gets_a_slot_is_refused_as_busy(setup, monkeypatch):
+    from llm_bawt.mcp_server import content_provenance as module
+    monkeypatch.setattr(module._WORKER, "_wait_seconds", 0.01)
+    calls, results = await _search_batch(setup, SlowStore())
+    refused = [str(r) for r in results if isinstance(r, BaseException)]
+    assert len(refused) == 5 and len(calls) == 4
+    assert all("Busy: too many tool calls at once" in r and "Held" not in r for r in refused)
