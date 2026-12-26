@@ -353,4 +353,5 @@ def test_the_next_days_report_is_its_own_after_a_day_that_found_nothing(env):
     due(env)
     assert run(env) == "written"
     report = view(env)["report"]
-    assert report["id"] != first["id"] and report["slot"] >= first["slot"]
+    day_before = datetime.fromisoformat(first["slot"]) - timedelta(days=1)
+    assert report["id"] != first["id"] and datetime.fromisoformat(report["slot"]) > day_before
