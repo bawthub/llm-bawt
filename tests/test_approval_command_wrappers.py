@@ -40,6 +40,13 @@ WRAPPERS = [
     "while {command}; do :; done",
     "find . -name find -exec {command} \\;",
     "\\xargs {command}",
+    # A path named find is an argument, however it is written.
+    "find find -type f -exec {command} {{}} +",
+    "find \\find -type f -exec {command} {{}} +",
+    "find . -newer \\find -exec {command} {{}} +",
+    "\\find . -exec {command} {{}} +",
+    "find . -exec sudo \\find . -exec {command} {{}} + \\;",
+    "bash -c 'find \\find -type f -exec {command} {{}} +'",
 ]
 
 
@@ -76,6 +83,19 @@ def test_execution_wrappers_are_command_positions(category, command, wrapper):
 def test_wrapped_arguments_are_still_data(command):
     for rule in _DEFAULT_POLICIES[:2]:
         assert re.search(rule["pattern"], command) is None
+
+
+@pytest.mark.parametrize("unit", [
+    "find . -exec ", "\\find . -exec ", "find \\find -exec ", "find . -exec nice \\find ",
+])
+@pytest.mark.parametrize("prefix", ["", "bash -c '"])
+def test_nested_finds_stay_linear(prefix, unit):
+    """Reading each nested find two ways would double the work at every level."""
+    for rule in _DEFAULT_POLICIES[:2]:
+        started = time.monotonic()
+        assert re.search(rule["pattern"], prefix + unit * 400) is None
+        # timing-ok: hang detector; linear runs take ms, the exponential backtracking it guards against never finishes
+        assert time.monotonic() - started < 1.0
 
 
 def _force_push_rule() -> str:

@@ -66,8 +66,10 @@ def _shell_command_pattern(command: str) -> str:
             rf"|{_BIN_PATH}(?:nohup|time){gap}(?:-p{gap})?(?:--{gap})?"
             rf"|{_BIN_PATH}stdbuf{gap}(?:(?:-[ioe]{_BLANK}*+{word}"
             rf"|--(?:input|output|error)(?:=|{gap}){word}){gap})+(?:--{gap})?"
-            # a nested find isn't an argument, or each level would double the work
-            rf"|{_BIN_PATH}find{gap}(?>(?:-i?name{gap}|(?!{_BIN_PATH}find{gap})){word}{gap})*?-exec(?:dir)?{gap}"
+            # One find per command: its scan passes over any nested find, and
+            # parsing those as wrappers too would double the work at each level.
+            rf"|(?P<exec{int(payload)}>-exec(?:dir)?{gap})"
+            rf"|(?(exec{int(payload)})(?!)|{_BIN_PATH}find{gap}(?:{word}{gap})*?(?=-exec))"
             rf"|(?:[{{!]|do|then|else|elif|if|while|until){gap})"
         )
         position = rf"(?:{skipped}*?{_COMMAND_START})?{_BLANK}*+{wrapper}*"
@@ -129,7 +131,8 @@ _RM_OPTION = r"(?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force)"
 # --force-with-lease is still a history rewrite and is treated like --force.
 # Compact on purpose: the shared command-position helper takes most of the
 # 8192-character pattern limit, so this anchors at a word start instead and
-# would also prompt on a quoted `echo 'git push -f origin main'`.
+# would also prompt on a quoted `echo 'git push -f origin main'`, with or
+# without a backslash before git.
 _GIT_WORD = r"[^\s;&|()<>]++"
 # A closing quote also ends a word: the end of an ssh/sh -c payload.
 _GIT_END = r"""(?=[ \t;&|\n)]|['"](?![^\s;&|])|\Z)"""

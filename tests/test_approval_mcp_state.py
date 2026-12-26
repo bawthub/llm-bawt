@@ -219,10 +219,10 @@ def test_every_replaced_starter_pattern_is_recorded_and_no_current_one_is():
     assert not set(current.values()) & defaults._SUPERSEDED_DEFAULT_PATTERNS
     # Changing a pattern? Add its hash below to _SUPERSEDED_DEFAULT_PATTERNS first.
     assert {name: digest[:12] for name, digest in current.items()} == {
-        "seed-agent-deny-local-prod-build": "8634ce99987c",
-        "seed-agent-deny-direct-prod-container-mutation": "97130618c2d5",
-        "filesystem": "af2f82704ac1",
-        "privilege": "b9ff99bf352f",
+        "seed-agent-deny-local-prod-build": "a979758b97e2",
+        "seed-agent-deny-direct-prod-container-mutation": "0308dc2af50c",
+        "filesystem": "28cf115b0ad2",
+        "privilege": "478ffdec3cd5",
         "git": "c28ecc360698",
         "database": "bf80b0c466f7",
         "system": "2b056429917d",
