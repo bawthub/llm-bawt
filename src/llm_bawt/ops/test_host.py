@@ -146,7 +146,7 @@ class TestHost:
         info = _get(api, "/info") or {}
         self.cpus, self.memory_mb = info.get("NCPU"), (info.get("MemTotal") or 0) // (1024 * 1024)
         self.ledger = test_run.AdmissionLedger(
-            Path(lock_root) / f"host-{name}", jobs_root=Path(lock_root).parent,
+            Path(lock_root) / f"host-{name}", jobs_root=Path(lock_root).parent, host=name,
             capacity_mb=int(self.memory_mb * MEMORY_OVERCOMMIT), headroom_mb=HEADROOM_MB)
 
     def refusal(self) -> str | None:

@@ -5,7 +5,9 @@ container starts. Its worker publishes why (``progress`` on the job row, see
 :func:`.test_run.describe_wait`); this sender, from the app's ops outbox loop,
 sends one notice to the job's caller and one to the first coordinator once any
 of its units has waited :data:`NOTICE_AFTER_SECONDS`, naming the test runs
-holding memory and the RAM held by tmpfs files (``Shmem``).
+holding memory and the RAM held by tmpfs files (``Shmem``). A run waiting on
+another machine (:mod:`.test_host`) gets its own notice: only a test run
+finishing there makes room, so it asks for nothing.
 
 Exactly once: each delivery's idempotency key is ``ops-wait:<job>:<bot>``, so
 a repeat pass enqueues nothing new.
@@ -79,10 +81,12 @@ def notice_text(wait: dict) -> str:
     from .test_run import describe_wait
 
     holders = ", ".join(f"{h.get('job')} {h.get('mb')} MB" for h in wait.get("holders") or []) or "none"
+    known = {"minutes": int(wait.get("waited_s") or 0) // 60, "holders": holders,
+             "message": wait.get("message") or describe_wait(wait)}
+    if wait.get("host"):
+        return prompt_text("ops.test_host_wait_notice", variables={**known, "host": wait["host"]})
     shmem = f"{wait['shmem_mb']} MB" if wait.get("shmem_mb") is not None else "unknown"
-    return prompt_text("ops.memory_wait_notice", variables={
-        "minutes": int(wait.get("waited_s") or 0) // 60, "holders": holders, "shmem": shmem,
-        "message": wait.get("message") or describe_wait(wait)})
+    return prompt_text("ops.memory_wait_notice", variables={**known, "shmem": shmem})
 
 
 __all__ = ["NOTICE_AFTER_SECONDS", "WaitNoticeSender", "notice_text"]

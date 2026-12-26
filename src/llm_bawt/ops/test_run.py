@@ -652,17 +652,22 @@ def describe_wait(info: dict) -> str:
     """One line saying why a test-run unit is not running yet."""
     minutes = int(info.get("waited_s") or 0) // 60
     since = f" for {minutes} min" if minutes else ""
+    # Another machine's number is its fixed test budget, not free memory.
+    host = info.get("host")
+    on = f" on {host}" if host else ""
+    budget = f"{host} has {info.get('available_mb')} MB for tests, {info.get('held_mb')} MB of it held by running tests"
     if info.get("reason") == "queue":
-        return (f"queued{since}: behind ticket {info.get('behind_ticket')} (job {info.get('behind_job')},"
-                f" needs {info.get('behind_need_mb')} MB + {info.get('headroom_mb')} MB headroom);"
-                f" host has {info.get('available_mb')} MB available,"
-                f" {info.get('held_mb')} MB held for running tests to grow into")
+        memory = budget if host else (f"host has {info.get('available_mb')} MB available,"
+                                      f" {info.get('held_mb')} MB held for running tests to grow into")
+        return (f"queued{on}{since}: behind ticket {info.get('behind_ticket')} (job {info.get('behind_job')},"
+                f" needs {info.get('behind_need_mb')} MB + {info.get('headroom_mb')} MB headroom); {memory}")
     if info.get("reason") == "cpu":
-        return (f"waiting for CPU{since}: needs {info.get('cpus')} of {info.get('cpu_budget')},"
+        return (f"waiting for CPU{on}{since}: needs {info.get('cpus')} of {info.get('cpu_budget')},"
                 f" {info.get('held_cpus')} held")
-    return (f"waiting for memory{since}: needs {info.get('need_mb')} MB + {info.get('headroom_mb')} MB"
-            f" headroom, host has {info.get('available_mb')} MB available with"
-            f" {info.get('held_mb')} MB held for running tests to grow into")
+    memory = budget if host else (f"host has {info.get('available_mb')} MB available with"
+                                  f" {info.get('held_mb')} MB held for running tests to grow into")
+    return (f"waiting for memory{on}{since}: needs {info.get('need_mb')} MB + {info.get('headroom_mb')} MB"
+            f" headroom, {memory}")
 
 
 class AdmissionLedger:
@@ -679,7 +684,7 @@ class AdmissionLedger:
     _thread_lock = None
 
     def __init__(self, directory, *, clock=time.time, jobs_root=None, capacity_mb=None,
-                 headroom_mb=MEMORY_HEADROOM_MB):
+                 headroom_mb=MEMORY_HEADROOM_MB, host=None):
         import threading
         from pathlib import Path
 
@@ -694,6 +699,8 @@ class AdmissionLedger:
         #: limits are then the whole account; None measures this host instead.
         self.capacity_mb = capacity_mb
         self.default_headroom_mb = headroom_mb
+        #: The other machine's name; None is this host.
+        self.host = host
 
     def _locked(self, mutate):
         import fcntl
@@ -824,7 +831,9 @@ class AdmissionLedger:
         while not try_once():
             if on_wait is not None:
                 try:
-                    on_wait({**info, "shmem_mb": host_shmem_mb(),
+                    # Only this host's tmpfs can be read, and it says nothing about another machine.
+                    where = {"host": self.host} if self.host else {"shmem_mb": host_shmem_mb()}
+                    on_wait({**info, **where,
                              "waited_s": round(self.clock() - info.get("queued_at", self.clock()))})
                 except Exception:  # reporting a wait never breaks admission
                     pass

@@ -1382,6 +1382,7 @@ def test_wait_notice_text_names_holders_and_tmpfs():
                         "held_mb": 4096, "waited_s": 360, "shmem_mb": 5200,
                         "holders": [{"job": "gavel-gate", "mb": 4096}]})
     assert "6 min" in text and "gavel-gate 4096 MB" in text and "5200 MB" in text
+    assert "host has 9600 MB available with 4096 MB held" in text and "free it" in text
 
 
 def test_wait_notice_retries_a_failed_recipient_and_skips_cpu_waits():

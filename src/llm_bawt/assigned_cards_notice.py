@@ -102,7 +102,7 @@ def _wait_label(progress) -> str:
         why = "waiting CPU"
     else:
         why = (f"waiting memory {w.get('need_mb')}+{w.get('headroom_mb')}MB,"
-               f" host {w.get('available_mb')}MB")
+               f" {w.get('host') or 'host'} {w.get('available_mb')}MB")
     return f" ({why}, {minutes}m)"
 
 
