@@ -70,14 +70,15 @@ def _reminders(session: Session, user: str, now: datetime) -> tuple[list[dict], 
     return items, bool(rows)
 
 
-def _reports(session: Session, user: str) -> list[dict]:
+def _reports(session: Session, user: str, now: datetime) -> list[dict]:
     from ..topic_reports.sources import resolve
+    from ..topic_reports.store import next_at
 
     rows = session.connection().execute(text(
-        "SELECT id, bot_id, topic, cadence, local_time, timezone, due_at FROM topic_watches"
+        "SELECT id, bot_id, topic, cadence, local_time, timezone, due_at, updated_at FROM topic_watches"
         " WHERE lower(user_id) = :user AND state = 'on' AND due_at IS NOT NULL"), {"user": user}).mappings()
     return [{"id": f"report:{row['id']}", "kind": "report", "title": f"{resolve(row['topic']).label} report",
-             "bot_id": row["bot_id"], "at": _iso(row["due_at"]), "cadence": row["cadence"],
+             "bot_id": row["bot_id"], "at": _iso(next_at(row, now)), "cadence": row["cadence"],
              "local_time": row["local_time"], "timezone": row["timezone"]} for row in rows]
 
 
@@ -90,7 +91,7 @@ def read(engine, user: str, now: datetime | None = None) -> dict[str, Any]:
     now, as_of = now or datetime.now(UTC), int(time.time() * 1000)
     with Session(engine) as session:
         reminders, reminded = _reminders(session, user, now)
-        items = reminders + _reports(session, user)
+        items = reminders + _reports(session, user, now)
     items.sort(key=lambda item: (item["kind"] != "missed", item["at"], item["id"]))
     return {"at": as_of, "items": items, "reminded": reminded}
 

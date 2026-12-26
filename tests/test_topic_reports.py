@@ -204,6 +204,8 @@ def test_no_sentence_doubles_news():
         for status in store.FINISHED:
             assert "news news" not in writer.hello(
                 name="Rowan", topic=topic, status=status, next_at="at 7:00 AM", offer=None)
+        assert "news news" not in writer.hello(
+            name="Rowan", topic=topic, status="nothing_new", next_at="at 7:00 AM", offer=None, found=True)
 
 
 # ---- when ----------------------------------------------------------------------

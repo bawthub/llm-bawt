@@ -118,16 +118,19 @@ def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[d
     with engine.begin() as conn:
         store.set_writing(conn, watch, report["id"], items=writer.headlines(offered), missing=missing)
     publish(engine, watch["bot_id"], watch["user_id"])
+    status, items, told = "nothing_new", [], fresh
     try:
         items = writer.write(_own_model(service, bot), topic=topic, stories=offered, reported=reported)
     except Exception as error:  # noqa: BLE001 - the reader gets the headlines instead
         log.warning("Topic report for bot %s was not written: %s", bot.slug,
                     error if isinstance(error, writer.ReportFailed) else type(error).__name__)
-        shown = offered[:writer.MAX_ITEMS]
-        return ("headlines", writer.headlines(offered), missing,
-                [(packet.story_key(story), story.title) for story in shown], len(found))
-    return ("written" if items else quiet, items, missing,
-            [(packet.story_key(story), story.title) for story in fresh], len(found))
+        status = "headlines"
+    if items:
+        status = "written"
+    else:
+        # The reader already saw these, so they stay, also when the model picked none.
+        items, told = writer.headlines(offered), offered[:writer.MAX_ITEMS]
+    return status, items, missing, [(packet.story_key(story), story.title) for story in told], len(found)
 
 
 def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
@@ -165,7 +168,7 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
                     # Someone who wrote before the first report still gets the offer, once.
                     ending = None if first_run.offered(conn, bot_id, besides=own) else offer
                     if first:
-                        return _hello(current, report, bot.name, status, now, ending)
+                        return _hello(current, report, bot.name, status, items, now, ending)
                     said = _words(conn, current, report, status, items, missing, answered, now)
                     return f"{said}\n\n{ending}" if ending else said
 
@@ -178,10 +181,10 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
         raise
 
 
-def _hello(watch, report, bot_name, status, now, offer) -> str:
+def _hello(watch, report, bot_name, status, items, now, offer) -> str:
     """The bot's first message ever, about its first report."""
     return writer.hello(name=bot_name, topic=sources.resolve(report["topic"]), status=status,
-                        next_at=writer.when(watch["due_at"], watch["timezone"], now), offer=offer)
+                        next_at=writer.when(watch["due_at"], watch["timezone"], now), offer=offer, found=bool(items))
 
 
 def _words(conn, watch, report, status, items, missing, answered, now) -> str:
@@ -189,7 +192,7 @@ def _words(conn, watch, report, status, items, missing, answered, now) -> str:
                           answered=answered, slot=report["slot"], zone=watch["timezone"],
                           next_at=writer.when(watch["due_at"], watch["timezone"], now),
                           weekly=watch["cadence"] == "weekly", told=bool(store.recent_told(conn, watch["id"], 1)),
-                          offer_weekly=status in ("written", "headlines") and store.offer_weekly(conn, watch))
+                          offer_weekly=bool(items) and store.offer_weekly(conn, watch))
 
 
 def any_due(service: Any) -> bool:

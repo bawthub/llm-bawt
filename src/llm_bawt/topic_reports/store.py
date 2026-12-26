@@ -20,6 +20,8 @@ RETRY = timedelta(hours=1)
 KEEP_STORIES = timedelta(days=45)
 UNOPENED_FOR_WEEKLY = 3
 FINISHED = ("written", "headlines", "nothing_new", "no_sources")
+#: A report that showed stories. With "nothing_new" they are the headlines the model picked none of.
+_TOLD = "(status IN ('written', 'headlines') OR (status = 'nothing_new' AND jsonb_array_length(items) > 0))"
 
 
 class WatchError(ValueError):
@@ -66,6 +68,12 @@ def next_slot(watch: dict[str, Any], now: datetime, *, last: datetime | None = N
                         cron_expression=f"{int(minute)} {int(hour)} * * {day}").next_after(now)
     assert slot is not None  # every day and every weekday comes again
     return slot
+
+
+def next_at(watch: dict[str, Any], now: datetime) -> datetime | None:
+    """When to say the next report comes: a due one is already being made, so the one after it."""
+    due = watch["due_at"]
+    return next_slot(watch, now, last=now) if due is not None and due <= now else due
 
 
 def _slot_reached(watch: dict[str, Any], slot: datetime, now: datetime) -> datetime:
@@ -257,7 +265,7 @@ def latest(conn, watch_id: str) -> dict[str, Any] | None:
 def recent_told(conn, watch_id: str, limit: int = 3) -> list[dict[str, Any]]:
     """The latest reports that told something, newest first."""
     return [dict(row) for row in conn.execute(text(
-        "SELECT * FROM topic_reports WHERE watch_id = :id AND status IN ('written', 'headlines')"
+        f"SELECT * FROM topic_reports WHERE watch_id = :id AND {_TOLD}"
         " ORDER BY slot DESC LIMIT :limit"), {"id": watch_id, "limit": limit}).mappings()]
 
 
@@ -271,7 +279,7 @@ def offer_weekly(conn, watch: dict) -> bool:
     if watch["cadence"] != "daily" or watch["weekly_offered_at"] is not None:
         return False
     rows = conn.execute(text(
-        "SELECT opened_at FROM topic_reports WHERE watch_id = :id AND status IN ('written', 'headlines')"
+        f"SELECT opened_at FROM topic_reports WHERE watch_id = :id AND {_TOLD}"
         " ORDER BY slot DESC LIMIT :n"), {"id": watch["id"], "n": UNOPENED_FOR_WEEKLY}).scalars().all()
     if len(rows) < UNOPENED_FOR_WEEKLY or any(rows):
         return False
@@ -292,7 +300,7 @@ def view(conn, bot_id: str, user_id: str) -> dict[str, Any] | None:
         "bot_id": bot_id,
         "topic": topic.id, "label": topic.label, "noun": topic.noun,
         "state": watch["state"], "cadence": watch["cadence"], "local_time": watch["local_time"],
-        "timezone": watch["timezone"], "next_at": _iso(watch["due_at"]),
+        "timezone": watch["timezone"], "next_at": _iso(next_at(watch, datetime.now(UTC))),
         "phone_declined": watch["phone_declined_at"] is not None,
         "weekly_offered": watch["weekly_offered_at"] is not None and watch["cadence"] == "daily",
         "first": count <= 1,

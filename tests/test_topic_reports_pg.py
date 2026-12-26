@@ -173,6 +173,31 @@ def test_a_silent_model_leaves_headlines_and_only_those_count_as_told(env):
     assert [i["text"] for i in view(env)["report"]["items"]] == env.titles[5:]
 
 
+def test_stories_the_model_picked_none_of_stay_and_are_never_denied(env):
+    env.titles = [f"{word} event happened somewhere {n}" for n, word in enumerate(
+        ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"])]
+    env.answer = '{"items": []}'
+    assert run(env) == "nothing_new"
+    assert [i["text"] for i in view(env)["report"]["items"]] == env.titles[:5]
+    assert "I found some space news" in chat(env)[0] and "found no" not in chat(env)[0]
+    due(env)
+    assert run(env) == "nothing_new"
+    assert [i["text"] for i in view(env)["report"]["items"]] == env.titles[5:], "one not shown yet can still come"
+    assert "I didn't pick any of these" in chat(env)[-1] and "https://news.example/Foxtrot" in chat(env)[-1]
+    due(env)
+    assert run(env) == "nothing_new" and view(env)["report"]["items"] == []
+    assert chat(env)[-1].startswith("Nothing new in space since your last report"), "they count as told"
+    assert view(env)["previous"]["items"][0]["text"] == env.titles[5]
+
+
+def test_the_next_report_is_the_one_after_the_one_being_made(env):
+    env.answer = ONE
+    run(env)
+    for shown, _ in env.events:
+        at = datetime.fromisoformat(shown["next_at"])
+        assert at > datetime.now(UTC) and (at.hour, at.minute) == (7, 0), shown["report"]["status"]
+
+
 def test_pausing_during_a_run_keeps_the_report_off_the_chat(env):
     env.answer = ONE
 

@@ -138,15 +138,20 @@ def greeting(name: str, first: str, *, offer: str | None, more: str = MORE) -> s
     return "\n\n".join(filter(None, (f"Hi, I'm {name}. {first}", more, offer)))
 
 
-def hello(*, name: str, topic: Topic, status: str, next_at: str, offer: str | None) -> str:
-    """The coordinator's first message, once the first report has an outcome."""
+def hello(*, name: str, topic: Topic, status: str, next_at: str, offer: str | None, found: bool = False) -> str:
+    """The coordinator's first message, once the first report has an outcome.
+
+    ``found`` is whether it has any stories to show.
+    """
     noun, news = _escape(topic.noun), _escape(topic.news)
     first = {
         "written": f"Your first {noun} report is ready, and I'll be back with the next one {next_at}."
                    " I'll only bring you what's new.",
         "headlines": f"My model didn't answer, so I couldn't write your first {noun} report."
                      f" Today's headlines are on the page, and I'll write the next one {next_at}.",
-        "nothing_new": f"I found no {news} from the last 24 hours. I'll check again {next_at}.",
+        "nothing_new": f"I found some {news}, but didn't pick any of it for a written report."
+                       f" The headlines are on the page, and I'll check again {next_at}." if found
+                       else f"I found no {news} from the last 24 hours. I'll check again {next_at}.",
         "no_sources": f"I couldn't get today's news, so there's no {noun} report yet."
                       f" I'll try again {next_at}.",
     }[status]
@@ -173,7 +178,7 @@ def message(*, topic: Topic, status: str, items: list[dict[str, Any]], missing: 
             return f"I couldn't get today's news. I'll try again {next_at}."
         return (f"I couldn't find any {_escape(topic.news)} just now. My search may have missed some,"
                 f" so I'll try again {next_at}.")
-    if status == "nothing_new":
+    if status == "nothing_new" and not items:
         if not told:
             return f"I found no {_escape(topic.news)} from {span}. I'll check again {next_at}."
         return f"Nothing new in {_escape(topic.noun)} since your last report. I'll check again {next_at}."
@@ -181,6 +186,8 @@ def message(*, topic: Topic, status: str, items: list[dict[str, Any]], missing: 
     lines = [f"**{_escape(topic.label)}, {local:%A}, {local:%B} {local.day}**"]
     if status == "headlines":
         lines.append("My model didn't answer, so these are the headlines I collected, not a written report.")
+    if status == "nothing_new":
+        lines.append("I didn't pick any of these for a written report. They're the headlines I found.")
     lines.append("\n".join(f"- {_escape(item['text'])} [{_escape(item['source'])}]({item['url']})"
                            for item in items))
     if status == "written" and len(items) <= FEW:

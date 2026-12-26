@@ -87,7 +87,8 @@ def test_a_running_report_is_listed_as_coming_up(client, private_app_pg):  # noq
     put(client, **START)
     [item] = listed()
     assert (item["kind"], item["title"], item["bot_id"], item["cadence"]) == ("report", "Tech report", "reporter", "daily")
-    assert item["at"] and item["timezone"] == "America/Denver"
+    assert datetime.fromisoformat(item["at"]) > datetime.now(UTC), "the first one is being made; this is the next"
+    assert item["timezone"] == "America/Denver"
     put(client, state="paused")
     assert listed() == []
 
