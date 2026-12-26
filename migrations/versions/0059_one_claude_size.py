@@ -153,7 +153,7 @@ def _move(conn, twin: dict, base: str, plain: list[dict], shared: int) -> str:
     conn.execute(text("""
         UPDATE model_endpoints e
            SET model_id = m.id, upstream_model_id = :upstream, updated_at = NOW(),
-               context_window_override = CASE WHEN m.default_context_window = :size THEN e.context_window_override ELSE :size END
+               context_window_override = NULLIF(CAST(:size AS integer), m.default_context_window)
           FROM models m WHERE e.id = :id AND m.id = :model
     """), {"model": target["model_id"], "upstream": None if target["key"] == base else base,
            "size": WINDOW if before > twin["size"] else twin["size"], "id": twin["id"]})

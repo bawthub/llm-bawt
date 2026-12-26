@@ -168,12 +168,17 @@ def test_a_twin_saved_with_a_smaller_window_keeps_the_limit_it_ran_with(db):
     assert _bots(db)["one"][3:] == (None, 500_000, 1_000_000)
 
 
+@pytest.mark.parametrize("own", [False, True])  # the window is on the twin's model, or on its endpoint
+@pytest.mark.parametrize("plain", [200_000, 1_000_000])
 @pytest.mark.parametrize("access", ["first", "second"])
-def test_a_window_saved_too_small_never_holds_a_kept_size_down(db, access):
+def test_a_window_saved_too_small_never_holds_a_kept_size_down(db, access, plain, own):
     """Claude Code and the fresh-session check only ever got the compact size."""
     with db.begin() as conn:
-        _model(conn, "claude-opus-5-6", 250_000, [access], size=200_000)
-        endpoint, = _model(conn, "claude-opus-5-6-1m", 500_000, ["first"], "claude-opus-5-6[1m]", size=200_000)
+        _model(conn, "claude-opus-5-6", 250_000, [access], size=plain)
+        endpoint, = _model(conn, "claude-opus-5-6-1m", 500_000, ["first"], "claude-opus-5-6[1m]",
+                           size=1_000_000 if own else 200_000)
+        if own:
+            conn.execute(text("UPDATE model_endpoints SET context_window_override = 200000 WHERE id = :id"), {"id": endpoint})
         _bot(conn, "one", endpoint)
     _fold(db)
     assert _bots(db)["one"][3:] == (500_000, 250_000, 1_000_000)
