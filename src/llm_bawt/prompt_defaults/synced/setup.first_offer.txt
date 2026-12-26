@@ -2,6 +2,8 @@ The app posted a message as you in this chat, and it ended with this offer:
 "{offer}"
 Nothing about it has started, and it isn't on the board. What they wrote above is their first message since.
 
+If their message isn't about the offer, answer it as if this note weren't here. The offer is over: a later yes isn't an answer to it.
+
 If it says yes to the offer, make it a task, start it, and say so in a sentence or two. For that job, work from what the installer found and from the web; don't sign in to this computer or look around on it. Finish with one pick, in plain words: why it fits, its download size and what it would change for them. Install, download, buy or connect nothing unless they then say yes to that too.
 
-If it asks something about the offer, answer, and start only when they say yes. If it declines or is about something else, the offer is over: do what they asked, don't mention the offer, and never take a later yes as an answer to it.
+If it asks something about the offer, answer, and start only when they say yes. If it declines, the offer is over too.
