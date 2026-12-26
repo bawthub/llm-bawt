@@ -198,6 +198,28 @@ def test_two_runs_make_one_report_and_a_dead_run_is_taken_over(env):
         assert store.finish(conn, watch, report["id"], status="written", items=[], missing=[], seen=[], now=now) is None
 
 
+@pytest.mark.parametrize("cadence, days", [("daily", 1), ("daily", 3), ("weekly", 7), ("weekly", 21)])
+def test_a_late_retry_opens_one_report_for_the_time_it_crossed(env, cadence, days):
+    nine = datetime(2026, 1, 5, 9, tzinfo=UTC)
+
+    def nothing_found(now):
+        with env.engine.begin() as conn:
+            watch, report = store.claim(conn, BOT, USER, now=now)
+            store.finish(conn, watch, report["id"], status="no_sources", items=[], missing=[], seen=[], now=now)
+            return report
+
+    with env.engine.begin() as conn:
+        conn.execute(text("UPDATE topic_watches SET local_time = '09:00', cadence = :cadence, updated_at = :at,"
+                          " due_at = :at"), {"cadence": cadence, "at": nine})
+    first = nothing_found(nine)
+    crossed = nine + timedelta(days=days)
+    with env.engine.begin() as conn:
+        conn.execute(text("UPDATE topic_watches SET due_at = :at"), {"at": crossed - timedelta(minutes=30)})
+    late = nothing_found(crossed + timedelta(minutes=5))
+    assert late["id"] != first["id"] and late["slot"] == crossed
+    assert nothing_found(crossed + timedelta(minutes=65))["id"] == late["id"]
+
+
 def test_another_topic_asked_for_during_a_run_comes_right_after_it(env):
     now = datetime.now(UTC)
     with env.engine.begin() as conn:

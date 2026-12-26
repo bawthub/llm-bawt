@@ -68,6 +68,13 @@ def next_slot(watch: dict[str, Any], now: datetime, *, last: datetime | None = N
     return slot
 
 
+def _slot_reached(watch: dict[str, Any], slot: datetime, now: datetime) -> datetime:
+    """The latest report time already passed, counting on from ``slot``; ``slot`` itself if none has."""
+    while (after := next_slot(watch, slot, last=slot)) <= now:
+        slot = after
+    return slot
+
+
 def get(conn, bot_id: str, user_id: str, *, lock: bool = False) -> dict[str, Any] | None:
     row = conn.execute(text(
         "SELECT * FROM topic_watches WHERE bot_id = :bot AND user_id = :user"
@@ -161,13 +168,16 @@ def claim(conn, bot_id: str, user_id: str, *, now: datetime) -> tuple[dict, dict
                  {"until": watch["claimed_until"], "id": watch["id"]})
     report = latest(conn, watch["id"])
     # A report nothing was found for is tried again until the next one is due; that one is its own.
+    # A late run answers for the time it reached, or its own retry would cross that time again.
+    retried = report is not None and report["status"] == "no_sources"
+    slot = _slot_reached(watch, report["slot"] if retried else watch["due_at"], now)
     if (report is None or report["status"] in ("written", "headlines", "nothing_new")
-            or (report["status"] == "no_sources" and next_slot(watch, report["slot"], last=report["slot"]) <= now)):
+            or (retried and slot > report["slot"])):
         report = {"id": str(uuid.uuid4()), "message_id": None}
         conn.execute(text(
             "INSERT INTO topic_reports (id, watch_id, topic, slot, status)"
             " VALUES (:id, :watch, :topic, :slot, 'collecting')"),
-            {"id": report["id"], "watch": watch["id"], "topic": watch["topic"], "slot": watch["due_at"]})
+            {"id": report["id"], "watch": watch["id"], "topic": watch["topic"], "slot": slot})
     else:
         conn.execute(text("UPDATE topic_reports SET status = 'collecting', topic = :topic, updated_at = now()"
                           " WHERE id = :id"), {"id": report["id"], "topic": watch["topic"]})
