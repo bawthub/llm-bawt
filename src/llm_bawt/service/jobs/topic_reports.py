@@ -93,6 +93,22 @@ def _post(conn, *, bot_id: str, session_id: str, report: dict, words) -> dict[st
     return row
 
 
+def _earlier(conn, watch, seen: list[tuple[str, str]], reported: list[str], now: datetime):
+    """``(items, stories to remember)`` for a day with nothing new: a few that a report had no room for."""
+    left = store.unshown(conn, watch, since=now - FEED_WINDOW[watch["cadence"]])
+    waiting = {key for key, _, _ in left}
+    known = [*reported, *(title for key, title in seen if key not in waiting)]
+    items, shown = [], []
+    for key, title, item in left:
+        # A later report may have told the event in other words. Losing one too many here costs little.
+        if len(items) < writer.MAX_EARLIER and not any(
+                packet.same_story(title, other, shared=0.5) for other in known):
+            known.append(title)
+            items.append({**{name: item[name] for name in ("text", "source", "url")}, "update": False, "earlier": True})
+            shown.append((key, title, None))
+    return items, shown
+
+
 def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[dict], list[str], list, int]:
     """``(status, items, missing sources, stories to remember, sources that answered)``."""
     topic, now = sources.resolve(watch["topic"]), datetime.now(UTC)
@@ -110,17 +126,20 @@ def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[d
     with engine.connect() as conn:
         seen = store.seen_stories(conn, watch["id"])
         reported = [item["text"] for told in store.recent_told(conn, watch["id"]) for item in told["items"]]
+        earlier, shown = _earlier(conn, watch, seen, reported, now)
     fresh = packet.fresh(found, seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen],
                          now=now, window=window)
     if not fresh:
-        return quiet, [], missing, [], len(found)
+        if quiet == "no_sources":  # it is tried again, so this isn't a quiet day yet
+            earlier, shown = [], []
+        return quiet, earlier, missing, shown, len(found)
     offered = fresh[:packet.MAX_OFFERED]
     with engine.begin() as conn:
         store.set_writing(conn, watch, report["id"], items=writer.headlines(offered), missing=missing)
     publish(engine, watch["bot_id"], watch["user_id"])
-    status, items, told = "nothing_new", [], fresh
+    status, items, left_out, told = "nothing_new", [], [], fresh
     try:
-        items = writer.write(_own_model(service, bot), topic=topic, stories=offered, reported=reported)
+        items, left_out = writer.write(_own_model(service, bot), topic=topic, stories=offered, reported=reported)
     except Exception as error:  # noqa: BLE001 - the reader gets the headlines instead
         log.warning("Topic report for bot %s was not written: %s", bot.slug,
                     error if isinstance(error, writer.ReportFailed) else type(error).__name__)
@@ -129,8 +148,12 @@ def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[d
         status = "written"
     else:
         # The reader already saw these, so they stay, also when the model picked none.
-        items, told = writer.headlines(offered), offered[:writer.MAX_ITEMS]
-    return status, items, missing, [(packet.story_key(story), story.title) for story in told], len(found)
+        items, told, left_out = writer.headlines(offered), offered[:writer.MAX_ITEMS], []
+    later = {packet.story_key(story): {
+        **writer.headline(story), "published": story.published.isoformat() if story.published else None}
+        for story in left_out}
+    remember = [(key, story.title, later.get(key)) for story in told for key in [packet.story_key(story)]]
+    return status, items, missing, remember, len(found)
 
 
 def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
@@ -184,7 +207,8 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
 def _hello(watch, report, bot_name, status, items, now, offer) -> str:
     """The bot's first message ever, about its first report."""
     return writer.hello(name=bot_name, topic=sources.resolve(report["topic"]), status=status,
-                        next_at=writer.when(watch["due_at"], watch["timezone"], now), offer=offer, found=bool(items))
+                        next_at=writer.when(watch["due_at"], watch["timezone"], now), offer=offer, found=bool(items),
+                        earlier=writer.is_earlier(items))
 
 
 def _words(conn, watch, report, status, items, missing, answered, now) -> str:

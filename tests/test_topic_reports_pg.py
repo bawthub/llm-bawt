@@ -147,6 +147,58 @@ def test_a_reported_story_never_comes_back_and_a_quiet_day_costs_no_model_call(e
     assert chat(env)[-1].startswith("Nothing new in space since")
 
 
+SEVEN = ["Alpha rocket launches", "Bravo probe lands", "Charlie crew returns", "Delta engine tested",
+         "Echo telescope opens", "Foxtrot budget passes", "Golf antenna repaired"]
+
+
+def left_out(env, later):
+    """A report on the first of seven stories, with ``later`` the ones the model lists for a quiet day."""
+    env.titles = SEVEN
+    env.answer = f'{{"items": [{{"id": 1, "text": "Alpha rocket launches."}}], "later": {later}}}'
+    assert run(env) == "written"
+
+
+def quiet(env):
+    due(env)
+    assert run(env) == "nothing_new"
+    return [item["text"] for item in view(env)["report"]["items"]]
+
+
+def test_quiet_days_show_the_stories_left_out_once_each_then_nothing(env):
+    left_out(env, [2, 3, 4, 5])
+    first = quiet(env)
+    assert len(first) == 3 and all(item["earlier"] for item in view(env)["report"]["items"])
+    assert "A few earlier stories you haven't seen:" in chat(env)[-1] and "https://news.example/" in chat(env)[-1]
+    second = quiet(env)
+    assert len(second) == 1 and sorted(first + second) == SEVEN[1:5], "6 and 7 only repeat another"
+    assert quiet(env) == [] and env.calls == 1
+    assert chat(env)[-1].startswith("Nothing new in space since your last report. I'll check again")
+
+
+def test_a_day_with_news_leaves_the_earlier_stories_for_later(env):
+    left_out(env, [2, 3])
+    env.titles, env.answer = ["Hotel module docks safely"], ONE
+    due(env)
+    assert run(env) == "written" and len(view(env)["report"]["items"]) == 1
+    assert sorted(quiet(env)) == SEVEN[1:3]
+
+
+def test_a_left_out_story_stays_out_once_told_old_or_off_the_topic(env):
+    left_out(env, [2, 3, 4])
+    with env.engine.begin() as conn:
+        watch = store.get(conn, BOT, USER)
+        # Another outlet's story of the same event was told since.
+        conn.execute(text("INSERT INTO topic_stories (watch_id, story_key, report_id, title)"
+                          " SELECT id, 'other', (SELECT id FROM topic_reports LIMIT 1), 'Bravo probe safely lands near crater'"
+                          " FROM topic_watches"))
+        conn.execute(text("UPDATE topic_stories SET unshown = jsonb_set(unshown, '{published}', '\"2026-01-01T00:00:00Z\"')"
+                          " WHERE title = :title"), {"title": SEVEN[2]})
+        since = datetime.now(UTC) - timedelta(days=3)
+        assert len(store.unshown(conn, watch, since=since)) == 2
+        assert store.unshown(conn, {**watch, "topic": "tech"}, since=since) == []
+    assert quiet(env) == [SEVEN[3]]
+
+
 def test_no_sources_says_so_once_and_the_same_report_recovers(env):
     env.down = True
     assert run(env) == "no_sources" and env.calls == 0

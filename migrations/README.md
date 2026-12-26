@@ -78,6 +78,7 @@ It also gives every scope that had `companion_memory` on the new `companion_styl
 maintenance job with its runs, prompt and interval setting.
 `0055_any_report_topic` widens the topic columns of `topic_watches` and `topic_reports`, so a report can be about typed words.
 `0056_open_tools_index` adds the index on tool calls still open, which the startup recovery check looks for.
+`0057_unshown_stories` adds `topic_stories.unshown`, the stories a report had no room for.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.

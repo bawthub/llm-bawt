@@ -28,10 +28,10 @@ def words(title: str) -> frozenset[str]:
     return frozenset(re.findall(r"[^\W_]+", title.casefold())) - _COMMON
 
 
-def same_story(one: str, other: str) -> bool:
-    """Two outlets' titles for one event."""
+def same_story(one: str, other: str, *, shared: float = 0.75) -> bool:
+    """Two outlets' titles for one event, by the part of the shorter one's words they share."""
     a, b = words(one), words(other)
-    return bool(a and b) and len(a & b) / min(len(a), len(b)) >= 0.75 and len(a & b) >= 3
+    return bool(a and b) and len(a & b) / min(len(a), len(b)) >= shared and len(a & b) >= 3
 
 
 def fresh(found: dict[str, list[Story]], *, seen_keys: set[str], seen_titles: Iterable[str],

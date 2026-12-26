@@ -104,8 +104,8 @@ STORIES = [story("Loop fails", summary="One of 2 loops failed on 1,200 missions.
 
 def write(answer, reported=()):
     asked = []
-    items = writer.write(lambda prompt: asked.append(prompt) or answer, topic=SPACE, stories=STORIES,
-                         reported=list(reported))
+    items, _ = writer.write(lambda prompt: asked.append(prompt) or answer, topic=SPACE, stories=STORIES,
+                            reported=list(reported))
     return items, asked[0]
 
 
@@ -150,6 +150,20 @@ def test_numbers_from_the_story_are_kept():
 def test_an_unusable_answer_is_a_failure_not_an_empty_report(bad):
     with pytest.raises(writer.ReportFailed):
         write(bad)
+
+
+def test_stories_left_out_are_the_ones_past_the_limit_and_those_the_model_lists():
+    stories = [story(f"Story {n}", url=f"https://news.example/{n}") for n in range(1, 10)]
+
+    def left_out(**more):
+        rows = [{"id": n, "text": f"Story {n}"} for n in range(1, 7)]
+        items, left = writer.write(lambda _: json.dumps({"items": rows, **more}), topic=SPACE, stories=stories, reported=[])
+        assert len(items) == 5 and not any("story" in item for item in items)
+        return [one.title for one in left]
+
+    assert left_out(later=[8, 1, 8, 99, "7", True]) == ["Story 6", "Story 8"], "7 and 9 were not listed"
+    assert left_out(repeats=[8], later=[8, 9]) == ["Story 6", "Story 9"], "a repeat never counts as left out"
+    assert left_out() == left_out(later=None) == ["Story 6"], "an edited prompt may not ask for them"
 
 
 def test_the_model_may_find_nothing_worth_telling():
@@ -197,6 +211,23 @@ def test_a_message_without_news_only_says_what_is_known():
     assert message(SPACE, "no_sources").startswith("I couldn't get today's news.")
     assert message(ferrets, "nothing_new").startswith("Nothing new in ferrets since your last report.")
     assert message(ferrets, "nothing_new", told=False).startswith("I found no ferrets news from the last 24 hours.")
+
+
+def test_earlier_stories_are_never_said_to_be_new():
+    item = {"text": "Christmas in orbit", "source": "Example", "url": "https://news.example/a", "earlier": True}
+
+    def message(n, **more):
+        return writer.message(topic=SPACE, status="nothing_new", items=[item] * n, missing=[], answered=4, slot=NOW,
+                              zone="UTC", next_at="tomorrow at 7:00 AM", **more)
+
+    assert message(1) == (
+        "Nothing new in space since your last report. One earlier story you haven't seen:\n\n"
+        "- Christmas in orbit [Example](https://news.example/a)\n\nI'll check again tomorrow at 7:00 AM.")
+    assert "A few earlier stories you haven't seen:" in message(3)
+    assert message(3, offer_weekly=True).endswith("once a week instead if you like.")
+    hello = writer.hello(name="Rowan", topic=SPACE, status="nothing_new", next_at="at 7:00 AM", offer=None,
+                         found=True, earlier=True)
+    assert "Nothing new in space since your last report. The page has earlier stories" in hello
 
 
 def test_no_sentence_doubles_news():

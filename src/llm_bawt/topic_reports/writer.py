@@ -13,6 +13,8 @@ from .sources import Story, Topic, plain
 
 PROMPT_KEY = "reports.topic"
 MAX_ITEMS = 5
+#: Earlier stories shown on a day with nothing new.
+MAX_EARLIER = 3
 #: A report this short says that is all there was.
 FEW = 2
 MAX_LINE = 260
@@ -73,11 +75,17 @@ def headlines(stories: list[Story]) -> list[dict[str, Any]]:
     return [headline(story) for story in stories[:MAX_ITEMS]]
 
 
-def write(ask: Callable[[str], str], *, topic: Topic, stories: list[Story],
-          reported: list[str]) -> list[dict[str, Any]]:
-    """Report items from ``stories``, developments of earlier reports first.
+def is_earlier(items: list[dict[str, Any]]) -> bool:
+    """Whether these are earlier stories, shown because nothing was new."""
+    return any(item.get("earlier") for item in items)
 
-    An empty list means the model found nothing worth telling. The link and
+
+def write(ask: Callable[[str], str], *, topic: Topic, stories: list[Story],
+          reported: list[str]) -> tuple[list[dict[str, Any]], list[Story]]:
+    """Report items from ``stories``, developments of earlier reports first, and the stories left out.
+
+    The ones left out had no room; a story that only repeats another isn't among
+    them. No items means the model found nothing worth telling. The link and
     source always come from the app's own record of the story.
     """
     from ..prompts.text import prompt_text
@@ -88,23 +96,36 @@ def write(ask: Callable[[str], str], *, topic: Topic, stories: list[Story],
     }))
     match = re.search(r"\{.*\}", answer or "", re.DOTALL)
     try:
-        rows = json.loads(match.group(0))["items"] if match else None
+        report = json.loads(match.group(0)) if match else {}
+        rows = report["items"]
     except (ValueError, KeyError, TypeError):
-        rows = None
+        report, rows = {}, None
     if not isinstance(rows, list):
         raise ReportFailed("the model's answer was not a report")
-    items, used = [], set()
-    for row in rows:
-        number = row.get("id") if isinstance(row, dict) else None
+    used: set[int] = set()
+
+    def named(number: Any) -> Story | None:
+        """The story with this number, the first time it is named."""
         if type(number) is not int or number in used or not 1 <= number <= len(stories):
-            continue
+            return None
         used.add(number)
-        story = stories[number - 1]
+        return stories[number - 1]
+
+    items = []
+    for row in rows:
+        if (story := named(row.get("id") if isinstance(row, dict) else None)) is None:
+            continue
         items.append({**headline(story), "text": _line(row.get("text"), story),
-                      "update": bool(reported) and row.get("update") is True})
+                      "update": bool(reported) and row.get("update") is True, "story": story})
     if rows and not items:
         raise ReportFailed("the model named no story it was given")
-    return sorted(items, key=lambda item: not item["update"])[:MAX_ITEMS]
+    items.sort(key=lambda item: not item["update"])
+    left_out = [item.pop("story") for item in items][MAX_ITEMS:]
+    repeats, later = (value if isinstance(value, list) else [] for value in (report.get("repeats"), report.get("later")))
+    for number in repeats:
+        named(number)  # named once, so listing it for later too brings nothing back
+    left_out += filter(None, map(named, later))
+    return items[:MAX_ITEMS], left_out
 
 
 # ---- what the app says ---------------------------------------------------------
@@ -138,10 +159,11 @@ def greeting(name: str, first: str, *, offer: str | None, more: str = MORE) -> s
     return "\n\n".join(filter(None, (f"Hi, I'm {name}. {first}", more, offer)))
 
 
-def hello(*, name: str, topic: Topic, status: str, next_at: str, offer: str | None, found: bool = False) -> str:
+def hello(*, name: str, topic: Topic, status: str, next_at: str, offer: str | None, found: bool = False,
+          earlier: bool = False) -> str:
     """The coordinator's first message, once the first report has an outcome.
 
-    ``found`` is whether it has any stories to show.
+    ``found`` is whether it has any stories to show, ``earlier`` whether those are left over from before.
     """
     noun, news = _escape(topic.noun), _escape(topic.news)
     first = {
@@ -155,6 +177,9 @@ def hello(*, name: str, topic: Topic, status: str, next_at: str, offer: str | No
         "no_sources": f"I couldn't get today's news, so there's no {noun} report yet."
                       f" I'll try again {next_at}.",
     }[status]
+    if earlier:
+        first = (f"Nothing new in {noun} since your last report. The page has earlier stories you haven't seen,"
+                 f" and I'll check again {next_at}.")
     return greeting(name, first, offer=offer, more=f"I can take on more than news. {MORE}")
 
 
@@ -182,19 +207,24 @@ def message(*, topic: Topic, status: str, items: list[dict[str, Any]], missing: 
         if not told:
             return f"I found no {_escape(topic.news)} from {span}. I'll check again {next_at}."
         return f"Nothing new in {_escape(topic.noun)} since your last report. I'll check again {next_at}."
+    listed = "\n".join(f"- {_escape(item['text'])} [{_escape(item['source'])}]({item['url']})" for item in items)
+    weekly_offer = "You haven't opened the last three. I can send these once a week instead if you like."
+    if is_earlier(items):
+        which = "One earlier story" if len(items) == 1 else "A few earlier stories"
+        return "\n\n".join([f"Nothing new in {_escape(topic.noun)} since your last report. {which} you haven't seen:",
+                            listed, f"I'll check again {next_at}.", *([weekly_offer] if offer_weekly else [])])
     local = slot.astimezone(ZoneInfo(zone))
     lines = [f"**{_escape(topic.label)}, {local:%A}, {local:%B} {local.day}**"]
     if status == "headlines":
         lines.append("My model didn't answer, so these are the headlines I collected, not a written report.")
     if status == "nothing_new":
         lines.append("I didn't pick any of these for a written report. They're the headlines I found.")
-    lines.append("\n".join(f"- {_escape(item['text'])} [{_escape(item['source'])}]({item['url']})"
-                           for item in items))
+    lines.append(listed)
     if status == "written" and len(items) <= FEW:
         # A ready-made topic's feeds reach further back than that.
         lines.append(f"That's all I found worth telling{'' if topic.sources else f' from {span}'}.")
     if gone := missing_line(missing, answered):
         lines.append(gone)
     if offer_weekly:
-        lines.append("You haven't opened the last three. I can send these once a week instead if you like.")
+        lines.append(weekly_offer)
     return "\n\n".join(lines)

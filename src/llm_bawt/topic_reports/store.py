@@ -214,17 +214,23 @@ def _set_report(conn, report_id: str, status: str, items: list[dict], missing: l
 
 
 def finish(conn, watch: dict, report_id: str, *, status: str, items: list[dict], missing: list[str],
-           seen: list[tuple[str, str]], now: datetime) -> dict | None:
-    """Save the outcome and set the next run. Returns the watch as it now is, or None if lost."""
+           seen: list[tuple[str, str, dict | None]], now: datetime) -> dict | None:
+    """Save the outcome and set the next run. Returns the watch as it now is, or None if lost.
+
+    ``seen`` is each story's key, its title, and its item if it was left out and may be shown later.
+    """
     current = _held(conn, watch)
     if current is None:
         return None
     _set_report(conn, report_id, status, items, missing)
     if seen:
         conn.execute(text(
-            "INSERT INTO topic_stories (watch_id, story_key, report_id, title)"
-            " VALUES (:watch, :key, :report, :title) ON CONFLICT DO NOTHING"),
-            [{"watch": watch["id"], "key": key, "report": report_id, "title": title} for key, title in seen])
+            "INSERT INTO topic_stories (watch_id, story_key, report_id, title, unshown)"
+            " VALUES (:watch, :key, :report, :title, CAST(:unshown AS jsonb))"
+            # Only a story shown after being left out is here already.
+            " ON CONFLICT (watch_id, story_key) DO UPDATE SET unshown = NULL"),
+            [{"watch": watch["id"], "key": key, "report": report_id, "title": title,
+              "unshown": json.dumps(item) if item else None} for key, title, item in seen])
     conn.execute(text("DELETE FROM topic_stories WHERE watch_id = :id AND seen_at < :old"),
                  {"id": watch["id"], "old": now - KEEP_STORIES})
     due = None
@@ -272,6 +278,15 @@ def recent_told(conn, watch_id: str, limit: int = 3) -> list[dict[str, Any]]:
 def seen_stories(conn, watch_id: str) -> list[tuple[str, str]]:
     return [(row.story_key, row.title) for row in conn.execute(text(
         "SELECT story_key, title FROM topic_stories WHERE watch_id = :id"), {"id": watch_id})]
+
+
+def unshown(conn, watch: dict, *, since: datetime) -> list[tuple[str, str, dict[str, Any]]]:
+    """Stories on the watch's topic that a report had no room for, newest first: key, title and item."""
+    return [(row.story_key, row.title, row.unshown) for row in conn.execute(text(
+        "SELECT s.story_key, s.title, s.unshown FROM topic_stories s JOIN topic_reports r ON r.id = s.report_id"
+        " CROSS JOIN LATERAL (SELECT coalesce((s.unshown->>'published')::timestamptz, s.seen_at) AS at) told"
+        " WHERE s.watch_id = :id AND s.unshown IS NOT NULL AND r.topic = :topic AND told.at >= :since"
+        " ORDER BY told.at DESC, s.story_key"), {"id": watch["id"], "topic": watch["topic"], "since": since})]
 
 
 def offer_weekly(conn, watch: dict) -> bool:
