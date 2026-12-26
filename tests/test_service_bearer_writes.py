@@ -280,6 +280,8 @@ OPEN_WRITES = {
     "POST /v1/llm/recall-complete",
     # transcript_cleanup
     "POST /v1/llm/transcript-cleanup",
+    # bot_prompt: returns text for the form, stores nothing
+    "POST /v1/bots/prompt/write",
     # llm
     "POST /v1/llm/complete",
     # media_handoff

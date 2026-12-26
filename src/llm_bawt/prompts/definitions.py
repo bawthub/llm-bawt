@@ -1251,6 +1251,27 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             ),
         },
     ),
+    "bots.write_prompt": PromptDefinition(
+        key="bots.write_prompt",
+        title="Write a Bot's Prompt",
+        category="bots",
+        required_vars=("name", "description"),
+        metadata={"notes": (
+            "TASK-3861: \"Write the prompt for me\" on the New Bot form sends this to the global "
+            "maintenance_model. {description} is what the user typed, {name} the bot's name "
+            "or \"not chosen yet\"."
+        )},
+    ),
+    "bots.change_prompt": PromptDefinition(
+        key="bots.change_prompt",
+        title="Change a Bot's Prompt",
+        category="bots",
+        required_vars=("prompt", "change"),
+        metadata={"notes": (
+            "TASK-3861: \"Refine\" beside a bot's prompt sends this to the global maintenance_model. "
+            "{prompt} is the current system prompt, {change} what the user asked for."
+        )},
+    ),
     "sessions.title.generate": PromptDefinition(
         key="sessions.title.generate",
         title="Generated Chat Title",
