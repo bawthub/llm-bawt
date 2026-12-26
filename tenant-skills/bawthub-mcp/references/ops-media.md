@@ -234,18 +234,27 @@ not live activation; don't announce that this works until a real playback test.
 
 ## Phone notifications
 
-`<mcp>notify_user(bot_id, message, title=None, urgency="normal", link=None, dedupe_key=None)`
-pushes to the user's phone through Home Assistant `notify.<service>`.
+`<mcp>notify_user(bot_id, message, title=None, urgency="normal", link=None, dedupe_key=None, ring=False)`
+pushes to the user's phone (BawtHub push, plus Home Assistant `notify.<service>`
+when configured).
 
-- **When:** an approval waiting on the user, a release/deploy that finished or
-  failed, or a decision that blocks work. Never routine progress, never "done"
-  for ordinary tasks; the task board covers that.
+- **When:** a release/deploy that finished or failed, or a decision that blocks
+  work. Never routine progress, never "done" for ordinary tasks; the task board
+  covers that. Never an approval: BawtHub pushes the ones only a person can decide
+  itself, with a link that opens that approval (`/chat/<bot>?approval=<id>`).
 - `urgency="high"` is time-sensitive (iOS) / high priority (Android) and is the only
-  level that passes quiet hours. Use it for failures and blocking approvals only.
+  level that passes quiet hours. Use it for failures only.
 - `link`: an app-relative path (`/tasks/tasks/TASK-N`) or a URL on the public
   BawtHub origin; anything else is rejected. Tapping the push opens it.
 - `dedupe_key`: reuse the same key for the same event (e.g. `deploy:<sha>`) so a
   retry or a second bot reporting it collapses into one push.
+- `ring=true` calls their phone now; answering opens a live call with you. Only
+  when the user asked for a call in their own message this turn: a turn started by
+  another bot, a notice or a wake-up gets `refused:ring_not_asked`. One message is
+  one call, now or scheduled. It passes quiet hours. Only the Android app can ring;
+  otherwise it goes as a normal notification and the receipt's `detail` says it did
+  not ring, so tell the user that. For a call later, use
+  [`<mcp>schedule_wakeup`](sessions-delivery.md#durable-wake-ups-mcpschedule_wakeup).
 - Needs a signed caller (your turn capability) and notifies only as that bot;
   unsigned clients and private bots are refused. Off-origin links are refused.
 
@@ -367,14 +376,19 @@ await page.waitForTimeout(9000);   // the page then reads "<Bot> · <Model>"
 
 ## Throwaway test bots
 
+A test bot must not spend the operator's prepaid credit on work that doesn't need it.
+Never put one on `anthropic-api` unless the test is about that connection. When the harness
+doesn't matter, use a cheap `openrouter-chat` model, or `--harness claude-code` on an
+endpoint that uses the subscription.
+
 Pick a connected endpoint id live (they change), for the harness you want: `chat`,
-`claude-code` or `codex`:
+`claude-code` or `codex`. This list leaves `anthropic-api` out:
 
 ```sh
 bh api get /v1/models/catalog/endpoints harness=chat --raw | python3 -c '
 import json, sys
 for e in json.load(sys.stdin)["endpoints"]:
-    if (e.get("connection") or {}).get("connected") and (e.get("eligibility") or {}).get("eligible"):
+    if (e.get("connection") or {}).get("connected") and (e.get("eligibility") or {}).get("eligible") and e["access_path_key"] != "anthropic-api":
         print(e["id"], e["model_key"], e["access_path_key"])'
 
 bawt-testbot create <slug> --endpoint <id> --prompt 'Answer in one short sentence.'   # add --harness claude-code to match

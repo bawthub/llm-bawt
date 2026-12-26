@@ -20,8 +20,8 @@ architecture. MCP names below are stable; harnesses may prefix `mcp__bawthub__`.
    (Playwright, phone and desktop width), record it and attach the screenshots
    (`add_image_urls=[<asset_id>, ...]` from each screenshot result); a coordinator closes
    that as `COMPLETED`, look/feel included; the operator reopens it if needed.
-   Only when a step needs him (his hands on a device, his login, a product
-   call his words leave open; not a device bots reach over SSH or adb), submit `REVIEW`
+   Only when a step needs the operator (their hands on a device, their login, a product
+   call their words leave open; not a device bots reach over SSH or adb), submit `REVIEW`
    with `check_links` ("Where to look", required for bots): the pages to open,
    each `{label, path, steps}` with an app-relative path ("/tools/approvals",
    no host) and 1-4 plain steps saying what to check. Open every link yourself
@@ -53,7 +53,7 @@ do not create the task again to repair a link.
   lifecycle. BLOCKED includes internal and external dependencies when no useful
   next step can proceed. Set `blocked_reason` to the concrete dependency, its
   responsible owner and release condition; identify decisions reserved to the operator rather
-  than presenting bot-owned blockers as his action items. An empty reason or a
+  than presenting bot-owned blockers as the operator's action items. An empty reason or a
   reason without BLOCKED is rejected (400). Surplus deliberately paused or
   unstarted work belongs in QUEUED, not IN_PROGRESS or an invented blocker.
 - REVIEW is for what only the operator can do (see step 4), never sign-off, and a bot, cron or system caller entering

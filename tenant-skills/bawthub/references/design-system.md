@@ -250,7 +250,7 @@ Rules:
 Reference implementation for dense, multi-pane work surfaces (file lists, diff
 documents, grouped rails): `repos/page.tsx`, `repos/workspace/GroupedFileRail.tsx`,
 `diffs/DiffDocumentSection.tsx`, `diffs/ContinuousDiffViewer.tsx`. The operator iterated
-on this directly; these are his calls, not taste to relitigate.
+on this directly; these are their calls, not taste to relitigate.
 
 **Separation = wireframe + space, never colored rails.** Distinguish items (a file,
 a group) with a thin faint-sky outline box plus a gap of page background:
@@ -274,7 +274,7 @@ Document headers (the per-file band) stay mostly solid for contrast against code
 
 **"Selected/active" = background lift, never a border.** *the effect is
 applied to the background within the element* — do not add solid/bright borders
-or rings to show state. Active group/file: `bg-sky-400/[0.055]` (he halved it
+or rings to show state. Active group/file: `bg-sky-400/[0.055]` (the operator halved it
 from 11%; subtle is the target). Siblings of an active scope dim to
 `opacity-70 hover:opacity-100` — the dimming does most of the work. Derive
 "active" from the page's single source of truth (`scope.groupId`), never a
@@ -335,7 +335,7 @@ Known inconsistencies (don't copy, don't flag a change for following either side
 
 Building/modifying UI components → load the **`ui-ux-guidelines`** skill (UX principles, layout mechanics, evidence and the UX review checklist). Design treatments → **`references/design-system.md`** before touching launcher tiles, nav icons, or floating surfaces. Hot rules:
 
-- **Three icon systems, not interchangeable:** launcher tiles (home) = **color emoji, no frame** (when the operator says "main menu"/"home tiles" he means the emoji launcher — do NOT "upgrade" to lucide or add a disc); nav pills = lucide + per-tone color (`AppMainNav.tsx`); in-page controls = lucide `white/60`–`white/90`.
+- **Three icon systems, not interchangeable:** launcher tiles (home) = **color emoji, no frame** (when the operator says "main menu"/"home tiles" they mean the emoji launcher — do NOT "upgrade" to lucide or add a disc); nav pills = lucide + per-tone color (`AppMainNav.tsx`); in-page controls = lucide `white/60`–`white/90`.
 - **The top menu** (`AppMainNav`) is fixed `NAV_ITEMS` + the user's toggleable favorites (bookmark icon / Settings → Appearance) — never hardcode extra links there (TASK-866 wrongly pinned Approvals/Models; removed in TASK-940).
 - **Views and page controls go in the page header row, not the section bar.** The section bar holds only the section's tabs (overflow into More). Views (`ViewTabs`, never a dropdown) and controls join the tabs' row when everything fits, else share one sideways-scrolling row under it. No in-page toolbar rows or phone-only filter panels. See § Menu layers.
 - **Floating surfaces reuse `floating-glass-surface`** (globals.css) — never copy the gradient/filter inline; children stay transparent; no `transform` on ancestors of backdrop-filtered UI; never nest backdrop filters.

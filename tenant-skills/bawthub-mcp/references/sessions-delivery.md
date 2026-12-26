@@ -140,6 +140,11 @@ the Schedules page) owned by your signed user.
   fresh context without memory augment/extract; a run missed by up to 7
   days fires once on recovery. Pass a stable `idempotency_key`: a retry returns
   the original (`duplicate: true`) instead of double-booking.
+- `ring=true` (create, with `for_user=true` and `at` or `in_minutes`, never `cron`)
+  calls their phone when your reply ends, instead of the usual alert. Only when the
+  user asked to be called, in their own message this turn; one message is one call.
+  "Call me now" is `<mcp>notify_user(ring=true)`, not a wake-up a minute out. Tell
+  the user what the result's `ring_note` says about whether their phone can ring.
 - `list`: active wake-ups you created or that target you.
 - `cancel(schedule_id)`: same scope; never the user's hand-made schedules.
   A fallback wake-up guards one step: cancel it when that step completes, the

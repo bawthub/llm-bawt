@@ -17,7 +17,7 @@ Record the verdict on the task with `<mcp>tasks_reviews_add`. Send a callback on
 
 Round one lists every blocker. Fix them and have the reviewer verify those fixes; a later new finding on unchanged code is a follow-up unless it loses data, exposes something private or breaks the requested result. If the API cannot represent another recheck, record a linked review of the new revision without erasing old findings. Escalate only a genuine technical disagreement or stalled approach, not routine revision.
 
-UX review: a change the operator can see in the UI gets one UX review before it goes to the integrator, separate from any code review and even when the code ships on self-check. The owner sends a non-author reviewer (the `lead`-tagged bot by default) his original words and the screenshots; the reviewer uses the [UX review checklist](../ui-ux-guidelines/SKILL.md#ux-review-reviewer-checklist) and records the verdict with `<mcp>tasks_reviews_add`.
+UX review: a change the operator can see in the UI gets one UX review before it goes to the integrator, separate from any code review and even when the code ships on self-check. The owner sends a non-author reviewer (the `lead`-tagged bot by default) the operator's original words and the screenshots; the reviewer uses the [UX review checklist](../ui-ux-guidelines/SKILL.md#ux-review-reviewer-checklist) and records the verdict with `<mcp>tasks_reviews_add`.
 
 An approved review and relevant test receipts are enough for integration intake. Review does not authorize unrelated deployment or scope expansion.
 
