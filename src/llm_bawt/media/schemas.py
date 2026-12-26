@@ -118,6 +118,7 @@ class MediaGenerationResponse(BaseModel):
     created_at: Optional[str] = Field(default=None, description="ISO 8601 creation timestamp")
     completed_at: Optional[str] = Field(default=None, description="ISO 8601 completion timestamp")
     made_in_chat: bool = Field(default=False, description="A bot made it in chat: deleting it here leaves it in the chat")
+    can_delete: bool = Field(default=True, description="Whether the person asking may delete it")
 
 
 class MediaGenerationListResponse(BaseModel):

@@ -6,6 +6,7 @@ from ..dependencies import get_service
 from ..http_errors import internal_error
 from ..logging import get_service_logger
 from ..history_seed import build_context_seed
+from .bot_visibility import current_view
 
 
 router = APIRouter()
@@ -25,7 +26,7 @@ def get_context_seed(
     external callers.
     """
     service = get_service()
-    effective_bot_id = bot_id or service._default_bot
+    effective_bot_id = current_view().named(bot_id or service._default_bot)
     from ...model_catalog import ModelResolutionError
     try:
         seed = build_context_seed(bot_id, model, service, user_id=user_id)

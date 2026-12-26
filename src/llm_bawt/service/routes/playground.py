@@ -22,6 +22,7 @@ from fastapi import APIRouter, Body, Header, HTTPException, Query, Response
 from ...playground.service import get_playground, trash_days
 from ...playground.store import OpenRefused, public_view
 from ..dependencies import get_service
+from .bot_visibility import current_view
 from .sessions import _resolve_user
 
 router = APIRouter(prefix="/v1/playground", tags=["Playground"])
@@ -42,6 +43,7 @@ def _row_or_404(playground, artifact_id: str, user_id: str) -> dict:
     row = playground.store.get(artifact_id, user_id)
     if row is None:
         raise HTTPException(status_code=404, detail="not_found")
+    current_view().require(row["sender_bot_id"], "not_found")
     return row
 
 
@@ -84,6 +86,8 @@ def open_artifact(artifact_id: str, user: str | None = Query(None)):
     """Open or reopen: marks it read and mints a view token. Deleted forever: 410."""
     user_id = _resolve_user(user)
     playground = _playground()
+    if playground.store.get(artifact_id, user_id) is not None:
+        _row_or_404(playground, artifact_id, user_id)
     try:
         row, token = playground.open(artifact_id, user_id)
     except OpenRefused as refused:

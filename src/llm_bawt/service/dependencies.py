@@ -35,6 +35,7 @@ from ..ops import OpsStore
 from ..ops.control_client import build_admission_ops_service
 from .logging import generate_request_id as _generate_request_id
 from .schemas import UserProfileAttribute
+from .viewer.bots import current_view
 
 if TYPE_CHECKING:
     from ..media.assets import MediaAssetStore
@@ -211,8 +212,8 @@ def get_turn_log_store() -> "TurnLogStore":
 
 
 def get_effective_bot_id(bot_id: str | None = None) -> str:
-    """Resolve optional bot_id to the configured service default."""
-    return bot_id or get_service()._default_bot
+    """Resolve optional bot_id to the configured service default, if this caller may see it."""
+    return current_view().named(bot_id or get_service()._default_bot)
 
 
 def require_known_bot(bot_id: str | None, config: Any = None) -> None:

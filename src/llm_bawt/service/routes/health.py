@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 
 from ..dependencies import get_service
 from ..schemas import HealthResponse, ServiceStatusResponse, SystemStatusResponse
+from .bot_visibility import current_view
 
 router = APIRouter()
 
@@ -119,7 +120,7 @@ def _memory_update_checks() -> list[dict]:
                  "reason": f"couldn't check the nightly memory updates: {type(error).__name__}"}]
     return [{"name": f"memory_update:{row['bot_id']}", "status": "down",
              "reason": f"{row['bot_id']} couldn't update its memory two nights running: {row['last_error']}"}
-            for row in {r["bot_id"]: r for r in failing}.values()]
+            for row in {r["bot_id"]: r for r in failing}.values() if current_view().sees(row["bot_id"])]
 
 
 @router.post("/v1/maintenance/primary-available", tags=["System"])

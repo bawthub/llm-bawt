@@ -44,9 +44,8 @@ class TagDefinition:
 BEHAVIOR_TAGS: tuple[TagDefinition, ...] = (
     TagDefinition(
         BehaviorTag.PRIVATE, "Private",
-        "Invisible on every bot-facing surface; other bots cannot read its content. "
-        "Excluded from idle jobs, initiative, working memory and integrations. "
-        "Implies no_global_search.",
+        "Hidden from other bots and from anyone who isn't an admin: they can't see it or "
+        "read anything it says. It's left out of background jobs and searches.",
         "behavior",
     ),
     TagDefinition(

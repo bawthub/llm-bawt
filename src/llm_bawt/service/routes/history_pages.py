@@ -15,6 +15,7 @@ from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ...memory.unsaved_reply import ReplyNotSettled, hide_unsaved_reply
 from ..schemas import HistoryClearResponse, HistoryDream, HistoryMessage, HistoryResponse
+from .bot_visibility import current_view
 from .service_auth import read_body, require_mutation_service_token, web_user
 from ..history_scheduler import hydrate_scheduler_for_page
 from .history_approval_notice import hydrate_approver_notices_for_page
@@ -652,7 +653,7 @@ def get_history(
 
     service = get_service()
     require_known_bot(bot_id, getattr(service, "config", None))
-    effective_bot_id = bot_id or service._default_bot
+    effective_bot_id = current_view().named(bot_id or service._default_bot)
 
     try:
         from .history_page_query import load_history_page
@@ -782,7 +783,7 @@ def clear_history(
     """Clear conversation history for a bot, or one user's threads of it."""
     service = get_service()
 
-    effective_bot_id = bot_id or service._default_bot
+    effective_bot_id = current_view().named(bot_id or service._default_bot)
     if user_id is not None:
         return _clear_user_history(service, effective_bot_id, user_id)
 
@@ -881,7 +882,7 @@ async def cut_to_heard(message_id: str, request: Request):
     body = await read_body(request, HeardCutRequest)
     service = get_service()
     require_known_bot(body.bot_id, getattr(service, "config", None))
-    effective_bot_id = body.bot_id or service._default_bot
+    effective_bot_id = current_view().named(body.bot_id or service._default_bot)
     owner = body.user_id.strip() if body.user_id and body.user_id.strip() else None
     if not is_chat_bot(BotManager(getattr(service, "config", None)).get_bot(effective_bot_id)):
         return {"ok": True, "applied": False, "content": None}
@@ -985,7 +986,7 @@ def delete_message(
     no-param ``DELETE /v1/history`` clear-all route.
     """
     service = get_service()
-    effective_bot_id = bot_id or service._default_bot
+    effective_bot_id = current_view().named(bot_id or service._default_bot)
 
     try:
         if user_id is not None and not user_id.strip():

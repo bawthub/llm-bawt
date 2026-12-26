@@ -14,6 +14,7 @@ from ...message_authorship import normalize_entity_id
 from ..dependencies import get_service
 from ..model_catalog_reload import ModelCatalogUnavailable, reload_model_catalog
 from ...providers.registry import access_path_connections, route_eligibility
+from .bot_visibility import EVERY_BOT, SeenBots
 from .service_auth import require_service_token
 from ..schemas import (
     BotInfo,
@@ -303,8 +304,8 @@ def reload_models_catalog():
 
 
 @router.get("/v1/bots", response_model=BotsResponse, tags=["System"])
-def list_bots():
-    """List available bots configured on the service."""
+def list_bots(bots_seen: SeenBots = EVERY_BOT):
+    """The configured bots this caller may see."""
     service = get_service()
     bot_manager = BotManager(service.config)
     listed = bot_manager.list_bots()
@@ -316,7 +317,7 @@ def list_bots():
     aliases = _read_slug_aliases(service.config)
     capabilities = _read_role_capabilities(service.config)
     bots = []
-    for bot in listed:
+    for bot in bots_seen.keep(listed, lambda bot: bot.slug):
         voice = resolve_bot_voice(bot.default_voice, global_voice)
         bots.append(BotInfo(
             slug=bot.slug,

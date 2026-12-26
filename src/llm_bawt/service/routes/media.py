@@ -54,7 +54,7 @@ from ..http_errors import safe_error_text
 from .media_handoff import router as handoff_router
 from .media_models import publish_library
 from .media_models import router as models_router
-from .service_auth import LimitedTo, web_user
+from .service_auth import LimitedTo, limited_to, web_user
 from .settings import signed_bot
 
 logger = logging.getLogger(__name__)
@@ -87,7 +87,9 @@ def _get_storage() -> MediaStorage:
 
 def _viewer(request: Request) -> Viewer:
     """Whose window or which bot this is: a private bot's pictures stay its own."""
-    return Viewer(bot=signed_bot(request), user=web_user(request))
+    # A person who isn't an admin sees no private bot, so not even the pictures it made for them.
+    person = web_user(request) if limited_to(request) is None else None
+    return Viewer(bot=signed_bot(request), user=person)
 
 
 def _visible_row(gen_id: str, request: Request) -> dict:
@@ -135,7 +137,12 @@ async def _stored_image_as_data_url(row: dict, storage: MediaStorage) -> str:
 # Helpers: row -> response
 # ------------------------------------------------------------------
 
-def _row_to_response(row: dict) -> MediaGenerationResponse:
+def _may_delete(row: dict, limited: str | None) -> bool:
+    """Anyone sees the gallery; a person who isn't an admin removes only what they made."""
+    return limited is None or row.get("owner_user_id") == limited
+
+
+def _row_to_response(row: dict, limited: str | None = None) -> MediaGenerationResponse:
     """Convert a database row dict to a MediaGenerationResponse."""
     outputs: list[MediaOutput] = []
     linked = bool(row.get("asset_id"))
@@ -176,6 +183,7 @@ def _row_to_response(row: dict) -> MediaGenerationResponse:
         created_at=row["created_at"].isoformat() if isinstance(row.get("created_at"), datetime) else str(row.get("created_at", "")),
         completed_at=row["completed_at"].isoformat() if isinstance(row.get("completed_at"), datetime) else (str(row["completed_at"]) if row.get("completed_at") else None),
         made_in_chat=linked,
+        can_delete=_may_delete(row, limited),
     )
 
 
@@ -598,7 +606,7 @@ async def create_generation(request: MediaGenerationRequest, http_request: Reque
 @router.get("/v1/media/generations/{gen_id}", response_model=MediaGenerationResponse)
 def get_generation(gen_id: str, request: Request):
     """Get the status and result of a media generation."""
-    return _row_to_response(_visible_row(gen_id, request))
+    return _row_to_response(_visible_row(gen_id, request), limited_to(request))
 
 
 @router.get("/v1/media/generations", response_model=MediaGenerationListResponse)
@@ -612,7 +620,8 @@ def list_generations(
     store = _get_store()
     rows, total = store.list_generations(media_type=media_type, limit=limit, offset=offset,
                                          viewer=_viewer(request))
-    items = [_row_to_response(r) for r in rows]
+    limited = limited_to(request)
+    items = [_row_to_response(r, limited) for r in rows]
     return MediaGenerationListResponse(items=items, total=total)
 
 
@@ -626,7 +635,7 @@ async def delete_generation(gen_id: str, request: Request, limited: LimitedTo = 
     storage = _get_storage()
 
     row = await asyncio.to_thread(_visible_row, gen_id, request)
-    if limited is not None and row.get("owner_user_id") != limited:
+    if not _may_delete(row, limited):
         raise HTTPException(status_code=403, detail="Only the person who made this or an admin can delete it")
 
     # Cancel any active polling task

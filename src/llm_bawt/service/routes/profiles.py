@@ -13,6 +13,7 @@ from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ...sessions.private_attachments import bot_is_private
 from ..profile_summary import regenerate_summary
+from .bot_visibility import current_view
 from .service_auth import NO_STORE, LimitedTo, require_service_token
 from .settings import signed_bot
 from .uploads import MAX_RAW_UPLOAD_BYTES, decode_data_url
@@ -50,9 +51,12 @@ def _hidden(limited: str | None, entity_id) -> bool:
 
 
 def _get_profile_detail(manager, entity_type_enum, entity_type: str, entity_id: str) -> ProfileDetail:
+    missing = f"{entity_type.capitalize()} '{entity_id}' not found"
     profile = manager.get_profile(entity_type_enum, entity_id)
     if not profile:
-        raise HTTPException(status_code=404, detail=f"{entity_type.capitalize()} '{entity_id}' not found")
+        raise HTTPException(status_code=404, detail=missing)
+    if entity_type == "bot":
+        current_view().require(entity_id, missing)
 
     attributes = manager.get_all_attributes(entity_type_enum, entity_id)
     return _profile_detail_from(profile, attributes, entity_type, entity_id)
@@ -121,6 +125,8 @@ def list_profiles(entity_type: str | None = None, entity_id: str | None = None, 
             profiles = _kept(manager.list_profiles(target_type))
             if target_type == EntityType.USER:
                 profiles = [p for p in profiles if not _hidden(limited, p.entity_id)]
+            else:
+                profiles = current_view().keep(profiles, lambda p: p.entity_id)
             attributes = manager.get_live_attributes_by_entity(
                 target_type, [profile.entity_id for profile in profiles]
             )
@@ -176,6 +182,9 @@ def list_profile_attributes(
         if limited is not None:
             conditions.append(or_(ProfileAttribute.entity_type != EntityType.USER,
                                   ProfileAttribute.entity_id == limited.strip().lower()))
+        if (seen := current_view().only) is not None:
+            conditions.append(or_(ProfileAttribute.entity_type != EntityType.BOT,
+                                  ProfileAttribute.entity_id.in_(seen)))
         if entity_id:
             conditions.append(ProfileAttribute.entity_id == entity_id.strip().lower())
         if category:
@@ -258,7 +267,7 @@ def get_profile(entity_id: str, limited: LimitedTo = None):
             return _get_profile_detail(manager, EntityType.USER, "user", entity_id)
 
         bot_profile = manager.get_profile(EntityType.BOT, entity_id)
-        if bot_profile:
+        if bot_profile and current_view().sees(entity_id):
             return _get_profile_detail(manager, EntityType.BOT, "bot", entity_id)
 
         raise HTTPException(status_code=404, detail=f"No profile found for entity '{entity_id}'")

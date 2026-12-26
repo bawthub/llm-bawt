@@ -4,7 +4,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query
 
-from ..dependencies import get_service
+from ..dependencies import get_effective_bot_id, get_service
 from ..schemas import (
     TaskListItem,
     TaskListResponse,
@@ -32,7 +32,7 @@ def submit_task(request: TaskSubmitRequest):
     task = Task(
         task_type=task_type,
         payload=request.payload,
-        bot_id=request.bot_id or service._default_bot,
+        bot_id=get_effective_bot_id(request.bot_id),
         user_id=request.user_id,
         priority=request.priority,
     )

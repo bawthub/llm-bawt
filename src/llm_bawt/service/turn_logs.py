@@ -530,6 +530,7 @@ class TurnLogStore(DatabaseStore):
         active_only: bool = False,
         stream: bool | None = None,
         has_tools: bool | None = None,
+        only_bots: frozenset[str] | None = None,
         trigger_message_ids: set[str] | None = None,
         after: float | None = None,
         before: float | None = None,
@@ -556,6 +557,8 @@ class TurnLogStore(DatabaseStore):
             conditions.append(TurnLog.created_at <= datetime.fromtimestamp(before, tz=timezone.utc))
         if bot_id:
             conditions.append(TurnLog.bot_id == bot_id.strip().lower())
+        if only_bots is not None:
+            conditions.append(TurnLog.bot_id.in_(only_bots))
         if user_id:
             conditions.append(TurnLog.user_id == user_id.strip().lower())
         if model:

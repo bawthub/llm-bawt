@@ -516,11 +516,13 @@ def shutdown_phases(service, *, scheduler, redis_subscriber, home_audio_worker) 
 
 # Create FastAPI app
 try:
-    from fastapi import FastAPI
+    from fastapi import Depends, FastAPI
 
     from .http_errors import install_error_handlers
     from .metrics import install as install_metrics
     from .routes import all_routers
+    from .routes.bot_visibility import bot_view, refuse_hidden_bot
+    from .viewer.projection import ViewerProjectionMiddleware
 
     app = FastAPI(
         title="llm-bawt API",
@@ -530,7 +532,8 @@ try:
     )
 
     for router in all_routers:
-        app.include_router(router)
+        app.include_router(router, dependencies=[Depends(refuse_hidden_bot)])
+    app.add_middleware(ViewerProjectionMiddleware, view=bot_view)
     install_error_handlers(app)
     prometheus_metrics = install_metrics(app)
 

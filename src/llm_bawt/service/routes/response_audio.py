@@ -32,6 +32,7 @@ from ...media.response_audio import (
 )
 from ...media.store import MediaAssetNotFound, get_media_store
 from ..request_body import capped_route
+from .bot_visibility import current_view
 from .service_auth import read_body, require_service_token
 from ...redis_clients import publish_ui_event
 
@@ -195,7 +196,9 @@ async def lookup(
     if len(ids) > MAX_LOOKUP_IDS:
         raise HTTPException(status_code=400, detail=f"at most {MAX_LOOKUP_IDS} ids")
     rows = await run_in_threadpool(_audio_store().get_many_for_messages, ids, owner)
-    return {"items": {mid: public_view(row) for mid, row in rows.items()}}
+    view = current_view()
+    seen = await run_in_threadpool(lambda: [mid for mid, row in rows.items() if view.sees(row["bot_id"])])
+    return {"items": {mid: public_view(rows[mid]) for mid in seen}}
 
 
 def parse_range(header: Optional[str], size: int) -> tuple[int, int] | None | str:
@@ -232,6 +235,7 @@ async def serve(
     row = await run_in_threadpool(_audio_store().get_for_message, assistant_message_id, owner)
     if row is None or not public_view(row)["available"]:
         raise HTTPException(status_code=404, detail="No saved audio for this reply")
+    await run_in_threadpool(current_view().require, row["bot_id"], "No saved audio for this reply")
     media = get_media_store()
     asset = await run_in_threadpool(media.stat, row["media_asset_id"])
     if asset is None:

@@ -58,9 +58,9 @@ LimitedTo = Annotated[str | None, Depends(limited_to)]
 
 
 def refuse_non_admin(limited: LimitedTo = None) -> None:
-    """A route dependency for a read whose whole reply is about a connection an admin made."""
+    """A route dependency for a read whose whole reply is an admin's."""
     if limited is not None:
-        raise HTTPException(403, {"code": "admin_required", "message": "Only an admin can open this connection."},
+        raise HTTPException(403, {"code": "admin_required", "message": "Only an admin can open this."},
                             headers=NO_STORE)
 
 

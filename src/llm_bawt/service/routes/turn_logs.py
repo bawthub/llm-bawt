@@ -33,6 +33,7 @@ from ..schemas import (
     TurnLogListResponse,
 )
 from ...sessions.persistence import persistence_for_turn, private_turn_fields
+from .bot_visibility import BotView, current_view
 from .service_auth import LimitedTo, web_user
 from ..request_body import capped_route
 from ..http_errors import store_errors
@@ -412,6 +413,7 @@ def list_turn_logs(
         active_only=active_only,
         stream=stream,
         has_tools=has_tools,
+        only_bots=current_view().only,
         since_hours=since_hours,
         limit=limit,
         offset=offset,
@@ -810,6 +812,13 @@ router.add_api_route(
 )
 
 
+def request_for_viewer(request, view: BotView):
+    """A turn's request without its messages, the whole prompt an admin's instructions are in."""
+    if not view.limited or not isinstance(request, dict):
+        return request
+    return {key: value for key, value in request.items() if key != "messages"}
+
+
 @router.get("/v1/turn-logs/{turn_id}", response_model=TurnLogDetail, tags=["Debug"])
 def get_turn_log(
     turn_id: str,
@@ -827,8 +836,12 @@ def get_turn_log(
     row = store.get_turn(turn_id)
     if row is None or (signed_in and signed_in != row.user_id):
         raise HTTPException(status_code=404, detail="Turn log not found")
+    view = current_view()
+    if view.limited:
+        view.require(row.bot_id, "Turn log not found")
 
     parsed_request = _parse_json(row.request_json)
+    parsed_request = request_for_viewer(parsed_request, view)
     # TASK-364: tool cards render from the canonical tool_call_records rows.
     parsed_tools = _live_tool_calls(store, row.id)
     said = {"response_text": row.response_text, "reasoning": getattr(row, "reasoning", None)}
@@ -853,7 +866,7 @@ def get_turn_log(
         tool_calls=parsed_tools,
         responses=_turn_responses(store, [row]).get(row.id, []),
         workers=_turn_workers(store, [row]).get(row.id, []),
-        egress_requests=_turn_egress(store, row.id),
+        egress_requests=[] if view.limited else _turn_egress(store, row.id),
         error_text=row.error_text,
         animation=getattr(row, "animation", None),
         agent_session_key=getattr(row, "agent_session_key", None),
@@ -1243,6 +1256,8 @@ def get_turn_changed_file_content(
     store = service._turn_log_store
     if store.engine is None:
         raise HTTPException(status_code=503, detail="Turn logs DB unavailable")
+    if limited is not None and (turn := store.get_turn(turn_id)) is not None:
+        current_view().require(turn.bot_id, "Changed file not found for turn")
     resolved = store.changed_file_content(turn_id=turn_id, repo_key=repo_key, path=path, user_id=limited)
     if resolved is None:
         raise HTTPException(status_code=404, detail="Changed file not found for turn")

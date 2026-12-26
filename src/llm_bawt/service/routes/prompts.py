@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ...prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 from ...prompts.registry import (
@@ -17,6 +17,7 @@ from ...prompts.registry import (
 )
 from ...prompts.template_text import render_template
 from ..dependencies import get_service
+from .service_auth import LimitedTo, refuse_non_admin
 from ..schemas import (
     PersonaCreateRequest,
     PersonaResponse,
@@ -34,6 +35,14 @@ from ..schemas import (
 )
 
 router = APIRouter()
+_ADMIN = [Depends(refuse_non_admin)]
+#: Shared prompts a person's own screens fill in: Refine and planning a project.
+PERSON_PROMPTS = frozenset({
+    "agents.project_plan",
+    "refine.default_instruction",
+    "refine.system_guard",
+    "refine.user_frame",
+})
 
 
 def _deprecation(key: str) -> dict[str, Any]:
@@ -201,7 +210,7 @@ def _collect_prompts(
     return prompts, filters
 
 
-@router.get("/v1/prompts", response_model=PromptTemplateListResponse, tags=["Admin"])
+@router.get("/v1/prompts", dependencies=_ADMIN, response_model=PromptTemplateListResponse, tags=["Admin"])
 def list_prompts(
     category: str | None = Query(None, description="Filter by prompt category"),
     scope_type: str = Query("global", description="Resolution scope: global or bot"),
@@ -264,7 +273,7 @@ def list_prompts_index(
     )
 
 
-@router.get("/v1/prompts/{key}/overrides", response_model=PromptTemplateIndexResponse, tags=["Admin"])
+@router.get("/v1/prompts/{key}/overrides", dependencies=_ADMIN, response_model=PromptTemplateIndexResponse, tags=["Admin"])
 def list_prompt_overrides(key: str):
     """Name the actual bot overrides of one global prompt, without their bodies."""
     resolver = PromptResolver(get_service().config)
@@ -287,7 +296,7 @@ def seed_prompt_defaults():
     return PromptTemplateSeedResponse(**result)
 
 
-@router.get("/v1/prompts/sync/drift", tags=["Admin"])
+@router.get("/v1/prompts/sync/drift", dependencies=_ADMIN, tags=["Admin"])
 def prompt_sync_drift(include_body: bool = Query(default=False)):
     """Product prompt rows whose live body is not the shipped default."""
     from ...prompts.sync import drift_report
@@ -319,7 +328,7 @@ def set_prompt_sync_class(key: str, request: dict[str, Any]):
     return {"key": key, "sync": classify(row), "explicit": value}
 
 
-@router.get("/v1/prompts/{key}/versions", response_model=PromptTemplateVersionsResponse, tags=["Admin"])
+@router.get("/v1/prompts/{key}/versions", dependencies=_ADMIN, response_model=PromptTemplateVersionsResponse, tags=["Admin"])
 def list_prompt_versions(
     key: str,
     scope_type: str = Query("global", description="Scope type: global or bot"),
@@ -360,8 +369,11 @@ def get_prompt(
     scope_type: str = Query("global", description="Resolution scope: global or bot"),
     scope_id: str | None = Query(None, description="Scope ID for bot-scoped prompts"),
     exact: bool = Query(False, description="If true, fetch the exact DB row only (no fallback)"),
+    limited: LimitedTo = None,
 ):
     """Get one prompt template, optionally with code-default fallback resolution."""
+    if key not in PERSON_PROMPTS or scope_type != "global":
+        refuse_non_admin(limited)
     service = get_service()
     resolver = PromptResolver(service.config)
     # This key guides live compaction. If DB access is unavailable, serving the
@@ -429,7 +441,7 @@ def upsert_prompt(key: str, request: PromptTemplateUpsertRequest):
     return _row_to_response(row)
 
 
-@router.post("/v1/prompts/{key}/validate", response_model=PromptTemplateValidateResponse, tags=["Admin"])
+@router.post("/v1/prompts/{key}/validate", dependencies=_ADMIN, response_model=PromptTemplateValidateResponse, tags=["Admin"])
 def validate_prompt(key: str, request: PromptTemplateValidateRequest):
     """Validate a prompt template body and optionally render a preview."""
     service = get_service()
@@ -462,7 +474,7 @@ def validate_prompt(key: str, request: PromptTemplateValidateRequest):
     )
 
 
-@router.post("/v1/prompts/{key}/preview", response_model=PromptTemplateValidateResponse, tags=["Admin"])
+@router.post("/v1/prompts/{key}/preview", dependencies=_ADMIN, response_model=PromptTemplateValidateResponse, tags=["Admin"])
 def preview_prompt(
     key: str,
     request: PromptTemplateValidateRequest,

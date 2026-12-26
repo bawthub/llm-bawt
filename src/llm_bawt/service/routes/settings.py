@@ -67,6 +67,7 @@ from ..schemas import (
     RuntimeSettingsResponse,
     RuntimeSettingUpsertRequest,
 )
+from .bot_visibility import EVERY_BOT, SeenBots
 from .service_auth import LimitedTo, require_service_token
 from .bot_profile_validation import (
     _humanize_bot_constraint_error,
@@ -752,8 +753,9 @@ def list_all_runtime_settings(
     limit: int = Query(200, ge=1, le=1000, description="Max rows to return"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
     limited: LimitedTo = None,
+    bots: SeenBots = EVERY_BOT,
 ):
-    """List runtime settings across all scopes, without other people's own ones."""
+    """List runtime settings across all scopes, without other people's own ones or hidden bots'."""
     service = get_service()
     store = get_runtime_settings_store(service.config)
     if store.engine is None:
@@ -775,6 +777,7 @@ def list_all_runtime_settings(
     if limited is not None:
         conditions.append(or_(RuntimeSetting.scope_type != "user",
                               RuntimeSetting.scope_id == limited.strip().lower()))
+        conditions.append(or_(RuntimeSetting.scope_type != "bot", RuntimeSetting.scope_id.in_(bots.only)))
     if normalized_scope_type:
         conditions.append(RuntimeSetting.scope_type == normalized_scope_type)
     if normalized_scope_id:
@@ -928,6 +931,7 @@ def list_bot_profiles(
     default_model: str | None = Query(None, description="Filter by default model alias"),
     limit: int = Query(200, ge=1, le=1000, description="Max rows to return"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
+    bots: SeenBots = EVERY_BOT,
 ):
     """List DB-backed bot personality profiles with filters."""
     service = get_service()
@@ -937,7 +941,7 @@ def list_bot_profiles(
 
     query_text = q.strip().lower() if q else None
     model_filter = default_model.strip() if default_model else None
-    rows = store.list_all()
+    rows = bots.keep(store.list_all(), lambda row: row.slug)
 
     filtered = []
     for row in rows:

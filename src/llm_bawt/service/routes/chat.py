@@ -14,6 +14,7 @@ from ..dependencies import get_service
 from ..logging import get_service_logger, request_summary
 from ..http_errors import internal_error
 from ..schemas import ChatCompletionRequest
+from .bot_visibility import current_view
 from .service_auth import LimitedTo
 from ...user_time_zone import save_user_time_zone
 from ..steer_turn import ChatSteerRequest, ChatSteerResponse, _run_steer_caps, steer_active_turn
@@ -68,6 +69,7 @@ async def chat_abort(
     turn = await asyncio.to_thread(store.get_turn, request.turn_id)
     if not turn:
         raise HTTPException(status_code=404, detail="Turn not found")
+    await asyncio.to_thread(current_view().require, turn.bot_id, "Turn not found")
     if limited is not None and turn.user_id != limited:
         raise HTTPException(status_code=403, detail="Only the person who started this reply or an admin can stop it")
 
@@ -267,6 +269,7 @@ def timeout_question(question_id: str, request: QuestionTimeoutRequest) -> dict:
     row = store.get(question_id)
     if row is None or row.session_key != request.session_key:
         raise HTTPException(status_code=404, detail="Question not found for session")
+    current_view().require(row.bot_id, "Question not found for session")
     expired = store.expire_live(question_id)
     current = store.get(question_id)
     answered = current is not None and current.status == "answered"

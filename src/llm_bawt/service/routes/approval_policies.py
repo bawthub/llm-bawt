@@ -28,6 +28,7 @@ from ..approval_continuations import (
     build_continuation_prompt,
     build_respond_prompt,
 )
+from .bot_visibility import current_view
 from .service_auth import LimitedTo, require_service_token
 from ..dependencies import (
     get_service,
@@ -308,6 +309,7 @@ def request_result(request_id: str, user_id: str | None = None):
     row = _store().requests.get_request(request_id)
     if row is None or (user_id is not None and user_id != row.user_id):
         raise HTTPException(status_code=404, detail="Approval request not found")
+    current_view().require(row.bot_id, "Approval request not found")
     return _stored_mcp_resolution(row)
 
 
@@ -330,6 +332,7 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
     row = await asyncio.to_thread(store.requests.get_request, request_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"No approval request id={request_id}")
+    await asyncio.to_thread(current_view().require, row.bot_id, f"No approval request id={request_id}")
     # Browser callers bind this scope at the existing trusted identity boundary.
     # Missing/legacy sentinel identities never imply internal resolver authority.
     # Delegated bots use ops_approvals.py; in-process owners use the store directly.

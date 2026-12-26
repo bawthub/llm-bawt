@@ -25,6 +25,7 @@ from ...delivery.send import (  # noqa: F401  (re-exported for importers and tes
 )
 from ...request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
 from ..dependencies import get_service
+from .bot_visibility import current_view
 from ..delivery_reply import DeliveryReplyMismatch, resolve_delivery_reply, resolve_message_reply
 from ..delivery_wait_reason import annotate_rows
 from ..held_messages import held_messages
@@ -233,6 +234,14 @@ def list_deliveries(
     return {"deliveries": views, "total": len(rows)}
 
 
+def _refuse_hidden(record) -> None:
+    """A message from or to a bot this person can't see is one they never sent."""
+    view = current_view()
+    if view.limited:
+        for bot in filter(None, (record.sender_bot_id, record.target_bot_id)):
+            view.require(bot, "Delivery not found")
+
+
 def _resolve_user_attachments(views: list[dict]) -> None:
     """TASK-3660: a held send's images render in its restored row. Best effort."""
     held = [view for view in views if view.get("user_attachments")]
@@ -259,6 +268,7 @@ async def retry_delivery(delivery_id: str, user_id: OwnerUser = None):
         "prompt_schedule", "ordinary_chat", "maintenance_user_queue",
     )) or original.message_kind == "CONTEXT_MAINTENANCE":
         raise HTTPException(status_code=404, detail="Delivery not found")
+    await asyncio.to_thread(_refuse_hidden, original)
     target = BotManager(get_service().config).get_bot(original.target_bot_id)
     if target is None or not accepts_delivery(target):
         raise HTTPException(status_code=409, detail="Target bot cannot accept durable delivery")
@@ -293,6 +303,8 @@ async def send_now_delivery(delivery_id: str, body: SendNowRequest):
     from ...delivery.gate_steer_escalation import stamp_send_now
 
     dispatcher = _dispatcher()
+    if (held := await asyncio.to_thread(dispatcher.store.get, delivery_id)) is not None:
+        await asyncio.to_thread(_refuse_hidden, held)
     # TASK-3718: the user's button also adds a turn-end wait to the running turn.
     result = await asyncio.to_thread(stamp_send_now, dispatcher.store.engine, delivery_id, body.user_id,
                                      steer_turn_end_wait=True)
@@ -308,6 +320,7 @@ async def cancel_delivery(delivery_id: str, user_id: OwnerUser = None):
     # MCP inter-bot tools call this route too; never pass them to store.cancel.
     if before is None or "prompt_schedule" in (before.metadata or {}):
         raise HTTPException(status_code=404, detail="Delivery not found")
+    await asyncio.to_thread(_refuse_hidden, before)
     record = await asyncio.to_thread(dispatcher.store.cancel, delivery_id)
     if record is None or record.status != "CANCELLED":
         raise HTTPException(status_code=409, detail=f"Delivery in state {before.status} cannot be cancelled")

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from ..dependencies import get_service
 from ..history_summarizer import build_history_summarizer, invalidate_bot_history, saved_job_settings
 from ..http_errors import internal_error
+from .bot_visibility import current_view
 from .service_auth import change_limited_to, require_mutation_service_token, web_user
 from ..schemas import (
     DeleteSummaryResponse,
@@ -39,7 +40,7 @@ def preview_summarizable_sessions(
     """Preview sessions that would be summarized (dry run). A signed-in person sees only their own."""
 
     service = get_service()
-    effective_bot_id = bot_id or service._default_bot
+    effective_bot_id = current_view().named(bot_id or service._default_bot)
 
     try:
         summarizer = _build_as_the_job(service, effective_bot_id, writes=False).summarizer
@@ -83,7 +84,7 @@ def summarize_history(
 ):
     """Summarize eligible history sessions."""
     service = get_service()
-    effective_bot_id = bot_id or service._default_bot
+    effective_bot_id = current_view().named(bot_id or service._default_bot)
 
     try:
         setup = _build_as_the_job(
@@ -122,7 +123,7 @@ def rebuild_history_summaries(
 ):
     """Rebuild summaries for the last N eligible sessions from original history."""
     service = get_service()
-    effective_bot_id = bot_id or service._default_bot
+    effective_bot_id = current_view().named(bot_id or service._default_bot)
 
     try:
         setup = _build_as_the_job(
@@ -165,7 +166,7 @@ def list_summaries(
     from ...memory.summarization import HistorySummarizer
 
     service = get_service()
-    effective_bot_id = bot_id or service._default_bot
+    effective_bot_id = current_view().named(bot_id or service._default_bot)
 
     try:
         summarizer = HistorySummarizer(service.config, effective_bot_id)
@@ -203,7 +204,7 @@ def delete_summary(
     from ...memory.summarization import HistorySummarizer
 
     service = get_service()
-    effective_bot_id = bot_id or service._default_bot
+    effective_bot_id = current_view().named(bot_id or service._default_bot)
 
     try:
         summarizer = HistorySummarizer(service.config, effective_bot_id)

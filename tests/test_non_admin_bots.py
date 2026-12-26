@@ -1,0 +1,343 @@
+"""TASK-4325: to a signed-in non-admin a private bot doesn't exist, and no bot's instructions come back.
+
+Each reply is asked for as a signed-in person, an admin, and a bot, internal
+caller or first-run setup (none of which is a signed-in person).
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from fastapi import APIRouter, Body, Depends, FastAPI, Request
+from fastapi.responses import PlainTextResponse
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+
+from llm_bawt.api_auth.middleware import WEB_SERVER
+from llm_bawt.bot_tags import TagSnapshot
+from llm_bawt.service.routes import event_stream, inter_bot_deliveries, media, prompts, turn_logs
+from llm_bawt.service.routes.bot_visibility import BotView, SeenBots, bot_view, current_view, refuse_hidden_bot
+from llm_bawt.service.routes.service_auth import WEB_USER_HEADER
+from llm_bawt.service.viewer import bots as viewer_bots
+from llm_bawt.service.viewer.projection import HIDDEN, ViewerProjectionMiddleware, for_viewer
+from tests.test_non_admin_replies import CALLERS, TAGS, everyone
+
+MEMBER = CALLERS["member"]
+
+
+@pytest.fixture(autouse=True)
+def tags(monkeypatch):
+    held = SimpleNamespace(value=TAGS)
+    monkeypatch.setattr(viewer_bots, "BotTags", lambda: SimpleNamespace(snapshot=lambda: held.value))
+    return held
+
+
+def client(*routers: APIRouter) -> TestClient:
+    """The routers wired as ``service/api.py`` wires them."""
+    app = FastAPI()
+    for router in routers:
+        app.include_router(router, dependencies=[Depends(refuse_hidden_bot)])
+    app.add_middleware(ViewerProjectionMiddleware, view=bot_view)
+
+    @app.middleware("http")
+    async def web_server(request: Request, call_next):
+        if request.headers.get(WEB_USER_HEADER):
+            request.state.api_principal = WEB_SERVER
+        return await call_next(request)
+
+    return TestClient(app)
+
+
+routes = APIRouter()
+
+
+@routes.get("/bots/{bot_id}")
+def by_path(bot_id: str):
+    return {"ok": True}
+
+
+@routes.get("/v1/bots/{slug}/profile")
+def by_slug(slug: str):
+    return {"ok": True}
+
+
+@routes.get("/tags/{slug}")
+def tag(slug: str):
+    return {"ok": True}
+
+
+@routes.get("/by-query")
+def by_query():
+    return {"ok": True}
+
+
+@routes.post("/by-body")
+def by_body(body: dict = Body(...)):
+    return body
+
+
+@routes.get("/rows")
+def rows(bots: SeenBots):
+    return bots.keep([{"n": "helper"}, {"n": "secretive"}, {"n": None}], lambda row: row["n"])
+
+
+@routes.get("/view")
+def view():
+    return {"limited": current_view().limited}
+
+
+@routes.get("/reply")
+def reply(kind: str = "one"):
+    return {"private": {"bot_id": "secretive", "text": "x"}}["private"] if kind == "one" else [
+        {"bot_id": "helper", "text": "é"}, {"bot_id": "secretive"}]
+
+
+@routes.get("/text")
+def text():
+    return PlainTextResponse("secretive")
+
+
+@routes.get("/delivery/{sender}")
+def delivery(sender: str):
+    inter_bot_deliveries._refuse_hidden(SimpleNamespace(sender_bot_id=sender, target_bot_id="helper"))
+    return {"ok": True}
+
+
+# ── A request that names a bot ──
+
+ASKS = {
+    "path": ("get", "/bots/{}", None),
+    "slug": ("get", "/v1/bots/{}/profile", None),
+    "query": ("get", "/by-query?bot_id={}", None),
+    "query list": ("get", "/by-query?candidate_bot_ids=helper,{}", None),
+    "scope": ("get", "/by-query?scope_type=bot&scope_id={}", None),
+    "body": ("post", "/by-body", {"target_bot_id": "{}"}),
+    "nested body": ("post", "/by-body", {"items": [{"bot": "{}"}]}),
+    "targets": ("post", "/by-body", {"targets": ["helper", "{}"]}),
+}
+
+
+def ask(api, how: str, bot: str, caller: str):
+    method, path, body = ASKS[how]
+    sent = json.loads(json.dumps(body).replace("{}", bot)) if body else None
+    return api.request(method, path.replace("{}", bot), json=sent, headers=CALLERS[caller])
+
+
+@everyone
+@pytest.mark.parametrize("how", ASKS)
+def test_naming_a_private_bot_answers_as_for_a_bot_that_does_not_exist(how, caller):
+    api = client(routes)
+    private, made_up, open_bot = (ask(api, how, bot, caller) for bot in ("secretive", "nobody", "helper"))
+    assert open_bot.status_code == 200
+    if caller == "member":
+        assert private.status_code == made_up.status_code == 404
+        assert private.json() == {"detail": "Bot 'secretive' not found"}
+        assert made_up.json() == {"detail": "Bot 'nobody' not found"}
+    else:
+        assert private.status_code == made_up.status_code == 200
+
+
+def test_a_private_bots_name_is_matched_whatever_its_case():
+    assert ask(client(routes), "path", "SECRETIVE", "member").status_code == 404
+
+
+def test_a_slug_that_is_not_a_bot_is_left_to_its_route():
+    assert client(routes).get("/tags/private", headers=MEMBER).status_code == 200
+
+
+@everyone
+def test_a_route_can_ask_who_it_answers(caller):
+    api = client(routes)
+    seen = api.get("/rows", headers=CALLERS[caller]).json()
+    assert len(seen) == (2 if caller == "member" else 3)
+    assert api.get("/view", headers=CALLERS[caller]).json()["limited"] is (caller == "member")
+
+
+@everyone
+def test_unreadable_tags_are_an_outage_not_an_empty_list(tags, caller):
+    tags.value = TagSnapshot.unavailable()
+    api = client(routes)
+    for path in ("/bots/helper", "/rows", "/reply?kind=list"):
+        assert api.get(path, headers=CALLERS[caller]).status_code == (503 if caller == "member" else 200)
+
+
+# ── What comes back ──
+
+def seen(value):
+    return for_viewer(value, BotView("bob"))
+
+
+@everyone
+def test_replies_leave_out_private_bots(caller):
+    api = client(routes)
+    listed = api.get("/reply?kind=list", headers=CALLERS[caller])
+    one = api.get("/reply", headers=CALLERS[caller])
+    assert int(listed.headers["content-length"]) == len(listed.content)
+    assert api.get("/text", headers=CALLERS[caller]).text == "secretive"
+    if caller == "member":
+        assert listed.json() == [{"bot_id": "helper", "text": "é"}]
+        assert (one.status_code, one.json()) == (404, {"detail": "Not found"})
+    else:
+        assert len(listed.json()) == 2 and one.json()["bot_id"] == "secretive"
+
+
+@pytest.mark.parametrize("record", [
+    {"bot_id": "secretive"}, {"target_bot_id": "secretive"}, {"sender": "bot:secretive"},
+    {"entity_type": "bot", "entity_id": "secretive"}, {"scope_type": "bot", "scope_id": "secretive"},
+])
+def test_a_private_bots_record_is_hidden(record):
+    assert seen(record) is HIDDEN
+    assert seen({"rows": [record, {"bot_id": "helper"}]}) == {"rows": [{"bot_id": "helper"}]}
+
+
+@pytest.mark.parametrize("value, shown", [
+    ({"bots": [{"slug": "secretive"}, {"slug": "helper"}]}, {"bots": [{"slug": "helper"}]}),
+    ({"bot_ids": ["secretive", "helper"]}, {"bot_ids": ["helper"]}),
+    ({"by_bot": {"secretive": {"n": 1}, "helper": {"n": 2}}}, {"by_bot": {"helper": {"n": 2}}}),
+    ({"used_by": [{"bot": "secretive"}]}, {"used_by": []}),
+    ({"id": "p1", "default_bot": "secretive"}, {"id": "p1", "default_bot": None}),
+])
+def test_only_the_private_bot_goes(value, shown):
+    assert seen(value) == shown
+
+
+@pytest.mark.parametrize("value", [
+    {"entity_type": "user", "entity_id": "secretive"},  # a person may share the name
+    {"bot_id": "deleted"},  # a row of a bot that is gone isn't a private one's
+    {"tool_input": {"bot_id": "secretive"}},
+    {"content": "secretive said hello"},
+])
+def test_everything_else_is_untouched(value):
+    assert seen(value) == value
+
+
+def test_a_turns_copy_of_the_instructions_is_withheld():
+    turn = {"id": "t1", "request": {"model": "m", "system_prompt_pin": {"text": "Be kind."}}}
+    assert seen(turn) == {"id": "t1", "request": {"model": "m", "system_prompt_pin": None}}
+
+
+def test_account_money_is_withheld_and_plan_percentages_stay():
+    usage = {"provider": "cloud", "balance": {"usd": 12}, "spend": {"usd": 3}, "raw": {"usd": 12},
+             "limits": [{"id": "week", "percent": 43}, {"id": "credit_balance", "percent": 9}]}
+    shown = seen({"quota_snapshot": usage, "cost_usd": 0.02})
+    assert shown["cost_usd"] == 0.02
+    assert shown["quota_snapshot"] == {"provider": "cloud", "balance": None, "spend": None, "raw": None,
+                                       "limits": [{"id": "week", "percent": 43}]}
+    assert seen({"_type": "x", "balance_update": {"usd": 12}})["balance_update"] is None
+
+
+def test_an_unlimited_caller_gets_the_same_object():
+    value = {"bot_id": "secretive", "system_prompt": "x"}
+    assert for_viewer(value, BotView()) is value
+
+
+# ── Live events ──
+
+@everyone
+def test_live_events_leave_out_private_bots(monkeypatch, caller):
+    class Reader:
+        async def claim(self, *_args, **_kwargs) -> None: ...
+
+        async def events(self, **_kwargs):
+            yield {"_type": "bot_profile_changed", "bot_id": "secretive", "profile": {"name": "x"}}
+            yield {"_type": "bot_profile_changed", "bot_id": "helper", "profile": {"name": "x"}}
+
+    asked: list = []
+
+    class Subscriber:
+        def __init__(self, _url: str) -> None: ...
+        async def connect(self) -> None: ...
+        async def close(self) -> None: ...
+
+        def ui_stream(self, *args, **kwargs) -> Reader:
+            asked.append((args, kwargs))
+            return Reader()
+
+    monkeypatch.setattr(event_stream, "RedisSubscriber", Subscriber)
+    monkeypatch.setattr(event_stream, "get_service", lambda: SimpleNamespace(
+        _redis_subscriber=SimpleNamespace(_redis_url="redis://unused")))
+    reply = client(event_stream.router).get(
+        "/v1/ws?consumer_id=w&user_id=bob&bot_id=helper&bot_id=secretive", headers=CALLERS[caller])
+    frames = [json.loads(chunk.split("data: ", 1)[1]) for chunk in reply.text.split("\n\n")
+              if chunk.startswith("event: event")]
+    if caller == "member":
+        assert "secretive" not in reply.text + repr(asked)
+        [frame] = frames
+        assert frame["bot_id"] == "helper" and frame["profile"] == {"name": "x"}
+    else:
+        assert [frame["bot_id"] for frame in frames] == ["secretive", "helper"]
+        assert "secretive" in repr(asked)
+
+
+# ── Prompts ──
+
+@everyone
+@pytest.mark.parametrize("path", [
+    "/v1/prompts", "/v1/prompts/agents.docs", "/v1/prompts/agents.docs/versions",
+    "/v1/prompts/agents.docs/overrides",
+    "/v1/prompts/refine.system_guard?scope_type=bot&scope_id=helper",
+])
+def test_prompt_text_is_an_admins(monkeypatch, caller, path):
+    def reached():
+        raise AssertionError("reached the prompts")
+
+    monkeypatch.setattr(prompts, "get_service", reached)
+    monkeypatch.setattr(prompts, "_persona_store", reached)
+    api = client(prompts.router)
+    if caller == "member":
+        reply = api.get(path, headers=MEMBER)
+        assert reply.status_code == 403 and reply.json()["detail"]["code"] == "admin_required"
+    else:
+        with pytest.raises(AssertionError, match="reached"):
+            api.get(path, headers=CALLERS[caller])
+
+
+@pytest.mark.parametrize("key", sorted(prompts.PERSON_PROMPTS))
+def test_the_prompts_a_persons_own_screens_use_still_load(monkeypatch, key):
+    monkeypatch.setattr(prompts, "get_service", lambda: (_ for _ in ()).throw(AssertionError("reached")))
+    with pytest.raises(AssertionError, match="reached"):
+        client(prompts.router).get(f"/v1/prompts/{key}?scope_type=global&exact=true", headers=MEMBER)
+
+
+# ── Routes that act on something by another id ──
+
+@everyone
+def test_a_message_from_a_private_bot_is_one_they_never_got(caller):
+    asked = client(routes)
+    reply = asked.get("/delivery/secretive", headers=CALLERS[caller])
+    assert reply.status_code == (404 if caller == "member" else 200)
+    assert asked.get("/delivery/helper", headers=CALLERS[caller]).status_code == 200
+
+
+@everyone
+def test_a_persons_own_turn_comes_without_the_prompt(monkeypatch, caller):
+    row = SimpleNamespace(
+        id="t1", bot_id="helper", user_id="bob", request_json=json.dumps(
+            {"model": "m", "messages": [{"role": "system", "content": "Be kind."}],
+             "system_prompt_pin": {"text": "Be kind."}}))
+    shown = turn_logs.request_for_viewer(json.loads(row.request_json), BotView("bob" if caller == "member" else None))
+    assert ("messages" in shown) is (caller != "member")
+    assert shown["model"] == "m"
+
+
+@pytest.mark.parametrize("limited, owner, may", [(None, "alice", True), ("bob", "bob", True), ("bob", "alice", False),
+                                                 ("bob", None, False)])
+def test_studio_says_who_may_delete_a_picture(limited, owner, may):
+    row = {"id": "g1", "status": "completed", "media_type": "image", "provider": "openai", "model": "m",
+           "prompt": "a cat", "owner_user_id": owner, "created_at": ""}
+    assert media._row_to_response(row, limited).can_delete is may
+
+
+# ── Wiring ──
+
+def test_the_service_checks_every_route_and_reply():
+    from llm_bawt.service.api import app
+
+    unchecked = [route.path for route in app.routes if isinstance(route, APIRoute)
+                 and refuse_hidden_bot not in [dep.call for dep in route.dependant.dependencies]]
+    assert unchecked == ["/metrics"]  # numbers for the monitor, not one of our routers
+    order = [layer.cls.__name__ for layer in app.user_middleware]
+    # Outermost first: who is asking is settled before the reply is trimmed.
+    assert order.index("ApiAuthMiddleware") < order.index("ViewerProjectionMiddleware")

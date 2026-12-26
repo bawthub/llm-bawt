@@ -17,6 +17,7 @@ from ..scheduled_prompts.identity import CREATE_PURPOSE, create_invocation
 from ..scheduled_prompts.management import PromptManagement
 from ...utils.prompt_timing import PromptTiming, resolve_local
 from .. import coming_up
+from .bot_visibility import SeenBots
 
 async def publish_change(user, identifier):
     import logging
@@ -46,8 +47,17 @@ async def notify_mutations(request: Request):
         await asyncio.to_thread(publish_coming_up, user)
 
 
+def refuse_hidden_schedule(request: Request, bots: SeenBots, user: str = Query(...)) -> None:
+    """A schedule of a bot this person can't see is one that doesn't exist."""
+    identifier = request.path_params.get("identifier")
+    if bots.limited and identifier:
+        bot_id = management().get(owner(user), identifier)["bot_id"]
+        if bot_id:
+            bots.require(bot_id, "Schedule not found")
+
+
 router = APIRouter(prefix="/v1/prompt-schedules", tags=["Prompt schedules"],
-                   dependencies=[Depends(notify_mutations)])
+                   dependencies=[Depends(refuse_hidden_schedule), Depends(notify_mutations)])
 
 
 class ScheduleInput(BaseModel):
