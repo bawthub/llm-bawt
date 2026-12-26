@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...topic_reports import news, store
-from ...topic_reports.sources import TOPICS, resolve
+from ...topic_reports.sources import resolve
 from ...user_time_zone import user_time_zone
 from ...utils.db import get_shared_engine
 from ..dependencies import get_service
@@ -47,13 +47,7 @@ def _known(bot_id: str) -> None:
         raise HTTPException(404, "That bot doesn't exist")
 
 
-@router.get("/topics")
-def topics() -> dict:
-    return {"topics": [{"id": topic.id, "label": topic.label, "noun": topic.noun,
-                        "sources": [source.name for source in topic.sources]} for topic in TOPICS.values()]}
-
-
-@router.get("/check")
+@router.get("/topics/check")
 def check(topic: Annotated[str, Query(max_length=200)]) -> dict:
     """What a typed topic would find today, before anyone waits a day to learn it finds nothing."""
     try:

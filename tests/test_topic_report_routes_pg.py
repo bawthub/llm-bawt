@@ -34,7 +34,7 @@ def client(private_app_pg, monkeypatch):  # noqa: F811
     monkeypatch.setattr(route, "run_soon", lambda service, *who: ran.append(who))
     monkeypatch.setattr("llm_bawt.sessions.session_events.publish_topic_report", lambda *args: None)
     monkeypatch.setattr("llm_bawt.bots.BotManager", lambda config: SimpleNamespace(
-        get_bot=lambda slug: slug == "reporter" or None))
+        get_bot=lambda slug: slug != "ghost" or None))
     app = FastAPI()
     app.include_router(route.router)
     with TestClient(app) as client:
@@ -106,13 +106,20 @@ def searched(monkeypatch):
     monkeypatch.setattr(news, "check", lambda config, topic, **_: news.Found(stories, True))
 
 
+@pytest.mark.parametrize("bot", ["check", "topics"])
+def test_a_bot_named_like_a_lookup_still_has_its_own_report(client, bot):
+    url = f"/v1/topic-reports/{bot}"
+    assert client.put(url, params=SAM, json=START).status_code == 200
+    assert client.get(url, params=SAM).json()["report"]["topic"] == "tech"
+
+
 def test_a_typed_topic_is_checked_kept_and_listed_as_what_it_is_about(client, private_app_pg, searched):  # noqa: F811
     asked = {"topic": "AI news in the past 24 hours"}
-    checked = client.get("/v1/topic-reports/check", params=asked).json()
+    checked = client.get("/v1/topic-reports/topics/check", params=asked).json()
     assert checked == {"topic": "AI", "label": "AI", "ready_made": False, "answered": True, "count": 2, "examples": [
         {"title": f"AI story {n}", "source": "BBC"} for n in range(2)]}
-    assert client.get("/v1/topic-reports/check", params={"topic": "Space news"}).json()["ready_made"]
-    assert client.get("/v1/topic-reports/check", params={"topic": "?"}).status_code == 422
+    assert client.get("/v1/topic-reports/topics/check", params={"topic": "Space news"}).json()["ready_made"]
+    assert client.get("/v1/topic-reports/topics/check", params={"topic": "?"}).status_code == 422
     shown = put(client, **{**START, **asked}).json()["report"]
     assert (shown["topic"], shown["label"], shown["noun"]) == ("AI", "AI", "AI")
     [item] = coming_up.read(get_shared_engine(private_app_pg), "sam")["items"]

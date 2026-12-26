@@ -27,14 +27,14 @@ def env(private_app_pg, monkeypatch):  # noqa: F811
             conn.execute(text(f"DELETE FROM {table}"))
     env = SimpleNamespace(
         engine=engine, service=SimpleNamespace(config=private_app_pg), events=[], down=False, calls=0,
-        titles=["Station loses a cooling loop"], answer=None, during=lambda: None)
+        titles=["Station loses a cooling loop"], age=timedelta(0), answer=None, during=lambda: None)
 
     def collect(topic, fetch_one=None):
         if env.down:
             return {}, [source.name for source in topic.sources]
         name = topic.sources[0].name
         return {name: [Story(name, title, "", f"https://news.example/{title.replace(' ', '-')}",
-                             datetime.now(UTC)) for title in env.titles]}, []
+                             datetime.now(UTC) - env.age) for title in env.titles]}, []
 
     def model(service, bot):
         def ask(prompt):
@@ -275,6 +275,12 @@ def test_made_weekly_after_todays_report_the_next_one_is_a_week_away(env):
     with env.engine.begin() as conn:
         store.change(conn, BOT, USER, now=datetime.now(UTC), cadence="weekly")
     assert datetime.fromisoformat(view(env)["next_at"]) > datetime.now(UTC) + timedelta(days=5)
+
+
+def test_a_ready_made_topic_still_tells_a_story_missed_for_two_days(env):
+    env.age = timedelta(days=2)
+    env.answer = '{"items": [{"id": 1, "text": "The station lost a cooling loop.", "update": false}]}'
+    assert run(env) == "written"
 
 
 def test_a_typed_topic_is_reported_from_its_search(env, monkeypatch):

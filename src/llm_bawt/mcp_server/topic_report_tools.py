@@ -21,7 +21,7 @@ def _call(bot_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
     url = f"{_APP_BASE_URL}/v1/topic-reports/{bot_id}"
     # The app process makes the report and sends it to open windows.
     with httpx.Client(timeout=40) as client:
-        found = (client.get(f"{_APP_BASE_URL}/v1/topic-reports/check", params={"topic": body["topic"]})
+        found = (client.get(f"{_APP_BASE_URL}/v1/topic-reports/topics/check", params={"topic": body["topic"]})
                  if "topic" in body else None)
         reply = (client.put(url, params={"user_id": user_id}, json=body) if body
                  else client.get(url, params={"user_id": user_id}))

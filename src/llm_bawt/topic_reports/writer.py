@@ -177,7 +177,9 @@ def message(*, topic: Topic, status: str, items: list[dict[str, Any]], missing: 
     lines.append("\n".join(f"- {_escape(item['text'])} [{_escape(item['source'])}]({item['url']})"
                            for item in items))
     if status == "written" and len(items) <= FEW:
-        lines.append(f"That's all I found worth telling from the last {'week' if weekly else '24 hours'}.")
+        # A ready-made topic's feeds reach further back than that.
+        span = "" if topic.sources else f" from the last {'week' if weekly else '24 hours'}"
+        lines.append(f"That's all I found worth telling{span}.")
     if gone := missing_line(missing, answered):
         lines.append(gone)
     if offer_weekly:

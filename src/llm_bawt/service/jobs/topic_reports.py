@@ -21,8 +21,10 @@ from .. import coming_up
 
 log = logging.getLogger(__name__)
 
-#: How old a story may be: since the last report, and a little for a run that starts late.
+#: How old a typed topic's story may be: since the last report, and a little for a run that starts late.
 WINDOW = {"daily": timedelta(hours=26), "weekly": timedelta(days=7, hours=2)}
+#: The ready-made topics' feeds are quieter, so a story missed on one day still comes later.
+FEED_WINDOW = {"daily": timedelta(days=3), "weekly": timedelta(days=8)}
 CHECK_SECONDS = 60
 
 
@@ -93,7 +95,8 @@ def _post(conn, *, bot_id: str, session_id: str, report: dict, words) -> dict[st
 
 def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[dict], list[str], list, int]:
     """``(status, items, missing sources, stories to remember, sources that answered)``."""
-    topic, now, window = sources.resolve(watch["topic"]), datetime.now(UTC), WINDOW[watch["cadence"]]
+    topic, now = sources.resolve(watch["topic"]), datetime.now(UTC)
+    window = (FEED_WINDOW if topic.sources else WINDOW)[watch["cadence"]]
     if topic.sources:
         found, missing = sources.collect(topic)
     else:

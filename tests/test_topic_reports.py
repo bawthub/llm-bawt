@@ -177,10 +177,13 @@ def test_a_report_message_escapes_feed_text_and_names_what_is_missing():
 
 def test_a_thin_report_says_that_is_all_there_was():
     items = [{"text": f"Story {n}", "source": "Example", "url": "https://news.example/a"} for n in range(3)]
-    said = {n: writer.message(topic=sources.typed("AI"), status="written", items=items[:n], missing=[], answered=1,
-                              slot=NOW, zone="UTC", next_at="tomorrow") for n in (2, 3)}
+    def message(topic, n):
+        return writer.message(topic=topic, status="written", items=items[:n], missing=[], answered=1, slot=NOW,
+                              zone="UTC", next_at="tomorrow")
+    said = {n: message(sources.typed("AI"), n) for n in (2, 3)}
     assert said[2].endswith("That's all I found worth telling from the last 24 hours.")
     assert "That's all" not in said[3]
+    assert message(SPACE, 2).endswith("That's all I found worth telling."), "its feeds reach back days"
 
 
 def test_no_sentence_doubles_news():
