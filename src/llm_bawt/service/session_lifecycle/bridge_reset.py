@@ -371,7 +371,7 @@ class BridgeSessionResetMixin:
                     "at_message_id": str(forked["at_message_id"]),
                 }
             lifecycle = metadata.get("context_lifecycle")
-            if metadata.get("agent_session_released_at"):
+            if metadata.get("agent_session_released"):
                 # Retention deleted this thread's transcript (TASK-3869). It
                 # already ran, so its own history seeds it, not the reset
                 # receipt it was once created from.

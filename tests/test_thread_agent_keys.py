@@ -514,7 +514,7 @@ class TestScopedSeedDecision:
 
         captured = {}
 
-        def _fake_seed(bot_id, model, service, session_id=None, *, llm_bawt=None):
+        def _fake_seed(bot_id, model, service, session_id=None, *, llm_bawt=None, history_scope=None):
             captured["session_id"] = session_id
             captured["owner"] = llm_bawt
             return {"messages": [{"role": "user", "content": "x"}]}

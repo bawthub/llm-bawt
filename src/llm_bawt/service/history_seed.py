@@ -99,6 +99,11 @@ def binding_limit(assembly: dict | None) -> str | None:
     return "history"
 
 
+# A reopened or forked thread gets its own history back even when the bot carries
+# nothing between conversations: that setting is about other threads.
+OWN_HISTORY_SCOPE = "inline+summaries"
+
+
 def build_context_seed(
     bot_id: str, model: str | None, service, session_id: str | None = None,
     *, llm_bawt=None, history_scope: str | None = None,
@@ -403,7 +408,7 @@ def maybe_build_session_seed(
     if not _resume_id and _thread_id and isinstance(_fork, dict):
         seed = build_context_seed(
             bot_id, model, service, session_id=_thread_id,
-            llm_bawt=llm_bawt, fork_from=_fork,
+            llm_bawt=llm_bawt, fork_from=_fork, history_scope=OWN_HISTORY_SCOPE,
         )
         return seed.get("messages") or None
 
@@ -416,7 +421,10 @@ def maybe_build_session_seed(
             return None
         if not _thread_id:
             return None
-        seed = build_context_seed(bot_id, model, service, session_id=_thread_id, llm_bawt=llm_bawt)
+        seed = build_context_seed(
+            bot_id, model, service, session_id=_thread_id, llm_bawt=llm_bawt,
+            history_scope=OWN_HISTORY_SCOPE,
+        )
         return seed.get("messages") or None
 
     # Derive continuity from history_scope directly — NOT from the

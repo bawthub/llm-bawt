@@ -185,6 +185,7 @@ class ReleaseAgentSessionsRequest(BaseModel):
     session_keys: list[str] = Field(
         min_length=1, max_length=1000, description="Provider/SDK session ids to detach"
     )
+    archived_days: int = Field(ge=1, description="Only threads archived at least this long")
 
 
 class CreateSessionResponse(BaseModel):
@@ -736,14 +737,14 @@ async def put_agent_session_key(
 
 @router.post("/v1/sessions/release-agent-sessions", tags=["Sessions"])
 async def release_agent_sessions(body: ReleaseAgentSessionsRequest):
-    """Detach archived threads from provider transcripts that are going away.
+    """Detach long-archived threads from provider transcripts that are going away.
 
     Called by transcript retention before it deletes files, for every bot. The
     active thread, side chats and private threads keep their keys. A released
     thread that is reopened is seeded from its own history.
     """
     released = await get_storage().sessions.release_agent_sessions(
-        agent_key_name(body.backend), body.session_keys
+        agent_key_name(body.backend), body.session_keys, body.archived_days
     )
     log.info("Agent sessions released: backend=%s threads=%s", body.backend, released)
     return {"released": released}

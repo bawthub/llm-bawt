@@ -176,15 +176,34 @@ def _binding(metadata):
 
 def test_a_released_thread_reopens_from_its_own_history(monkeypatch):
     # It was created by a clean reset, which must not blank it a second time.
-    binding = _binding({"agent_session_keys": {}, "agent_session_released_at": "2026-01-01",
+    binding = _binding({"agent_session_keys": {}, "agent_session_released": {"key": "sdk-1"},
                         "context_lifecycle": {"action": "reset_without_history", "old_session_id": "old"}})
     assert "session_policy" not in binding
     out, built = _seed(binding, monkeypatch)
     assert out == [{"role": "user", "content": "x"}]
     assert built.call_args.kwargs["session_id"] == "fork"
     # Once it has run again it resumes as usual.
-    keyed = _binding({"agent_session_keys": {"claude_code": "sdk-2"}, "agent_session_released_at": "2026-01-01"})
+    keyed = _binding({"agent_session_keys": {"claude_code": "sdk-2"}, "agent_session_released": {"key": "sdk-1"}})
     assert _seed(keyed, monkeypatch, scope="inline+summaries")[0] is None
+
+
+@pytest.mark.parametrize("extra", [{"transcript_released": True}, {"explicit_thread": True}, {"fork_from": FORK}])
+def test_a_threads_own_history_ignores_the_carry_nothing_setting(extra):
+    """Runs the real seed builder with history_scope=none."""
+    manager = Mock()
+    manager.build_context_payload.side_effect = lambda **kw: SimpleNamespace(
+        assembly=None, seed_messages=[msg("a1", "user", 100, "t", content="my own words")]
+        if kw["include_history"] and kw["include_summaries"] else [])
+    bot = SimpleNamespace(
+        bot=SimpleNamespace(agent_backend="claude-code"), resolved_model_alias="m", history_manager=manager,
+        config_resolver=SimpleNamespace(resolve_scalar=lambda key: SimpleNamespace(
+            value="none" if key == "history_scope" else 0, source="bot")))
+    service = SimpleNamespace(_default_bot="fixture", config=SimpleNamespace(
+        resolve_context_budget=lambda _model: (200_000, 10_000, 100_000)))
+    out = history_seed.maybe_build_session_seed(
+        bot, "fixture", "m", "hi", service, {"thread_session_id": "t", **extra})
+    assert "my own words" in str(out)
+    assert manager.load_history.call_args.kwargs["session_id"] == "t"
 
 
 def test_binding_carries_fork_only_without_a_provider_key():
