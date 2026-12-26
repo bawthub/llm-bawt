@@ -34,8 +34,10 @@ HOPELESS_SECONDS = 540
 _SLOWDOWN = 1.8
 #: Loaded size to peak size: a model that loaded at 5.0 GB was killed at 5.9 GB, still growing.
 _GROWTH = 1.3
-#: Models with fewer parameters than this get a warning. PROVISIONAL
-SMALL_PARAMETERS = 2_000_000_000
+#: Models with fewer parameters than this get a warning. Behind a bot's instructions, every
+#: model tried from 1.2B to 3.4B failed simple requests, such as listing three fruits, that
+#: the 4.0B and 8.8B ones got right each time.
+SMALL_PARAMETERS = 3_500_000_000
 _PROBE_LINE = "The quick brown fox jumps over the lazy dog while the band plays on. "
 _PROBE_LINES = 64  # about a thousand tokens
 

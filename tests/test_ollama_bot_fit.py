@@ -9,7 +9,7 @@ from llm_bawt.service.ollama import bot_fit as sf
 from llm_bawt.service.setup_models import GB
 
 K = 1024
-ROW = {"id": "granite:3b", "size_bytes": 2 * GB, "context_max": 128 * K, "parameters": 3_400_000_000}
+ROW = {"id": "granite:8b", "size_bytes": 2 * GB, "context_max": 128 * K, "parameters": 8_800_000_000}
 
 
 @pytest.fixture
@@ -42,11 +42,11 @@ def fit(row=ROW, memory_gb=64, **choice):
 
 
 def test_a_stock_model_gets_the_largest_window_that_fits(ollama):
-    assert fit() == ("granite:3b-64k", 64 * K)
+    assert fit() == ("granite:8b-64k", 64 * K)
     ollama.trials[64 * K] = {"loaded": False, "read_speed": None}
-    assert fit() == ("granite:3b-48k", 48 * K)
+    assert fit() == ("granite:8b-48k", 48 * K)
     ollama.trials[48 * K] = {"spilled": True}
-    assert fit() == ("granite:3b-32k", 32 * K)
+    assert fit() == ("granite:8b-32k", 32 * K)
 
 
 def test_a_model_never_gets_more_than_it_was_made_for(ollama):
@@ -58,7 +58,7 @@ def test_a_model_never_gets_more_than_it_was_made_for(ollama):
 
 def test_a_size_someone_already_chose_is_kept(ollama):
     ollama.own = 100_000
-    assert fit() == ("granite:3b", 100_000)
+    assert fit() == ("granite:8b", 100_000)
     assert ollama.tried == [100_000]
 
 
@@ -66,7 +66,7 @@ def test_a_slow_computer_is_told_so_after_one_trial_and_may_be_used_anyway(ollam
     ollama.trials = {size: {"read_speed": 75.0, "cpu": True} for size in sf.WINDOWS}
     with pytest.raises(sf.Unfit) as error:
         fit()
-    assert (error.value.status, error.value.more) == ("too_slow", {"model_id": "granite:3b", "minutes": 6, "small": False, "can_continue": True})
+    assert (error.value.status, error.value.more) == ("too_slow", {"model_id": "granite:8b", "minutes": 6, "small": False, "can_continue": True})
     assert ollama.tried == [32 * K]
     assert fit(accepted=True)[1] == 64 * K
 
@@ -105,7 +105,7 @@ def test_a_very_small_model_is_a_warning_before_anything_is_made_for_it(ollama, 
     with pytest.raises(sf.Unfit) as error:
         fit(tiny)
     assert (error.value.status, error.value.more, made) == (
-        "very_small", {"model_id": "granite:3b", "small": True, "can_continue": True}, [])
+        "very_small", {"model_id": "granite:8b", "small": True, "can_continue": True}, [])
     fit(tiny, accepted=True)
     assert made == [64 * K]
 
@@ -120,6 +120,11 @@ def test_a_very_small_model_that_is_also_slow_gets_one_warning(ollama):
 @pytest.mark.parametrize("size", [{"parameters": sf.SMALL_PARAMETERS}, {"parameters": None}])
 def test_a_large_enough_or_unknown_size_is_not_called_small(ollama, size):
     assert fit({**ROW, **size})[1] == 64 * K
+
+
+def test_the_line_sits_between_the_sizes_that_failed_and_passed_in_the_trial():
+    assert [sf.is_small({"parameters": size}) for size in (1_200_000_000, 3_400_000_000, 4_000_000_000)] == [
+        True, True, False]
 
 
 def test_a_very_small_model_on_llama_server_is_a_warning_too(monkeypatch):
