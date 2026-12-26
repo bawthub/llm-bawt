@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock, Mock
 import asyncio
 import pytest
 
+from llm_bawt.memory.cut_off_text import as_model_reads
+from llm_bawt.service.turn_stream_finalize import turn_failure_suffix
 from llm_bawt.utils.speech_text import StreamingTTSScrubber
 from llm_bawt.service.session_lifecycle.auto_new import AutoNewDecision
 from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
@@ -225,7 +227,8 @@ def test_empty_model_reply_commits_empty_response_error(protocol, stream_case, s
     assert frozen["completion"]["status"] == "error"
     assert frozen["completion"]["end_reason"] == "empty_response"
     assert frozen["completion"]["error_text"] == error
-    assert frozen["response_text"] == ""
+    assert frozen["response_text"] == turn_failure_suffix("", error)
+    assert as_model_reads("assistant", frozen["response_text"]) == ""
 
 
 @pytest.mark.parametrize("reason", ["question", "approval"])

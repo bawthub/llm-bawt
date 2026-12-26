@@ -1,4 +1,4 @@
-"""The note under a cut-off reply, and the reply without it (TASK-4339).
+"""The notes under a cut-off or failed reply, and the reply without them (TASK-4339, TASK-4347).
 
 The person reads the note as part of the saved message. A model reading its own
 past replies must not: it would take the note for its own words and copy it.
@@ -7,12 +7,33 @@ note is known by being the exact end of a bot's message.
 """
 from __future__ import annotations
 
+import re
+
 from .heard_cut import INTERRUPTION_MARK
 
 CUT_OFF_NOTE = (
     "_This reply was cut off because the model ran out of room. "
     'Say "continue" for the rest._'
 )
+DONE_STAYS_DONE = "_Anything already done stays done."
+FAILED_TITLE = "Turn failed"
+#: The model itself is the cause: its server is off, slow, or its provider is down.
+MODEL_FAILURE_TITLES = ("Model not answering", "Model too slow", "Model temporarily unavailable")
+
+
+def failure_note(title: str, message: str) -> str:
+    return f"⚠️ **{title}** — {message}"
+
+
+FAILED_TAIL = f"{DONE_STAYS_DONE} It may still be working, so check before you try again._"
+_MODEL_TITLES = "|".join(map(re.escape, MODEL_FAILURE_TITLES))
+# The last failure note, up to the end of the message. Spoken over, it stops
+# at the interruption mark instead of its own last words.
+_FAILURE_NOTE = re.compile(
+    rf"(?:\A|\n\n)⚠️ \*\*(?:"
+    rf"{FAILED_TITLE}\*\* — (?:(?!\n\n⚠️ \*\*).)*?(?:{re.escape(FAILED_TAIL)}|{re.escape(INTERRUPTION_MARK)})"
+    rf"|(?:{_MODEL_TITLES})\*\* — [^\n]+(?:\n\n{re.escape(DONE_STAYS_DONE)}[^\n]*)?"
+    rf")\s*\Z", re.DOTALL)
 
 
 def without_cut_off_note(role: str | None, content: str) -> str:
@@ -29,3 +50,14 @@ def without_cut_off_note(role: str | None, content: str) -> str:
     if gap and (note == CUT_OFF_NOTE or (heard and heard != note and CUT_OFF_NOTE.startswith(heard))):
         return text.rstrip()
     return content
+
+
+def as_model_reads(role: str | None, content: str) -> str:
+    """A saved message without the note this app put under it, if it has one.
+
+    Empty when a failed turn left nothing but the note: the bot said nothing.
+    """
+    if role != "assistant":
+        return content
+    shown = without_cut_off_note(role, content)
+    return shown if shown != content else _FAILURE_NOTE.sub("", content)

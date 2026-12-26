@@ -17,17 +17,16 @@ import httpx
 
 from agent_bridge.subscriber import INACTIVITY_TIMEOUT_MARKER
 
+from ..memory.cut_off_text import MODEL_FAILURE_TITLES, failure_note
 from .logging import get_service_logger
 
 log = get_service_logger(__name__)
 
-#: A server the user runs isn't there: they have to start it or change model.
-OFFLINE = "Model not answering"
-#: A server the user runs is there, but the reply never started in time.
-TOO_SLOW = "Model too slow"
-#: A provider's fault, usually over in minutes.
-UNAVAILABLE = "Model temporarily unavailable"
-TITLES = (OFFLINE, TOO_SLOW, UNAVAILABLE)
+#: OFFLINE: a server the user runs isn't there, so they start it or change model.
+#: TOO_SLOW: it is there, but the reply never started in time.
+#: UNAVAILABLE: a provider's fault, usually over in minutes.
+OFFLINE, TOO_SLOW, UNAVAILABLE = MODEL_FAILURE_TITLES
+TITLES = MODEL_FAILURE_TITLES
 
 _PROBE_TIMEOUT = 3.0
 _BRIDGE_DETAIL = re.compile(r"\s*\[bridge abort: [^\]]*\]")
@@ -59,7 +58,7 @@ class ModelFailure:
 
     @property
     def line(self) -> str:
-        return f"⚠️ **{self.title}** — {self.message}"
+        return failure_note(self.title, self.message)
 
 
 def failure_in(response_text: str | None) -> ModelFailure | None:

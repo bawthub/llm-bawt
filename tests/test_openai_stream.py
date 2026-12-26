@@ -56,6 +56,13 @@ def test_a_failed_turn_sends_its_text_the_warning_and_the_saved_marker():
     assert payloads[-1]["choices"][0]["finish_reason"] == "stop"
 
 
+def test_a_turn_that_failed_without_a_reply_sends_the_saved_note():
+    turn = _turn(None, agent=False)
+    turn.context.progress.text = "⚠️ **Turn failed** — no room"  # as finalize leaves it
+    turn.context.progress.terminal_error_text = "no room"
+    assert _deltas(_render(turn))[0] == {"content": "⚠️ **Turn failed** — no room"}
+
+
 def test_a_reply_a_newer_message_stopped_says_it_was_cut_short():
     payloads = _render(_turn("Once upon", None, agent=False, replaced=True))
     assert _deltas(payloads)[0] == {"content": "Once upon"}

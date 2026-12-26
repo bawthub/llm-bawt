@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Callable
 from ..models.message import Message
 from ..persona_markers import is_persona_marker
 from ..utils.token_estimate import estimate_message_tokens
-from .cut_off_text import without_cut_off_note
+from .cut_off_text import as_model_reads
 
 if TYPE_CHECKING:
     from agent_bridge.maintenance import SeedSize
@@ -249,7 +249,7 @@ def _conversation_view(msg):
 
     A bare ``/new`` and its reset receipt are bookkeeping, not conversation.
     ``/new <message>`` reads as the message it carried. A cut-off reply reads
-    without its note and is marked ``cut_off`` (TASK-4339). Same rule for chat
+    without its note and is marked ``cut_off`` (TASK-4339), and so does a failed one. Same rule for chat
     context and agent seeds, from the one shared /new parser.
     """
     from agent_bridge.maintenance import is_reset_bookkeeping, new_command_follow_up
@@ -265,9 +265,11 @@ def _conversation_view(msg):
         if shown is None:
             return msg
     else:
-        shown = without_cut_off_note(role, content)
+        shown = as_model_reads(role, content)
         if shown == content:
             return msg
+        if not shown:
+            return None  # TASK-4347: only a failure note; the bot said nothing
     view = copy(msg)
     view.content = shown
     view.cut_off = role == "assistant"

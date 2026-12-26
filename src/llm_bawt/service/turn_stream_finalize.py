@@ -12,6 +12,7 @@ from .chat_stream_worker import put_queue_item_threadsafe
 from .logging import get_service_logger
 from .model_failure import ModelFailure, without_bridge_detail
 from .turn_stream_context import QUESTION_NOT_SAVED_ERROR, TurnStreamContext
+from ..memory.cut_off_text import DONE_STAYS_DONE, FAILED_TAIL, FAILED_TITLE, failure_note
 from ..working_memory.session_state import bump_after_finalize
 from ..utils.error_text import StoreUnavailable
 from .session_lifecycle.auto_new import stamp_auto_new
@@ -30,14 +31,10 @@ def turn_failure_suffix(partial: str, error_text: str | None, failure: ModelFail
     """
     has_partial = bool((partial or "").strip())
     if failure is not None:
-        done = "\n\n_Anything already done stays done._" if has_partial else ""
+        done = f"\n\n{DONE_STAYS_DONE}_" if has_partial else ""
         return f"{chr(10) * 2 if has_partial else ''}{failure.line}{done}"
     note = without_bridge_detail(error_text) or "upstream backend error"
-    marker = (
-        f"⚠️ **Turn failed** — {note}\n\n"
-        "_Anything already done stays done. It may still be working, "
-        "so check before you try again._"
-    )
+    marker = f"{failure_note(FAILED_TITLE, note)}\n\n{FAILED_TAIL}"
     return f"\n\n{marker}" if has_partial else marker
 
 
@@ -178,6 +175,9 @@ class TurnStreamFinalizer:
             )
         elif ctx.progress.empty_response:
             status, reason, error_text = "error", "empty_response", ctx.progress.empty_error
+            # TASK-4347: with nothing saved, the message looks unanswered after a reload.
+            response = suffix = turn_failure_suffix("", error_text)
+            ctx.progress.terminal_error_text = error_text
         else:
             status, reason = "timeout", "error"
 

@@ -28,7 +28,7 @@ from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 from . import companion_memories as memories
 from . import memory_pauses
-from .cut_off_text import without_cut_off_note
+from .cut_off_text import as_model_reads
 from .dreams import SAID_BY_USER
 from .read_scope import not_private_session, owner_sql
 from .summarization import _extract_json_object
@@ -197,7 +197,7 @@ def next_stretch(conn, bot_id: str, user_id: str, *, until: float, zone: str,
         {"b": bot_id, "u": user_id, "partition": sanitize_table_name(bot_id), "after": after, "until": end}).all()
     lines, size = [], 0
     for n, row in enumerate(rows):
-        said = _as_said(without_cut_off_note(row.role, row.content or ""))
+        said = _as_said(as_model_reads(row.role, row.content or ""))
         size += len(said)
         if lines and size > max_chars and row.at > rows[n - 1].at:
             end = rows[n - 1].at

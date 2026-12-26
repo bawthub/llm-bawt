@@ -67,7 +67,7 @@ def _mark_history_gaps(bot: Any, messages: list, *, stop: int | None) -> list:
 
 
 def _mark_cut_off_replies(messages: list) -> list:
-    """Say after each reply that stopped at the model's limit that it did (TASK-4339).
+    """Say after each reply that was cut off or failed partway that it was (TASK-4339).
 
     After every one, not only the last, so the cached prompt prefix keeps matching.
     """

@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..memory.cut_off_text import without_cut_off_note
+from ..memory.cut_off_text import as_model_reads
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 
@@ -63,14 +63,15 @@ def recent_lines(rows: list[Any]) -> list[dict[str, str]]:
     """The end of the user's own conversation with the bot, for the live voice."""
     out = []
     for row in rows:
-        role, content = _field(row, "role"), _field(row, "content") or ""
+        role = _field(row, "role")
+        content = as_model_reads(role, _field(row, "content") or "")
         author = _field(row, "author") or {}
         kind = _field(author, "entity_type") or _field(row, "author_entity_type")
         if role not in ("user", "assistant") or not content.strip():
             continue
         if role == "user" and kind not in (None, "user"):
             continue  # another bot's message, not the caller's
-        out.append({"role": role, "content": _clip(without_cut_off_note(role, content), HISTORY_LINE_CHARS)})
+        out.append({"role": role, "content": _clip(content, HISTORY_LINE_CHARS)})
     return out[-HISTORY_LINES:]
 
 

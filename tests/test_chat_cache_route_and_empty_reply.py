@@ -15,6 +15,7 @@ from llm_bawt.core.base import BaseLLMBawt
 from llm_bawt.models.message import Message
 from llm_bawt.service.chat_response_adapter import completion_response
 from llm_bawt.service.core import ServiceLLMBawt
+from llm_bawt.service.turn_stream_finalize import turn_failure_suffix
 from llm_bawt.service.turn_stream_context import EMPTY_RESPONSE_ERROR
 from llm_bawt.utils.provider_errors import FailedModelReply
 from tests.test_job_request_options import _bare
@@ -69,7 +70,7 @@ def test_empty_nonstream_chat_reply_fails_the_turn(_isolate, reply):
         asyncio.run(service.chat_completion(_claimed(_request())))
     [saved] = service._turn_log_store.ended
     assert (saved["status"], saved["error_text"]) == ("error", EMPTY_RESPONSE_ERROR)
-    assert not saved["response_text"].strip()  # no reply row for an empty reply
+    assert saved["response_text"] == turn_failure_suffix("", EMPTY_RESPONSE_ERROR)  # TASK-4347: a reload shows why
     events = [c.args[2] for c in service._redis_subscriber.publish_tool_event.await_args_list]
     done = [e for e in events if e["_type"] == "turn_complete"]
     assert [(e["status"], e["end_reason"]) for e in done] == [("error", "empty_response")]

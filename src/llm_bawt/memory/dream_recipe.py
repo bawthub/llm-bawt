@@ -17,7 +17,7 @@ from sqlalchemy import text
 
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
-from .cut_off_text import without_cut_off_note
+from .cut_off_text import as_model_reads
 from .dreams import SAID_BY_USER, Claim
 from .read_scope import owner_sql
 
@@ -73,7 +73,8 @@ def draw_scraps(conn, held: Claim) -> list[Scrap]:
                "anchor": held.anchor_at, "taken": taken,
                "week": held.anchor_at - RECENT_DAYS * DAY,
                "month": held.anchor_at - OLD_DAYS * DAY}).first()
-        return Scrap(row.id, " ".join(without_cut_off_note(row.role, row.content).split())[:LINE_CHARS]) if row else None
+        said = " ".join(as_model_reads(row.role, row.content).split())[:LINE_CHARS] if row else ""
+        return Scrap(row.id, said) if said else None
 
     scraps: list[Scrap] = []
     for wanted in ("m.timestamp >= :week", "m.timestamp < :month"):

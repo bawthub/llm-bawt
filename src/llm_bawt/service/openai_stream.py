@@ -145,6 +145,9 @@ async def openai_stream(turn: TurnHandle) -> AsyncIterator[str]:
         if item is None:
             for event in held_text():
                 yield event
+            if ctx.progress.terminal_error_text:
+                # The turn failed with no reply; finalize saved this note as it.
+                yield fmt.text(ctx.progress.text)
             if ctx.progress.animation:
                 yield sse({"object": "service.animation", "animation": ctx.progress.animation})
             for event in fmt.stop(model=ctx.progress.upstream_model,
