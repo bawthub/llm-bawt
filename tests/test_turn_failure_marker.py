@@ -50,4 +50,4 @@ def test_the_marker_says_in_plain_words_what_may_still_be_running():
 def test_a_model_that_ran_out_of_room_is_told_as_stopped_with_what_to_change():
     for partial in ("", "Let me look."):
         assert turn_failure_suffix(partial, OUT_OF_ROOM_ERROR).endswith(
-            f"{OUT_OF_ROOM_ERROR}\n\n_Lower its Effort in the chat menu, then try again._")
+            f"{OUT_OF_ROOM_ERROR}\n\n_Lower its Effort under Settings in the chat menu, then try again._")
