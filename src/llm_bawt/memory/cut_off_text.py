@@ -27,7 +27,7 @@ def failure_note(title: str, message: str) -> str:
 
 FAILED_TAIL = f"{DONE_STAYS_DONE} It may still be working, so check before you try again._"
 #: The same place when the reply limit ended the turn: nothing is still running.
-OUT_OF_ROOM_TAIL = "_Raise its reply limit or lower its thinking, then try again._"
+OUT_OF_ROOM_TAIL = "_Lower its Effort in the chat menu, then try again._"
 #: How a model failure's message ends: what the user can do.
 PICK_ANOTHER_MODEL = "or pick another model"
 RESEND = "then send your message again."
