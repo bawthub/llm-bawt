@@ -356,7 +356,7 @@ async def test_fallback_turn_does_not_hold_target_drain_open(monkeypatch):
     from unittest.mock import AsyncMock
     monkeypatch.setattr("llm_bawt.service.maintenance_queue.MaintenanceQueue.publish_ready", AsyncMock())
     dispatcher = _make_dispatcher()
-    record = SimpleNamespace(id="delivery-1", target_bot_id="byte", task_id=None, status="DISPATCHING")
+    record = SimpleNamespace(id="delivery-1", target_bot_id="byte", task_id=None, status="DISPATCHING", message="hi")
     dispatcher.store.claim_next = lambda *_a, **_k: record
     release = asyncio.Event()
     started = asyncio.Event()
@@ -380,3 +380,26 @@ async def test_fallback_turn_does_not_hold_target_drain_open(monkeypatch):
     await asyncio.sleep(0.01)
     assert not dispatcher._dispatch_tasks
     assert dispatcher._wake_event.is_set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message,author,dropped", [
+    ("/new", "user", True), ("hi", "user", False), ("/new", "bot", False),
+])
+async def test_claiming_the_users_new_chat_drops_questions_asked_meanwhile(monkeypatch, message, author, dropped):
+    """TASK-4464: a question asked while the user's /new waited belongs to the old chat."""
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr("llm_bawt.bots.BotManager", lambda _config: SimpleNamespace(
+        get_bot=lambda _bot: SimpleNamespace(agent_backend="claude-code")))
+    monkeypatch.setattr("llm_bawt.service.maintenance_queue.MaintenanceQueue.publish_ready", AsyncMock())
+    drop = AsyncMock()
+    monkeypatch.setattr("llm_bawt.service.inter_bot_dispatcher.drop_questions_for_new_chat", drop)
+    dispatcher = _make_dispatcher()
+    record = SimpleNamespace(id="delivery-1", target_bot_id="byte", task_id=None, status="DISPATCHING",
+                             message=message, author_entity_type=author, author_entity_id="operator")
+    dispatcher.store.claim_next = lambda *_a, **_k: record
+    dispatcher._emit = AsyncMock()
+    dispatcher._dispatch = AsyncMock()
+    await asyncio.wait_for(dispatcher._drain_target("byte"), timeout=1.0)
+    assert [call.args[1:] for call in drop.await_args_list] == ([("byte", "operator")] if dropped else [])

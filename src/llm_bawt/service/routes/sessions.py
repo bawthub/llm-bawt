@@ -28,6 +28,7 @@ from ...sessions.first_message import fetch_first_messages
 from ...sessions.session_events import publish_session_updated
 from ...working_memory.session_state import mode_from_flag
 from ..dependencies import get_effective_bot_id, get_service
+from ..left_questions import drop_questions_for_new_chat
 from ..logging import get_service_logger
 from ..schemas.history_memory import MessageAuthor, ScheduledMessageOrigin
 from ..history_scheduler import hydrate_scheduler_for_page
@@ -537,6 +538,7 @@ async def create_session(
         # TASK-3174: other windows refresh their cached list (new active
         # thread, fork metadata) from the stream, after the metadata write.
         await _publish_thread_switched(effective_bot, user_id, new_id)
+        await drop_questions_for_new_chat(get_service(), effective_bot, user_id)
         return CreateSessionResponse(
             session_id=new_id,
             bot_id=effective_bot,

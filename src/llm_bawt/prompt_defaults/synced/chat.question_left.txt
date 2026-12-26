@@ -1,0 +1,1 @@
+[The user started a new chat instead of answering this form. Treat the question as dismissed: do not ask it again, do not guess an answer and do not start more work. End your turn now.]

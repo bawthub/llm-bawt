@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 from agent_bridge.logfmt import log_context
+from agent_bridge.maintenance import is_new_command
 
 from ..inspection_admission import INSPECTION_QUEUE_FIELD
 from ..delivery.auto import unclaim
@@ -33,6 +34,7 @@ from ..delivery.dispatcher_steer import (
     NOT_READY_BOUND,
     SteerGeneration,
 )
+from .left_questions import drop_questions_for_new_chat
 from .model_failure import failure_in, shown_error
 from .owned_thread import run_in_thread
 from .run_stream_retention import shorten_settled_runs
@@ -620,6 +622,9 @@ class InterBotDeliveryDispatcher:
             if record is None:
                 return False
             await self._emit(record)
+            if record.status == "DISPATCHING" and is_new_command(record.message) and record.author_entity_type == "user":
+                # The turn that ran before this /new may have asked something meanwhile.
+                await drop_questions_for_new_chat(self.service, record.target_bot_id, record.author_entity_id)
         except asyncio.CancelledError:
             # TASK-3736: the claim's thread commits even when we are cancelled.
             # Note its turn so stop() releases it; steer rows never qualify there.

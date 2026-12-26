@@ -26,6 +26,8 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         "Carries the text of attached files to a chat bot."),
     "chat.question_superseded": ("Question Superseded", "chat", (),
         "Answers a waiting question form when the user sends a message instead."),
+    "chat.question_left": ("Question Left Behind", "chat", (),
+        "Answers a waiting question form when the user starts a new chat instead."),
     "chat.side_chat_block": ("Side Chat Block", "chat", ("messages",), "Carries a side chat into the main chat's history."),
     "chat.task_work_recap": ("Task Work Recap", "chat", ("cards",),
         "Tells a bot's chat which cards it worked on in their own sessions."),

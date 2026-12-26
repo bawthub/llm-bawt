@@ -16,6 +16,7 @@ from ..http_errors import internal_error
 from ..schemas import ChatCompletionRequest
 from .bot_visibility import current_view
 from .service_auth import LimitedTo
+from ...sessions.chat_pending_questions import UNANSWERED
 from ...user_time_zone import save_user_time_zone
 from ..steer_turn import ChatSteerRequest, ChatSteerResponse, _run_steer_caps, steer_active_turn
 from ...statuses import TURN_RUNNING
@@ -273,7 +274,7 @@ def timeout_question(question_id: str, request: QuestionTimeoutRequest) -> dict:
     expired = store.expire_live(question_id)
     current = store.get(question_id)
     answered = current is not None and current.status == "answered"
-    dismissed = current is not None and current.status == "skipped"
+    dismissed = current is not None and current.status in ("skipped", UNANSWERED)
     return {
         "expired": expired or (current is not None and current.status == "awaiting"),
         # Native AskUserQuestion input; the bridge allows the tool with it.

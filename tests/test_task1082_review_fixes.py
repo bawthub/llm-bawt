@@ -162,6 +162,27 @@ def test_both_paths_return_the_shared_receipt_without_starting(monkeypatch, stre
     service._start_generation.assert_not_called()
 
 
+@pytest.mark.parametrize("prompt,sender,dropped", [
+    ("/new", None, True), ("hello", None, False), ("/new", "nova", False),
+])
+def test_only_the_users_own_new_chat_drops_the_old_chats_question(monkeypatch, prompt, sender, dropped):
+    """TASK-4464: at once, because the running turn may be held on that question."""
+    service = _service(Mock(side_effect=AssertionError("no execution")))
+    monkeypatch.setattr("llm_bawt.service.dependencies.get_service", lambda: service)
+    monkeypatch.setattr(
+        "llm_bawt.service.chat_streaming.prepare_stream_request_attachments",
+        AsyncMock(return_value=(prompt, [], [], None)),
+    )
+    monkeypatch.setattr("llm_bawt.service.chat_streaming.admit_ordinary_agent_turn", Mock(return_value=_decision()))
+    drop = AsyncMock()
+    monkeypatch.setattr("llm_bawt.service.left_questions.drop_questions_for_new_chat", drop)
+    request = _request()
+    request.messages[0].content = prompt
+    request._internal_inter_bot_sender_id = sender
+    asyncio.run(service.chat_completion(request))
+    assert [call.args[1:] for call in drop.await_args_list] == ([("caid", "operator")] if dropped else [])
+
+
 def test_stream_admission_refusal_is_reported_in_band(monkeypatch):
     """Headers are already sent: refusal must be an explicit event, not a cut."""
     service = _service(Mock(side_effect=AssertionError("no execution")))

@@ -15,7 +15,7 @@ from claude_code_bridge.tool_hooks import ClaudeToolHooksMixin
 from claude_code_bridge.command_ops import ClaudeCommandMixin
 from llm_bawt.prompts.synced_defaults import shipped_body
 from llm_bawt.sessions.chat_pending_questions import PendingQuestion, PendingQuestionStore
-from llm_bawt.service import steer_turn
+from llm_bawt.service import left_questions, steer_turn
 from llm_bawt.service.routes import chat
 from tests.service_stub import ServiceStub
 from tests.claude_bridge_parts import tool_approvals
@@ -28,6 +28,9 @@ def store():
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
     )
     SQLModel.metadata.create_all(engine, tables=[PendingQuestion.__table__])
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE turn_logs (id TEXT PRIMARY KEY, history_session_id TEXT)")
+        conn.exec_driver_sql("CREATE TABLE sessions (id TEXT PRIMARY KEY, status TEXT, session_metadata TEXT)")
     obj = PendingQuestionStore.__new__(PendingQuestionStore)
     obj.engine = engine
     return obj
@@ -698,3 +701,52 @@ def test_user_message_leaves_deferred_question_alone(store, app):
     assert not asyncio.run(steer_turn._dismiss_live_question_for_message(service, "turn", "loopy", "operator"))
     assert store.get("t1").status == "awaiting"
     assert app.sent == []
+
+
+# TASK-4464: a new chat drops the old chat's unanswered question.
+
+def _put_in_chat(store, status="active", **meta):
+    with store.engine.begin() as conn:
+        conn.exec_driver_sql("INSERT INTO turn_logs VALUES ('turn', 'chat')")
+        conn.exec_driver_sql("INSERT INTO sessions VALUES ('chat', ?, ?)", (status, json.dumps(meta)))
+
+
+@pytest.mark.parametrize("chat", [
+    {},
+    {"status": "archived", "reset_successor_id": "next"},  # an automatic reset came in between
+    {"status": "archived", "side_ended_at": "2026-01-01T00:00:00+00:00"},
+])
+def test_new_chat_drops_the_old_chats_question(store, app, chat):
+    add(store, live=False)
+    _put_in_chat(store, **chat)
+    asyncio.run(left_questions.drop_questions_for_new_chat(
+        ServiceStub(_pending_question_store=store), "loopy", "operator"))
+    assert store.get("t1").status == "unanswered"
+    assert store.list_awaiting(bot_id="loopy", user_id="operator") == []
+    assert app.sent == []  # no turn is held on it
+    closed = json.loads(app._redis.events[-1][0][1]["payload"])
+    assert (closed["_type"], closed["tool_use_id"], closed["status"]) == ("tool_await_resolved", "t1", "unanswered")
+    assert not store.claim_deferred_answer("t1", "Yes", None)
+
+
+def test_new_chat_leaves_another_threads_question(store):
+    add(store, live=False)
+    _put_in_chat(store, "archived")
+    assert store.close_left("loopy", "operator") == []
+    assert store.get("t1").status == "awaiting"
+
+
+def test_new_chat_releases_the_turn_held_on_a_question(store, app):
+    bridge = app.bridge = FakeBridge(store)
+    _put_in_chat(store)
+
+    async def scenario():
+        cb = bridge._make_can_use_tool(request_id="r", session_key="loopy:operator", seq_holder=[0], question_answer_wait_seconds=5)
+        pending = asyncio.create_task(cb("AskUserQuestion", {"questions": []}, SimpleNamespace(tool_use_id="t1")))
+        await asyncio.sleep(0)
+        await left_questions.drop_questions_for_new_chat(
+            ServiceStub(_pending_question_store=store), "loopy", "operator")
+        assert (await pending).message == shipped_body("chat.question_left")
+        assert store.get("t1").status == "unanswered"
+
+    asyncio.run(scenario())

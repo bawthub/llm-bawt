@@ -26,6 +26,9 @@ from ..utils.error_text import StoreUnavailable, store_errors
 
 logger = logging.getLogger(__name__)
 
+#: The user started a new chat instead of answering (TASK-4464).
+UNANSWERED = "unanswered"
+
 
 class PendingQuestion(SQLModel, table=True):
     """Persistent record of an in-flight AskUserQuestion pause."""
@@ -54,8 +57,8 @@ class PendingQuestion(SQLModel, table=True):
     # Original tool input (the AskUserQuestion `{questions: [...]}` payload).
     # Stored as JSON text so we don't need a JSONB column for portability.
     arguments_json: str = Field(sa_column=Column(Text, nullable=False))
-    # awaiting_live → answered (same turn) | awaiting (timeout) | skipped.
-    # awaiting → answered (continuation) | skipped | abandoned | superseded.
+    # awaiting_live → answered (same turn) | awaiting (timeout) | skipped | unanswered.
+    # awaiting → answered (continuation) | skipped | abandoned | superseded | unanswered.
     # Both pending states stay visible until explicitly resolved.
     status: str = Field(default="awaiting", index=True, max_length=32)
     live_deadline: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
@@ -300,6 +303,38 @@ class PendingQuestionStore(DatabaseStore):
         return self._close_returning(
             PendingQuestion.turn_id == turn_id, ("awaiting", "awaiting_live"), "abandoned",
         )
+
+    def close_left(self, bot_id: str, user_id: str) -> list[PendingQuestion]:
+        """Close the open questions of the chat the user leaves for a new one.
+
+        That is the current chat, plus any an automatic reset or an ended side
+        chat left behind. A question from another thread (a task's own session,
+        an old chat reopened and left again) stays. Returns the closed rows as
+        they were before.
+        """
+        closed = []
+        for row in self.list_awaiting(bot_id=bot_id, user_id=user_id, limit=200):
+            # The status it was read with rides the UPDATE: a late answer wins.
+            if self._asked_in_left_chat(row.turn_id) and self._transition(
+                PendingQuestion.tool_use_id == row.tool_use_id, row.status,
+                {"status": UNANSWERED, "answered_at": datetime.now(timezone.utc)},
+            ):
+                closed.append(row)
+        return closed
+
+    @store_errors("read the question's chat")
+    def _asked_in_left_chat(self, turn_id: str) -> bool:
+        with Session(self.engine) as session:
+            chat = session.execute(sa_text("""
+                SELECT s.status, s.session_metadata FROM turn_logs t
+                JOIN sessions s ON s.id = t.history_session_id WHERE t.id = :turn
+            """), {"turn": turn_id}).first()
+        if chat is None:
+            return False
+        meta = chat.session_metadata or {}
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        return chat.status == "active" or bool(meta.get("reset_successor_id") or meta.get("side_ended_at"))
 
     def set_answered_turn(self, tool_use_id: str, answered_turn_id: str) -> None:
         """Link the continuation turn that carried this answer back.

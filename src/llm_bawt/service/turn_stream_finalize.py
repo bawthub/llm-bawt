@@ -15,6 +15,7 @@ from .turn_stream_context import OUT_OF_ROOM_ERROR, QUESTION_NOT_SAVED_ERROR, Tu
 from ..memory.cut_off_text import (
     DONE_STAYS_DONE, FAILED_TAIL, FAILED_TITLE, OUT_OF_ROOM_NO_EFFORT_TAIL, OUT_OF_ROOM_TAIL, failure_note,
 )
+from ..sessions.chat_pending_questions import UNANSWERED
 from ..shared.reasoning_effort import can_lower_effort
 from ..working_memory.session_state import bump_after_finalize
 from ..utils.error_text import StoreUnavailable
@@ -83,7 +84,7 @@ class TurnStreamFinalizer:
             log.warning("Question id=%s can't be read; turn %s ends as waiting for it: %s",
                         question_id, self.ctx.turn_log_id, exc)
             return False
-        return row is not None and bool(row.live_deadline) and row.status in ("answered", "skipped")
+        return row is not None and bool(row.live_deadline) and row.status in ("answered", "skipped", UNANSWERED)
 
     def _usage_so_far(self) -> dict | None:
         ctx = self.ctx
