@@ -13,7 +13,6 @@ CUT_OFF_NOTE = (
     "_This reply was cut off because the model ran out of room. "
     'Say "continue" for the rest._'
 )
-_START = "\n\n_This reply was cut off"
 
 
 def without_cut_off_note(role: str | None, content: str) -> str:
@@ -22,11 +21,10 @@ def without_cut_off_note(role: str | None, content: str) -> str:
     A code block closed so the note could follow it stays closed. The note may
     itself be cut short, when the user spoke over it (``heard_cut``).
     """
-    if role != "assistant" or _START not in content:
+    if role != "assistant":
         return content
-    text, _, _ = content.rpartition(_START)
-    note = content[len(text):].strip()
-    heard = note.removesuffix(INTERRUPTION_MARK).rstrip()
-    if note == CUT_OFF_NOTE or (heard != note and CUT_OFF_NOTE.startswith(heard)):
+    text, _, note = content.rstrip().rpartition("\n\n")
+    heard = note.removesuffix(INTERRUPTION_MARK)
+    if note == CUT_OFF_NOTE or (heard and heard != note and CUT_OFF_NOTE.startswith(heard)):
         return text.rstrip()
     return content

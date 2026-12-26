@@ -28,13 +28,21 @@ MARKER = prompt_text("chat.cut_off_marker")
     ("assistant", SAVED, HALF),
     ("assistant", SAVED + "\n", HALF),
     ("assistant", "```py\nx = 1" + cut_off_ending("```py\nx = 1"), "```py\nx = 1\n```"),
-    ("assistant", heard_text(SAVED, len(SAVED) - 12), HALF),  # spoken over during the note
     ("assistant", f"The note says:{cut_off_ending('x')} Then more.", None),
     ("assistant", HALF, None),
     ("user", SAVED, None),
 ])
 def test_only_the_note_ending_a_bots_own_message_goes(role, content, read):
     assert without_cut_off_note(role, content) == (content if read is None else read)
+
+
+def test_the_note_goes_wherever_in_it_the_user_spoke_over_it():
+    read = {without_cut_off_note("assistant", heard_text(SAVED, at))
+            for at in range(SAVED.index("_This") + len("_This"), len(SAVED))}
+    assert read == {HALF}
+    # Spoken over before the note: nothing of it was kept.
+    before = heard_text(SAVED, len(HALF))
+    assert without_cut_off_note("assistant", before) == before
 
 
 def _rows():
