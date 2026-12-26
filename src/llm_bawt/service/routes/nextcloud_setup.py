@@ -7,10 +7,19 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from llm_bawt.integrations.nextcloud.setup import NextcloudSetup, SetupError, LOGIN_TTL
 from llm_bawt.integrations.nextcloud.setup_bindings import NextcloudBindings
 from ..dependencies import get_service
-from .service_auth import require_service_token
+from .service_auth import LimitedTo, require_service_token
+
+
+def refuse_non_admin(limited: LimitedTo = None) -> None:
+    """The connected account is an admin's, so its rooms, bots and people are too."""
+    if limited is not None:
+        raise HTTPException(403, {"code": "admin_required", "message": "Only an admin can open this connection."},
+                            headers={"Cache-Control": "no-store"})
+
 
 router = APIRouter(prefix="/v1/integrations/nextcloud-talk", tags=["Integrations"])
 _SERVICE = [Depends(require_service_token)]
+_ACCOUNT = [Depends(refuse_non_admin)]
 COOKIE = "__Secure-bawthub-nextcloud-login"
 COOKIE_PATH = "/api/chat/proxy/v1/integrations/nextcloud-talk"
 
@@ -59,7 +68,7 @@ class BootstrapCompleteBody(BaseModel):
     nextcloud_bot_id: int = Field(gt=0)
 
 
-@router.get("/status")
+@router.get("/status", dependencies=_ACCOUNT)
 async def status():
     return await call(manager().status)
 
@@ -83,12 +92,12 @@ async def poll(request: Request):
     return await call(manager().poll, request.cookies.get(COOKIE, ""))
 
 
-@router.get("/rooms")
+@router.get("/rooms", dependencies=_ACCOUNT)
 async def rooms():
     return await call(manager().rooms)
 
 
-@router.get("/bots")
+@router.get("/bots", dependencies=_ACCOUNT)
 async def bots():
     return await call(manager().bots)
 

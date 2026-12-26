@@ -1,0 +1,206 @@
+"""TASK-4321: what the job, routing and integration replies leave out for a non-admin.
+
+Each route is asked as a signed-in person, an admin, and a bot or internal caller.
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from cryptography.fernet import Fernet
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.testclient import TestClient
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, create_engine
+
+from llm_bawt.api_auth.middleware import WEB_SERVER
+from llm_bawt.bot_tags import TagSnapshot
+from llm_bawt.integrations.connections import IntegrationConnections, IntegrationStore
+from llm_bawt.integrations.credential_integrations import CredentialIntegrations
+from llm_bawt.providers import crypto
+from llm_bawt.providers.base import ConnectionRecord
+from llm_bawt.service.routes import integrations, jobs, message_routing, nextcloud_setup
+from llm_bawt.service.routes.service_auth import WEB_ADMIN_HEADER, WEB_USER_HEADER
+from llm_bawt.service.scheduler import JobRun, JobStatus, JobType, ScheduledJob
+from tests.support.stores import settings_store
+
+CALLERS = {
+    "member": {WEB_USER_HEADER: "bob"},
+    "admin": {WEB_USER_HEADER: "alice", WEB_ADMIN_HEADER: "1"},
+    "bot": {},
+}
+everyone = pytest.mark.parametrize("caller", CALLERS)
+OWNER = "alice@example.com"
+
+
+def client(*routers: APIRouter) -> TestClient:
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def web_server(request: Request, call_next):
+        if request.headers.get(WEB_USER_HEADER):
+            request.state.api_principal = WEB_SERVER
+        return await call_next(request)
+
+    for router in routers:
+        app.include_router(router)
+    return TestClient(app)
+
+
+# ── Jobs ──
+
+TAGS = TagSnapshot.from_rows([
+    {"slug": "helper", "include_in_global_search": True, "tags": []},
+    {"slug": "secretive", "include_in_global_search": True, "tags": ["private"]},
+    {"slug": "legacy", "include_in_global_search": False, "tags": []},
+])
+
+
+@pytest.fixture
+def job_api(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    ScheduledJob.__table__.create(engine)
+    JobRun.__table__.create(engine)
+    with Session(engine) as session:
+        for bot in ("*", "system", "helper", "secretive", "legacy", "deleted"):
+            session.add(ScheduledJob(
+                id=f"job-{bot}", job_type=JobType.GUIDANCE_RUN, bot_id=bot, interval_minutes=60,
+                config_json=json.dumps({"user_id": "alice", "max_evidence": 50})))
+            session.add(JobRun(
+                id=f"run-{bot}", job_id=f"job-{bot}", bot_id=bot, status=JobStatus.FAILED,
+                error_message="alice's run failed", result_json=json.dumps({"user_id": "alice"})))
+        session.add(ScheduledJob(
+            id="job-broken", job_type=JobType.IDLE_CONTEXT_RESET, bot_id="*", interval_minutes=60,
+            config_json=json.dumps({"protected_bot_ids": "secretive"})))
+        # A job for every bot runs once per bot, so its runs name them.
+        session.add(JobRun(id="run-shared", job_id="job-*", bot_id="secretive", status=JobStatus.SUCCESS))
+        session.commit()
+    tags = SimpleNamespace(value=TAGS)
+    monkeypatch.setattr(jobs, "_get_scheduler_engine", lambda: engine)
+    monkeypatch.setattr(jobs, "BotTags", lambda _engine: SimpleNamespace(snapshot=lambda: tags.value))
+    yield SimpleNamespace(client=client(jobs.router), tags=tags)
+    engine.dispose()
+
+
+@everyone
+def test_jobs(job_api, caller):
+    reply = job_api.client.get("/v1/jobs", headers=CALLERS[caller])
+    listed = {job["id"]: job for job in reply.json()["jobs"]}
+    assert reply.json()["total_count"] == len(listed)
+    helper = listed["job-helper"]
+    broken = listed["job-broken"]
+    if caller == "member":
+        assert set(listed) == {"job-*", "job-system", "job-helper", "job-broken"}
+        assert helper["parameters"] == {"max_evidence": 50}
+        assert set(helper["parameter_schema"]["properties"]) == {"max_evidence"}
+        assert helper["last_status"] == "failed" and helper["last_error"] is None
+        assert broken["configuration_error"] == "Ask an admin to check this job's settings."
+        assert broken["stored_parameters"] is None
+        for hidden in ("alice", "secretive", "legacy"):
+            assert hidden not in reply.text
+    else:
+        assert len(listed) == 7
+        assert helper["parameters"] == {"user_id": "alice", "max_evidence": 50}
+        assert helper["last_error"] == "alice's run failed"
+        assert broken["stored_parameters"] == {"protected_bot_ids": "secretive"}
+
+
+@everyone
+def test_job_runs(job_api, caller):
+    def ask(**query):
+        return job_api.client.get("/v1/jobs/runs", params=query, headers=CALLERS[caller]).json()
+
+    reply = ask(include_result=True)
+    runs = {run["id"]: run for run in reply["runs"]}
+    assert reply["total_count"] == len(runs)
+    if caller == "member":
+        assert set(runs) == {"run-*", "run-system", "run-helper"}
+        assert "alice" not in json.dumps(reply)
+        assert runs["run-helper"]["status"] == "failed"
+        assert ask(bot_id="secretive")["runs"] == [] == ask(job_id="job-secretive")["runs"]
+    else:
+        assert len(runs) == 7
+        assert runs["run-helper"]["error_message"] == "alice's run failed"
+        assert runs["run-helper"]["result"] == {"user_id": "alice"}
+        assert len(ask(bot_id="secretive")["runs"]) == 2
+
+
+def test_unreadable_tags_hide_every_bots_jobs(job_api):
+    job_api.tags.value = TagSnapshot.unavailable()
+    for path, key in (("/v1/jobs", "jobs"), ("/v1/jobs/runs", "runs")):
+        rows = job_api.client.get(path, headers=CALLERS["member"]).json()[key]
+        assert {row["bot_id"] for row in rows} == {"*", "system"}
+        assert len(job_api.client.get(path, headers=CALLERS["bot"]).json()[key]) == 7
+
+
+# ── Message routing ──
+
+@everyone
+@pytest.mark.parametrize("path", ["config", "candidates"])
+def test_routing_names_private_bots_only_to_admins_and_bots(monkeypatch, caller, path):
+    rows = [{"bot_id": "helper", "exclusion_reasons": []},
+            {"bot_id": "resting", "exclusion_reasons": ["inactive bot", "not opted in"]},
+            {"bot_id": "secretive", "exclusion_reasons": ["private bot", "not opted in"]}]
+    monkeypatch.setattr(message_routing, "_router", lambda: SimpleNamespace(
+        candidates=lambda _request: {"candidates": list(rows)}))
+    reply = client(message_routing.router).get(
+        f"/v1/message-routing/{path}", params={"user_id": "bob"}, headers=CALLERS[caller])
+    assert reply.json()["candidates"] == (rows[:2] if caller == "member" else rows)
+
+
+# ── Integrations ──
+
+@pytest.fixture
+def connected(monkeypatch):
+    fernet = Fernet(Fernet.generate_key())
+    monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
+    store = object.__new__(IntegrationStore)
+    store._store = settings_store()
+    store.save(ConnectionRecord(provider="google-keep", status="connected", account=OWNER,
+                                meta={"email": OWNER, "scopes": []}))
+    store.save(ConnectionRecord(provider="client:google-keep", secret={"client_secret": "x"},
+                                meta={"client_id": "sample-client", "redirect_uri": "https://alice.example.com/cb"}))
+    store.save(ConnectionRecord(provider="workspace:google-keep", secret={"private_key": "x"},
+                                meta={"subject": OWNER, "client_email": "robot@example.com"}))
+    credentials = CredentialIntegrations(None, store=store)
+    credentials.configure("sonarr", {"url": "https://sonarr.alice.example.com", "api_key": "x"})
+    nextcloud = {"account": {"id": "alice", "display_name": "Alice"}, "bindings": [{"bot_id": "secretive"}]}
+    setup = SimpleNamespace(
+        status=lambda: nextcloud, rooms=lambda: {"rooms": ["Family"]}, bots=lambda: {"bots": ["secretive"]},
+        descriptor=lambda: {"id": "nextcloud-talk", "configured": True, "connection": {
+            "status": "connected", "connected": True, "account": "alice", "meta": {}}})
+    monkeypatch.setattr(integrations, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(integrations, "IntegrationConnections", lambda _: IntegrationConnections(None, store=store))
+    monkeypatch.setattr(integrations, "CredentialIntegrations", lambda _: credentials)
+    monkeypatch.setattr(nextcloud_setup, "manager", lambda: setup)
+    return client(nextcloud_setup.router, integrations.router)
+
+
+@everyone
+def test_integrations_name_the_account_only_to_admins_and_bots(connected, caller):
+    reply = connected.get("/v1/integrations", headers=CALLERS[caller])
+    listed = {item["id"]: item for item in reply.json()["integrations"]}
+    keep, sonarr, talk = listed["google-keep"], listed["sonarr"], listed["nextcloud-talk"]
+    # Everyone sees what is connected.
+    assert keep["connection"]["connected"] and talk["connection"]["connected"] and sonarr["configured"]
+    assert keep["workspace"]["configured"] and keep["client"]["has_client_secret"]
+    if caller == "member":
+        for hidden in ("alice", "robot@example.com", "sample-client"):
+            assert hidden not in reply.text
+    else:
+        assert keep["connection"]["account"] == OWNER
+        assert keep["workspace"]["subject"] == OWNER
+        assert keep["client"]["client_id"] == "sample-client"
+        assert talk["connection"]["account"] == "alice"
+        assert {"https://sonarr.alice.example.com"} <= {field.get("value") for field in sonarr["fields"]}
+
+
+@everyone
+@pytest.mark.parametrize("path", ["status", "rooms", "bots"])
+def test_the_nextcloud_account_is_an_admins(connected, caller, path):
+    reply = connected.get(f"/v1/integrations/nextcloud-talk/{path}", headers=CALLERS[caller])
+    assert reply.status_code == (403 if caller == "member" else 200)
+    if caller == "member":
+        assert reply.json()["detail"]["code"] == "admin_required"

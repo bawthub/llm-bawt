@@ -41,6 +41,9 @@ SNAPSHOT_SQL = """
     GROUP BY p.slug, p.include_in_global_search ORDER BY p.slug LIMIT 257
 """
 
+#: ``excluded_reason`` for a private bot.
+PRIVATE_BOT = "private bot"
+
 _PRIVATE = BehaviorTag.PRIVATE
 _NO_GLOBAL = BehaviorTag.NO_GLOBAL_SEARCH
 _INACTIVE = BehaviorTag.INACTIVE
@@ -168,7 +171,7 @@ class TagSnapshot:
     def excluded_reason(self, bot: str) -> str | None:
         """Reason a private or inactive bot is excluded from a bot-facing job."""
         if self.has(bot, _PRIVATE):
-            return "private bot"
+            return PRIVATE_BOT
         if self.has(bot, _INACTIVE):
             return "inactive bot"
         return None

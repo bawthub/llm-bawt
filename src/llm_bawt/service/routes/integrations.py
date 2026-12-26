@@ -11,7 +11,7 @@ from llm_bawt.integrations.connections import IntegrationConnections, Integratio
 from llm_bawt.integrations.credential_integrations import CREDENTIAL_INTEGRATIONS, CredentialIntegrations
 from llm_bawt.integrations.ha_credentials import INTEGRATION_ID as HOME_ASSISTANT
 from ..dependencies import get_service
-from .service_auth import require_service_token
+from .service_auth import LimitedTo, require_service_token
 
 router = APIRouter(prefix="/v1/integrations")
 # BawtHub-server only (TASK-2370): the bridges and the LAN never hold this bearer.
@@ -66,15 +66,27 @@ async def call(fn, *args):
         raise HTTPException(400, str(exc)) from exc
 
 
+def without_account(descriptor: dict) -> dict:
+    """An integration for a non-admin: whether it's connected, not whose account or address it uses."""
+    shown = {**descriptor, "connection": {**descriptor["connection"], "account": None, "meta": {}}}
+    if "workspace" in shown:
+        shown["workspace"] = {"configured": shown["workspace"]["configured"]}
+    if "client" in shown:
+        shown["client"] = {**shown["client"], "client_id": "", "redirect_uri": ""}
+    if "fields" in shown:
+        shown["fields"] = [{**field, "value": ""} if "value" in field else field for field in shown["fields"]]
+    return shown
+
+
 @router.get("")
-async def list_integrations():
+async def list_integrations(limited: LimitedTo = None):
     from .nextcloud_setup import manager as nextcloud_manager
     service = IntegrationConnections(get_service().config)
     descriptors = [await run_in_threadpool(service.descriptor, key) for key in REGISTRY if key != "nextcloud-talk"]
     descriptors.append(await run_in_threadpool(nextcloud_manager().descriptor))
     credentials = CredentialIntegrations(get_service().config)
     descriptors.extend([await run_in_threadpool(credentials.descriptor, key) for key in CREDENTIAL_INTEGRATIONS])
-    return {"integrations": descriptors}
+    return {"integrations": descriptors if limited is None else [without_account(item) for item in descriptors]}
 
 
 MAX_CREDENTIAL_VALUES = 16

@@ -6,9 +6,11 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from ...bot_tags import PRIVATE_BOT
 from ...request_identity import AdmissionUnavailable
 from ..dependencies import get_service
 from ..message_routing import MessageRouter, RouteConflict, RouteRequest
+from .service_auth import LimitedTo
 
 router = APIRouter(prefix="/v1/message-routing", tags=["Message routing"])
 
@@ -51,11 +53,16 @@ def _router():
 
 @router.get("/config")
 @router.get("/candidates")
-def candidates(user_id: str = Query(..., min_length=1, max_length=128)):
+def candidates(user_id: str = Query(..., min_length=1, max_length=128), limited: LimitedTo = None):
+    """Every bot and whether it can be routed; private bots are named only to an admin or a bot."""
     try:
-        return _router().candidates(RouteRequest(user_id=user_id))
+        result = _router().candidates(RouteRequest(user_id=user_id))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    if limited is not None:
+        result["candidates"] = [row for row in result["candidates"]
+                                if PRIVATE_BOT not in row["exclusion_reasons"]]
+    return result
 
 
 @router.put("/config")

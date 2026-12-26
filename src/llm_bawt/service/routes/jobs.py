@@ -3,15 +3,18 @@
 import json
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import func
+from sqlalchemy import ColumnElement, func
 from sqlmodel import Session, select
 
+from ...bot_identities import RESERVED_JOB_BOT_IDS
+from ...bot_tags import BotTags
 from ...utils.config import has_database_credentials
 from ..dependencies import get_profile_manager, get_service
 from ..job_parameters import JOB_SPECS, JobConfigurationPatch, JobParameterRegistry
 from ..schemas import JobRunInfo, JobRunsResponse, ScheduledJobInfo, ScheduledJobsResponse
 from ..state_events import MAINTENANCE_JOBS, mark
 from ..scheduler import JobRun, JobStatus, JobType, ScheduledJob
+from .service_auth import LimitedTo
 
 router = APIRouter()
 
@@ -36,6 +39,34 @@ def _get_scheduler_engine():
 
     return get_profile_manager(service.config).engine
 
+
+def _only_visible(column, engine) -> ColumnElement[bool]:
+    """Rows a non-admin may see: shared work, and bots that aren't private.
+
+    Unreadable bot tags leave only the shared work.
+    """
+    tags = BotTags(engine).snapshot()
+    return column.in_((tags.known_bots - tags.private_bots) | RESERVED_JOB_BOT_IDS)
+
+
+def _without_identities(described: dict) -> dict:
+    """A job's settings for a non-admin: none that name a person or a bot.
+
+    ``stored_parameters`` and ``configuration_error`` hold unchecked values.
+    """
+    def named(key: str) -> bool:
+        return key.endswith(("_id", "_ids"))
+
+    schema, parameters = described["parameter_schema"], described["parameters"]
+    if schema:
+        schema = {**schema, "properties": {
+            key: value for key, value in schema.get("properties", {}).items() if not named(key)}}
+    if parameters:
+        parameters = {key: value for key, value in parameters.items() if not named(key)}
+    return {
+        "parameter_schema": schema, "parameters": parameters, "stored_parameters": None,
+        "configuration_error": described["configuration_error"] and "Ask an admin to check this job's settings.",
+    }
 
 
 def _latest_runs_by_job(session: Session, job_ids: list) -> dict:
@@ -142,8 +173,12 @@ def list_scheduled_jobs(
     enabled: bool | None = Query(None, description="Filter by enabled/disabled"),
     limit: int = Query(100, ge=1, le=500, description="Max rows to return"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
+    limited: LimitedTo = None,
 ):
-    """List scheduler jobs with latest run status."""
+    """List scheduler jobs with latest run status.
+
+    A non-admin gets no private bot's jobs, no errors and no one's identity.
+    """
     engine = _get_scheduler_engine()
 
     valid_job_types = {jt.value for jt in JobType if jt != JobType.SEND_PROMPT}
@@ -161,6 +196,8 @@ def list_scheduled_jobs(
         conditions.append(ScheduledJob.bot_id == normalized_bot_id)
     if enabled is not None:
         conditions.append(ScheduledJob.enabled.is_(enabled))
+    if limited is not None:
+        conditions.append(_only_visible(ScheduledJob.bot_id, engine))
 
     statement = select(ScheduledJob)
     count_statement = select(func.count()).select_from(ScheduledJob)
@@ -178,6 +215,8 @@ def list_scheduled_jobs(
         items: list[ScheduledJobInfo] = []
         for job in jobs:
             latest_run = latest_runs.get(job.id)
+            described = JobParameterRegistry.describe(
+                job.job_type, job.config_json, config=_parameter_config(job.job_type))
 
             items.append(
                 ScheduledJobInfo(
@@ -185,7 +224,7 @@ def list_scheduled_jobs(
                     job_type=job.job_type.value if hasattr(job.job_type, "value") else str(job.job_type),
                     bot_id=job.bot_id,
                     enabled=job.enabled,
-                    **JobParameterRegistry.describe(job.job_type, job.config_json, config=_parameter_config(job.job_type)),
+                    **(described if limited is None else _without_identities(described)),
                     interval_minutes=job.interval_minutes,
                     last_run_at=job.last_run_at,
                     next_run_at=job.next_run_at,
@@ -195,7 +234,7 @@ def list_scheduled_jobs(
                         else (str(latest_run.status) if latest_run else None)
                     ),
                     last_duration_ms=latest_run.duration_ms if latest_run else None,
-                    last_error=latest_run.error_message if latest_run else None,
+                    last_error=latest_run.error_message if latest_run and limited is None else None,
                 )
             )
 
@@ -221,8 +260,13 @@ def list_job_runs(
     include_result: bool = Query(False, description="Include parsed result payload"),
     limit: int = Query(100, ge=1, le=1000, description="Max rows to return"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
+    limited: LimitedTo = None,
 ):
-    """List scheduler run history."""
+    """List scheduler run history.
+
+    A non-admin gets when each run happened and how it ended. Its result and
+    error can quote anyone's data.
+    """
     engine = _get_scheduler_engine()
 
     valid_job_types = {jt.value for jt in JobType if jt != JobType.SEND_PROMPT}
@@ -271,6 +315,8 @@ def list_job_runs(
             conditions.append(JobRun.status == normalized_status)
         if filtered_job_ids is not None:
             conditions.append(JobRun.job_id.in_(filtered_job_ids))
+        if limited is not None:
+            conditions.append(_only_visible(JobRun.bot_id, engine))
 
         statement = select(JobRun)
         count_statement = select(func.count()).select_from(JobRun)
@@ -285,7 +331,7 @@ def list_job_runs(
         items = []
         for run in runs:
             parsed_result = None
-            if include_result and run.result_json:
+            if include_result and run.result_json and limited is None:
                 try:
                     parsed_result = json.loads(run.result_json)
                 except Exception:
@@ -302,7 +348,7 @@ def list_job_runs(
                     started_at=run.started_at,
                     finished_at=run.finished_at,
                     duration_ms=run.duration_ms,
-                    error_message=run.error_message,
+                    error_message=run.error_message if limited is None else None,
                     result=parsed_result,
                 )
             )
