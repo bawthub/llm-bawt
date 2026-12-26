@@ -186,6 +186,19 @@ def test_a_thin_report_says_that_is_all_there_was():
     assert message(SPACE, 2).endswith("That's all I found worth telling."), "its feeds reach back days"
 
 
+def test_a_message_without_news_only_says_what_is_known():
+    def message(topic, status, told=True):
+        return writer.message(topic=topic, status=status, items=[], missing=[], answered=0, slot=NOW, zone="UTC",
+                              next_at="at 8:00 AM", told=told)
+
+    ferrets = sources.typed("ferrets")
+    assert message(ferrets, "no_sources") == (
+        "I couldn't find any ferrets news just now. My search may have missed some, so I'll try again at 8:00 AM.")
+    assert message(SPACE, "no_sources").startswith("I couldn't get today's news.")
+    assert message(ferrets, "nothing_new").startswith("Nothing new in ferrets since your last report.")
+    assert message(ferrets, "nothing_new", told=False).startswith("I found no ferrets news from the last 24 hours.")
+
+
 def test_no_sentence_doubles_news():
     for topic in (*TOPICS.values(), sources.typed("Good News")):
         for status in store.FINISHED:
@@ -281,7 +294,7 @@ def look(monkeypatch):
 
     def run(topic, feeds, *clients, ask=news.collect):
         monkeypatch.setattr(news, "_clients", lambda config: iter(clients))
-        monkeypatch.setattr(news, "_feed_stories", lambda: (feeds, 1))
+        monkeypatch.setattr(news, "_feed_stories", lambda: feeds)
         return ask(None, sources.typed(topic), now=NOW, window=timedelta(hours=26))
 
     yield run
@@ -325,15 +338,27 @@ def test_an_empty_answer_is_asked_again_and_a_failed_search_passes_to_the_next(l
     assert look("ferrets", [], Search(None, None, None, None), Search(late)).stories
 
 
-def test_nothing_found_is_not_the_same_as_nobody_answering(look):
-    assert look("ferrets", [], Search()).answered
-    assert not look("ferrets", [], Search(None, None, None, None)).answered
-    assert look("AI", [story("AI")], Search(None, None, None, None)).answered, "the feeds had it"
+def test_an_empty_connected_search_passes_to_the_keyless_one(look):
+    connected = Search()
+    connected.REQUIRES_API_KEY = True
+    assert look("ferrets", [], connected, Search([row("Ferret shows return")])).stories
+
+
+@pytest.mark.parametrize("answers", [(), (None,) * 4, ([], None, None, [])], ids=["empty", "failed", "both"])
+def test_a_search_that_gave_nothing_never_says_there_is_no_news(look, answers):
+    assert not look("ferrets", [], Search(*answers)).answered
+    found = look("AI", [story("AI")], Search(*answers))
+    assert found.answered and not found.searched, "the feeds had one, the search may have missed more"
+
+
+def test_a_search_with_only_old_stories_did_answer(look):
+    found = look("ferrets", [], Search([row("Ferrets", date="2026-01-01T10:00:00+00:00")]))
+    assert found.answered and not found.stories
 
 
 def test_starting_a_checked_topic_does_not_look_twice_unless_the_look_failed(look):
     def titles(*answers):
         return [s.title for s in look("ferrets", [], Search(*answers), ask=news.check).stories]
 
-    assert titles(None, None, None, None) == []
+    assert titles(None, None, None, None) == [] == titles()
     assert titles([row("Ferrets")]) == ["Ferrets"] == titles([row("Other ferrets")])

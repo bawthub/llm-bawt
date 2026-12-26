@@ -160,7 +160,9 @@ def claim(conn, bot_id: str, user_id: str, *, now: datetime) -> tuple[dict, dict
     conn.execute(text("UPDATE topic_watches SET claimed_until = :until WHERE id = :id"),
                  {"until": watch["claimed_until"], "id": watch["id"]})
     report = latest(conn, watch["id"])
-    if report is None or report["status"] in ("written", "headlines", "nothing_new"):
+    # A report nothing was found for is tried again until the next one is due; that one is its own.
+    if (report is None or report["status"] in ("written", "headlines", "nothing_new")
+            or (report["status"] == "no_sources" and next_slot(watch, report["slot"], last=report["slot"]) <= now)):
         report = {"id": str(uuid.uuid4()), "message_id": None}
         conn.execute(text(
             "INSERT INTO topic_reports (id, watch_id, topic, slot, status)"

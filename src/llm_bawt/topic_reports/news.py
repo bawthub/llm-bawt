@@ -61,9 +61,14 @@ def _keep(key: Any, make) -> Any:
 
 @dataclass(frozen=True)
 class Found:
-    """``stories`` best first. ``answered`` is False when nothing could be asked."""
+    """``stories`` best first. ``searched`` is False when the search failed or came back with nothing."""
     stories: list[Story]
-    answered: bool
+    searched: bool
+
+    @property
+    def answered(self) -> bool:
+        """The feeds alone can't say there is no news, only that there is some."""
+        return self.searched or bool(self.stories)
 
 
 # ---- what counts as on topic ---------------------------------------------------
@@ -143,11 +148,14 @@ def _clients(config):
 
 
 def search(config, label: str, *, weekly: bool = False) -> list[Story] | None:
-    """What a news search has on ``label``, or None when no search answered."""
+    """What a news search has on ``label``, or None when every search failed or came back empty.
+
+    An empty answer isn't "no news": the keyless search gives one now and then for a topic it has stories on.
+    """
     from ..search.base import SearchError
 
     for client in _clients(config):
-        stories, answered = [], False
+        stories: list[Story] = []
         # The keyless search sometimes says "nothing" and then answers when asked again.
         for attempt in range(1 if client.REQUIRES_API_KEY else 2):
             if attempt:
@@ -155,33 +163,29 @@ def search(config, label: str, *, weekly: bool = False) -> list[Story] | None:
             for query in (label, f"{label} news"):
                 try:
                     results = client.search_news(query, max_results=SEARCH_RESULTS, time_range="w" if weekly else "d")
-                    answered = True
                 except SearchError as error:
                     logger.warning("Topic news search failed: %s", error)
                     continue
                 stories += [story for result in results if (story := _story(result))]
             if stories:
-                break
-        if answered:
-            return stories
+                return stories
     return None
 
 
 # ---- together ------------------------------------------------------------------
 
 
-def _feed_stories() -> tuple[list[Story], int]:
-    """Every publisher feed's stories, and how many feeds answered."""
-    def attempt(source: Source) -> list[Story] | None:
+def _feed_stories() -> list[Story]:
+    """The stories of every publisher feed that answered."""
+    def attempt(source: Source) -> list[Story]:
         try:
             return _keep(source, lambda: fetch(source))
         except Exception as error:  # noqa: BLE001 - one feed down never stops the report
             logger.warning("Topic report source %s failed: %s", source.name, type(error).__name__)
-            return None
+            return []
 
     with ThreadPoolExecutor(max_workers=12, thread_name_prefix="topic-feed") as pool:
-        answers = [answer for answer in pool.map(attempt, FEEDS) if answer is not None]
-    return [story for answer in answers for story in answer], len(answers)
+        return [story for answer in pool.map(attempt, FEEDS) for story in answer]
 
 
 def ranked(stories: list[Story], label: str) -> list[Story]:
@@ -205,7 +209,7 @@ def collect(config, topic: Topic, *, now: datetime, window: timedelta) -> Found:
     label, weekly = topic.label, window > timedelta(days=2)
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="topic-search") as pool:
         searching = pool.submit(search, config, label, weekly=weekly)
-        fed, feeds = _feed_stories()
+        fed = _feed_stories()
         searched = searching.result()
     stories = [story for story in fed if about(story, label)]
     stories += [story for story in searched or () if about(story, label, loosely=True)]
@@ -214,16 +218,14 @@ def collect(config, topic: Topic, *, now: datetime, window: timedelta) -> Found:
     for story in stories:
         if story.published and now - window <= story.published <= now + timedelta(hours=1):
             once.setdefault(story_key(story), story)
-    recent = list(once.values())
-    # A search that failed can't say there is no news; the feeds alone only can when they have some.
-    return Found(ranked(recent, label), searched is not None or (feeds > 0 and bool(recent)))
+    return Found(ranked(list(once.values()), label), searched is not None)
 
 
 def check(config, topic: Topic, *, now: datetime, window: timedelta) -> Found:
     """:func:`collect` for someone still typing: the same look is reused when they start it."""
     key = (topic.id.casefold(), window)
     found = _keep(key, lambda: collect(config, topic, now=now, window=window))
-    if not found.answered:
+    if not found.searched:
         with _kept_lock:
             _kept.pop(key, None)
     return replace(found, stories=list(found.stories))

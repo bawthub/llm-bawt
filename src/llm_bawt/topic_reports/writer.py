@@ -164,11 +164,18 @@ def missing_line(missing: list[str], answered: int) -> str:
 
 
 def message(*, topic: Topic, status: str, items: list[dict[str, Any]], missing: list[str], answered: int,
-            slot: datetime, zone: str, next_at: str, weekly: bool = False, offer_weekly: bool = False) -> str:
-    """A later report as a chat message."""
+            slot: datetime, zone: str, next_at: str, weekly: bool = False, told: bool = True,
+            offer_weekly: bool = False) -> str:
+    """A later report as a chat message. ``told`` is whether an earlier report had any news."""
+    span = f"the last {'week' if weekly else '24 hours'}"
     if status == "no_sources":
-        return f"I couldn't get today's news. I'll try again {next_at}."
+        if topic.sources:
+            return f"I couldn't get today's news. I'll try again {next_at}."
+        return (f"I couldn't find any {_escape(topic.news)} just now. My search may have missed some,"
+                f" so I'll try again {next_at}.")
     if status == "nothing_new":
+        if not told:
+            return f"I found no {_escape(topic.news)} from {span}. I'll check again {next_at}."
         return f"Nothing new in {_escape(topic.noun)} since your last report. I'll check again {next_at}."
     local = slot.astimezone(ZoneInfo(zone))
     lines = [f"**{_escape(topic.label)}, {local:%A}, {local:%B} {local.day}**"]
@@ -178,8 +185,7 @@ def message(*, topic: Topic, status: str, items: list[dict[str, Any]], missing: 
                            for item in items))
     if status == "written" and len(items) <= FEW:
         # A ready-made topic's feeds reach further back than that.
-        span = "" if topic.sources else f" from the last {'week' if weekly else '24 hours'}"
-        lines.append(f"That's all I found worth telling{span}.")
+        lines.append(f"That's all I found worth telling{'' if topic.sources else f' from {span}'}.")
     if gone := missing_line(missing, answered):
         lines.append(gone)
     if offer_weekly:

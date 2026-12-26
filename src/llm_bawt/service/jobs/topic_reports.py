@@ -97,11 +97,14 @@ def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[d
     """``(status, items, missing sources, stories to remember, sources that answered)``."""
     topic, now = sources.resolve(watch["topic"]), datetime.now(UTC)
     window = (FEED_WINDOW if topic.sources else WINDOW)[watch["cadence"]]
+    quiet = "nothing_new"
     if topic.sources:
         found, missing = sources.collect(topic)
     else:
         searched, missing = news.check(service.config, topic, now=now, window=window), []
         found = {topic.id: searched.stories} if searched.answered else {}
+        if not searched.searched:
+            quiet = "no_sources"  # the feeds had nothing new, but the search may have missed some
     if not found:
         return "no_sources", [], missing, [], 0
     with engine.connect() as conn:
@@ -110,7 +113,7 @@ def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[d
     fresh = packet.fresh(found, seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen],
                          now=now, window=window)
     if not fresh:
-        return "nothing_new", [], missing, [], len(found)
+        return quiet, [], missing, [], len(found)
     offered = fresh[:packet.MAX_OFFERED]
     with engine.begin() as conn:
         store.set_writing(conn, watch, report["id"], items=writer.headlines(offered), missing=missing)
@@ -123,7 +126,7 @@ def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[d
         shown = offered[:writer.MAX_ITEMS]
         return ("headlines", writer.headlines(offered), missing,
                 [(packet.story_key(story), story.title) for story in shown], len(found))
-    return ("written" if items else "nothing_new", items, missing,
+    return ("written" if items else quiet, items, missing,
             [(packet.story_key(story), story.title) for story in fresh], len(found))
 
 
@@ -185,7 +188,7 @@ def _words(conn, watch, report, status, items, missing, answered, now) -> str:
     return writer.message(topic=sources.resolve(report["topic"]), status=status, items=items, missing=missing,
                           answered=answered, slot=report["slot"], zone=watch["timezone"],
                           next_at=writer.when(watch["due_at"], watch["timezone"], now),
-                          weekly=watch["cadence"] == "weekly",
+                          weekly=watch["cadence"] == "weekly", told=bool(store.recent_told(conn, watch["id"], 1)),
                           offer_weekly=status in ("written", "headlines") and store.offer_weekly(conn, watch))
 
 

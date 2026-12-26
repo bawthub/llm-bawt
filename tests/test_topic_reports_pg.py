@@ -307,6 +307,28 @@ def test_a_typed_topic_is_reported_from_its_search(env, monkeypatch):
     assert "Your first AI report is ready" in chat(env)[0]
     due(env)
     assert run(env) == "nothing_new", "the same story is never told twice"
+    found[0] = news.Found(found[0].stories, False)
+    due(env)
+    assert run(env) == "no_sources", "the feeds only had the old story, and the search gave nothing"
+    assert "may have missed some" in chat(env)[-1]
     found[0] = news.Found([], False)
     due(env)
+    assert run(env) == "no_sources" and "may have missed some" not in "".join(chat(env)[:-1]), "said once"
+    found[0] = news.Found([Story("BBC", "Robots learn chess", "", "https://b.example/2", datetime.now(UTC))], True)
+    env.answer = '{"items": [{"id": 1, "text": "Robots learn chess.", "update": false}]}'
+    due(env)
+    assert run(env) == "written"
+    assert "Robots learn chess" in chat(env)[-1] and "may have missed" not in "".join(chat(env))
+
+
+def test_the_next_days_report_is_its_own_after_a_day_that_found_nothing(env):
+    env.down = True
     assert run(env) == "no_sources"
+    first = view(env)["report"]
+    with env.engine.begin() as conn:
+        conn.execute(text("UPDATE topic_reports SET slot = slot - interval '1 day'"))
+    env.down, env.answer = False, ONE
+    due(env)
+    assert run(env) == "written"
+    report = view(env)["report"]
+    assert report["id"] != first["id"] and report["slot"] >= first["slot"]
