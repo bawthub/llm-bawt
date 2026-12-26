@@ -31,6 +31,8 @@ depends_on = None
 TWIN = re.compile(r"^(claude-(?:opus|sonnet|fable)-(?:[5-9]|[1-9]\d)(?:-\d+)*)\[1m\]$")
 #: What the app used for an unset global limit when this was written.
 GLOBAL_COMPACT = 200_000
+#: What the matched ids really hold, whatever the catalog was told.
+WINDOW = 1_000_000
 
 
 def _plain_name(name: str) -> str:
@@ -62,10 +64,13 @@ def _global_compact(conn) -> int:
     return value if type(value) is int else GLOBAL_COMPACT
 
 
-def _limit(compact: int | None, shared: int, window: int) -> int:
-    """How large a session on this model really gets; 0 is no limit."""
-    size = shared if compact is None else compact
-    return min(size, window) if size > 0 else 0
+def _limit(compact: int | None, shared: int) -> int:
+    """The size Claude Code and the fresh-session check are given; 0 is no limit.
+
+    Neither is told the catalog's window, so a window saved too small never
+    lowered a bot's limit, and must not start to.
+    """
+    return max(0, shared if compact is None else compact)
 
 
 def _keep_limit(conn, endpoint_id: int, before: int, after: int) -> None:
@@ -114,18 +119,14 @@ def _rename_references(conn, names: dict[str, str], sent: dict[str, str]) -> Non
 
 def _merge(conn, twin: dict, plain: dict, shared: int) -> None:
     """Move everything on ``twin`` to the plain endpoint on the same access, and drop it."""
-    before = _limit(twin["compact_threshold"], shared, twin["size"])
-    window = plain["size"]
+    before = _limit(twin["compact_threshold"], shared)
     used = conn.execute(text("SELECT 1 FROM bot_profiles WHERE endpoint_id = :id AND agent_backend IS NOT NULL LIMIT 1"),
                         {"id": twin["id"]}).first()
-    if used and (before or twin["size"]) > window:
-        # Saved with a smaller window than it has. Only this endpoint, and its own bots keep their limit too.
-        window = twin["size"]
+    if used and (before or twin["size"]) > plain["size"]:
+        # Saved with a smaller window than it has, which would hold a bot's own size down. Only this endpoint.
         conn.execute(text("UPDATE model_endpoints SET context_window_override = :size, updated_at = NOW() WHERE id = :id"),
-                     {"size": window, "id": plain["id"]})
-        _keep_limit(conn, plain["id"], _limit(plain["compact_threshold"], shared, plain["size"]),
-                    _limit(plain["compact_threshold"], shared, window))
-    _keep_limit(conn, twin["id"], before, _limit(plain["compact_threshold"], shared, window))
+                     {"size": WINDOW, "id": plain["id"]})
+    _keep_limit(conn, twin["id"], before, _limit(plain["compact_threshold"], shared))
     for column in ("endpoint_id", "secondary_endpoint_id"):
         conn.execute(text(f"UPDATE bot_profiles SET {column} = :new WHERE {column} = :old"),
                      {"new": plain["id"], "old": twin["id"]})
@@ -147,15 +148,15 @@ def _move(conn, twin: dict, base: str, plain: list[dict], shared: int) -> str:
         conn.execute(text("UPDATE models SET key = :key, display_name = :name, updated_at = NOW() WHERE id = :id"),
                      {"key": base, "name": _plain_name(twin["display_name"]) or base, "id": twin["model_id"]})
         target = {"model_id": twin["model_id"], "key": base, "compact_threshold": twin["compact_threshold"]}
-    _keep_limit(conn, twin["id"], _limit(twin["compact_threshold"], shared, twin["size"]),
-                _limit(target["compact_threshold"], shared, twin["size"]))
+    before = _limit(twin["compact_threshold"], shared)
+    _keep_limit(conn, twin["id"], before, _limit(target["compact_threshold"], shared))
     conn.execute(text("""
         UPDATE model_endpoints e
            SET model_id = m.id, upstream_model_id = :upstream, updated_at = NOW(),
                context_window_override = CASE WHEN m.default_context_window = :size THEN e.context_window_override ELSE :size END
           FROM models m WHERE e.id = :id AND m.id = :model
     """), {"model": target["model_id"], "upstream": None if target["key"] == base else base,
-           "size": twin["size"], "id": twin["id"]})
+           "size": WINDOW if before > twin["size"] else twin["size"], "id": twin["id"]})
     # The profile trigger copies the model's name onto the bot.
     conn.execute(text("UPDATE bot_profiles SET endpoint_id = endpoint_id WHERE endpoint_id = :id"), {"id": twin["id"]})
     return target["key"]

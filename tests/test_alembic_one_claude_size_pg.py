@@ -92,7 +92,7 @@ def test_bots_move_to_the_plain_model_with_the_limit_they_had(db):
         _setting(conn, "bot", "one", "note", "about claude-opus-5-6-1m")
     _fold(db)
     assert _bots(db) == {
-        "stays": ("claude-opus-5-6", "second", "claude-opus-5-6", 200_000, 250_000, 1_000_000),
+        "stays": ("claude-opus-5-6", "second", "claude-opus-5-6", None, 250_000, 1_000_000),
         "one": ("claude-opus-5-6", "first", "claude-opus-5-6", 500_000, 250_000, 1_000_000),
         "two": ("claude-opus-5-6", "second", "claude-opus-5-6", 500_000, 250_000, 1_000_000),
     }
@@ -165,7 +165,18 @@ def test_a_twin_saved_with_a_smaller_window_keeps_the_limit_it_ran_with(db):
         endpoint, = _model(conn, "claude-opus-5-6-1m", 500_000, ["first"], "claude-opus-5-6[1m]", size=200_000)
         _bot(conn, "one", endpoint)
     _fold(db)
-    assert _bots(db)["one"][3:] == (200_000, 500_000, 1_000_000)
+    assert _bots(db)["one"][3:] == (None, 500_000, 1_000_000)
+
+
+@pytest.mark.parametrize("access", ["first", "second"])
+def test_a_window_saved_too_small_never_holds_a_kept_size_down(db, access):
+    """Claude Code and the fresh-session check only ever got the compact size."""
+    with db.begin() as conn:
+        _model(conn, "claude-opus-5-6", 250_000, [access], size=200_000)
+        endpoint, = _model(conn, "claude-opus-5-6-1m", 500_000, ["first"], "claude-opus-5-6[1m]", size=200_000)
+        _bot(conn, "one", endpoint)
+    _fold(db)
+    assert _bots(db)["one"][3:] == (500_000, 250_000, 1_000_000)
 
 
 def test_an_unused_twin_changes_nothing_for_the_plain_models_bots(db):
