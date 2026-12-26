@@ -8,6 +8,8 @@ import time
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from ..openrouter_models import list_rates
+
 log = logging.getLogger(__name__)
 
 
@@ -88,6 +90,8 @@ def access_path_snapshot(catalog: Any, model_ref: str | None) -> dict[str, Any] 
 def catalog_turn_cost(usage: dict[str, Any], catalog: Any, model_ref: str | None) -> float | None:
     """API-equivalent turn cost from the serving endpoint's catalog rates, or None.
 
+    A metered endpoint without rates uses its provider's published list price.
+
     Prices only the bridge's per-request sums in ``turn_request_totals``
     (``input_tokens`` includes cached tokens; ``output_tokens`` is measured
     per request, so interrupted turns count every request). Top-level counts
@@ -99,8 +103,11 @@ def catalog_turn_cost(usage: dict[str, Any], catalog: Any, model_ref: str | None
     totals = usage.get("turn_request_totals")
     endpoint_by_ref = getattr(catalog, "endpoint_by_ref", None)
     endpoint = endpoint_by_ref(model_ref) if callable(endpoint_by_ref) else None
-    pricing = getattr(endpoint, "pricing", None)
-    if not isinstance(totals, dict) or not pricing:
+    if not isinstance(totals, dict) or endpoint is None:
+        return None
+    pricing = dict(getattr(endpoint, "pricing", None) or list_rates(
+        endpoint.access_path.vendor, endpoint.access_path.auth_mechanism, endpoint.upstream_model_id, wait=False) or {})
+    if not pricing:
         return None
     if "output_tokens" not in totals or "max_request_input_tokens" not in totals:
         return None
@@ -130,15 +137,22 @@ def catalog_turn_cost(usage: dict[str, Any], catalog: Any, model_ref: str | None
     if oauth_base_rates:
         fresh += cache_write
         cache_write = 0  # price the base input, not the unknown premium
-    threshold = effective_pricing_threshold(getattr(endpoint.model, "pricing_threshold", None))
+    threshold = getattr(endpoint.model, "pricing_threshold", None)
+    if threshold is not None or getattr(endpoint, "pricing", None):  # list prices publish their own tiers
+        threshold = effective_pricing_threshold(threshold)
     if threshold is not None and peak > threshold:
         return None
+    if any(peak > tier["above"] for tier in pricing.pop("tiers", ())):
+        return None  # sums can't say which requests were long
+    cache = usage.get("prompt_cache")
+    if isinstance(cache, dict) and cache.get("sdk_ttl") == "1h" and "cache_write_1h" in pricing:
+        pricing["cache_write"] = pricing["cache_write_1h"]
     cost = catalog_cost({
         "input_tokens": fresh,
         "cache_read_tokens": cache_read,
         "cache_write_tokens": cache_write,
         "output_tokens": output,
-    }, dict(pricing))
+    }, pricing)
     return float(cost) if cost is not None else None
 
 

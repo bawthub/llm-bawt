@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
@@ -162,11 +163,16 @@ class MediaModelStore:
         return row
 
     def token_rates(self, provider: str, model_id: str) -> dict | None:
-        """USD per million tokens, for a provider that reports tokens instead of a cost."""
+        """USD per million tokens, for a provider that reports tokens instead of a cost.
+
+        A dated snapshot without its own rates (``gpt-image-2-2026-04-21``) costs what its model costs.
+        """
         with self._engine().connect() as conn:
             return conn.execute(text(
-                "SELECT token_rates FROM media_models WHERE provider = :provider AND model_id = :model_id"
-                " AND token_rates IS NOT NULL LIMIT 1"), {"provider": provider, "model_id": model_id}).scalar()
+                "SELECT token_rates FROM media_models WHERE provider = :provider AND model_id IN (:model_id, :base)"
+                " AND token_rates IS NOT NULL ORDER BY model_id = :model_id DESC LIMIT 1"),
+                {"provider": provider, "model_id": model_id,
+                 "base": re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model_id)}).scalar()
 
     # ------------------------------------------------------------------
     # Which model a request uses

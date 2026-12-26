@@ -1,15 +1,18 @@
-"""What OpenRouter publishes about its models: image input and thinking.
+"""What OpenRouter publishes about models: image input, thinking and list prices.
 
 OpenRouter's public model list carries ``architecture.input_modalities``
-(TASK-3956) and a ``reasoning`` object (TASK-4080) per model. The list is
-fetched only when something actually needs the answer, then kept for hours; an
-unreachable list answers "unknown" and is asked again a little later.
+(TASK-3956), a ``reasoning`` object (TASK-4080) and ``pricing`` (TASK-4295) per
+model. The list is fetched only when something actually needs the answer, then
+kept for hours; an unreachable list answers "unknown" and is asked again a
+little later.
 """
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
+from decimal import Decimal, InvalidOperation
 from typing import NamedTuple
 
 import httpx
@@ -27,7 +30,16 @@ _EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 class PublishedModel(NamedTuple):
     reads_images: bool | None = None
     lightest_effort: str | None = None
+    #: USD per million tokens, in the catalog's ``pricing`` shape.
+    rates: dict | None = None
 
+
+#: Providers whose own API bills the prices OpenRouter lists for their models.
+_LIST_PRICED_VENDORS = ("anthropic", "openai")
+_RATE_KEYS = {
+    "prompt": "input", "completion": "output", "input_cache_read": "cache_read",
+    "input_cache_write": "cache_write", "input_cache_write_1h": "cache_write_1h",
+}
 
 _lock = threading.Lock()
 _models: dict[str, PublishedModel] = {}
@@ -46,6 +58,26 @@ def _lightest(reasoning: object) -> str | None:
     return next((effort for effort in _EFFORTS if effort in efforts), None)
 
 
+def _rates(pricing: object) -> dict | None:
+    """Published USD-per-token prices as USD per million, with any long-prompt tiers."""
+    if not isinstance(pricing, dict):
+        return None
+    rates: dict = {}
+    for published, key in _RATE_KEYS.items():
+        try:
+            price = Decimal(str(pricing[published])) * 1_000_000
+        except (KeyError, InvalidOperation):
+            continue
+        if price.is_finite() and price >= 0:
+            rates[key] = float(price)
+    if "input" not in rates or "output" not in rates:
+        return None
+    tiers = [{**(_rates({**pricing, **tier, "overrides": None}) or {}), "above": tier["min_prompt_tokens"]}
+             for tier in pricing.get("overrides") or ()
+             if isinstance(tier, dict) and isinstance(tier.get("min_prompt_tokens"), int)]
+    return {**rates, "tiers": tiers} if tiers else rates
+
+
 def _fetch() -> dict[str, PublishedModel]:
     response = httpx.get(_URL, headers={"Accept": "application/json"}, timeout=_TIMEOUT_SECONDS)
     response.raise_for_status()
@@ -54,14 +86,14 @@ def _fetch() -> dict[str, PublishedModel]:
         modalities = (item.get("architecture") or {}).get("input_modalities")
         found[item["id"]] = PublishedModel(
             reads_images="image" in modalities if isinstance(modalities, list) else None,
-            lightest_effort=_lightest(item.get("reasoning")))
+            lightest_effort=_lightest(item.get("reasoning")),
+            rates=_rates(item.get("pricing")))
     return found
 
 
-def _published(model_id: str | None) -> PublishedModel:
+def _known() -> dict[str, PublishedModel]:
+    """The list, fetched first when it is due."""
     global _models, _refresh_at
-    if not model_id:
-        return PublishedModel()
     with _lock:
         if time.monotonic() >= _refresh_at:
             try:
@@ -70,7 +102,13 @@ def _published(model_id: str | None) -> PublishedModel:
             except Exception as error:  # noqa: BLE001 - an older list, or "unknown", still works
                 logger.warning("OpenRouter model list unavailable: %s", type(error).__name__)
                 _refresh_at = time.monotonic() + _RETRY_SECONDS
-        known = _models
+        return _models
+
+
+def _published(model_id: str | None) -> PublishedModel:
+    if not model_id:
+        return PublishedModel()
+    known = _known()
     # A routing suffix (":nitro", ":floor") names the same model.
     return known.get(model_id) or known.get(model_id.split(":", 1)[0]) or PublishedModel()
 
@@ -78,6 +116,41 @@ def _published(model_id: str | None) -> PublishedModel:
 def openrouter_accepts_images(model_id: str | None) -> bool | None:
     """True/False as published for this OpenRouter model id; None when unknown."""
     return _published(model_id).reads_images
+
+
+def _plain(model_id: str) -> str:
+    """One spelling for a provider's own id and OpenRouter's: ``sonnet-5-6[1m]`` is ``sonnet-5.6``."""
+    return re.sub(r"\[[^\]]*\]$", "", model_id.lower()).replace(".", "-")
+
+
+def _list_priced(vendor: object, auth_mechanism: object) -> bool:
+    return vendor in _LIST_PRICED_VENDORS and auth_mechanism == "api-key"
+
+
+def warm_list_rates(vendor: object, auth_mechanism: object) -> None:
+    """Fetch the list off-thread when a price will need it, so no reply waits for it."""
+    if _list_priced(vendor, auth_mechanism) and time.monotonic() >= _refresh_at and not _lock.locked():
+        threading.Thread(target=_known, name="published-models", daemon=True).start()
+
+
+def list_rates(vendor: object, auth_mechanism: object, model_id: str | None, *, wait: bool = True) -> dict | None:
+    """What the provider's own metered API charges for a model, or None when not published.
+
+    Anthropic and OpenAI answer with token counts and never a dollar cost. A
+    subscription or another vendor's key is not priced here. ``wait=False``
+    reads only the list already held, for callers inside a transaction.
+    """
+    if not model_id or not _list_priced(vendor, auth_mechanism):
+        return None
+    if wait:
+        known = _known()
+    else:
+        warm_list_rates(vendor, auth_mechanism)
+        known = _models
+    wanted = _plain(f"{vendor}/{model_id}")
+    by_name = {_plain(key): model.rates for key, model in known.items()}
+    # A dated snapshot ("-20250929", "-2025-09-29") costs what its model costs.
+    return by_name.get(wanted) or by_name.get(re.sub(r"-(\d{8}|\d{4}-\d{2}-\d{2}|latest)$", "", wanted))
 
 
 def job_effort(model_definition: dict, chosen: str | None) -> str | None:

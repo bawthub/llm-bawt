@@ -9,7 +9,8 @@ prepaid balance estimate ignored nearly all xAI cost.
 installs a :class:`BackgroundSpendRecorder` as the client's ``usage_observer``,
 and every client hands it each completed response. The recorder normalizes the
 provider usage, prices the call (provider-reported cost when present, else the
-endpoint's catalog pricing, else unpriced) and charges it through
+endpoint's catalog pricing, else the provider's published list price, else
+unpriced) and charges it through
 ``balance.charge_ledger_entry`` with ``source='maintenance'``. Media clients
 (pictures, videos) charge through the same recorder: ``MediaClient.record_spend``.
 
@@ -30,6 +31,7 @@ from typing import Any, Callable
 
 from sqlalchemy import text
 
+from ...openrouter_models import list_rates
 from ...utils.commit_wake import notify_in_transaction
 from . import utility_usage
 from .balance import SOURCE_MAINTENANCE, _CENT_FRACTION, balance_adapter_for_path, charge_ledger_entry
@@ -109,6 +111,10 @@ def normalize_usage(response: Any) -> dict | None:
             "output_tokens": output_tokens,
             "reasoning_tokens": _int(details_out.get("reasoning_tokens")),
         })
+        # OpenAI counts cache writes inside the input and bills them at their own rate.
+        written = _int(details_in.get("cache_write_tokens"))
+        if written:
+            usage["cache_write_in_input_tokens"] = min(written, input_tokens)
         # Pictures: billed at their own rates, and still counted in the totals above.
         image_in, image_out = _int(details_in.get("image_tokens")), _int(details_out.get("image_tokens"))
         if image_in:
@@ -132,10 +138,15 @@ def catalog_cost(usage: dict, pricing: Any) -> Decimal | None:
     Every token class the call used must have a rate; a partial rate card is
     not a price. Reasoning tokens are billed inside ``output_tokens``. Picture
     tokens use ``image_input``/``image_output`` when the card has them, else
-    they stay at the plain input/output rate.
+    they stay at the plain input/output rate. ``tiers`` holds the rates of a
+    call whose whole prompt is longer than ``above`` tokens.
     """
     if not isinstance(pricing, dict) or "input_tokens" not in usage:
         return None  # no recognized token counts: unpriced, never $0
+    prompt = sum(usage.get(key) or 0 for key in ("input_tokens", "cache_read_tokens", "cache_write_tokens"))
+    for tier in sorted(pricing.get("tiers") or (), key=lambda t: t["above"]):
+        if prompt > tier["above"]:
+            pricing = {**pricing, **tier}
     tokens_by_rate = {"input": usage.get("input_tokens") or 0, "output": usage.get("output_tokens") or 0,
                       "cache_read": usage.get("cache_read_tokens") or 0,
                       "cache_write": usage.get("cache_write_tokens") or 0}
@@ -152,7 +163,16 @@ def catalog_cost(usage: dict, pricing: Any) -> Decimal | None:
         if rate is None:
             return None
         total += Decimal(tokens) * rate / _PER_MILLION
+    written, write_rate = usage.get("cache_write_in_input_tokens") or 0, _decimal(pricing.get("cache_write"))
+    if written and write_rate is not None:  # already charged as input: add only the difference
+        total += Decimal(written) * (write_rate - _decimal(pricing["input"])) / _PER_MILLION
     return total.quantize(_CENT_FRACTION)
+
+
+def rates_for(model_def: dict) -> dict | None:
+    """The endpoint's own catalog rates, else the provider's published list price (TASK-4295)."""
+    return model_def.get("pricing") or list_rates(
+        model_def.get("access_vendor"), model_def.get("auth_mechanism"), model_def.get("upstream_model_id"))
 
 
 def call_cost(usage: dict, pricing: Any) -> tuple[Decimal | None, str | None]:
@@ -195,7 +215,7 @@ class BackgroundSpendRecorder:
     def __init__(self, model_def: dict, *, engine_getter: Callable[[], Any] = utility_usage.default_engine) -> None:
         self.path = str(model_def.get("access_path") or "")
         self.model = model_def.get("model_key") or model_def.get("model_id")
-        self.pricing = model_def.get("pricing")
+        self.model_def = model_def
         #: Runs on the owner's own hardware: a call costs $0, not an unknown amount.
         self.free = (model_def.get("type") in ("gguf", "vllm") or model_def.get("access_vendor") == "local"
                      or model_def.get("auth_mechanism") == "none")
@@ -204,7 +224,7 @@ class BackgroundSpendRecorder:
     def __call__(self, response: Any) -> None:
         # No usage means billed but unmeasured: an unpriced call, never $0.
         usage = normalize_usage(response) or {}
-        cost, cost_source = call_cost(usage, self.pricing)
+        cost, cost_source = call_cost(usage, rates_for(self.model_def))
         if not self.free:
             utility_usage.note_cost(cost)  # the per-job figure (TASK-3841)
         adapter = balance_adapter_for_path(self.path)

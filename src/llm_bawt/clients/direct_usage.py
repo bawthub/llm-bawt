@@ -38,11 +38,14 @@ def current_direct_turn_usage(client: Any) -> DirectTurnUsage | None:
 class DirectTurnUsage:
     def __init__(self, definition: dict, *, context_window: int | None = None,
                  max_output_tokens: int | None = None) -> None:
-        # Reuse the maintenance path's provider normalization and catalog rates;
-        # a missing rate is unknown, not a made-up model-name fallback.
+        # Reuse the maintenance path's provider normalization and rates: the
+        # catalog's, else the published list price. No rate is unknown, not a guess.
+        from ..openrouter_models import warm_list_rates
         from ..providers.registry import access_path_billing_mode
 
-        self.pricing = definition.get("pricing")
+        self.definition = definition
+        if not definition.get("pricing"):
+            warm_list_rates(definition.get("access_vendor"), definition.get("auth_mechanism"))
         self.context_window = context_window
         self.max_output_tokens = max_output_tokens
         self.access = {
@@ -66,7 +69,7 @@ class DirectTurnUsage:
         self.with_cache = 0
 
     def record(self, response: Any) -> None:
-        from ..service.usage.background_spend import call_cost, normalize_usage
+        from ..service.usage.background_spend import call_cost, normalize_usage, rates_for
 
         self.requests += 1
         previously_priced = self.priced
@@ -83,7 +86,7 @@ class DirectTurnUsage:
         self.cache_read += usage["cache_read_tokens"]
         self.cache_write += usage["cache_write_tokens"]
         self.with_cache += int(usage["cache_read_tokens"] > 0)
-        cost, source = call_cost(usage, self.pricing)
+        cost, source = call_cost(usage, rates_for(self.definition))
         if cost is not None:
             self.priced = previously_priced
             self.cost += cost

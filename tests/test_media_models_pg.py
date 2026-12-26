@@ -243,6 +243,12 @@ def test_the_provider_list_fills_price_and_shutdown_date_and_an_alias_counts(rig
     assert asyncio.run(models.refresh_stale(rig.store.rows())) is False and rig.providers.sent == []
 
 
+def test_a_dated_snapshot_costs_what_its_model_costs(rig):
+    rates = rig.store.token_rates("openai", "gpt-image-2")
+    assert rates and rig.store.token_rates("openai", "gpt-image-2-2026-04-21") == rates
+    assert rig.store.token_rates("openai", "gpt-image-7-2026-04-21") is None
+
+
 def test_two_defaults_for_one_kind_are_impossible(rig):
     from sqlalchemy.exc import IntegrityError
 

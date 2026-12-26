@@ -17,9 +17,9 @@ transaction lock.
 
 A counted turn with no recorded cost is never charged a guess. It increments
 ``unpriced_turns``, which the balance carries so readers show the remainder as
-an estimate with that many uncounted turns (TASK-1821). Such turns are mostly
-interrupted ones: their usage covers only the last model iteration, so pricing
-it would understate the cost and hide that the turn is uncounted.
+an estimate with that many uncounted turns (TASK-1821). Either the model has no
+known rate, or the turn was interrupted: its usage then covers only the last
+model iteration, so pricing it would understate the cost.
 """
 
 from __future__ import annotations
