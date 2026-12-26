@@ -5,6 +5,7 @@ route added later is covered without touching this file. It leaves out:
 
 - anything a private bot owns, sent or received, as if the bot didn't exist;
 - a turn's copy of the instructions an admin wrote;
+- the note a bot leaves when it pauses for a job;
 - the money on a connected account. Plan percentages stay.
 
 ``service/routes/bot_visibility.py`` refuses a request that names such a bot; this
@@ -35,8 +36,9 @@ MENTIONS = re.compile(r"^(?:creator|default|resolved_by|selected)_|^(?:agent|aut
 KIND_KEYS = ("entity_type", "author_entity_type", "author_type", "scope_type")
 #: A key holding bots: its strings, map keys and records' ``id``/``slug`` name them.
 HOLDS_BOTS = re.compile(r"bot|sender|recipient|target|used_by")
-#: A turn's copy of what an admin wrote to steer its bot. No other person's reply carries it.
-WITHHELD_KEYS = frozenset({"system_prompt_pin"})
+#: A turn's copy of what an admin wrote to steer its bot, and what a bot wrote when it
+#: paused for a job, which can name any bot. No other person's reply carries them.
+WITHHELD_KEYS = frozenset({"ack_note", "system_prompt_pin"})
 #: What a person or a bot said, whatever keys its JSON happens to use.
 SAID_KEYS = frozenset({"arguments", "content", "input", "tool_input"})
 #: A person's own files, which may themselves be JSON.

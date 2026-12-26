@@ -18,7 +18,8 @@ from fastapi.testclient import TestClient
 from llm_bawt.api_auth.middleware import WEB_SERVER
 from llm_bawt.bot_tags import TagSnapshot
 from llm_bawt.campus_events import BOT_LOCATION_CHANGED
-from llm_bawt.service.routes import event_stream, inter_bot_deliveries, media, prompts, settings, turn_logs
+from llm_bawt.ops import live_jobs
+from llm_bawt.service.routes import event_stream, inter_bot_deliveries, media, ops, prompts, settings, turn_logs
 from llm_bawt.service.routes.bot_visibility import BotView, SeenBots, bot_view, current_view, refuse_hidden_bot
 from llm_bawt.service.routes.service_auth import WEB_USER_HEADER
 from llm_bawt.service.viewer import bots as viewer_bots
@@ -249,6 +250,21 @@ def test_a_turns_copy_of_the_instructions_is_withheld():
     assert seen(turn) == {"id": "t1", "request": {"model": "m", "system_prompt_pin": None}}
 
 
+@everyone
+def test_the_jobs_list_says_who_is_pausing_without_their_note(monkeypatch, caller):
+    members = [{"bot_id": bot, "ack_status": "stopping", "ack_note": "Next: delete secretive."}
+               for bot in ("helper", "secretive")]
+    monkeypatch.setattr(ops, "_store", lambda: None)
+    monkeypatch.setattr(live_jobs, "live_jobs_snapshot", lambda _store: [{"id": "j1", "quiesce": {"members": members}}])
+    reply = client(ops.router).get("/v1/ops/jobs/live", headers=CALLERS[caller])
+    shown = reply.json()["jobs"][0]["quiesce"]["members"]
+    if caller == "member":
+        assert shown == [{"bot_id": "helper", "ack_status": "stopping", "ack_note": None}]
+        assert "secretive" not in reply.text
+    else:
+        assert shown == members
+
+
 def test_account_money_is_withheld_and_plan_percentages_stay():
     usage = {"provider": "cloud", "balance": {"usd": 12}, "spend": {"usd": 3}, "raw": {"usd": 12},
              "limits": [{"id": "week", "percent": 43}, {"id": "credit_balance", "percent": 9}]}
@@ -273,7 +289,7 @@ def test_live_events_leave_out_private_bots(monkeypatch, caller):
 
         async def events(self, **_kwargs):
             yield {"_type": "bot_profile_changed", "bot_id": "secretive", "profile": {"name": "x"}}
-            yield {"_type": "bot_profile_changed", "bot_id": "helper", "profile": {"name": "x"}}
+            yield {"_type": "bot_profile_changed", "bot_id": "helper", "profile": {"name": "x"}, "ack_note": "x"}
 
     asked: list = []
 
@@ -296,9 +312,9 @@ def test_live_events_leave_out_private_bots(monkeypatch, caller):
     if caller == "member":
         assert "secretive" not in reply.text + repr(asked)
         [frame] = frames
-        assert frame["bot_id"] == "helper" and frame["profile"] == {"name": "x"}
+        assert frame["bot_id"] == "helper" and frame["profile"] == {"name": "x"} and frame["ack_note"] is None
     else:
-        assert [frame["bot_id"] for frame in frames] == ["secretive", "helper"]
+        assert [frame["bot_id"] for frame in frames] == ["secretive", "helper"] and frames[1]["ack_note"] == "x"
 
 
 @everyone
