@@ -505,7 +505,7 @@ def test_open_breaks_alone_read_the_board_only_on_the_timer(chain):
 ANSWER = "1. A leather wallet, $40\n2. A bird feeder, $25"
 
 
-def _handed_over(chain, *, asked_by="user"):
+def _handed_over(chain, *, asked_by="user", assigned_with="agent_bot_id"):
     """``lead`` gave ``owner`` the card, in a turn ``asked_by`` started; returns the handoff."""
     from llm_bawt.message_authorship import AuthorReference
 
@@ -518,7 +518,7 @@ def _handed_over(chain, *, asked_by="user"):
     chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
               " response_text) VALUES (:id, now() - interval '1 hour', now(), '/test', true, :b, 'sam', 'completed',"
               " '', '')", id=turn, b=chain.lead)
-    args = {"title": "A present", "agent_bot_id": chain.owner}
+    args = {"title": "A present", assigned_with: chain.owner}
     chain.sql("INSERT INTO tool_call_records (created_at, turn_id, bot_id, tool_name, arguments_json, result_text,"
               " iteration) VALUES (now(), :t, :b, :tool, :args, :result, 0)", t=turn, b=chain.lead,
               tool="mcp__bawthub__tasks_create", args=json.dumps(args), result=f'{{"shortId":"{chain.short}"}}')
@@ -529,9 +529,9 @@ def _handed_over(chain, *, asked_by="user"):
     return handoff
 
 
-def _finish(chain, handoff, status="REVIEW"):
+def _finish(chain, handoff, status="REVIEW", **over):
     """The worker's turn ends with the card in ``status``; a completed card leaves the board."""
-    card = chain.card(status=status)
+    card = chain.card(status=status, **over)
     if status == "COMPLETED":
         chain.board.clear()
     chain.checker.fetch = lambda ref: card if ref == chain.short else None
@@ -554,6 +554,20 @@ def test_a_finished_card_brings_its_answer_back_once(chain, status):
                               "done_by": chain.owner, "answer": ANSWER}
     assert notice["payload_json"]["user"] == "sam"  # it runs in the conversation of whoever asked
     assert len(_finish(chain, handoff, status)) == 1
+
+
+def test_a_new_card_given_away_with_bot_id_alone_counts(chain):
+    assert len(_finish(chain, _handed_over(chain, assigned_with="bot_id"))) == 1
+
+
+def test_an_answer_given_before_the_closing_turn_still_arrives(chain):
+    handoff = _handed_over(chain)
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text, task_ref) VALUES (:id, now(), now(), '/test', true, :b, 'sam', 'completed', '',"
+              " 'Two ideas so far.', :r)", id=f"turn-{uuid.uuid4().hex}", b=chain.owner, r=chain.short)
+    [notice] = _finish(chain, handoff, "COMPLETED", response="The list, with shops.")
+    assert _facts(notice)["answer"] == f"Two ideas so far.\n\n{ANSWER}"
+    assert _facts(notice)["answer_on_card"] == "The list, with shops."
 
 
 def test_an_unfinished_card_is_not_reported(chain):

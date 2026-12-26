@@ -52,18 +52,26 @@ _HANDOFF = text("""
 
 # The turn in which the assigner gave the card to the worker. A handoff can go
 # out long after it, once the worker is free; 30 days keeps the read small.
+# ``bot_id`` alone also assigns a new card.
 _ASSIGNING_TURN = text(f"""
     SELECT t.id FROM turn_logs t JOIN tool_call_records c ON c.turn_id = t.id
     WHERE t.bot_id = :assigner AND t.created_at <= :handed_at
       AND t.created_at > CAST(:handed_at AS timestamptz) - interval '30 days' AND c.{_TASK_TOOL_SQL}
       AND c.tool_name ~ '(^|__)tasks_(create|update)$' AND c.is_error IS NOT TRUE
       AND CASE WHEN pg_input_is_valid(c.arguments_json, 'jsonb')
-               THEN lower(c.arguments_json::jsonb->>'agent_bot_id') = :worker ELSE false END
+               THEN lower(btrim(COALESCE(NULLIF(c.arguments_json::jsonb->>'agent_bot_id', ''),
+                                         c.arguments_json::jsonb->>'bot_id'))) = :worker ELSE false END
       AND c.result_text ~ ('\\m' || :ref || '\\M')
     ORDER BY t.created_at DESC LIMIT 1
 """)
 
-_ANSWER = text("SELECT response_text FROM turn_logs WHERE id = :turn")
+# Everything the worker said on the card since it got it: the turn that closes a
+# card often says only that, after an earlier one gave the answer.
+_ANSWER = text("""
+    SELECT string_agg(btrim(response_text), E'\\n\\n' ORDER BY created_at) FROM turn_logs
+    WHERE bot_id = :worker AND created_at >= :handed_at AND btrim(response_text) <> ''
+      AND (id = :turn OR task_ref = :ref)
+""")
 
 
 def _handoff(engine, turn: TurnTask, ref: str) -> dict[str, Any] | None:
@@ -105,10 +113,15 @@ def report_back(store, turn: TurnTask, board: dict[str, dict], *, fetch: Callabl
     if protected(assigner) or protected(turn.bot_id):
         return None
     with store.engine.connect() as conn:
-        answer = (conn.execute(_ANSWER, {"turn": turn.turn_id}).scalar() or "").strip()
+        answer = conn.execute(_ANSWER, {"worker": turn.bot_id.strip().lower(), "handed_at": handoff["created_at"],
+                                        "turn": turn.turn_id, "ref": ref}).scalar() or ""
+    # The board leaves out what the worker wrote on the card, which may be the whole answer.
+    on_card = ((card if "response" in card else fetch(ref) or card).get("response") or "").strip()
     facts = {"task": ref, "title": card.get("title"), "status": card.get("status"),
              "done_by": turn.bot_id, "answer": answer[:ANSWER_CHARS]}
-    if len(answer) > ANSWER_CHARS:
+    if on_card:
+        facts["answer_on_card"] = on_card[:ANSWER_CHARS]
+    if max(len(answer), len(on_card)) > ANSWER_CHARS:
         facts["answer_cut_short"] = True
     record, _ = send_system_notice(
         store, assigner, with_facts(prompt_text(prompts.HANDOFF_RESULT_KEY, assigner), facts),
