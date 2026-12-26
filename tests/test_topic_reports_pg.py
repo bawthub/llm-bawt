@@ -175,6 +175,22 @@ def test_quiet_days_show_the_stories_left_out_once_each_then_nothing(env):
     assert chat(env)[-1].startswith("Nothing new in space since your last report. I'll check again")
 
 
+def test_headlines_between_reports_are_only_the_new_ones_and_change_nothing(env):
+    def now():
+        return job.headlines_now(env.service, BOT, USER)
+    left_out(env, [2, 3])
+    before, said = view(env), chat(env)
+    nothing_new = now()
+    assert nothing_new["new"] == [] and [item["text"] for item in nothing_new["earlier"]] == SEVEN[1:3]
+    env.titles = [*SEVEN, "Hotel module docks safely"]
+    found = now()
+    assert ([item["text"] for item in found["new"]], found["earlier"]) == (["Hotel module docks safely"], [])
+    assert found == now() and (view(env), chat(env), env.calls) == (before, said, 1)
+    env.down = True
+    assert now()["answered"] is False
+    assert job.headlines_now(env.service, BOT, "someone-else") is None
+
+
 def test_a_day_with_news_leaves_the_earlier_stories_for_later(env):
     left_out(env, [2, 3])
     env.titles, env.answer = ["Hotel module docks safely"], ONE

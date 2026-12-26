@@ -16,7 +16,7 @@ from ...topic_reports.sources import resolve
 from ...user_time_zone import user_time_zone
 from ...utils.db import get_shared_engine
 from ..dependencies import get_service
-from ..jobs.topic_reports import WINDOW, publish, run_soon
+from ..jobs.topic_reports import WINDOW, headlines_now, publish, run_soon
 
 router = APIRouter(prefix="/v1/topic-reports", tags=["Topic reports"])
 Bot = Annotated[str, Path(min_length=1, max_length=64)]
@@ -65,6 +65,14 @@ def check(topic: Annotated[str, Query(max_length=200)]) -> dict:
 def read(bot_id: Bot, user_id: User) -> dict:
     with get_shared_engine(get_service().config).connect() as conn:
         return {"report": store.view(conn, bot_id, user_id)}
+
+
+@router.get("/{bot_id}/headlines")
+def headlines(bot_id: Bot, user_id: User) -> dict:
+    """What is new since the last report, for someone who asks before the next one."""
+    if (found := headlines_now(get_service(), bot_id, user_id)) is None:
+        raise HTTPException(422, "There are no daily reports yet.")
+    return found
 
 
 @router.put("/{bot_id}")

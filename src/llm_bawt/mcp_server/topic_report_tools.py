@@ -17,6 +17,18 @@ from .tool_access import Access
 _APP_BASE_URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/")
 
 
+def _headlines(bot_id: str, user_id: str) -> dict[str, Any]:
+    # The keyless search may be asked four times, and the feeds are read beside it.
+    reply = httpx.get(f"{_APP_BASE_URL}/v1/topic-reports/{bot_id}/headlines", params={"user_id": user_id}, timeout=90)
+    if reply.status_code == 422:
+        return {"error": reply.json().get("detail")}
+    reply.raise_for_status()
+    found = reply.json()
+    if not found["answered"]:
+        return {"error": "No news source answered just now.", "next_report": found["next_report"]}
+    return found
+
+
 def _call(bot_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
     url = f"{_APP_BASE_URL}/v1/topic-reports/{bot_id}"
     # The app process makes the report and sends it to open windows.
@@ -36,10 +48,10 @@ def _call(bot_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
 @mcp.tool(
     access=Access.NOT_HISTORY,  # TASK-4073: the signed caller's own watch
     description=(
-        "Read (no arguments) or change your user's news report. Starting needs topic and local_time "
-        "(HH:MM, their time zone by default); the first comes right away. topic is any subject in a few "
-        "words; stories_today is how many it finds now, so say so when that is 0. The app writes and posts "
-        "it: never write one yourself."
+        "Read (no arguments) or change your user's news report, which the app writes and posts. Starting needs "
+        "topic (a few words) and local_time (HH:MM, their time zone by default); the first comes right away. "
+        "If stories_today is 0, say so. Asked for another one or what's new: call once with headlines=true "
+        "and list those, linked, in your reply. A day has one report; never restart or reschedule to force one."
     ),
     annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False),
 )
@@ -49,6 +61,7 @@ async def topic_report(
     timezone: Annotated[str | None, Field(max_length=64)] = None,
     cadence: Literal["daily", "weekly"] | None = None,
     state: Literal["on", "paused", "stopped"] | None = None,
+    headlines: Annotated[bool, Field(description="Only read what's new since the last report")] = False,
 ) -> dict[str, Any]:
     """Read or change the caller's topic report."""
     try:
@@ -60,7 +73,11 @@ async def topic_report(
     body = {key: value for key, value in {
         "topic": topic, "local_time": local_time, "timezone": timezone, "cadence": cadence, "state": state,
     }.items() if value is not None}
+    if headlines and body:
+        return {"error": "Ask for headlines on its own, without a change."}
     try:
+        if headlines:
+            return await asyncio.to_thread(_headlines, caller.bot_id, caller.user_id)
         return await asyncio.to_thread(_call, caller.bot_id, caller.user_id, body)
     except httpx.HTTPError as error:
         return {"error": f"The report service didn't answer ({type(error).__name__})."}

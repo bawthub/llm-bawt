@@ -150,6 +150,22 @@ async def test_the_tool_changes_only_the_signed_callers_report(client, signed, s
 
 
 @pytest.mark.anyio
+async def test_asked_for_another_report_the_tool_gives_todays_headlines(client, signed, searched, monkeypatch):
+    monkeypatch.setattr(httpx, "get", lambda url, *, params, timeout: client.get(url, params=params))
+    assert "no daily reports" in (await tool.topic_report(headlines=True))["error"]
+    before = await tool.topic_report(**{**START, "topic": "AI"})
+    found = await tool.topic_report(headlines=True)
+    assert [item["url"] for item in found["new"]] == ["https://news.example/0", "https://news.example/1"]
+    assert found["next_report"].endswith("at 6:00 PM")
+    assert "error" in await tool.topic_report(headlines=True, state="paused")
+    after = await tool.topic_report()
+    assert (after["state"], after["report"]) == (before["state"], before["report"]), "asking changes nothing"
+    assert len(client.ran) == 1, "no second report is made"
+    monkeypatch.setattr(news, "check", lambda *_, **__: news.Found([], False))
+    assert "No news source" in (await tool.topic_report(headlines=True))["error"]
+
+
+@pytest.mark.anyio
 async def test_the_tool_refuses_an_unsigned_caller(client, monkeypatch):
     def unsigned():
         raise BotAccessError("unsigned")

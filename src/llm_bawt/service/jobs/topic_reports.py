@@ -10,6 +10,7 @@ import logging
 import threading
 import time
 import uuid
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -109,30 +110,69 @@ def _earlier(conn, watch, seen: list[tuple[str, str]], reported: list[str], now:
     return items, shown
 
 
-def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[dict], list[str], list, int]:
-    """``(status, items, missing sources, stories to remember, sources that answered)``."""
+@dataclass(frozen=True)
+class _Look:
+    """What a watch's sources have now. ``complete`` is False when the search may have missed some."""
+    topic: sources.Topic
+    answered: int
+    missing: list[str]
+    complete: bool = True
+    fresh: list[sources.Story] = field(default_factory=list)  #: not in any report yet
+    earlier: list[dict] = field(default_factory=list)  #: items an earlier report had no room for
+    shown: list = field(default_factory=list)  #: what to remember once ``earlier`` is shown
+    reported: list[str] = field(default_factory=list)
+
+
+def _look(config, engine, watch) -> _Look:
     topic, now = sources.resolve(watch["topic"]), datetime.now(UTC)
     window = (FEED_WINDOW if topic.sources else WINDOW)[watch["cadence"]]
-    quiet = "nothing_new"
+    complete = True
     if topic.sources:
         found, missing = sources.collect(topic)
     else:
-        searched, missing = news.check(service.config, topic, now=now, window=window), []
+        searched, missing = news.check(config, topic, now=now, window=window), []
         found = {topic.id: searched.stories} if searched.answered else {}
-        if not searched.searched:
-            quiet = "no_sources"  # the feeds had nothing new, but the search may have missed some
+        complete = searched.searched
     if not found:
-        return "no_sources", [], missing, [], 0
+        return _Look(topic, 0, missing, complete=False)
     with engine.connect() as conn:
         seen = store.seen_stories(conn, watch["id"])
         reported = [item["text"] for told in store.recent_told(conn, watch["id"]) for item in told["items"]]
         earlier, shown = _earlier(conn, watch, seen, reported, now)
     fresh = packet.fresh(found, seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen],
                          now=now, window=window)
+    return _Look(topic, len(found), missing, complete, fresh, earlier, shown, reported)
+
+
+def headlines_now(service: Any, bot_id: str, user_id: str) -> dict[str, Any] | None:
+    """The newest headlines for someone who asks between reports, or None without a watch.
+
+    Nothing is remembered as told, so the next report is still complete.
+    """
+    from ...utils.db import get_shared_engine
+
+    engine = get_shared_engine(service.config)
+    with engine.connect() as conn:
+        watch = store.get(conn, bot_id, user_id)
+    if watch is None:
+        return None
+    look, now = _look(service.config, engine, watch), datetime.now(UTC)
+    due = store.next_at(watch, now)
+    return {
+        "topic": look.topic.label, "answered": bool(look.answered), "complete": look.complete,
+        "new": writer.headlines(look.fresh), "earlier": [] if look.fresh else look.earlier,
+        "next_report": writer.when(due, watch["timezone"], now) if due else None,
+    }
+
+
+def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[dict], list[str], list, int]:
+    """``(status, items, missing sources, stories to remember, sources that answered)``."""
+    look = _look(service.config, engine, watch)
+    topic, missing, fresh, reported = look.topic, look.missing, look.fresh, look.reported
     if not fresh:
-        if quiet == "no_sources":  # it is tried again, so this isn't a quiet day yet
-            earlier, shown = [], []
-        return quiet, earlier, missing, shown, len(found)
+        if not look.complete:  # it is tried again, so this isn't a quiet day yet
+            return "no_sources", [], missing, [], look.answered
+        return "nothing_new", look.earlier, missing, look.shown, look.answered
     offered = fresh[:packet.MAX_OFFERED]
     with engine.begin() as conn:
         store.set_writing(conn, watch, report["id"], items=writer.headlines(offered), missing=missing)
@@ -153,7 +193,7 @@ def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[d
         **writer.headline(story), "published": story.published.isoformat() if story.published else None}
         for story in left_out}
     remember = [(key, story.title, later.get(key)) for story in told for key in [packet.story_key(story)]]
-    return status, items, missing, remember, len(found)
+    return status, items, missing, remember, look.answered
 
 
 def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
