@@ -397,7 +397,7 @@ class PromptDeliveryWorker:
                     user_id=snapshot["owner_user_id"],
                     candidate_bot_ids=snapshot.get("candidate_bot_ids"),
                     requested_model=snapshot.get("model"), scope="schedule",
-                ))
+                ), connection=session.connection())
                 if not preview["selected_bot_id"]:
                     self._finish(session, rows, "failed", now,
                                  error="No opted-in compatible bots for automatic occurrence")

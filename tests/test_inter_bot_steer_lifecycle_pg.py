@@ -25,7 +25,7 @@ from tests.pg_lock_wait import wait_blocked_by
 from tests.test_inter_bot_delivery import delivery_store  # noqa: F401  (fixture)
 from tests.test_inter_bot_steer_generation_pg import _claim, _end_turn, _steer, rig  # noqa: F401
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 
 
 @pytest.fixture

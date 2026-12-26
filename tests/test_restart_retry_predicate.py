@@ -43,14 +43,14 @@ def test_everything_else_does_not_qualify(candidate):
 
 
 def test_continue_touches_only_the_final_user_message(monkeypatch):
-    monkeypatch.setattr(retry, "resolve_restart_retry_text", lambda _bot: "continue please")
+    monkeypatch.setattr(retry, "resolve_restart_retry_text", lambda *_: "continue please")
     payload = {"messages": [
         {"role": "user", "content": "earlier"},
         {"role": "assistant", "content": "ok"},
         {"role": "user", "content": [{"type": "text", "text": "do it"}, {"type": "image_url"}]},
     ], "bot_id": "snark"}
     original = SimpleNamespace(target_bot_id="snark", message="do it")
-    message, built = retry.RESTART_RETRY.build(original, payload)
+    message, built = retry.RESTART_RETRY.build(None, original, payload)
     assert message == "continue please\n\ndo it"
     assert built["messages"][:2] == payload["messages"][:2]
     assert built["messages"][2]["content"][0] == {"type": "text", "text": "continue please"}
@@ -75,11 +75,11 @@ def _original(message="Review TASK-9"):
 
 @pytest.fixture
 def seed(monkeypatch):
-    monkeypatch.setattr(retry, "resolve_restart_retry_text", lambda _target: "NOTE")
+    monkeypatch.setattr(retry, "resolve_restart_retry_text", lambda *_: "NOTE")
 
 
 def test_continue_prefixes_text_request(seed):
-    message, payload = retry._continue(_original(), {"messages": [
+    message, payload = retry._continue(None, _original(), {"messages": [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "Review TASK-9", "name": "x"},
     ], "stream": True})
@@ -94,13 +94,13 @@ def test_continue_prefixes_text_request(seed):
 def test_continue_keeps_multimodal_parts(seed):
     parts = [{"type": "text", "text": "what is this"},
              {"type": "image_url", "image_url": {"url": "u"}}]
-    _, payload = retry._continue(_original("what is this"),
+    _, payload = retry._continue(None, _original("what is this"),
                                  {"messages": [{"role": "user", "content": parts}]})
     assert payload["messages"][0]["content"] == [{"type": "text", "text": "NOTE"}, *parts]
 
 
 def test_continue_without_user_message_appends_request(seed):
-    _, payload = retry._continue(_original(), {"messages": []})
+    _, payload = retry._continue(None, _original(), {"messages": []})
     assert payload["messages"] == [{"role": "user", "content": "NOTE\n\nReview TASK-9"}]
 
 

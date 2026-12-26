@@ -22,7 +22,7 @@ from tests.pg_lock_wait import wait_blocked_by
 from tests.support.gates import gated  # noqa: F401  (gated is a fixture)
 from tests.setting_doubles import settings_reader
 
-pytestmark = pytest.mark.usefixtures("private_app_pg")
+pytestmark = pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")
 
 
 @pytest.fixture
@@ -303,10 +303,10 @@ def test_report_and_off_modes_write_nothing(notices, monkeypatch, mode):
 def _failing_for(monkeypatch, failing: set[str]):
     real = cn.notice_text
 
-    def notice_text(bot_id, variables, *, started=False):
+    def notice_text(bot_id, variables, *, started=False, connection=None):
         if variables["delivery_id"] in failing:
             raise RuntimeError("prompt registry down")
-        return real(bot_id, variables, started=started)
+        return real(bot_id, variables, started=started, connection=connection)
 
     monkeypatch.setattr(cn, "notice_text", notice_text)
 

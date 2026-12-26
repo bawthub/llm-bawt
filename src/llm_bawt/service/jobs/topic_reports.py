@@ -151,6 +151,7 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
         status, items, missing, seen, answered = _collect_and_write(service, engine, bot, watch, report)
         session_id = PostgreSQLShortTermManager(
             service.config, bot_id, user_id, provision_schema=False).get_or_create_active_session()
+        offer = first_run.offer(service.config, bot_id, user_id)  # reads on its own connection
         now = datetime.now(UTC)
         message = None
         with engine.begin() as conn:
@@ -162,12 +163,11 @@ def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
             if current["state"] == "on" and not (status == "no_sources" and report["message_id"]):
                 def words(first: bool, own: str) -> str:
                     # Someone who wrote before the first report still gets the offer, once.
-                    offer = (None if first_run.offered(conn, bot_id, besides=own)
-                             else first_run.offer(service.config, bot_id, user_id))
+                    ending = None if first_run.offered(conn, bot_id, besides=own) else offer
                     if first:
-                        return _hello(current, report, bot.name, status, now, offer)
+                        return _hello(current, report, bot.name, status, now, ending)
                     said = _words(conn, current, report, status, items, missing, answered, now)
-                    return f"{said}\n\n{offer}" if offer else said
+                    return f"{said}\n\n{ending}" if ending else said
 
                 message = _post(conn, bot_id=bot_id, session_id=session_id, report=report, words=words)
         publish(engine, bot_id, user_id, message)

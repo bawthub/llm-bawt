@@ -59,14 +59,17 @@ def save_user_time_zone(config: Any, user_id: str | None, name: Any) -> None:
         logger.warning("Could not save the time zone of user %s", user, exc_info=True)
 
 
-def user_time_zone(config: Any, user_id: str | None) -> str | None:
-    """The user's IANA zone, else the installation's, else None (unknown). Never raises."""
+def user_time_zone(config: Any, user_id: str | None, *, connection: Any = None) -> str | None:
+    """The user's IANA zone, else the installation's, else None (unknown). Never raises.
+
+    A caller that already holds a database ``connection`` passes it to read there."""
     from .runtime_settings import RuntimeSettingsStore
 
     user = (user_id or "").strip().lower()
     if user:
         try:
-            if zone := known_zone(RuntimeSettingsStore(config).get_value(_SCOPE, user, _KEY)):
+            if zone := known_zone(RuntimeSettingsStore(config).get_value(
+                    _SCOPE, user, _KEY, connection=connection)):
                 return zone
         except Exception:
             logger.warning("Could not read the time zone of user %s", user, exc_info=True)

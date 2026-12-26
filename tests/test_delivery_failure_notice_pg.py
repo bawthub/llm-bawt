@@ -25,7 +25,7 @@ from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private
 from tests.delivery_support import fail_queued
 from tests.support.gates import gated  # noqa: F401 -- shared fixture
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 SECRET = "private-secret-do-not-forward"
 TOOL_ARG = "tool_args={delete_path:/sensitive/customer-data}"
 

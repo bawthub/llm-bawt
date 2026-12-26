@@ -14,7 +14,7 @@ from weakref import WeakSet
 
 from sqlalchemy import Column, DateTime, String, Text, UniqueConstraint, and_, or_
 from sqlalchemy import update as sa_update
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlmodel import Field, SQLModel, Session, select
 
 # Re-exported for existing importers; the catalog lives in prompt_definitions.
@@ -31,6 +31,7 @@ from .synced_defaults import body_sha256
 from .template_text import extract_placeholders
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
+from ..utils.db import read_session
 
 logger = logging.getLogger(__name__)
 
@@ -532,14 +533,15 @@ class PromptTemplateStore(DatabaseStore):
                 )
             ).first()
 
-    def get_effective(self, key: str, scope_type: str = "global", scope_id: str | None = None) -> PromptTemplate | None:
-        """The scope's own row, or the global one."""
+    def get_effective(self, key: str, scope_type: str = "global", scope_id: str | None = None,
+                      *, connection: Connection | None = None) -> PromptTemplate | None:
+        """The scope's own row, or the global one, read on ``connection`` when the caller holds one."""
         if self.engine is None:
             return None
         scopes = list(dict.fromkeys([_normalize_scope(scope_type, scope_id), ("global", "*")]))
         loaded = _read_once.get()
-        if loaded is None:
-            with Session(self.engine) as session:
+        if loaded is None or connection is not None:
+            with read_session(self.engine, connection) as session:
                 rows = session.exec(select(PromptTemplate).where(PromptTemplate.key == key, or_(*(
                     and_(PromptTemplate.scope_type == kind, PromptTemplate.scope_id == owner)
                     for kind, owner in scopes)))).all()
@@ -744,9 +746,10 @@ class PromptResolver:
     def definition_for(key: str) -> PromptDefinition | None:
         return DEFAULT_PROMPT_DEFINITIONS.get(key)
 
-    def resolve(self, key: str, scope_type: str = "global", scope_id: str | None = None) -> ResolvedPrompt | None:
+    def resolve(self, key: str, scope_type: str = "global", scope_id: str | None = None,
+                *, connection: Connection | None = None) -> ResolvedPrompt | None:
         if self.store.engine is not None:
-            row = self.store.get_effective(key, scope_type, scope_id)
+            row = self.store.get_effective(key, scope_type, scope_id, connection=connection)
             if row is not None:
                 definition = self.definition_for(key)
                 return ResolvedPrompt(

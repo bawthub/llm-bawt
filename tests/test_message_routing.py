@@ -19,7 +19,7 @@ from llm_bawt.service import message_routing
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, insert_bot, make_private, tag
 from tests.pg_isolation import isolated_pg_store
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 
 
 @pytest.fixture

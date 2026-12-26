@@ -22,7 +22,7 @@ from llm_bawt.service.approval_continuations import _terminal_ops_result
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_ops_service import FakeExecutor, _op_data
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 
 
 @pytest.fixture

@@ -23,7 +23,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 
 @pytest.mark.parametrize("recovery", [False, True])
 def test_restart_child_keeps_interruption_note_at_actual_dispatch(gated, monkeypatch, recovery):  # noqa: F811
-    monkeypatch.setattr("llm_bawt.delivery.retry.resolve_restart_retry_text", lambda _: "Resume")
+    monkeypatch.setattr("llm_bawt.delivery.retry.resolve_restart_retry_text", lambda *_: "Resume")
     bot = gated.bot()
     _opt_in(gated, bot)
     deliveries, _ = _send(gated, bot, "head-A")

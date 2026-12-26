@@ -18,7 +18,7 @@ from llm_bawt.service.turn_termination import BRIDGE_COMMAND_KEY
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401  (fixture)
 from tests.support.terminal_turns import end_turn, start_run
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 
 
 def _lease_live(store, delivery_id) -> bool:

@@ -134,6 +134,7 @@ class RecoverySweep:
             # This transaction only holds the lock, so it is idle for the whole
             # pass; a slow one was ended midway by the 30 s limit (TASK-4364).
             conn.execute(sa_text("SET LOCAL idle_in_transaction_session_timeout = 0"))
+            conn.detach()  # held while the steps take their own, so it must not occupy a pool slot
         return conn, transaction
 
     @staticmethod

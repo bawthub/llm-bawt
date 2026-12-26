@@ -329,13 +329,14 @@ class InterBotDeliveryStore:
         return {"user_id": user_id, "default_user": default_user_id(self.config)}
 
     def get(self, delivery_id: str, *, allowed_bot_ids: frozenset[str] | None = None,
-            user_id: str | None = None) -> DeliveryRecord | None:
+            user_id: str | None = None, connection: Connection | None = None) -> DeliveryRecord | None:
+        """One delivery, read on ``connection`` when the caller holds one."""
         if self.engine is None:
             return None
         where, params = DeliveryListFilter(
             allowed_bot_ids=allowed_bot_ids, **self._owner_filter(user_id),
         ).where(self.engine.dialect.name)
-        with self.engine.connect() as conn:
+        with nullcontext(connection) if connection is not None else self.engine.connect() as conn:
             row = conn.execute(
                 sa_text(f"SELECT * FROM inter_bot_deliveries WHERE id=:id AND ({where})"),
                 {"id": delivery_id, **params},

@@ -33,7 +33,7 @@ from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture
 from tests.test_dreams_pg import Chat
 from tests.setting_doubles import settings_reader
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("one_connection_at_a_time")]
 
 ZONE = "America/New_York"
 NOTHING = {"add": [], "revise": [], "drop": []}
@@ -54,7 +54,7 @@ class Nightly(Chat):
         async def notice(**kw):
             self.notices.append(kw)
         monkeypatch.setattr("llm_bawt.houses.fallback.push_system_notice", notice)
-        monkeypatch.setattr(job, "user_time_zone", lambda _config, _user: ZONE)
+        monkeypatch.setattr(job, "user_time_zone", lambda _config, _user, **_: ZONE)
         monkeypatch.setattr(type(config), "resolve_context_budget", lambda _self, _ref: (0, 0, 100_000))
         monkeypatch.setattr("llm_bawt.redis_clients.publish_ui_event",
                             lambda bot, user, event, _config: self.events.append({**event, "to": user}))

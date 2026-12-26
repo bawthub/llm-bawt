@@ -29,7 +29,7 @@ from tests.pg_isolation import require_test_db_config
 from tests.pg_lock_wait import wait_blocked_by
 from tests.support.terminal_turns import end_turn
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 
 PROVIDER = "anthropic_api"
 API_PATH = {"key": "anthropic-api", "vendor": "anthropic", "protocol": "anthropic-messages",
@@ -126,7 +126,7 @@ def _balance_report(rig, monkeypatch):
 
     adapter = usage_registry.get_adapter(PROVIDER)
     monkeypatch.setattr(usage_registry, "_balance_store", lambda: rig[1])
-    monkeypatch.setattr(adapter, "credential_connected_at", lambda: None)
+    monkeypatch.setattr(adapter, "credential_connected_at", lambda _db=None: None)
     return usage_registry._with_anchored_balance(adapter, adapter._base(status="ok", available=True))
 
 
@@ -283,7 +283,7 @@ def test_ledger_spend_windows_need_no_turn_log_scan(rig):
 def test_turn_complete_update_reads_the_committed_counter(rig, monkeypatch):
     from llm_bawt.service import usage as usage_registry
 
-    monkeypatch.setattr(usage_registry.get_adapter(PROVIDER), "credential_connected_at", lambda: None)
+    monkeypatch.setattr(usage_registry.get_adapter(PROVIDER), "credential_connected_at", lambda _db=None: None)
     rig[1].set_anchor(PROVIDER, Decimal("20"))
     turn = _turn(rig, _usage(0.5))
     with rig[0].engine.connect() as conn:
@@ -300,7 +300,7 @@ def test_turn_complete_update_reads_the_committed_counter(rig, monkeypatch):
 def test_an_interrupted_turn_charges_the_checkpointed_cost(rig, monkeypatch):
     from llm_bawt.service import usage as usage_registry
 
-    monkeypatch.setattr(usage_registry.get_adapter(PROVIDER), "credential_connected_at", lambda: None)
+    monkeypatch.setattr(usage_registry.get_adapter(PROVIDER), "credential_connected_at", lambda _db=None: None)
     store, balances, _bot = rig
     balances.set_anchor(PROVIDER, Decimal("100"))
     turn = _open_turn(rig)

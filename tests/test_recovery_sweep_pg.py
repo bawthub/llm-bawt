@@ -14,7 +14,7 @@ from llm_bawt.service.turn_logs import TurnLogStore
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401  (fixture)
 from tests.test_purge_ops_pg import _dispatching, _ops_run
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 
 
 @pytest.fixture(autouse=True)

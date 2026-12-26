@@ -15,7 +15,7 @@ from llm_bawt.topic_reports.sources import Story
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("one_connection_at_a_time")]
 BOT, USER = "reporter", "sam"
 
 

@@ -29,7 +29,7 @@ from tests.turn_fakes import finished_turn
 
 DEFAULT_RESTART_RETRY_CONTINUE = shipped_body("inter_bot.restart_retry.continue")
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 
 
 @pytest.fixture

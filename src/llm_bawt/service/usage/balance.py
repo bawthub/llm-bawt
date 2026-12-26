@@ -339,7 +339,7 @@ def balance_update_for_turn(engine, token_usage_json: Any, *, connection=None) -
             row, updated = ApiBalanceStore(engine).confirm_absent(adapter.provider, connection=connection)
         else:
             updated = row.updated_at.timestamp()
-        balance, _reason = anchored_balance(row, adapter.credential_connected_at())
+        balance, _reason = anchored_balance(row, adapter.credential_connected_at(connection))
     except Exception:
         logger.warning("balance_update read failed for %s; sending refresh", adapter.provider, exc_info=True)
         return refresh

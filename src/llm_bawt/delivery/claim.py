@@ -89,10 +89,12 @@ def claim_next(
     if store.engine is None:
         return None
     from .control_lane import ControlClaim
+    from ..default_user import default_user_id
     from ..utils.bot_lock import lock_target
 
     target = target_bot_id.strip().lower()
     claim = None
+    default_user_id(store.config)  # cached now, so the claim doesn't look it up on a second connection
     try:
         with store.engine.begin() as conn:
             # The one per-bot admission lock, so a claim linearizes with gate

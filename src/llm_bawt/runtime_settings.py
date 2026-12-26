@@ -17,12 +17,14 @@ from typing import TYPE_CHECKING
 from typing import Any, Protocol
 
 from sqlalchemy import BigInteger, Boolean, Column, DateTime, Index, Integer, String, Text, text
+from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, Session, SQLModel, select
 
 from .utils.config import Config, has_database_credentials
 from .utils.database_store import DatabaseStore
+from .utils.db import read_session
 from .utils.schema import SchemaBootstrapGuard
 from .bot_types import normalize_bot_type
 
@@ -619,11 +621,15 @@ class RuntimeSettingsStore(DatabaseStore):
                 )
         return out
 
-    def get_value(self, scope_type: str, scope_id: str, key: str) -> Any | None:
-        """Return one setting's decoded value, or None when absent or invalid."""
+    def get_value(self, scope_type: str, scope_id: str, key: str, *,
+                  connection: Connection | None = None) -> Any | None:
+        """Return one setting's decoded value, or None when absent or invalid.
+
+        A caller that already holds a connection passes it to read there.
+        """
         if self.engine is None:
             return None
-        with Session(self.engine) as session:
+        with read_session(self.engine, connection) as session:
             row = session.exec(
                 select(RuntimeSetting).where(
                     RuntimeSetting.scope_type == scope_type,

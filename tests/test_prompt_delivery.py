@@ -590,7 +590,7 @@ def test_auto_schedule_target_switch_keeps_dedicated_sessions_scoped(rig, monkey
     selected = [BOT]
     selections = []
 
-    def preview(self, request):
+    def preview(self, request, *, connection=None):
         selections.append(selected[0])
         assert request.user_id == OWNER and request.scope == "schedule"
         return {

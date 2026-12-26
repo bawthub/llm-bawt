@@ -107,8 +107,8 @@ async def companion_memory_search(query: str = "", since: str | None = None, lim
         from llm_bawt.utils.config import Config
 
         return {"query": query, "memories": memories.search(
-            conn, context.bot_id, context.user_id, query, zone=user_time_zone(Config(), context.user_id),
-            since=since_day, limit=limit)}
+            conn, context.bot_id, context.user_id, query, since=since_day, limit=limit,
+            zone=user_time_zone(Config(), context.user_id, connection=conn))}
 
     return await _answer(context.bot_id, find)
 

@@ -32,7 +32,7 @@ from tests.test_ops_executor import IMAGE, SOURCE_SHA, FakeContainer, setup as d
 from tests.test_ops_quiesce_pg import _admission
 from tests.test_ops_service import _op_data
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 
 HANG_GUARD_S = 30.0
 TARGET = "test"  # _op_data's container_name.

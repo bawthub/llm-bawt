@@ -52,12 +52,15 @@ test fixture pointing at SQLite in-memory. Otherwise: share.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 import logging
 import threading
 from typing import Any
 
 from sqlalchemy import event
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
+from sqlmodel import Session
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +146,24 @@ def set_utc_on_connect(engine: Engine) -> None:
 def is_postgresql(bind: Any) -> bool:
     """Whether ``bind`` (an engine or a connection) is PostgreSQL; False for None."""
     return getattr(getattr(bind, "dialect", None), "name", None) == "postgresql"
+
+
+@contextmanager
+def read_session(engine: Engine, connection: Connection | None = None) -> Iterator[Session]:
+    """A session for one read: on its own connection, or on ``connection``.
+
+    Code that already holds a connection passes it down. Taking a second one
+    lets callers that each hold one wait on each other once the pool is empty
+    (TASK-4371). A read that fails there is undone to a savepoint, so a caller
+    that falls back to a default can still commit its transaction.
+    """
+    if connection is None:
+        with Session(engine) as session:
+            yield session
+        return
+    with connection.begin_nested() if is_postgresql(connection) else nullcontext():
+        with Session(bind=connection, join_transaction_mode="rollback_only") as session:
+            yield session
 
 
 def prefer_indexes(conn: Any) -> None:

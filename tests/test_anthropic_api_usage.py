@@ -142,7 +142,7 @@ async def test_cached_report_always_gets_a_fresh_counter_read(monkeypatch):
     monkeypatch.setitem(usage_registry._cache, "anthropic_api", (time.monotonic(), report))
     store = _Store(_row(spent="2.5"))
     monkeypatch.setattr(usage_registry, "_balance_store", lambda: store)
-    monkeypatch.setattr(adapter, "credential_connected_at", lambda: None)
+    monkeypatch.setattr(adapter, "credential_connected_at", lambda _db=None: None)
     first = await usage_registry.get_usage("anthropic_api")
     store.row = _row(spent="7")
     second = await usage_registry.get_usage("anthropic_api")
@@ -161,7 +161,7 @@ async def test_unreadable_counter_reports_unknown_credit_not_zero(monkeypatch):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(usage_registry, "_balance_store", broken)
-    monkeypatch.setattr(adapter, "credential_connected_at", lambda: None)
+    monkeypatch.setattr(adapter, "credential_connected_at", lambda _db=None: None)
     snap = await usage_registry.get_usage("anthropic_api")
     assert snap.balance is None and snap.balance_supported
     assert snap.error == "API balance unavailable"
@@ -282,7 +282,7 @@ async def test_bad_admin_key_cannot_hide_a_valid_recorded_balance(monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient, "get", forbidden)
     adapter = usage_registry.get_adapter("anthropic_api")
     monkeypatch.setattr(adapter, "_admin_key", lambda: "sk-ant-admin01-bad")
-    monkeypatch.setattr(adapter, "credential_connected_at", lambda: NOW - timedelta(days=1))
+    monkeypatch.setattr(adapter, "credential_connected_at", lambda _db=None: NOW - timedelta(days=1))
     monkeypatch.setattr(usage_registry, "_balance_store", lambda: _Store(_row(spent="2.5")))
     usage_registry.invalidate_cache("anthropic_api")
     snap = await usage_registry.get_usage("anthropic_api", force=True)
@@ -296,7 +296,7 @@ async def test_no_admin_key_reads_ledger_spend_since_key_connection(monkeypatch)
     connected = datetime.now(timezone.utc) - timedelta(days=2)
     store = _Store(spend=(Decimal("3.25"), Decimal("7.5"), Decimal("12")))
     monkeypatch.setattr(adapter, "_admin_key", lambda: None)
-    monkeypatch.setattr(adapter, "credential_connected_at", lambda: connected)
+    monkeypatch.setattr(adapter, "credential_connected_at", lambda _db=None: connected)
     monkeypatch.setattr(usage_registry, "_balance_store", lambda: store)
     snap = await adapter.fetch()
     assert snap.status == "ok" and snap.limits == []
@@ -310,7 +310,7 @@ async def test_no_admin_key_reads_ledger_spend_since_key_connection(monkeypatch)
 async def test_missing_connection_timestamp_fails_closed(monkeypatch):
     adapter = AnthropicApiUsageAdapter()
     monkeypatch.setattr(adapter, "_admin_key", lambda: None)
-    monkeypatch.setattr(adapter, "credential_connected_at", lambda: None)
+    monkeypatch.setattr(adapter, "credential_connected_at", lambda _db=None: None)
     snap = await adapter.fetch()
     assert snap.status == "error" and snap.spend is None and snap.balance is None
 
@@ -323,7 +323,7 @@ async def test_admin_spend_stays_available_without_inference_connection(monkeypa
     monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
     adapter = AnthropicApiUsageAdapter()
     monkeypatch.setattr(adapter, "_admin_key", lambda: "sk-ant-admin01-report")
-    monkeypatch.setattr(adapter, "credential_connected_at", lambda: None)
+    monkeypatch.setattr(adapter, "credential_connected_at", lambda _db=None: None)
     snap = await adapter.fetch()
     assert snap.status == "ok" and snap.spend.source == "anthropic_reported"
 
@@ -424,7 +424,7 @@ def test_balance_update_for_an_anchored_turn_carries_the_committed_counter(monke
             return _row(spent="4")
 
     monkeypatch.setattr(balance_module, "ApiBalanceStore", Store)
-    monkeypatch.setattr(usage_registry.get_adapter("anthropic_api"), "credential_connected_at", lambda: None)
+    monkeypatch.setattr(usage_registry.get_adapter("anthropic_api"), "credential_connected_at", lambda _db=None: None)
     update = balance_update_for_turn(object(), '{"access_path": {"key": "anthropic-api"}}')
     assert update["provider"] == "anthropic_api" and "refresh" not in update
     assert update["balance"]["remaining_usd"] == 96.0
@@ -442,7 +442,7 @@ def test_balance_update_after_an_uncosted_turn_pushes_the_estimate_not_null(monk
             return _row(anchor="135", spent="82.40", unpriced=1)
 
     monkeypatch.setattr(balance_module, "ApiBalanceStore", Store)
-    monkeypatch.setattr(usage_registry.get_adapter("anthropic_api"), "credential_connected_at", lambda: None)
+    monkeypatch.setattr(usage_registry.get_adapter("anthropic_api"), "credential_connected_at", lambda _db=None: None)
     update = balance_update_for_turn(object(), '{"access_path": {"key": "anthropic-api"}}')
     assert update["balance"]["remaining_usd"] == pytest.approx(52.60)
     assert update["balance"]["unpriced_turns"] == 1

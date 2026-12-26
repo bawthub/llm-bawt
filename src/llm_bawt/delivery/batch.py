@@ -167,11 +167,11 @@ def take_followers(conn, head: dict[str, Any], *, user_id: str, config) -> list[
     return taken
 
 
-def combined_prompt(head: dict[str, Any], followers: list[dict[str, Any]]) -> str:
+def combined_prompt(conn, head: dict[str, Any], followers: list[dict[str, Any]]) -> str:
     """One user message carrying every batched message, oldest first."""
     rows = [head, *followers]
     parts = [
-        prompt_text("inter_bot.inbox_batch", variables={"count": len(rows)})
+        prompt_text("inter_bot.inbox_batch", variables={"count": len(rows)}, connection=conn)
     ]
     for index, row in enumerate(rows, 1):
         text = last_text(_as_dict(row["payload_json"])) or ""
@@ -182,7 +182,7 @@ def combined_prompt(head: dict[str, Any], followers: list[dict[str, Any]]) -> st
 def attach(conn, head: dict[str, Any], followers: list[dict[str, Any]],
            payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
     """Mark ``followers`` as riding ``head``'s turn; return the batch payload and prompt."""
-    prompt = combined_prompt(head, followers)
+    prompt = combined_prompt(conn, head, followers)
     ids = [f["id"] for f in followers]
     updated = conn.execute(sa_text("""
         UPDATE inter_bot_deliveries SET status='DISPATCHING', delivery_mode='batched',

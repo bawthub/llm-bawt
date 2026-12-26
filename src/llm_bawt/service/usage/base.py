@@ -41,8 +41,10 @@ class UsageAdapter(ABC):
         """Return a fresh canonical snapshot. May be slow (external call)."""
         raise NotImplementedError
 
-    def credential_connected_at(self) -> datetime | None:
-        """When the billed credential was last connected; an older anchor is void."""
+    def credential_connected_at(self, connection=None) -> datetime | None:
+        """When the billed credential was last connected; an older anchor is void.
+
+        Read on the database ``connection`` when the caller holds one."""
         return None
 
     def key_connected(self) -> bool:

@@ -35,15 +35,16 @@ TEMPERATURE = 0.3
 CHARS_PER_TOKEN = 3
 
 
-def _zone(config: Any, user_id: str) -> str:
-    return user_time_zone(config, user_id) or "UTC"
+def _zone(config: Any, user_id: str, conn) -> str:
+    return user_time_zone(config, user_id, connection=conn) or "UTC"
 
 
 def _due(config: Any, engine, bot_id: str) -> list[str]:
     now = time.time()
     with engine.connect() as conn:
         return [user for user in updates.people(conn, bot_id)
-                if updates.is_due(conn, bot_id, user, until=updates.last_night(now, _zone(config, user)), now=now)]
+                if updates.is_due(conn, bot_id, user, now=now,
+                                  until=updates.last_night(now, _zone(config, user, conn)))]
 
 
 def bots_due(service: Any) -> list[str]:

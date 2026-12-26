@@ -103,8 +103,10 @@ class CancelNoticePump(NoticePump):
 
     def _decide(self, candidate: dict[str, Any]) -> DeliveryRecord | bool:
         """Stamp one row and notify its sender, in one transaction."""
+        from ..default_user import default_user_id
         from ..utils.bot_lock import lock_target  # turn_admission imports the delivery store
 
+        default_user_id(self.store.config)  # cached now, so _notice_user needs no second connection
         with self.engine.begin() as conn:
             for bot_id in sorted({candidate["target_bot_id"], candidate["sender_bot_id"]}):
                 lock_target(conn, bot_id)
@@ -142,7 +144,7 @@ class CancelNoticePump(NoticePump):
             "delivery_id": row["id"], "target_bot_id": row["target_bot_id"],
             "task_id": row["task_id"] or "none", "reason": row["last_error"] or "not recorded",
             "excerpt": excerpt(row["message"]),
-        }, started=started)
+        }, started=started, connection=conn)
         record, _ = send_system_notice(
             self.store, sender, message, key=f"{NOTICE_KEY_PREFIX}{row['id']}", kind=NOTICE_KIND,
             user=user, project_id=row["project_id"], task_id=row["task_id"], prefer_steer=True,
@@ -158,8 +160,8 @@ def excerpt(message: str | None) -> str:
     return flat if len(flat) <= EXCERPT_CHARS else flat[:EXCERPT_CHARS - 1] + "…"
 
 
-def notice_text(bot_id: str, variables: dict[str, Any], *, started: bool = False) -> str:
+def notice_text(bot_id: str, variables: dict[str, Any], *, started: bool = False, connection=None) -> str:
     """The live sender notice."""
     from ..prompts.text import prompt_text
 
-    return prompt_text(STARTED_PROMPT_KEY if started else PROMPT_KEY, bot_id, variables)
+    return prompt_text(STARTED_PROMPT_KEY if started else PROMPT_KEY, bot_id, variables, connection=connection)

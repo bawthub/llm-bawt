@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -228,8 +229,9 @@ class MessageRouter:
         ))
         return rows
 
-    def preview(self, request: RouteRequest) -> dict:
-        with self.engine.connect() as conn:
+    def preview(self, request: RouteRequest, *, connection=None) -> dict:
+        """The bot a message would go to, read on ``connection`` when the caller holds one."""
+        with nullcontext(connection) if connection is not None else self.engine.connect() as conn:
             rows = self._candidates(conn, request, all_bots=False)
         selected = next((row for row in rows if row["eligible"]), None)
         return {
@@ -323,7 +325,7 @@ class MessageRouter:
             if row["intent_hash"] != digest:
                 raise RouteConflict("Idempotency key belongs to a different routing intent")
             if row["state"] != "pending":
-                return self._receipt(row, duplicate=True)
+                return self._receipt(row, duplicate=True, connection=conn)
             candidates = self._candidates(conn, request, all_bots=False)
             selected = next((item for item in candidates if item["eligible"]), None)
             if selected is None:
@@ -400,7 +402,7 @@ class MessageRouter:
         self.dispatcher.announce_admitted(record)
         return self._receipt(result)
 
-    def _receipt(self, row, *, duplicate=False) -> dict:
+    def _receipt(self, row, *, duplicate=False, connection=None) -> dict:
         result = {"route_id": row["id"],
                   "author": {"entity_type": row["actor_entity_type"],
                              "entity_id": row["actor_entity_id"]},
@@ -411,7 +413,7 @@ class MessageRouter:
                   "reason": row["reason"], "ranking": row["ranking_json"],
                   "duplicate": duplicate}
         if row["delivery_id"]:
-            record = self.dispatcher.store.get(row["delivery_id"])
+            record = self.dispatcher.store.get(row["delivery_id"], connection=connection)
             if record:
                 result["delivery_status"] = record.status
                 result["turn_id"] = record.turn_id

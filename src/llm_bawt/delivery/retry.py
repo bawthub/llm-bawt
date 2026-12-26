@@ -61,8 +61,8 @@ class RetryPolicy:
     marker: str
     # Metadata keys that make an original ineligible (hidden from this producer).
     refused_metadata: frozenset[str]
-    # Builds the child's (message, payload) from the original's.
-    build: Callable[[DeliveryRecord, dict[str, Any]], tuple[str, dict[str, Any]]]
+    # Builds the child's (message, payload) from the original's, on the retry's connection.
+    build: Callable[[Connection, DeliveryRecord, dict[str, Any]], tuple[str, dict[str, Any]]]
     # Who the child's message is attributed to; None keeps the original author.
     author: AuthorReference | None = None
     # Under a live system gate: "deny" refuses the retry (an operator click
@@ -140,25 +140,25 @@ def _original_author_of(original: DeliveryRecord) -> AuthorReference | None:
     return None
 
 
-def _replay(original: DeliveryRecord, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def _replay(_conn, original: DeliveryRecord, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return original.message, payload
 
 
-def resolve_restart_retry_text(target_bot_id: str | None) -> str:
+def resolve_restart_retry_text(target_bot_id: str | None, connection=None) -> str:
     """The live "you were interrupted, continue" text."""
     from ..prompts.text import prompt_text
 
-    return prompt_text(RESTART_RETRY_PROMPT_KEY, target_bot_id)
+    return prompt_text(RESTART_RETRY_PROMPT_KEY, target_bot_id, connection=connection)
 
 
-def _continue(original: DeliveryRecord, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def _continue(conn, original: DeliveryRecord, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """Prefix the original request with the interruption note.
 
     The request itself is always kept, parts and attachments included: the
     host may have shut down before the turn started, and then the original
     request is the whole job.
     """
-    note = resolve_restart_retry_text(original.target_bot_id)
+    note = resolve_restart_retry_text(original.target_bot_id, conn)
     message = f"{note}\n\n{original.message}"
     messages = list(payload.get("messages") or [])
     last_user = next((i for i in range(len(messages) - 1, -1, -1)
@@ -314,7 +314,7 @@ def _retry(
         original_author = _original_author_of(original)
         if original_author is not None:
             retry_metadata[RETRY_ORIGINAL_AUTHOR] = original_author.to_dict()
-        message, retry_payload = policy.build(original, dict(payload))
+        message, retry_payload = policy.build(conn, original, dict(payload))
         return store.enqueue(
             sender_bot_id=original.sender_bot_id,
             target_bot_id=original.target_bot_id,

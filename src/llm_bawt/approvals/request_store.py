@@ -14,6 +14,7 @@ from .events import append_approval_transition
 from .ops_revision import invalidate_request
 from ..utils.commit_wake import OPS_WAKE_CHANNEL, notify_in_transaction
 from ..utils.database_store import StorePart
+from ..utils.db import read_session
 from .models import (
     ApprovalPersistError,
     ApprovalStoreUnavailable,
@@ -207,10 +208,11 @@ class ApprovalRequests(StorePart):
         except Exception as exc:  # noqa: BLE001
             raise ApprovalPersistError.for_insert("orchestration request", request_id, exc) from None
 
-    def get_request(self, request_id: str) -> ToolApprovalRequest | None:
+    def get_request(self, request_id: str, *, connection=None) -> ToolApprovalRequest | None:
+        """One request, read on the database ``connection`` when the caller holds one."""
         if self.engine is None:
             raise ApprovalStoreUnavailable("Approval database unavailable")
-        with Session(self.engine) as session:
+        with read_session(self.engine, connection) as session:
             return session.get(ToolApprovalRequest, request_id)
 
     def bot_resolutions(self, request_ids) -> dict[str, tuple[str, str]]:

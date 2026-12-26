@@ -84,7 +84,7 @@ def wake_owner(store, bot: str, card: Mapping[str, Any],
         queued = next((row for row in sent if row["untouched"]), None)
         if queued is not None:
             carried = events_in(read_facts(queued["message"]))
-            message = with_facts(prompt_text(prompts.EVENT_KEY, bot), _facts(card, carried + new))
+            message = with_facts(prompt_text(prompts.EVENT_KEY, bot, connection=conn), _facts(card, carried + new))
             row = conn.execute(text(
                 "UPDATE inter_bot_deliveries SET message = :message, updated_at = now(),"
                 " payload_json = jsonb_set(payload_json, '{messages,0,content}', to_jsonb(CAST(:message AS text)))"
@@ -92,7 +92,7 @@ def wake_owner(store, bot: str, card: Mapping[str, Any],
             return DeliveryRecord.from_mapping(row), True
         cancelled = len(rows) - len(sent)
         return send_system_notice(
-            store, bot, with_facts(prompt_text(prompts.EVENT_KEY, bot), _facts(card, new)),
+            store, bot, with_facts(prompt_text(prompts.EVENT_KEY, bot, connection=conn), _facts(card, new)),
             key=f"task-chain-event:{new[-1]['id']}:{key}" + (f":{cancelled}" if cancelled else ""),
             kind=EVENT_KIND, user=None, task_id=key,
             metadata={"task_chain": {"kind": EVENT_KIND}}, connection=conn)

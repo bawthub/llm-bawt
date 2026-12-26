@@ -675,7 +675,8 @@ class OpsStore(DatabaseStore):
         Without it, an older failing pass could note its error and expire the
         job after a newer pass had found preflight passing. A session-level
         PostgreSQL advisory try-lock on its own connection: never waits, and a
-        dead process's lock ends with its connection. Other engines run
+        dead process's lock ends with its connection. The preflight takes other
+        connections meanwhile, so the owner's leaves the pool. Other engines run
         single-process and always own it.
         """
         self._require()
@@ -686,15 +687,9 @@ class OpsStore(DatabaseStore):
         conn = self.engine.connect().execution_options(isolation_level="AUTOCOMMIT")
         try:
             owned = bool(conn.execute(text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key).scalar_one())
-            try:
-                yield owned
-            finally:
-                if owned:
-                    try:
-                        conn.execute(text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
-                    except Exception:
-                        conn.invalidate()  # Never pool a connection that may still hold it.
-                        raise
+            if owned:
+                conn.detach()  # closing it, rather than pooling it, releases the lock
+            yield owned
         finally:
             conn.close()
 

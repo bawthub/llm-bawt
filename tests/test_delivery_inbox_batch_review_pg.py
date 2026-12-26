@@ -14,7 +14,7 @@ from tests.test_inter_bot_delivery_retry import SHUTDOWN
 from tests.support.gates import gated  # noqa: F401
 from tests.test_user_stop_hold_pg import _user_chat
 
-pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 
 
 def _shutdown(deliveries, head):
@@ -26,7 +26,7 @@ def _shutdown(deliveries, head):
 
 
 def test_live_shutdown_retries_the_followers_with_the_head(gated, monkeypatch):
-    monkeypatch.setattr("llm_bawt.delivery.retry.resolve_restart_retry_text", lambda _: "Resume")
+    monkeypatch.setattr("llm_bawt.delivery.retry.resolve_restart_retry_text", lambda *_: "Resume")
     bot = gated.bot()
     _opt_in(gated, bot)
     deliveries, a = _send(gated, bot, "head-A")
@@ -42,7 +42,7 @@ def test_live_shutdown_retries_the_followers_with_the_head(gated, monkeypatch):
 
 
 def test_whole_stack_recovery_keeps_original_batch_order(gated, monkeypatch):
-    monkeypatch.setattr("llm_bawt.delivery.retry.resolve_restart_retry_text", lambda _: "Resume")
+    monkeypatch.setattr("llm_bawt.delivery.retry.resolve_restart_retry_text", lambda *_: "Resume")
     bot = gated.bot()
     _opt_in(gated, bot)
     deliveries, a = _send(gated, bot, "head-A")

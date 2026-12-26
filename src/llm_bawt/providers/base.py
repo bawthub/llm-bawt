@@ -193,10 +193,11 @@ class CredentialStore:
     def _key(self, provider: str) -> str:
         return f"{_SETTING_PREFIX}{provider}"
 
-    def load(self, provider: str) -> ConnectionRecord | None:
+    def load(self, provider: str, *, connection=None) -> ConnectionRecord | None:
+        """The stored record, read on the database ``connection`` when the caller holds one."""
         if not self.available:
             return None
-        raw = self._store.get_value("global", "*", self._key(provider))
+        raw = self._store.get_value("global", "*", self._key(provider), connection=connection)
         if not isinstance(raw, dict):
             return None
         return self._record(provider, raw)

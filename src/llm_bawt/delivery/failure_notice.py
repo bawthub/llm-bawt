@@ -180,7 +180,7 @@ class FailureNoticePump(NoticePump):
             variables["existing_retry_delivery_id"] = existing_retry["id"] if existing_retry else "none"
             from ..prompts.text import prompt_text
 
-            message = prompt_text(PROMPT_KEY, origin.bot_id, variables)
+            message = prompt_text(PROMPT_KEY, origin.bot_id, variables, connection=conn)
             notice, _ = send_system_notice(
                 self.store, origin.bot_id, message, key=f"{NOTICE_KEY_PREFIX}{row['id']}",
                 kind=NOTICE_KIND, user=origin.user_id,

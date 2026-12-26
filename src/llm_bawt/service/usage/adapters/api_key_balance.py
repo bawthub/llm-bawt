@@ -38,11 +38,11 @@ class ApiKeyBalanceAdapter(UsageAdapter):
     balance_mode = BALANCE_ANCHOR
     connection_id: str = ""  # providers.registry id whose stored key pays these paths
 
-    def _connection(self):
+    def _connection(self, db=None):
         from ....utils.config import Config
         from ....providers.base import CredentialStore
 
-        return CredentialStore(Config()).load(self.connection_id)
+        return CredentialStore(Config()).load(self.connection_id, connection=db)
 
     def key_connected(self) -> bool:
         from ....providers.base import STATUS_CONNECTED
@@ -50,8 +50,8 @@ class ApiKeyBalanceAdapter(UsageAdapter):
         record = self._connection()
         return record is not None and record.status == STATUS_CONNECTED
 
-    def credential_connected_at(self) -> datetime | None:
-        record = self._connection()
+    def credential_connected_at(self, connection=None) -> datetime | None:
+        record = self._connection(connection)
         return utc_datetime(record.connected_at) if record else None
 
     async def fetch(self):

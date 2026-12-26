@@ -20,13 +20,13 @@ logger = logging.getLogger(__name__)
 
 def prompt_text(
     key: str, bot_id: str | None = None, variables: Mapping[str, Any] | None = None,
-    *, config: Any = None,
+    *, config: Any = None, connection: Any = None,
 ) -> str:
     """The text of ``key`` for ``bot_id`` with ``variables`` filled in.
 
     Filling is one pass: values are never re-scanned, and a ``{name}`` that is
     not a variable stays as written. Without ``variables`` the body is returned
-    exactly as saved.
+    exactly as saved. A caller inside a transaction passes its ``connection``.
 
     Raises ``LookupError`` for a key the code doesn't register, even when an old
     row for it exists, and when the shipped text itself lacks a required slot.
@@ -40,6 +40,7 @@ def prompt_text(
                         else prompt_registry.get_prompt_resolver())
             resolved = resolver.resolve(
                 key, scope_type="bot" if bot_id else "global", scope_id=bot_id,
+                **({} if connection is None else {"connection": connection}),
             )
             body = resolved.body if resolved else None
         except Exception as error:
