@@ -74,7 +74,7 @@ services:
       # looks only here (container-local, outside every mount). The config
       # reconcile refuses a checkout with __pycache__ unless this is set.
       # Bytecode saved here survives a restart, which then skips recompiling
-      # everything: about 8s less downtime (TASK-4470).
+      # the libraries; server.sh compiles our own source (TASK-4470).
       - PYTHONPYCACHEPREFIX=/tmp/llm-bawt-pycache
       # TASK-277: memory embeddings now POST to the local-model-bridge /embed
       # endpoint instead of loading MiniLM in-process. On the compose network
@@ -555,13 +555,14 @@ services:
     ipc: host  # Required for vLLM multiprocess engine shared memory
     # TASK-1476: no env_file (see the app).
     environment:
-      # A fixed setting for the entries below to repeat when unset (see the app).
-      - PYTHONUNBUFFERED=1
+      # This service also bind-mounts ./src in development. Never leave Python
+      # bytecode in the shared working tree, and never read a stale .pyc from
+      # it (TASK-1474, see the app).
+      - PYTHONDONTWRITEBYTECODE=1
       # The user it runs as: the same rule as the app's, whose service token and
       # model folders it shares.
-      - ${LLM_BAWT_UID+LLM_BAWT_UID=}${LLM_BAWT_UID-PYTHONUNBUFFERED=1}
-      - ${LLM_BAWT_GID+LLM_BAWT_GID=}${LLM_BAWT_GID-PYTHONUNBUFFERED=1}
-      # ./src is bind-mounted here too: keep bytecode out of it (see the app).
+      - ${LLM_BAWT_UID+LLM_BAWT_UID=}${LLM_BAWT_UID-PYTHONDONTWRITEBYTECODE=1}
+      - ${LLM_BAWT_GID+LLM_BAWT_GID=}${LLM_BAWT_GID-PYTHONDONTWRITEBYTECODE=1}
       - PYTHONPYCACHEPREFIX=/tmp/llm-bawt-pycache
       - LOCAL_MODEL_BACKEND_NAME=${LOCAL_MODEL_BACKEND_NAME:-local}
       - LOCAL_MODEL_BRIDGE_LOG_LEVEL=${LOCAL_MODEL_BRIDGE_LOG_LEVEL:-INFO}

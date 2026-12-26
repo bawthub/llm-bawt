@@ -47,6 +47,18 @@ is_running() {
   kill -0 "$pid" >/dev/null 2>&1
 }
 
+# With a bytecode folder outside the bind-mounted checkout (docker-compose.yml),
+# compile our source before anything imports it. Left to itself Python trusts a
+# saved file whose source has the same size and whole-second mtime, so a quick
+# edit could keep running the old code. checked-hash compares the content on
+# every load instead, and -f replaces entries Python saved itself (TASK-4470).
+# A failure here only costs a slower start.
+compile_source() {
+  [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || return 0
+  uv run $(uv_flags) python -P -m compileall -qf -j 0 --invalidation-mode checked-hash "$ROOT_DIR/src" \
+    || echo "[server] Could not compile all of the source ahead of the start" >&2
+}
+
 start_mcp_server() {
   if is_running "$MCP_PID_FILE"; then
     echo "MCP server already running (pid $(cat "$MCP_PID_FILE"))"
@@ -315,6 +327,7 @@ case "$cmd" in
       trap 'shutdown_foreground SIGTERM' TERM
       trap 'shutdown_foreground SIGINT' INT
     fi
+    compile_source
     start_mcp_server
     start_llm_service
     status
@@ -347,6 +360,7 @@ case "$cmd" in
     stop_service "llm-service" "$SERVICE_PID_FILE" "llm-service"
     stop_service "mcp server" "$MCP_PID_FILE" "llm-mcp-server"
     prepare_retrieval_metrics
+    compile_source
     start_mcp_server
     start_llm_service
     status

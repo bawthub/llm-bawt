@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -24,7 +25,10 @@ SERVER_SH = REPO / "server.sh"
 
 FAKE_UV = """#!/usr/bin/env bash
 printf '%s retrieval-db=%s\\n' "$*" "${LLM_BAWT_RETRIEVAL_METRICS_DB:-}" >> "$FAKE_UV_LOG"
-exit 0
+while (( $# )) && [[ "$1" != python ]]; do shift; done
+(( $# )) || exit 0
+shift
+exec "$FAKE_PYTHON" "$@"
 """
 
 
@@ -43,10 +47,12 @@ def run_start(tmp_path):
     def run(*args: str, **extra_env: str) -> list[str]:
         env = {k: v for k, v in os.environ.items() if k not in {
             "UV_NO_SYNC", "LLM_BAWT_PROMETHEUS_METRICS", "LLM_BAWT_RETRIEVAL_METRICS_DB",
+            "PYTHONPYCACHEPREFIX",
         }}
         env.update(
             PATH=f"{bin_dir}:{os.environ['PATH']}",
             FAKE_UV_LOG=str(log),
+            FAKE_PYTHON=sys.executable,
             LLM_BAWT_CONTAINER_MARKER=str(absent_marker),
         )
         env.update(extra_env)
@@ -103,6 +109,26 @@ def test_retrieval_store_shared_only_when_enabled(run_start, enabled):
     for command in ("llm-mcp-server", "llm-service"):
         assert any(command in call and call.endswith(f" retrieval-db={expected}") for call in calls)
     assert path.exists() == (enabled == "0")
+
+
+def test_saved_bytecode_never_hides_an_edit(run_start, tmp_path):
+    """Python alone misses a same-size edit within one mtime second (TASK-4470)."""
+    module = run_start.app / "src" / "edited.py"
+    module.parent.mkdir()
+    env = {**os.environ, "PYTHONPYCACHEPREFIX": str(tmp_path / "pycache"),
+           "PYTHONPATH": str(module.parent)}
+    env.pop("PYTHONDONTWRITEBYTECODE", None)
+
+    def imported(value: int) -> str:
+        module.write_text(f"VALUE = {value}\n")
+        os.utime(module, (1_700_000_000, 1_700_000_000))
+        return subprocess.run([sys.executable, "-c", "import edited; print(edited.VALUE)"],
+                              env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+    assert [imported(1), imported(2)] == ["1", "1"]  # the hazard, without server.sh
+    calls = run_start(PYTHONPYCACHEPREFIX=env["PYTHONPYCACHEPREFIX"])
+    assert "compileall" in calls[0]  # before either service
+    assert [imported(2), imported(3)] == ["2", "3"]
 
 
 def test_app_image_leaves_sync_policy_to_server_sh():
