@@ -34,6 +34,7 @@ ARGUMENT = re.compile(r" \[?(?:--?[a-zA-Z]|--(?: |$)|<[a-z][^>]*>)", re.I)
 ELSEWHERE = {
     "docker": "runs on the machine that hosts BawtHub",
     "systemd-run": "runs on the machine that hosts BawtHub",
+    "wsl": "runs on the Windows machine that hosts BawtHub",
     "claude": "the person's own Claude CLI, for signing in",
     "bawthub-gate": "the text of a git note",
     "startup": "a log line",
