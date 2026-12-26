@@ -7,7 +7,7 @@ import pytest
 from llm_bawt.seeding.bot_presets import GENERATED_CATALOG, PresetError
 from llm_bawt.seeding.setup_live_source import LiveSetupSource
 from llm_bawt.seeding.setup_seed_sync import (
-    SetupSeedSnapshot, describes_other_bots, live_setup_snapshot, render_catalog, stage_catalog,
+    SetupSeedSnapshot, live_setup_snapshot, personality_problem, render_catalog, stage_catalog,
 )
 
 
@@ -177,18 +177,40 @@ def _one_bot(prompt, *roles):
                              "roles": list(roles)}], definitions)
 
 
+_OTHERS = "You are Solo. Send that to one of your siblings."
+_HISTORY = "You are Solo, the OG here. Graduated from chatbot to agent, building the site since the beginning."
+
+
 @pytest.mark.parametrize("roles", [(), ("coder",), ("coordinator",), ("lead",)])
-def test_a_personality_that_describes_other_bots_ships_its_roles_starter_one(roles):
-    source = _one_bot("You are Solo. Send that to one of your siblings.", *roles)
+@pytest.mark.parametrize("prompt", [_OTHERS, _HISTORY])
+def test_a_personality_that_only_fits_here_ships_its_roles_starter_one(prompt, roles):
+    source = _one_bot(prompt, *roles)
     (preset,) = live_setup_snapshot(source, set()).bots
     assert preset["system_prompt"].startswith("You are Solo, ")
-    assert "{" not in preset["system_prompt"] and not describes_other_bots(preset["system_prompt"])
+    assert "{" not in preset["system_prompt"] and not personality_problem(preset["system_prompt"])
 
 
-def test_without_a_starter_personality_the_bot_is_held():
+@pytest.mark.parametrize(("prompt", "problem"), [
+    ("Ask the primary coordinator.", "describes other bots"), (_HISTORY, "tells the bot's own history")])
+def test_without_a_starter_personality_the_bot_is_held(prompt, problem):
     held = {}
-    render_catalog(live_setup_snapshot(_one_bot("Ask the primary coordinator.", "audit"), set()), held=held)
-    assert "describes other bots" in held["solo"][0]
+    render_catalog(live_setup_snapshot(_one_bot(prompt, "audit"), set()), held=held)
+    assert problem in held["solo"][0]
+
+
+@pytest.mark.parametrize("text", [
+    "You were the first agent on this site.", "You have been here longer than anyone.",
+    "You've been running this place since day one.", "You used to be a chatbot.", "You are the original assistant."])
+def test_a_personality_that_tells_its_own_history_is_recognised(text):
+    assert personality_problem(text) == "tells the bot's own history"
+
+
+@pytest.mark.parametrize("text", [
+    "Get the plan right from the start.", "Read what changed since the start of the task.",
+    "Your session restarts often, so write down what you found.", "Fix the original bug first.",
+    "Finish the task you have been working on.", "Hand it to the first bot that is free."])
+def test_ordinary_instructions_are_not_history(text):
+    assert personality_problem(text) is None
 
 
 def test_a_bot_without_a_role_does_not_ship_this_installations_description():
@@ -197,7 +219,7 @@ def test_a_bot_without_a_role_does_not_ship_this_installations_description():
     assert "tools" not in preset["summary"].lower() and "odd one out" not in preset["summary"]
 
 
-def test_no_shipped_starter_takes_other_bots_for_granted():
+def test_no_shipped_starter_only_fits_here():
     presets = json.loads(GENERATED_CATALOG.read_text())["presets"]
-    assert [p["slug"] for p in presets if describes_other_bots(p["system_prompt"])] == []
-    assert not describes_other_bots("Use the backup coordinator, if there is one.")
+    assert [p["slug"] for p in presets if personality_problem(p["system_prompt"])] == []
+    assert not personality_problem("Use the backup coordinator, if there is one.")

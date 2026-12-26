@@ -45,19 +45,32 @@ _OTHER_BOTS = re.compile(
     r"\bsiblings?\b|\brest of the (?:family|fleet|team)\b|\bthe only \w+ in the (?:family|fleet|team)\b"
     r"|\b(?:primary|secondary|backup|other|another|responsible) coordinators?\b(?!, if there is)",
     re.IGNORECASE)
+#: Text that tells the bot's own past here. On a new install the bot has none (TASK-4497).
+_OWN_HISTORY = re.compile(
+    r"\bthe OG\b|\byou (?:are|were) (?:the|an?) (?:original|founding|oldest|longest-serving) "
+    r"(?:bot|agent|assistant|member)\b"
+    r"|\bgraduated (?:from|to)\b|\byou(?:'ve| have) been (?:here|around|part of)\b"
+    r"|\byou (?:used to be|started (?:out|life) as|were (?:once|originally|formerly|the first|promoted))\b"
+    r"|\bsince (?:the (?:very )?(?:beginning|start|early days)|day one)\b(?! of)|\bfrom day one\b",
+    re.IGNORECASE)
 
 
-def describes_other_bots(text: str) -> bool:
-    return _OTHER_BOTS.search(text) is not None
+def personality_problem(text: str) -> str | None:
+    """Why this personality only makes sense on this installation, or None."""
+    if _OTHER_BOTS.search(text):
+        return "describes other bots"
+    if _OWN_HISTORY.search(text):
+        return "tells the bot's own history"
+    return None
 
 
 def _starter_prompt(text: str, name: str, role: str) -> str:
-    """The bot's own personality, or its role's starter one when it describes other bots.
+    """The bot's own personality, or its role's starter one when it only fits here.
 
     Without a starter personality for the role the text stays, and
     :func:`render_catalog` holds the bot.
     """
-    starter = synced_body(f"setup.persona.{role}") if describes_other_bots(text) else None
+    starter = synced_body(f"setup.persona.{role}") if personality_problem(text) else None
     return starter.replace("{name}", name).strip() if starter else text
 
 
@@ -67,8 +80,8 @@ def live_setup_snapshot(source: LiveSetupSource, portable_prompt_keys: Collectio
     The summary is the bot's primary role description, or a plain assistant line
     without a role; a bot's own description is written for this installation's
     fleet (siblings, tools it has here), so it never travels (TASK-2828,
-    TASK-4080). A personality that describes other bots is replaced by its
-    role's starter personality. Avatars and colors
+    TASK-4080). A personality that describes other bots or tells the
+    bot's own history here is replaced by its role's starter personality. Avatars and colors
     travel only in their portable forms (an emoji, a hex or palette color);
     anything else is left out rather than copied.
     """
@@ -136,8 +149,8 @@ def render_catalog(snapshot: SetupSeedSnapshot, *, install_terms: Collection[str
         hits = nonportable_content(strings)
         hits.extend(f"{label} contains an installation-specific term" for label, value in strings.items()
                     if install_terms_in(value, install_terms))
-        if describes_other_bots(str(item.get("system_prompt") or "")):
-            hits.append("system_prompt describes other bots and its role has no starter personality")
+        if problem := personality_problem(str(item.get("system_prompt") or "")):
+            hits.append(f"system_prompt {problem} and its role has no starter personality")
         if not hits:
             try:
                 parse_pack({"pack": GENERATED_PACK, "presets": [item]})

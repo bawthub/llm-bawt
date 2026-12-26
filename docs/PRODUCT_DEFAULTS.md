@@ -105,9 +105,10 @@ The Setup catalog (`src/llm_bawt/seeding/setup_catalog.json`) is the source
 installation's own bot lineup, generated from its live profiles. Browser Setup
 offers every entry, and the owner chooses which bots to import. There is no
 hand-edited input file: re-running the sync picks up added, edited and removed
-bots. A bot whose personality describes other bots ships its role's
-`setup.persona.<role>` prompt instead, because a new install may have only that
-one; without such a prompt the bot is held. Run it with an app-capable Python environment from a clean checkout of
+bots. A bot whose personality describes other bots or tells its own history on
+this installation ships its role's `setup.persona.<role>` prompt instead,
+because a new install may have only that one, and it has no past there; without
+such a prompt the bot is held. Run it with an app-capable Python environment from a clean checkout of
 the release base:
 
 ```sh
