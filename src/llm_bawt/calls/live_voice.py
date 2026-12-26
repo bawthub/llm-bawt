@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 
 SETTING_KEY = "live_voice_model"
 INSTRUCTIONS_KEY = "chat.live_voice"
+CALL_STARTS_KEY = "chat.live_voice_call_starts"
 NOTICE_KEY = "agents.live_voice_notice"
 LINE_ID = r"^lv-[0-9a-f]{32}$"
 
@@ -99,6 +100,9 @@ def start_info(service, *, bot_id: str, user_id: str, session_id: str | None) ->
     while history and history[-1]["role"] == "user":
         # The voice answers a waiting message the moment the call starts. The bot itself has it.
         history.pop()
+    if history:
+        # A last line that was clipped or cut by a hang-up is one the voice would finish aloud.
+        history.append({"role": "developer", "content": prompt_text(CALL_STARTS_KEY, bot_id)})
     return {
         "model": model.strip(),
         "instructions": prompt_text(INSTRUCTIONS_KEY, bot_id, {

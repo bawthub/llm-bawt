@@ -1207,6 +1207,16 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "live_voice_model setting names one (TASK-4246). Read when a call starts."
         )},
     ),
+    "chat.live_voice_call_starts": PromptDefinition(
+        key="chat.live_voice_call_starts",
+        title="Live Voice: The Call Starts",
+        category="chat",
+        required_vars=(),
+        metadata={"notes": (
+            "Follows the earlier chat a live voice is given when a call starts, so it doesn't open "
+            "the call by finishing the last reply (TASK-4326). In the instructions it had no effect."
+        )},
+    ),
     "reports.topic": PromptDefinition(
         key="reports.topic",
         title="Daily Topic Report",

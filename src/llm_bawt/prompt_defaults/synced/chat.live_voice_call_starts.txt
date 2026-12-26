@@ -1,0 +1,1 @@
+The lines above are from before this call, and they are over: don't finish or repeat them. The call starts now. Say nothing until the user speaks or a note reaches you.

@@ -78,9 +78,11 @@ def test_start_gives_the_bot_and_only_the_callers_own_chat(env):
     info = env.client.post(f"{URL}/start", json=WHO).json()
     assert info["model"] == "gpt-live-1.2"
     assert "You are Rowan" in info["instructions"] and "You love trains." in info["instructions"]
-    assert [m["role"] for m in info["history"]] == ["user", "assistant"]
+    # The last one keeps the voice from finishing the clipped line (TASK-4326).
+    assert [m["role"] for m in info["history"]] == ["user", "assistant", "developer"]
     assert info["history"][0]["content"] == "When is my train?"
     assert len(info["history"][1]["content"]) <= live_voice.HISTORY_LINE_CHARS + 1
+    assert "before this call" in info["history"][2]["content"]
 
 
 def test_an_unanswered_message_is_left_to_the_bot(env):
@@ -89,8 +91,13 @@ def test_an_unanswered_message_is_left_to_the_bot(env):
     env.memory.add_message("assistant", "Morning.", author_entity_type="bot", author_entity_id=BOT)
     env.memory.add_message("user", "Book my train", author_entity_type="user", author_entity_id=USER)
     info = env.client.post(f"{URL}/start", json=WHO).json()
-    assert [m["content"] for m in info["history"]] == ["Morning!", "Morning."]
-    assert "Book my train" not in info["instructions"]
+    assert [m["content"] for m in info["history"][:-1]] == ["Morning!", "Morning."]
+    assert "Book my train" not in str(info)
+
+
+def test_a_first_call_has_nothing_before_it(env):
+    switch_on(env)
+    assert env.client.post(f"{URL}/start", json=WHO).json()["history"] == []
 
 
 def test_a_line_is_kept_once_with_its_author(env):
