@@ -1,4 +1,4 @@
-"""Web search MCP tool (registered via import side-effect from server.py).
+"""Web search and page reading MCP tools (registered via import side-effect from server.py).
 
 Exposes ``web_search`` to every agent bot on the bawthub MCP server. This is the
 local replacement for the Claude CLI's Anthropic *server-side* ``WebSearch``
@@ -7,8 +7,8 @@ tool, which only works against api.anthropic.com and hangs on the proxy path
 configured provider in parallel (Brave + Reddit + Tavily as available) and
 returns the merged, source-tagged results.
 
-Page retrieval is already covered for agent bots by the crawl4ai MCP server, so
-there is no separate ``web_fetch`` tool here.
+``web_fetch`` opens one public page. It works while computer access is off, when
+the crawl4ai server is gone because its browser can reach the home network.
 """
 
 from __future__ import annotations
@@ -113,7 +113,7 @@ async def x_counts(
     access=Access.NOT_HISTORY,
     description=(
         "Search current web sources; provider: brave|reddit|tavily|duckduckgo, or omit for "
-        "configured fan-out. max_results is per provider. Use crawl4ai for page content."
+        "configured fan-out. max_results is per provider. Snippets only: open a page with web_fetch."
     ),
     annotations=ToolAnnotations(readOnlyHint=True),
 )
@@ -127,7 +127,7 @@ async def web_search(
     With no ``provider``, fans the query out to every configured provider in
     parallel and merges the results, each tagged with its source. Use this for
     current events, docs, or anything outside the model's training data. For
-    fetching a specific page's contents, use the crawl4ai tools instead.
+    a page's contents, use ``web_fetch``.
 
     Args:
         query: The search query.
@@ -181,3 +181,25 @@ async def web_search(
     logger.info("web_search (%d chars) → %d results from %s; %d failed",
                 len(q), len(outcome.results), outcome.providers, len(outcome.errors))
     return response
+
+
+@mcp.tool(
+    name="web_fetch",
+    access=Access.NOT_HISTORY,
+    description=(
+        "Read a public web page as text and links. No scripts run, no home-network addresses; "
+        "crawl4ai, if present, does both."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True),
+)
+async def web_fetch(url: str) -> dict:
+    """Open one http(s) page and return ``{url, content}``, or ``{url, error}`` saying why not."""
+    import asyncio
+
+    from llm_bawt.integrations.web_fetch.client import WebFetchError
+    from llm_bawt.integrations.web_fetch.public_page import read_public_page
+
+    try:
+        return {"url": url, "content": await asyncio.to_thread(read_public_page, url)}
+    except WebFetchError as exc:
+        return {"url": url, "error": str(exc)}

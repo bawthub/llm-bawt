@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import httpcore
 import httpx
@@ -72,10 +74,46 @@ class _AsyncPublicBackend(httpcore.AnyIOBackend):
         raise error or httpcore.ConnectError("no address")
 
 
-def public_transport() -> httpx.HTTPTransport:
+def public_ipv4_addresses(host: str) -> list[str]:
+    """``host``'s public IPv4 addresses.
+
+    A device at home can have a public IPv6 address, which only the router's
+    firewall keeps strangers from; a request from inside would get through.
+    """
+    addresses = [a for a in public_addresses(host) if ":" not in a]
+    if not addresses:
+        raise PrivateDestination(f"{host} has no public IPv4 address")
+    return addresses
+
+
+class PublicIPv4Backend(PublicBackend):
+    resolve = staticmethod(public_ipv4_addresses)
+
+
+def public_transport(backend: type[PublicBackend] = PublicBackend) -> httpx.HTTPTransport:
     transport = httpx.HTTPTransport(verify=shared_tls())
-    transport._pool._network_backend = PublicBackend()
+    transport._pool._network_backend = backend()
     return transport
+
+
+@contextmanager
+def final_response(http: httpx.Client, url: str, *, max_redirects: int = 5) -> Iterator[httpx.Response]:
+    """The unread response at the end of ``url``'s redirects.
+
+    Redirects are followed here because httpx reads and unpacks each redirect's
+    body, with no limit, when it follows them itself.
+    """
+    request = http.build_request("GET", url)
+    for _hop in range(max_redirects + 1):
+        response = http.send(request, stream=True, follow_redirects=False)
+        try:
+            if response.next_request is None:
+                yield response
+                return
+            request = response.next_request
+        finally:
+            response.close()
+    raise httpx.TooManyRedirects("Too many redirects", request=request)
 
 
 def async_public_transport() -> httpx.AsyncHTTPTransport:

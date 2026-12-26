@@ -63,6 +63,7 @@ TOOL_TIMEOUT_SECONDS = {
     "computer_use": 60.0,  # 4 s for a computer to take it, 45 s to finish
     "context_recall": 40.0,  # 30 s
     "monitors_test": 45.0,  # 35 s
+    "web_fetch": 45.0,  # 30 s, checked between reads that may each wait 10 s
     # One slow answer from the outside service takes these to 20-30 s.
     **dict.fromkeys(("email_search", "email_read", "email_draft", "email_send"), 60.0),
     **dict.fromkeys(("x_search", "x_counts"), 40.0),

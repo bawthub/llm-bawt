@@ -58,7 +58,7 @@ FREE_MCP_TOOLS = frozenset("""
     steps_update system_stats tasks_add_dependency tasks_associate_current tasks_board tasks_create
     tasks_delete tasks_get tasks_get_context tasks_list tasks_remove_dependency tasks_reviews_add
     tasks_reviews_list tasks_reviews_resolve_finding tasks_search_semantic tasks_update tool_calls topic_report
-    ui_navigate usage_utility_rollup web_search working_memory_create working_memory_list
+    ui_navigate usage_utility_rollup web_fetch web_search working_memory_create working_memory_list
     working_memory_update x_counts x_search youtube_analytics youtube_channel youtube_comments
     youtube_delete_video youtube_update_video youtube_upload youtube_videos
 """.split())
@@ -99,7 +99,8 @@ def test_a_locked_claude_turn_may_not_call(tool):
 
 
 @pytest.mark.parametrize("tool", ["WebSearch", "Skill", "mcp__bawthub__tasks_create",
-                                  "mcp__bawthub__computer_access_request", "mcp__granted__lookup"])
+                                  "mcp__bawthub__computer_access_request", "mcp__bawthub__web_fetch",
+                                  "mcp__granted__lookup"])
 def test_a_locked_claude_turn_keeps(tool):
     assert lock.claude_tool_allowed(tool, ("granted",))
 
@@ -248,6 +249,7 @@ def test_every_agent_turn_carries_the_lock_to_its_bridge(engine, monkeypatch, al
 def test_the_notice_names_the_request_tool_and_skips_commands():
     notice = prompt_text(access.NOTICE_KEY, None, {})
     assert "computer_access_request" in notice
+    assert "web_fetch" in notice and "search key wouldn't change it" in notice
     assert access.with_locked_notice("hi", lock.LOCKED, bot_id=None) == f"{notice}\n\nhi"
     assert access.with_locked_notice("/compact", lock.LOCKED, bot_id=None) == "/compact"
     assert access.with_locked_notice("hi", None, bot_id=None) == "hi"
@@ -341,6 +343,8 @@ def test_the_regular_chat_tools_that_reach_the_home_network_are_held(engine, mon
     monkeypatch.setattr(executor, "_provenance_store", lambda: SimpleNamespace())
     monkeypatch.setattr(executor, "_admit_content", lambda call, source: None)
     ha = executor.execute(ToolCall("HassTurnOff", {"area": "Kitchen"}, ""))
+    monkeypatch.setattr("llm_bawt.integrations.web_fetch.public_page.read_public_page",
+                        lambda url: f"public reader: {url}")
     page = executor.execute(ToolCall("web_fetch", {"url": "http://192.0.2.1/"}, ""))
     assert reached == (["HassTurnOff", "http://192.0.2.1/"] if allowed else [])
-    assert (lock.HELD_MESSAGE in ha, lock.HELD_MESSAGE in page) == (not allowed, not allowed)
+    assert (lock.HELD_MESSAGE in ha, "public reader: http://192.0.2.1/" in page) == (not allowed, not allowed)

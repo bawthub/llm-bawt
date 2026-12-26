@@ -122,6 +122,7 @@ TOOL_TITLES: dict[str, tuple[str, str]] = {
     "topic_report": ("Set up your news report", "Start, change or pause it"),
     "ui_navigate": ("Open a page for you", "Move the app to a task or setting"),
     "usage_utility_rollup": ("See what was spent", "Chat and background work, by model"),
+    "web_fetch": ("Read a web page", "Public pages, as text"),
     "web_search": ("Search the web", "Current results from search sites"),
     "working_memory_create": ("Add to its to-do list", "Something to act on soon"),
     "working_memory_list": ("Read its to-do list", "What it's keeping track of"),

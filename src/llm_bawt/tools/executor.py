@@ -706,17 +706,14 @@ class ToolExecutor:
 
     def _execute_web_fetch(self, tool_call: ToolCall) -> str:
         """Execute web fetch tool - retrieve web page content."""
-        if self._computer_held():
-            # The fetcher runs on this computer, so it reaches the home network.
-            return format_tool_result(tool_call.name, None, error=HELD_MESSAGE)
-        if not self.web_fetch_client:
+        from ..integrations.web_fetch.public_page import read_public_page
+
+        # Crawl4AI's browser reaches the home network, so a locked turn gets the
+        # reader that can't. It also covers for Crawl4AI being down.
+        held = self._computer_held()
+        if not held and not self.web_fetch_client:
             self._ensure_web_fetch_client()
-        if not self.web_fetch_client:
-            return format_tool_result(
-                tool_call.name,
-                None,
-                error="Web fetch service not available. Is the crawl4ai container running?",
-            )
+        fetch = read_public_page if held or not self.web_fetch_client else self.web_fetch_client.fetch
 
         url = tool_call.arguments.get("url", "")
         if not url:
@@ -727,7 +724,7 @@ class ToolExecutor:
             )
 
         try:
-            result = self.web_fetch_client.fetch(url)
+            result = fetch(url)
             logger.info(f"Web fetch '{url}' returned {len(result)} chars")
             return format_tool_result(tool_call.name, result)
         except Exception as e:

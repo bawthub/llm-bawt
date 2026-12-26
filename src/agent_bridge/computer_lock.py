@@ -15,7 +15,8 @@ LOCKED = "locked"
 
 #: The only CLI tools a locked Claude turn has. An allowlist, so a tool added
 #: by a CLI update stays out. WebFetch is absent because it fetches from this
-#: computer and so reaches the home network; WebSearch runs at the provider.
+#: computer and so reaches the home network (BawtHub's own web_fetch opens
+#: public addresses only); WebSearch runs at the provider.
 CLAUDE_TOOLS = ("AskUserQuestion", "Skill", "ToolSearch", "WebSearch")
 
 _BAWTHUB = "bawthub"

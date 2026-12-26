@@ -11,7 +11,7 @@ from typing import Any
 
 NATIVE_EXTERNAL_TOOLS = frozenset({"search", "news", "web_fetch"})
 MCP_EXTERNAL_TOOLS = frozenset({
-    "web_search", "x_search", "x_counts", "media_lookup", "media_add",
+    "web_search", "web_fetch", "x_search", "x_counts", "media_lookup", "media_add",
     "media_queue", "media_history", "media_pipeline_status",
     # TASK-3038: mail anyone can send is untrusted content.
     "email_search", "email_read",
