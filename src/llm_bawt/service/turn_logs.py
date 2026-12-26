@@ -398,13 +398,16 @@ class TurnLogStore(DatabaseStore):
             session.add(row)
             session.commit()
 
-    def get_turn(self, turn_id: str) -> TurnLog | None:
-        """Get one turn by id."""
+    def get_turn(self, turn_id: str, *, session: Session | None = None) -> TurnLog | None:
+        """Get one turn by id, on ``session`` when the caller already has one open."""
+        query = select(TurnLog).where(TurnLog.id == turn_id)
+        if session is not None:
+            return session.exec(query).first()
         if self.engine is None:
             return None
         self._cleanup_expired_if_due()
-        with Session(self.engine) as session:
-            return session.exec(select(TurnLog).where(TurnLog.id == turn_id)).first()
+        with Session(self.engine) as own:
+            return own.exec(query).first()
 
     def turn_identities(self, turn_ids: Sequence[str]) -> dict[str, dict[str, str | None]]:
         """Resolve exact ownership without loading debug payloads or related rows."""
