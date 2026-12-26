@@ -11,7 +11,7 @@ TOOL_TITLES: dict[str, tuple[str, str]] = {
     "agent_context_health": ("Check room left in a chat", "How full a bot's memory of the chat is"),
     "agent_context_reset": ("Start a bot fresh", "Clear what a bot is holding, keep the history"),
     "attachment_get": ("Look at a picture", "Open an uploaded image or the ones on a task"),
-    "avatar_preset": ("Change outfit", "See or wear one of the avatar's saved looks"),
+    "avatar_preset": ("Change avatar or outfit", "Switch the avatar, or wear one of its saved looks"),
     "bots_create": ("Create a bot", "Make a new bot you asked for"),
     "bots_deliveries_list": ("List messages between bots", "What bots sent each other, and whether it arrived"),
     "bots_delivery_cancel": ("Cancel a message to a bot", "Stop one that hasn't been read yet"),

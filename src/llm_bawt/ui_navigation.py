@@ -9,7 +9,12 @@ polls; an unanswered request simply means no tab showed it.
 Outcomes: ``navigated`` (a wide tab with that bot's chat open moved its app
 pane, observed after the move), ``offered`` (a tab showing the chat left the
 user in place; the tool card in chat is the link), ``unconfirmed`` (a tab
-claimed the move but never confirmed it) and ``no_client``.
+claimed the move but never confirmed it), ``no_page`` (the app has no such
+page) and ``no_client``.
+
+While the user is on a live call with the bot (``on_call``), the window running
+that call moves whatever it shows, on a phone too, and windows on other devices
+stay out, so ``navigated`` means the device the user is talking to (TASK-4510).
 """
 from __future__ import annotations
 
@@ -31,7 +36,9 @@ UNCONFIRMED = "unconfirmed"
 #: re-checked and left the user where they were. ``offered``: link only.
 CLAIMED = "claimed"
 RELEASED = "released"
-CLIENT_OUTCOMES = frozenset({CLAIMED, NAVIGATED, RELEASED, OFFERED})
+#: The app has no page at that path; no tab moves.
+NO_PAGE = "no_page"
+CLIENT_OUTCOMES = frozenset({CLAIMED, NAVIGATED, RELEASED, OFFERED, NO_PAGE})
 
 MAX_PATH = 512
 MAX_REASON = 160
@@ -97,7 +104,7 @@ def clean_path(raw: str) -> str | None:
 
 
 def new_event(*, bot_id: str, user_id: str, path: str, reason: str | None,
-              task: str | None = None) -> dict:
+              task: str | None = None, on_call: bool = False) -> dict:
     return {
         "_type": EVENT_TYPE,
         "request_id": uuid.uuid4().hex,
@@ -106,6 +113,7 @@ def new_event(*, bot_id: str, user_id: str, path: str, reason: str | None,
         "path": path,
         "task": task,
         "reason": reason,
+        "on_call": on_call,
         "ts": time.time(),
         "expires_in": EVENT_TTL_SECONDS,
     }
@@ -160,6 +168,8 @@ def _summarize(outcomes: list[str]) -> str:
         return NAVIGATED
     if _pending_claims(outcomes) > 0:
         return UNCONFIRMED
+    if NO_PAGE in outcomes:
+        return NO_PAGE
     return OFFERED if outcomes else NO_CLIENT
 
 

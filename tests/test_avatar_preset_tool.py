@@ -49,11 +49,18 @@ async def test_omitting_preset_lists_the_callers_presets(hub):
 
 
 @pytest.mark.anyio
-async def test_a_preset_name_applies_it(hub):
-    await avatar_preset_tools.avatar_preset(bot_id="sample", preset="  Sweater ")
+@pytest.mark.parametrize("asked, sent", [
+    ({"preset": "  Sweater "}, {"preset": "Sweater"}),
+    ({"avatar": " moss fox "}, {"avatar": "moss fox"}),
+    ({"avatar": "MossFox", "preset": "Dress"}, {"avatar": "MossFox", "preset": "Dress"}),
+])
+async def test_names_change_the_avatar_or_preset(hub, asked, sent):
+    result = await avatar_preset_tools.avatar_preset(bot_id="sample", **asked)
     [request] = hub.requests
     assert request.method == "POST" and dict(request.url.params) == {"user": "fixture-user", "bot": "sample"}
-    assert json.loads(request.content) == {"preset": "Sweater"}
+    assert json.loads(request.content) == sent
+    # Saved is all it knows; whether the avatar is on screen comes from ui_navigate.
+    assert "ui_navigate path=/avatar" in result["message"]
 
 
 @pytest.mark.anyio

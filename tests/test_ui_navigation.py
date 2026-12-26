@@ -100,6 +100,7 @@ def test_offered_only(monkeypatch):
     # A claim that never confirms is not reported as a move.
     (["claimed"], "unconfirmed"),
     (["offered", "claimed"], "unconfirmed"),
+    (["no_page"], "no_page"),
 ])
 def test_only_an_observed_move_counts_as_navigated(monkeypatch, acks, expected):
     outcome, _, _ = asyncio.run(_wait_with(acks, monkeypatch, first=0.3, upgrade=0.1, confirm=0.1))
@@ -194,14 +195,18 @@ def _caller(monkeypatch, caller=None, error=False):
     monkeypatch.setattr(bot_access_identity, "trusted_caller", trusted)
 
 
-def _tool(monkeypatch, outcome="navigated"):
+def _tool(monkeypatch, outcome="navigated", on_call=False):
     sent = []
+
+    async def lookup(user_id, bot_id):
+        return on_call
 
     async def publish(event):
         sent.append(event)
         return outcome
 
     monkeypatch.setattr(ui_tools, "_publish", publish)
+    monkeypatch.setattr(ui_tools, "on_call", lookup)
     return sent
 
 
@@ -210,6 +215,7 @@ def _tool(monkeypatch, outcome="navigated"):
     ("offered", "was not moved"),
     ("no_client", "was not moved"),
     ("unconfirmed", "don't assume"),
+    ("no_page", "no page at /tasks"),
 ])
 def test_tool_reports_the_outcome_for_the_signed_caller(monkeypatch, outcome, phrase):
     _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
@@ -242,6 +248,8 @@ def test_tool_refuses_external_urls_before_publishing(monkeypatch):
 def test_tool_reports_publish_failure_without_claiming_a_move(monkeypatch):
     _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
 
+    _tool(monkeypatch)
+
     async def broken(event):
         raise ConnectionError("down")
 
@@ -265,3 +273,21 @@ def test_tool_refuses_a_bad_task_or_no_target(monkeypatch):
     assert "task must be" in asyncio.run(ui_tools.ui_navigate(bot_id="vex", task="../x"))["error"]
     assert "task=TASK-N" in asyncio.run(ui_tools.ui_navigate(bot_id="vex"))["error"]
     assert sent == []
+
+
+@pytest.mark.parametrize("path,opened", [
+    ("/avatar", "/avatar/vex"), ("/chat", "/chat/vex"), ("/avatar/byte", "/avatar/byte"), ("/tasks", "/tasks"),
+])
+def test_bare_avatar_and_chat_mean_the_calling_bots_own(monkeypatch, path, opened):
+    _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
+    sent = _tool(monkeypatch)
+    assert asyncio.run(ui_tools.ui_navigate(bot_id="vex", path=path))["path"] == opened
+    assert sent[0]["path"] == opened
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_the_event_says_whether_the_user_is_on_a_call_with_the_bot(monkeypatch, live):
+    _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
+    sent = _tool(monkeypatch, on_call=live)
+    asyncio.run(ui_tools.ui_navigate(bot_id="vex", path="/tasks"))
+    assert sent[0]["on_call"] is live

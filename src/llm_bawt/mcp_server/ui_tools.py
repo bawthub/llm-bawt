@@ -13,6 +13,7 @@ from llm_bawt.bot_access import BotAccessError
 from llm_bawt.task_refs import task_ref
 
 from .bot_access_identity import signed_caller
+from .call_tools import on_call
 from .registry import mcp
 from .tool_access import Access
 from ..redis_clients import connect_async, redis_url
@@ -26,7 +27,10 @@ _RESULTS = {
                    "The link stays in your chat.",
     nav.UNCONFIRMED: "An app window accepted the request but did not confirm the move; "
                      "don't assume the user now sees {path}. The link stays in your chat.",
+    nav.NO_PAGE: "The app has no page at {path}; the user was not moved.",
 }
+#: Bare, these mean the calling bot's own page (TASK-4510).
+_OWN_PAGES = ("/avatar", "/chat")
 
 
 async def _publish(event: dict) -> str:
@@ -43,9 +47,9 @@ async def _publish(event: dict) -> str:
 @mcp.tool(
     access=Access.NOT_HISTORY,
     description=(
-        "Move the user's app view to an in-app path beside your chat. For a task card pass "
-        "task=TASK-N (no path): its popup opens over their current page. Phones get a link "
-        "instead. outcome says if it happened."
+        "Move the user's app view to an in-app path beside your chat; /avatar shows your avatar, "
+        "/chat your chat. task=TASK-N (no path) opens that card's popup over their page. "
+        "Phones move only in a live call with you, else get a link. outcome says if it happened."
     ),
 )
 async def ui_navigate(bot_id: str, path: str | None = None, reason: str | None = None,
@@ -67,13 +71,16 @@ async def ui_navigate(bot_id: str, path: str | None = None, reason: str | None =
         clean = nav.clean_path(path or "")
         if clean is None:
             return {"error": "give task=TASK-N for a card, or path as an in-app path such as /tasks?view=board"}
+        if clean in _OWN_PAGES:
+            clean = f"{clean}/{bot_id}"
     if reason and len(reason) > nav.MAX_REASON:
         return {"error": f"reason must be at most {nav.MAX_REASON} characters"}
     try:
         caller = signed_caller(bot_id)
     except BotAccessError as error:
         return {"error": error.code}
-    event = nav.new_event(bot_id=bot_id, user_id=caller.user_id, path=clean, reason=reason, task=ref)
+    event = nav.new_event(bot_id=bot_id, user_id=caller.user_id, path=clean, reason=reason, task=ref,
+                          on_call=bool(caller.user_id) and await on_call(caller.user_id, bot_id))
     try:
         outcome = await _publish(event)
     except Exception:

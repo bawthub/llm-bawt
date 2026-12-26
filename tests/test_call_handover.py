@@ -203,3 +203,19 @@ def test_a_refused_move_tells_the_bot_it_still_has_the_call(tool, answer):
     tool.answer = answer
     result = tool.call()
     assert not result["moved"] and "still with you" in result["message"]
+
+
+@pytest.mark.parametrize("sessions, live", [
+    ([{"user_id": "Sample", "bot_id": "ada"}], True),
+    ([{"user_id": "other", "bot_id": "ada"}, {"user_id": "sample", "bot_id": "max"}], False),
+    ([{"user_id": None, "bot_id": None}], False), ([], False), (RuntimeError("down"), False),
+])
+def test_a_live_call_is_the_users_own_with_that_bot(monkeypatch, sessions, live):
+    async def server(method, path, *, seconds, body=None):
+        assert (method, path) == ("GET", "sessions")
+        if isinstance(sessions, Exception):
+            raise sessions
+        return {"sessions": sessions}
+
+    monkeypatch.setattr(call_tools, "_voice_server", server)
+    assert asyncio.run(call_tools.on_call("sample", "Ada")) is live

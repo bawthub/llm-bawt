@@ -22,6 +22,7 @@ from .tool_access import Access
 log = logging.getLogger(__name__)
 
 SWITCH_SECONDS = 10
+LOOKUP_SECONDS = 2
 
 _REFUSED = {
     "not_on_call": "You are not on a call with the user, so nothing was moved.",
@@ -51,19 +52,34 @@ def _find(caller, trigger: str, asked: str) -> tuple[str | None, str | None, boo
     return found[0], own, private, [], turn_messages(engine, caller.bot_id, trigger)
 
 
-async def _request_switch(body: dict) -> dict:
+async def _voice_server(method: str, path: str, *, seconds: float, body: dict | None = None) -> dict:
     import httpx
     from agent_bridge.shared_tls import shared_tls
 
     from llm_bawt.bawthub_auth import service_auth
 
     async with httpx.AsyncClient(verify=shared_tls()) as http:
-        response = await http.post(
-            BASE_URL.rstrip("/") + "/api/v1/internal/voice/calls/switch",
+        response = await http.request(
+            method, BASE_URL.rstrip("/") + "/api/v1/internal/voice/" + path,
             headers={"X-Agent-Cron": "call-switch"},
-            json=body, timeout=SWITCH_SECONDS, auth=service_auth())
+            json=body, timeout=seconds, auth=service_auth())
         response.raise_for_status()
         return response.json()
+
+
+async def _request_switch(body: dict) -> dict:
+    return await _voice_server("POST", "calls/switch", seconds=SWITCH_SECONDS, body=body)
+
+
+async def on_call(user_id: str, bot_id: str) -> bool:
+    """Whether the user is on a live call with this bot. False when the voice server can't say."""
+    try:
+        sessions = (await _voice_server("GET", "sessions", seconds=LOOKUP_SECONDS))["sessions"]
+    except Exception as error:
+        log.warning("live calls could not be read: %s", type(error).__name__)
+        return False
+    want = (user_id.lower(), bot_id.lower())
+    return any(((s.get("user_id") or "").lower(), (s.get("bot_id") or "").lower()) == want for s in sessions)
 
 
 @mcp.tool(
