@@ -96,15 +96,15 @@ async def ask(*, bot_id: str, user_id: str, turn_id: str) -> dict[str, Any]:
 
 @_one_at_a_time
 async def dismiss(*, turn_id: str, user_id: str) -> dict[str, Any]:
-    """"Not now" to what that turn asked that person."""
+    """"Not now" to what that turn asked that person; the state, and whether a request was ``dismissed``."""
     def write():
         with get_shared_engine(Config()).begin() as conn:
-            requests.dismiss(conn, turn_id=turn_id, user_id=user_id)
-            return state_of(conn)
+            dismissed = requests.dismiss(conn, turn_id=turn_id, user_id=user_id)
+            return state_of(conn), dismissed
 
-    state = await asyncio.to_thread(write)
+    state, dismissed = await asyncio.to_thread(write)
     await _publish(state)
-    return state
+    return {**state, "dismissed": dismissed}
 
 
 @_one_at_a_time

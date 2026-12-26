@@ -2,8 +2,8 @@
 
 ``GET /v1/admin/computer-access`` answers ``{allowed, changed_at,
 changed_by, requests}``; ``PUT`` sets ``{allowed, actor}``; ``POST /dismiss``
-turns down one request. Every open window gets the new state as
-``computer_access_changed``.
+turns down one request and adds ``dismissed``, whether there was one. Every open
+window gets the new state as ``computer_access_changed``.
 
 ``POST /v1/computer-access/requests`` is the bots' side: a signed turn asks
 (TASK-4520). It never changes the switch.

@@ -37,10 +37,14 @@ def waiting(conn) -> list[dict[str, Any]]:
     return [dict(row) for row in conn.execute(_WAITING).mappings()]
 
 
+def _card_of(conn, turn_id: str) -> str | None:
+    """The card the turn worked on; one it only edited doesn't count."""
+    return next((t.task_ref for t in resolve_turn_tasks(conn, turn_ids=[turn_id]) if t.source != MUTATION), None)
+
+
 def add(conn, *, bot_id: str, user_id: str, turn_id: str) -> tuple[str | None, str | None]:
     """Record the turn's request; ``(card it was working on, reply it asks in)``."""
-    # A turn that only edited a card isn't working on it.
-    task = next((t.task_ref for t in resolve_turn_tasks(conn, turn_ids=[turn_id]) if t.source != MUTATION), None)
+    task = _card_of(conn, turn_id)
     # The reply's id is set before its turn starts; its row is saved when the turn ends.
     message_id = conn.execute(text("SELECT assistant_message_id FROM turn_logs WHERE id = :turn AND bot_id = :bot"),
                               {"turn": turn_id, "bot": bot_id}).scalar()
@@ -53,13 +57,22 @@ def add(conn, *, bot_id: str, user_id: str, turn_id: str) -> tuple[str | None, s
     return task, message_id
 
 
-def dismiss(conn, *, turn_id: str, user_id: str) -> None:
-    """"Not now" to what that turn asked: plain chat forgets the request; a card's keeps waiting, off Home."""
+def dismiss(conn, *, turn_id: str, user_id: str) -> bool:
+    """"Not now" to what that turn asked: plain chat forgets the request; a card's keeps waiting, off Home.
+
+    False when that person has no such request.
+    """
     who = {"turn": turn_id, "user": user_id}
-    conn.execute(text("DELETE FROM computer_access_requests"
-                      " WHERE turn_id = :turn AND user_id = :user AND task_ref = ''"), who)
-    conn.execute(text("UPDATE computer_access_requests SET dismissed_at = now()"
-                      " WHERE turn_id = :turn AND user_id = :user AND dismissed_at IS NULL"), who)
+    # Asking again put a newer turn on the row (TASK-4532), so an older one finds it by its bot and card.
+    bot = conn.execute(text(
+        "SELECT bot_id FROM turn_logs WHERE id = :turn AND user_id = :user AND NOT EXISTS"
+        " (SELECT 1 FROM computer_access_requests WHERE turn_id = :turn AND user_id = :user)"), who).scalar()
+    who |= {"bot": bot, "task": (_card_of(conn, turn_id) or "") if bot else ""}
+    theirs = "user_id = :user AND (turn_id = :turn OR (bot_id = :bot AND task_ref = :task))"
+    forgot = conn.execute(text(f"DELETE FROM computer_access_requests WHERE {theirs} AND task_ref = ''"), who)
+    put_off = conn.execute(text("UPDATE computer_access_requests SET dismissed_at = COALESCE(dismissed_at, now())"
+                                f" WHERE {theirs}"), who)
+    return bool(forgot.rowcount or put_off.rowcount)
 
 
 def drop(conn, *, bot_id: str, user_id: str, turn_id: str) -> bool:

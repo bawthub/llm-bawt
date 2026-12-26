@@ -192,6 +192,24 @@ def test_not_now_forgets_a_chat_request_and_keeps_a_cards_waiting_off_home(world
     assert _notices(world) == [("loopy", CARD)]
 
 
+@pytest.mark.parametrize("card, other", [(CARD, "TASK-8"), (None, CARD)])
+def test_not_now_on_an_older_question_answers_the_newer_one_too(world, card, other):
+    older, newer, elsewhere = world.turn(task=card), world.turn(task=card), world.turn(task=other)
+    for turn in (older, newer, elsewhere):
+        world.ask(turn)
+
+    def not_now(turn, user="sam"):
+        state = asyncio.run(changes.dismiss(turn_id=turn, user_id=user))
+        assert "dismissed" not in world.published[-1]
+        return state["dismissed"], [r["turn_id"] for r in state["requests"]]
+
+    assert not_now(older, "alex") == (False, [newer, elsewhere])
+    assert not_now(older) == (True, [elsewhere])
+    assert [r["turn_id"] for r in changes.read_state()["requests"]] == [elsewhere]
+    assert not_now(newer) == (card is not None, [elsewhere])  # plain chat forgot it; the card's still waits
+    assert not_now("turn-unknown") == (False, [elsewhere])
+
+
 def test_a_new_chat_drops_what_the_old_one_asked(world):
     left, task_thread = world.turn(), world.turn(chat="archived")
     world.ask(left)
