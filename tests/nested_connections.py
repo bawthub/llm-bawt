@@ -94,6 +94,7 @@ def one_connection_at_a_time():
     """Fail a test whose application code needs two pool connections at once."""
     with record() as found:
         yield
-    # Seeding the prompt catalog happens once, on a process's first prompt read.
-    found = [nested for nested in found if not any("._seed_defaults_once:" in frame for frame in nested.opened)]
+    # A process's first use loads the prompt catalog and the bot list; startup does both.
+    found = [nested for nested in found if not any(
+        name in frame for frame in nested.opened for name in ("._seed_defaults_once:", "._load_bots_config"))]
     assert not found, "\n".join(map(str, found))

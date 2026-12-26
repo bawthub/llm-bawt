@@ -212,31 +212,32 @@ def list_scheduled_jobs(
 
         latest_runs = _latest_runs_by_job(session, [job.id for job in jobs])
 
-        items: list[ScheduledJobInfo] = []
-        for job in jobs:
-            latest_run = latest_runs.get(job.id)
-            described = JobParameterRegistry.describe(
-                job.job_type, job.config_json, config=_parameter_config(job.job_type))
+    # Describing a job reads settings on their own connection, so this one is given back first.
+    items: list[ScheduledJobInfo] = []
+    for job in jobs:
+        latest_run = latest_runs.get(job.id)
+        described = JobParameterRegistry.describe(
+            job.job_type, job.config_json, config=_parameter_config(job.job_type))
 
-            items.append(
-                ScheduledJobInfo(
-                    id=job.id,
-                    job_type=job.job_type.value if hasattr(job.job_type, "value") else str(job.job_type),
-                    bot_id=job.bot_id,
-                    enabled=job.enabled,
-                    **(described if limited is None else _without_identities(described)),
-                    interval_minutes=job.interval_minutes,
-                    last_run_at=job.last_run_at,
-                    next_run_at=job.next_run_at,
-                    created_at=job.created_at,
-                    last_status=(
-                        latest_run.status.value if latest_run and hasattr(latest_run.status, "value")
-                        else (str(latest_run.status) if latest_run else None)
-                    ),
-                    last_duration_ms=latest_run.duration_ms if latest_run else None,
-                    last_error=latest_run.error_message if latest_run and limited is None else None,
-                )
+        items.append(
+            ScheduledJobInfo(
+                id=job.id,
+                job_type=job.job_type.value if hasattr(job.job_type, "value") else str(job.job_type),
+                bot_id=job.bot_id,
+                enabled=job.enabled,
+                **(described if limited is None else _without_identities(described)),
+                interval_minutes=job.interval_minutes,
+                last_run_at=job.last_run_at,
+                next_run_at=job.next_run_at,
+                created_at=job.created_at,
+                last_status=(
+                    latest_run.status.value if latest_run and hasattr(latest_run.status, "value")
+                    else (str(latest_run.status) if latest_run else None)
+                ),
+                last_duration_ms=latest_run.duration_ms if latest_run else None,
+                last_error=latest_run.error_message if latest_run and limited is None else None,
             )
+        )
 
     return ScheduledJobsResponse(
         jobs=items,
