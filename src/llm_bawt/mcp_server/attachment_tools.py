@@ -47,12 +47,18 @@ TEXT_CHUNK_CHARS = 20_000
 MAX_FILE_BYTES = 100 * 1024 * 1024
 
 
-def _read_attached_text(asset_id: str, start: int) -> dict[str, Any] | None:
-    """A chunk of an attached file's text, or None when the upload is a picture (or unknown)."""
+def _read_attached_text(ref: str, start: int) -> dict[str, Any] | None:
+    """A chunk of an attached file's text, or None when ``ref`` is a picture or names no chat upload."""
     from llm_bawt.media import get_media_store
     from llm_bawt.media.object_store import BlobBackendUnavailable
     from llm_bawt.memory.storage import get_storage
 
+    try:
+        asset_id, _stored = parse_image_ref(ref)
+    except ImageRefError:
+        return None  # reported when it is loaded as a picture
+    if not asset_id:
+        return None
     store = get_media_store()
     asset = store.stat(asset_id)
     if asset is None or asset.kind == "image":
@@ -142,10 +148,7 @@ async def _task_image_refs(task_ref: str) -> list[str]:
 @mcp.tool(
     name="attachment_get",
     access=Access.NOT_HISTORY,
-    description=(
-        "See an uploaded image (ma_ id, upload URL/path, or TASK-N for its card images) or read a "
-        "text file or PDF on the message you are answering."
-    ),
+    description="See an uploaded image (ma_ id, URL/path, TASK-N) or read this message's text files and PDFs.",
     published_fields=("ref", "text_from"),  # max_images is named when images were left out
     structured_output=False,
     annotations=ToolAnnotations(readOnlyHint=True),
@@ -170,12 +173,10 @@ async def attachment_get(ref: str, max_images: int = 4, text_from: int = 0) -> l
             if not refs:
                 return [{"ref": value.upper(), "images": 0, "note": "this task has no images"}]
         else:
-            asset_id, _stored = parse_image_ref(value)
-            if asset_id:
-                chunk = await asyncio.to_thread(_read_attached_text, asset_id, max(0, int(text_from or 0)))
-                if chunk is not None:
-                    return [{"ref": value, **chunk}]
             refs = [value]
+            chunk = await asyncio.to_thread(_read_attached_text, value, max(0, int(text_from or 0)))
+            if chunk is not None:
+                return [{"ref": value, **chunk}]
     except ImageRefError as exc:
         return [{"ref": value, "error": str(exc)}]
     except httpx.HTTPError as exc:

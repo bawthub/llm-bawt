@@ -14,7 +14,7 @@ from llm_bawt.mcp_server import server as _server  # noqa: F401 - registers the 
 from llm_bawt.mcp_server import attachment_tools
 from llm_bawt.media import file_text as module
 from llm_bawt.media.file_text import NoText, file_text
-from llm_bawt.service.chat_turn_files import locked_turn_files
+from llm_bawt.media.attached_files import locked_turn_files
 from tests.support.pdf import pdf
 
 ASSET = "ma_" + "0" * 26

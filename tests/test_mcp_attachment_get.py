@@ -35,6 +35,7 @@ def fetched(monkeypatch):
 
     monkeypatch.setattr(attachment_tools, "_fetch_task_upload", fetch)
     monkeypatch.setattr(attachment_tools, "_read_chat_upload", lambda asset_id: PNG)
+    monkeypatch.setattr(attachment_tools, "_read_attached_text", lambda ref, start: None)
     return calls
 
 

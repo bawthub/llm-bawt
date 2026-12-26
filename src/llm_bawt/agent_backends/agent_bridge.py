@@ -377,7 +377,7 @@ class AgentBridgeBackend(AgentBackend):
             # TASK-4511: the bot can't open files then, so it gets their text.
             if computer_state is not None and attachments and not is_session_command(
                     prompt, config.get("bridge_reset_action")):
-                from ..service.chat_turn_files import locked_turn_files
+                from ..media.attached_files import locked_turn_files
 
                 prompt, attachments = locked_turn_files(
                     prompt, attachments, window=_number(config.get("context_window")),
