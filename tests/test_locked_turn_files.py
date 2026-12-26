@@ -85,15 +85,16 @@ def upload(monkeypatch):
                             read_variant=lambda _id, _variant: (b"a" * 20_000 + b"b" * 30_000, "text/plain"))
     asked = []
 
-    def user_attached(asset_id, *, user_id):
-        asked.append((asset_id, user_id))
-        return user_id == "ann"
+    def user_attached(asset_id, *, message_id, user_id):
+        asked.append((asset_id, message_id, user_id))
+        return message_id == "now"
 
-    caller = SimpleNamespace(bot_id="helper", user_id="ann")
+    caller = SimpleNamespace(bot_id="helper", user_id="ann", message="now")
     monkeypatch.setattr("llm_bawt.media.get_media_store", lambda: store)
     monkeypatch.setattr("llm_bawt.memory.storage.get_storage", lambda: SimpleNamespace(
         get_backend=lambda _bot: SimpleNamespace(user_attached=user_attached)))
     monkeypatch.setattr(attachment_tools, "signed_caller", lambda: caller)
+    monkeypatch.setattr(attachment_tools, "current_turn_trigger_message_id", lambda _bot, _user: caller.message)
     monkeypatch.setattr("llm_bawt.mcp_server.media_generation_tools._caller_bot", lambda: caller.bot_id)
     return SimpleNamespace(asset=asset, caller=caller, asked=asked)
 
@@ -107,14 +108,15 @@ def test_attachment_get_pages_through_an_attached_file(upload):
     assert first["text"] == "a" * 20_000 and first["text_next"] == 20_000
     last = _get(text_from=40_000)
     assert last["text"] == "b" * 10_000 and last["text_next"] is None and "note" not in last
-    assert upload.asked[0] == (ASSET, "ann")
+    assert upload.asked[0] == (ASSET, "now", "ann")
 
 
 def test_attachment_get_refuses_any_other_file(upload, monkeypatch):
-    upload.caller.user_id = "bob"
-    assert "isn't a file attached in this chat" in _get()["error"]
-    upload.caller.user_id, upload.asset.private_bot_id = "ann", "secret"
-    assert "isn't a file attached in this chat" in _get()["error"]
+    for message in ("another message", None):
+        upload.caller.message = message
+        assert "isn't a file on the message" in _get()["error"]
+    upload.caller.message, upload.asset.private_bot_id = "now", "secret"
+    assert "isn't a file on the message" in _get()["error"]
 
     def unsigned():
         raise BotAccessError("caller_unverified")

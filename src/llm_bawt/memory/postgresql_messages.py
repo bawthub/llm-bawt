@@ -89,15 +89,15 @@ class PostgreSQLMessageMixin:
                 result[row["id"]] = list(refs)
         return result
 
-    def user_attached(self, asset_id: str, *, user_id: str) -> bool:
-        """Whether this user put this upload on a message in this bot's chats."""
+    def user_attached(self, asset_id: str, *, message_id: str, user_id: str) -> bool:
+        """Whether this upload is on this message, one of this user's to this bot."""
         from .read_scope import history_owner_clause
 
-        params: dict[str, Any] = {"ref": json.dumps([{"asset_id": asset_id}])}
+        params: dict[str, Any] = {"message": message_id, "ref": json.dumps([{"asset_id": asset_id}])}
         owner = history_owner_clause(params, bot_id=self.bot_id, user_id=user_id)
         with self.engine.connect() as conn:
             return conn.execute(text(
-                f"SELECT 1 FROM {self._messages_table_name} WHERE role = 'user'"
+                f"SELECT 1 FROM {self._messages_table_name} WHERE id = :message AND role = 'user'"
                 f" AND attachments @> CAST(:ref AS jsonb) AND {owner} LIMIT 1"), params).first() is not None
 
     def get_reasoning_for_message_ids(self, message_ids: list[str]) -> dict[str, str | None]:

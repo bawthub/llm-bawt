@@ -136,7 +136,7 @@ def test_lookup_by_id_returns_only_its_scope(rows, user, scope):
             assert sorted(seen) == sorted(expected)
 
 
-def test_only_the_user_who_attached_a_file_has_it_in_that_chat(rows):
+def test_a_file_is_only_found_on_its_own_message_by_its_user(rows):
     """TASK-4511: what attachment_get may read as text."""
     with rows.engine.begin() as conn:
         conn.execute(text("ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachments jsonb"))
@@ -146,5 +146,6 @@ def test_only_the_user_who_attached_a_file_has_it_in_that_chat(rows):
                          {"id": row_id, "refs": f'[{{"asset_id": "{asset}", "kind": "file"}}]'})
     reader = PostgreSQLMessageMixin()
     reader.engine, reader.bot_id, reader._messages_table_name = rows.engine, "pub", "messages"
-    assert [a for a in ("ma_mine", "ma_bots", "ma_theirs", "ma_private", "ma_none")
-            if reader.user_attached(a, user_id=USER)] == ["ma_mine"]
+    on = {"human": "ma_mine", "reply": "ma_bots", "other_user": "ma_theirs", "in_private": "ma_private"}
+    assert [m for m, asset in on.items() if reader.user_attached(asset, message_id=m, user_id=USER)] == ["human"]
+    assert not reader.user_attached("ma_mine", message_id="in_archived", user_id=USER)

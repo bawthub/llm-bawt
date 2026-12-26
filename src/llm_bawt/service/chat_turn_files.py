@@ -130,7 +130,7 @@ def locked_turn_files(prompt: str, attachments: list | None, *, window: Any = No
         lines.append(f"- {lost} image(s): you can't see them, they could not be loaded")
     left = _room(window)
     for index, entry in enumerate(files):
-        # Another turn can read on only in a file that is stored.
+        # Only a stored file can be read on in, and only during this turn.
         ref = None if private_session or entry.get("no_store") else entry.get("asset_id")
         shown, used = _text_lines(
             base64.b64decode(entry.get("content") or ""), entry.get("filename"), entry.get("mimeType"),
@@ -163,7 +163,7 @@ def _text_lines(raw: bytes, name: Any, mime: str | None, room: int, *,
         status = "its full text follows"
     else:
         rest = (f'read on with the {TEXT_TOOL} tool, ref "{ref}" and text_from {len(shown)}, if the answer '
-                "may be further in" if ref else "the rest was cut, so say so if it matters")
+                "may be further in; that works only while answering this message" if ref else "the rest was cut, so say so if it matters")
         status = (f"its first {len(shown)}{f' of {len(text)}' if complete else ''} characters follow; {rest}")
     body = _CLOSE_TAG.sub(r"<\\/\1", shown)
     return [_line(name, mime, len(raw), status),

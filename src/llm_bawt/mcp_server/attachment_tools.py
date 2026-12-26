@@ -11,7 +11,7 @@ an MCP image block, which works in every harness and in headless runs.
   which is what vision inlining uses elsewhere).
 - Task-UI uploads are fetched from BawtHub's serve route on its internal
   address (``service_urls.web_url``), which needs no sign-in.
-- A text file or PDF the user attached in the calling bot's own chat comes back
+- A text file or PDF attached to the message the calling turn answers comes back
   as text, a chunk at a time. No other stored file can be read this way.
 - A task reference returns that card's images, up to ``max_images``.
 """
@@ -31,7 +31,7 @@ from llm_bawt.media.file_text import NoText, file_text
 from llm_bawt.service_urls import web_url
 from llm_bawt.task_refs import short_task_ref
 
-from .bot_access_identity import signed_caller
+from .bot_access_identity import current_turn_trigger_message_id, signed_caller
 from .media_generation_tools import may_read_asset
 from .registry import mcp
 from .tool_access import Access
@@ -61,9 +61,10 @@ def _read_attached_text(asset_id: str, start: int) -> dict[str, Any] | None:
         caller = signed_caller()
     except BotAccessError as exc:
         raise ImageRefError("a file's text can only be read by a bot in its own turn") from exc
-    if not may_read_asset(store, asset_id) or not get_storage().get_backend(caller.bot_id).user_attached(
-            asset_id, user_id=caller.user_id):
-        raise ImageRefError(f"upload {asset_id} isn't a file attached in this chat")
+    message_id = current_turn_trigger_message_id(caller.bot_id, caller.user_id)
+    if not message_id or not may_read_asset(store, asset_id) or not get_storage().get_backend(
+            caller.bot_id).user_attached(asset_id, message_id=message_id, user_id=caller.user_id):
+        raise ImageRefError(f"upload {asset_id} isn't a file on the message you are answering")
     if (asset.size_bytes or 0) > MAX_FILE_BYTES:
         raise ImageRefError(f"{asset_id} is larger than 100 MB")
     end = start + TEXT_CHUNK_CHARS
@@ -143,8 +144,9 @@ async def _task_image_refs(task_ref: str) -> list[str]:
     access=Access.NOT_HISTORY,
     description=(
         "See an uploaded image (ma_ id, upload URL/path, or TASK-N for its card images) or read a "
-        "text file or PDF attached in this chat."
+        "text file or PDF on the message you are answering."
     ),
+    published_fields=("ref", "text_from"),  # max_images is named when images were left out
     structured_output=False,
     annotations=ToolAnnotations(readOnlyHint=True),
 )
@@ -155,7 +157,7 @@ async def attachment_get(ref: str, max_images: int = 4, text_from: int = 0) -> l
     or ``/api/uploads/serve/…``, with or without the BawtHub host), or a
     task (``TASK-N``) to load that card's images (in stored order, at most
     ``max_images``, capped at 8). No host or sign-in needed.
-    A text file or PDF the user attached in your chat with them returns
+    A text file or PDF on the message this turn answers returns
     ``text``, 20,000 characters from ``text_from``; pass ``text_next`` to read on.
     Returns image blocks plus a short info entry; a reference that can't be
     loaded comes back as ``{"ref", "error"}`` without failing the others.
@@ -195,4 +197,5 @@ async def attachment_get(ref: str, max_images: int = 4, text_from: int = 0) -> l
     info: dict[str, Any] = {"ref": value, "images": len(blocks), "items": loaded}
     if len(refs) > limit:
         info["omitted"] = len(refs) - limit
+        info["note"] = f"max_images, up to {MAX_IMAGES_CAP}, loads more"
     return [*blocks, info]
