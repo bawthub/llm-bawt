@@ -10,7 +10,7 @@ from llm_bawt.utils.config import Config
 
 @pytest.fixture(autouse=True)
 def no_owner(monkeypatch):
-    monkeypatch.setattr("llm_bawt.delivery.user.install_owner_id", lambda: "")
+    monkeypatch.setattr("llm_bawt.delivery.user.install_owner_id", lambda _connection=None: "")
 
 
 @pytest.mark.parametrize("configured", [None, "", "   "])

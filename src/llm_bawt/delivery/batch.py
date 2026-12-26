@@ -102,8 +102,8 @@ def last_text(payload: dict[str, Any]) -> str | None:
     return content if isinstance(content, str) else None
 
 
-def plain(row: dict[str, Any], *, user_id: str, config) -> bool:
-    """Whether ``row`` may share a turn with other rows."""
+def plain(row: dict[str, Any], *, user_id: str, config, connection=None) -> bool:
+    """Whether ``row`` may share a turn with other rows. A caller holding a ``connection`` passes it."""
     from .user import resolve_delivery_user
 
     payload, meta = _as_dict(row.get("payload_json")), _as_dict(row.get("metadata_json"))
@@ -124,7 +124,7 @@ def plain(row: dict[str, Any], *, user_id: str, config) -> bool:
     if last_text(payload) is None:
         return False
     try:
-        return resolve_delivery_user(config, payload.get("user")) == user_id
+        return resolve_delivery_user(config, payload.get("user"), connection=connection) == user_id
     except ValueError:
         return False
 
@@ -139,7 +139,7 @@ def take_followers(conn, head: dict[str, Any], *, user_id: str, config) -> list[
     from ..service.approval_fanout import claim_fence
 
     head_text = last_text(_as_dict(head.get("payload_json")))
-    if head_text is None or not plain(head, user_id=user_id, config=config):
+    if head_text is None or not plain(head, user_id=user_id, config=config, connection=conn):
         return []
     rows = conn.execute(sa_text("""
         SELECT * FROM inter_bot_deliveries
@@ -154,7 +154,8 @@ def take_followers(conn, head: dict[str, Any], *, user_id: str, config) -> list[
     total = len(head_text)
     for row in rows:
         if (row["status"] != "QUEUED" or row.get("delivery_mode") is not None
-                or row.get("next_retry_at") is not None or not plain(row, user_id=user_id, config=config)):
+                or row.get("next_retry_at") is not None
+                or not plain(row, user_id=user_id, config=config, connection=conn)):
             break
         if row["available_at"] > datetime.now(timezone.utc):
             break

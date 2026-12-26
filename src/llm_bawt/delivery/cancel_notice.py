@@ -103,10 +103,8 @@ class CancelNoticePump(NoticePump):
 
     def _decide(self, candidate: dict[str, Any]) -> DeliveryRecord | bool:
         """Stamp one row and notify its sender, in one transaction."""
-        from ..default_user import default_user_id
         from ..utils.bot_lock import lock_target  # turn_admission imports the delivery store
 
-        default_user_id(self.store.config)  # cached now, so _notice_user needs no second connection
         with self.engine.begin() as conn:
             for bot_id in sorted({candidate["target_bot_id"], candidate["sender_bot_id"]}):
                 lock_target(conn, bot_id)
@@ -132,7 +130,7 @@ class CancelNoticePump(NoticePump):
             return None
         payload = row["payload_json"] if isinstance(row["payload_json"], dict) else {}
         try:
-            return resolve_delivery_user(self.store.config, payload.get("user"))
+            return resolve_delivery_user(self.store.config, payload.get("user"), connection=conn)
         except ValueError:
             log.warning("cancelled delivery %s has no user to scope a notice to; skipped", row["id"])
             return None

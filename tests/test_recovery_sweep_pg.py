@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.service.recovery.sweep import RECOVERY_LOCK_KEY, RecoverySweep, StartupRecoveryCheck
+from llm_bawt.service.recovery.sweep import RECOVERY_LOCK_KEY, RecoverySweep, StartupRecoveryCheck, SweepLock
 from llm_bawt.service.turn_logs import TurnLogStore
 from tests.test_inter_bot_delivery import _enqueue, delivery_store  # noqa: F401  (fixture)
 from tests.test_purge_ops_pg import _dispatching, _ops_run
@@ -362,15 +362,11 @@ def test_a_mutating_pass_skips_while_another_holds_the_sweep(delivery_store):  #
 def test_a_slow_pass_keeps_the_sweep_lock(delivery_store):  # noqa: F811
     """The idle-transaction limit ended a slow pass's hold midway (TASK-4364)."""
     store, _, _ = delivery_store
-    sweep = RecoverySweep(store.engine)
     limit = sa_text("SELECT current_setting('idle_in_transaction_session_timeout')")
-    hold = sweep._try_cluster_lock()
-    assert hold[0].execute(limit).scalar() == "0"
-    assert sweep._try_cluster_lock() is None
-    sweep._release_cluster_lock(hold)
-    again = sweep._try_cluster_lock()
-    assert again is not None
-    sweep._release_cluster_lock(again)
+    lock = SweepLock(store.engine)
+    assert lock.acquire()
+    assert lock._conn.execute(limit).scalar() == "0"
+    lock.release()
 
 
 def test_unknown_steps_are_refused(delivery_store):  # noqa: F811

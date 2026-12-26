@@ -1,18 +1,24 @@
 """Reads on a caller's connection, and long-held locks outside the pool (TASK-4371)."""
 from __future__ import annotations
 
+import asyncio
+import threading
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 
+from llm_bawt import default_user
+from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.ops.store import OpsStore
 from llm_bawt.prompts.registry import get_prompt_resolver
 from llm_bawt.prompts.text import prompt_text
 from llm_bawt.runtime_settings import RuntimeSettingsStore
-from llm_bawt.service.recovery.sweep import RecoverySweep
+from llm_bawt.service.recovery.sweep import RecoverySweep, SweepLock
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.utils.db import read_session
 from tests.pg_isolation import require_test_db_config
+from tests.support.gates import gated  # noqa: F401  (fixture)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 
@@ -64,14 +70,65 @@ def test_a_held_preflight_lock_takes_no_pool_slot_and_ends_with_its_block():
 
 
 def test_a_held_sweep_lock_takes_no_pool_slot_and_ends_on_release():
-    store = TurnLogStore(require_test_db_config())
-    sweep = RecoverySweep.__new__(RecoverySweep)
-    sweep.engine = store.engine
-    before = store.engine.pool.checkedout()
-    hold = sweep._try_cluster_lock()
-    assert hold is not None and store.engine.pool.checkedout() == before
-    assert sweep._try_cluster_lock() is None
-    sweep._release_cluster_lock(hold)
-    again = sweep._try_cluster_lock()
-    assert again is not None
-    sweep._release_cluster_lock(again)
+    engine = TurnLogStore(require_test_db_config()).engine
+    before = engine.pool.checkedout()
+    lock = SweepLock(engine)
+    assert lock.acquire() and engine.pool.checkedout() == before
+    assert not SweepLock(engine).acquire()
+    lock.release()
+    again = SweepLock(engine)
+    assert again.acquire()
+    again.release()
+
+
+def test_a_pass_cancelled_while_taking_the_sweep_lock_leaves_it_free(monkeypatch):
+    engine = TurnLogStore(require_test_db_config()).engine
+    acquiring, cancelled = threading.Event(), threading.Event()
+    won = []
+    real = SweepLock._connect_and_lock
+
+    def slow(self):
+        acquiring.set()
+        assert cancelled.wait(10)
+        won.append(real(self))
+        return won[-1]
+
+    async def cancel_midway():
+        run = asyncio.create_task(RecoverySweep(engine).run(dry_run=False, steps=["post_check"]))
+        assert await asyncio.to_thread(acquiring.wait, 10)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        cancelled.set()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(SweepLock, "_connect_and_lock", slow)
+        asyncio.run(cancel_midway())  # returns once the acquiring thread has ended
+    assert won[0] is not None and won[0].closed
+    after = SweepLock(engine)
+    assert after.acquire()
+    after.release()
+
+
+def test_a_claim_reads_an_expired_owner_on_its_own_connection(gated, monkeypatch):  # noqa: F811
+    config = require_test_db_config()
+    bot = gated.bot()
+    RuntimeSettingsStore(config).set_value("bot", bot, "inbox_batch", True)
+    deliveries = InterBotDeliveryStore(config)
+    sender = f"{bot}-sender"
+    gated.senders.append(sender)
+    for message in ("one", "two"):
+        deliveries.enqueue(sender_bot_id=sender, target_bot_id=bot, message=message, payload={
+            "messages": [{"role": "user", "content": message}], "bot_id": bot, "stream": True})
+    monkeypatch.setattr(deliveries.config, "DEFAULT_USER", None)
+    monkeypatch.setattr(default_user, "_process_config", lambda: config)
+    monkeypatch.setattr(default_user, "_KNOWN_TTL_S", -1.0)  # every lookup finds the cache expired
+    monkeypatch.setattr(default_user, "_UNKNOWN_TTL_S", -1.0)
+    monkeypatch.setattr(default_user, "_owner", ("", 0.0))
+    settings = RuntimeSettingsStore(config)
+    settings.set_value("global", "*", default_user.INSTALL_OWNER_SETTING, "casey")
+    try:
+        assert deliveries.claim_next(bot, claim_owner="worker", steer_capable=False) is not None
+        assert default_user._owner[0] == "casey"
+    finally:
+        settings.delete_value("global", "*", default_user.INSTALL_OWNER_SETTING)

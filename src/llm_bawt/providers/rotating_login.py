@@ -111,13 +111,25 @@ class RotatingLogin(ABC):
         disconnected account stays disconnected. Never drops the waiting
         renewal: this read may be older than it.
         """
-        unsaved = self._unsaved
+        unsaved = self._unsaved  # before the read, so a renewal saved meanwhile isn't missed
         store = self.store()
-        record = store.load(self.provider) if store else None
+        return self._in_use(store.load(self.provider) if store else None, unsaved)
+
+    def in_use(self, record: ConnectionRecord | None) -> dict | None:
+        """:meth:`load` for a caller that already read the stored ``record``."""
+        return self._in_use(record, self._unsaved)
+
+    def _in_use(self, record: ConnectionRecord | None, unsaved: tuple[str, dict] | None) -> dict | None:
         bundle = self.bundle_of(record) if record else None
         if unsaved and bundle and self.refresh_token(bundle) == unsaved[0]:
             return unsaved[1]
         return bundle
+
+    def refused(self, record: ConnectionRecord | None) -> bool:
+        """Whether the last failed renewal was of the login ``record`` holds."""
+        bundle = self.in_use(record)
+        return bundle is not None and self._failed.still_failing(
+            self.provider, self.refresh_token(bundle)) is not None
 
     def _save(self, spent: str, bundle: dict) -> None:
         """Save a renewed bundle, or keep it for the next try. Caller holds the lock."""

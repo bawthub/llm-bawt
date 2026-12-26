@@ -46,7 +46,7 @@ def owner(monkeypatch):
     """The stored owner; DEFAULT_USER is unset. Set ``.id`` to change it."""
     state = SimpleNamespace(id="casey", reads=0, on_loop=False)
 
-    def read():
+    def read(_connection=None):
         state.reads += 1
         if asyncio._get_running_loop() is not None:
             state.on_loop = True
@@ -102,7 +102,7 @@ def test_the_owner_is_read_from_the_global_setting(monkeypatch):
     store.return_value.get_value.return_value = " casey "
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsStore", store)
     assert default_user._read_owner() == "casey"
-    store.return_value.get_value.assert_called_once_with("global", "*", "install_owner_user_id")
+    store.return_value.get_value.assert_called_once_with("global", "*", "install_owner_user_id", connection=None)
 
 
 # ---- relays ----

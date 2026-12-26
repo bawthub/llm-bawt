@@ -1,8 +1,9 @@
 """Separate app-authorized ChatGPT connection. The app is its sole refresher.
 
-The existing Codex provider/file/broker are deliberately not consulted. A DB
-transaction lock serializes rotating refresh, sign-in replacement and disconnect
-across app workers. A pending browser attempt never replaces an active account.
+The existing Codex provider/file/broker are deliberately not consulted. A process
+lock serializes renewal, sign-in and disconnect; a DB transaction lock extends
+that to sign-in and disconnect in other processes, and a renewal is saved only
+over the login it renewed. A pending browser attempt never replaces an active account.
 """
 from __future__ import annotations
 
@@ -69,10 +70,13 @@ class ChatGPTAppAdapter(ProviderAdapter):
     access_path_keys = ("openai-chatgpt-app",)
     billing_mode = "subscription"
 
-    @contextmanager
-    def _transaction(self):
+    def _require_storage(self):
         if not self.store.available or self.store.durable_key_problem():
             raise auth.SignInError("Protected credential storage is unavailable.")
+
+    @contextmanager
+    def _transaction(self):
+        self._require_storage()
         with _lock, self.store._store.engine.begin() as conn:
             if conn.dialect.name == "postgresql":
                 conn.execute(text("SELECT pg_advisory_xact_lock(1944, 1)"))
@@ -169,7 +173,10 @@ class ChatGPTAppAdapter(ProviderAdapter):
         return {"status": record.status, "connection": record.public()}
 
     def access_token(self, *, rejected_token_sha256: str | None = None):
-        with self._transaction() as conn:
+        self._require_storage()
+        # The process lock keeps sign-in and disconnect out during a renewal. No
+        # transaction is open: the renewal reads and saves on its own connections.
+        with _lock:
             try:
                 bundle = login.refresh(buffer_s=REFRESH_BUFFER_S, force=bool(rejected_token_sha256),
                                        rejected_token_sha256=rejected_token_sha256)
@@ -178,12 +185,8 @@ class ChatGPTAppAdapter(ProviderAdapter):
                 # network/5xx leaves the saved pair intact, never falls back.
                 if error.error in {"invalid_grant", "invalid_refresh_token", "refresh_token_expired",
                                    "refresh_token_invalidated", "refresh_token_reused", "token_expired"}:
-                    record = self.store.load_in(conn, self.id)
-                    record.secret = self._registration(record.secret)
-                    record.status = STATUS_ERROR
-                    self.store.save_in(conn, record)
-                    # Commit the terminal state instead of raising inside the transaction.
-                    return {"state": "reconnect", "access_token": None}
+                    if self._end_refused_login():
+                        return {"state": "reconnect", "access_token": None}
                 raise auth.SignInError("ChatGPT token renewal is unavailable.") from None
             except Exception:
                 raise auth.SignInError("ChatGPT token renewal is unavailable.") from None
@@ -194,6 +197,17 @@ class ChatGPTAppAdapter(ProviderAdapter):
             identity = hashlib.sha256(f"{bundle['client_id']}\0{bundle['subject']}".encode()).hexdigest()
             return {"access_token": bundle["access_token"], "account_id": identity,
                     "expires_at": bundle["expires_at"], "state": "ok"}
+
+    def _end_refused_login(self) -> bool:
+        """Clear the refused tokens, unless another process replaced the login meanwhile."""
+        with self._transaction() as conn:
+            record = self.store.load_in(conn, self.id)
+            if not login.refused(record):
+                return False
+            record.secret = self._registration(record.secret)
+            record.status = STATUS_ERROR
+            self.store.save_in(conn, record)
+            return True
 
     @staticmethod
     def _registration(bundle):
@@ -210,7 +224,7 @@ class ChatGPTAppAdapter(ProviderAdapter):
             if record:
                 try:
                     # A renewal still waiting to be saved holds the live refresh token.
-                    remote = auth.revoke(login.load() or record.secret)
+                    remote = auth.revoke(login.in_use(record) or record.secret)
                 except Exception:
                     remote = False
                 record.secret = self._registration(record.secret)

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import Any
 
@@ -59,6 +60,57 @@ class PurgeOpsStep(RecoveryStep):
         return report
 
 
+class SweepLock:
+    """One pass's hold on the database-wide sweep lock.
+
+    Cancelling a pass doesn't stop the thread that is still acquiring, so
+    ``release`` may come first; ``acquire`` then gives up what it won.
+    """
+
+    def __init__(self, engine):
+        self._engine = engine
+        self._mutex = threading.Lock()
+        self._conn = None
+        self._released = False
+
+    def acquire(self) -> bool:
+        conn = self._connect_and_lock()
+        if conn is None:
+            return False
+        with self._mutex:
+            if not self._released:
+                self._conn = conn
+                return True
+        conn.close()
+        return False
+
+    def release(self) -> None:
+        with self._mutex:
+            self._released = True
+            conn, self._conn = self._conn, None
+        if conn is not None:
+            conn.close()  # rolls back, which ends the transaction-level lock
+
+    def _connect_and_lock(self):
+        conn = self._engine.connect()
+        try:
+            conn.begin()
+            if conn.dialect.name == "postgresql":
+                if not conn.execute(
+                    sa_text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"), {"key": RECOVERY_LOCK_KEY},
+                ).scalar():
+                    conn.close()
+                    return None
+                # This transaction only holds the lock, so it is idle for the whole
+                # pass; a slow one was ended midway by the 30 s limit (TASK-4364).
+                conn.execute(sa_text("SET LOCAL idle_in_transaction_session_timeout = 0"))
+                conn.detach()  # held while the steps take their own, so it must not occupy a pool slot
+            return conn
+        except BaseException:
+            conn.close()
+            raise
+
+
 class RecoverySweep:
     # ``stop_swept_steers`` (TASK-3437) queues steers a Stop withdrew just before
     # the restart.
@@ -93,13 +145,13 @@ class RecoverySweep:
         if self._lock.locked():
             return {"dry_run": False, "busy": True, "steps": []}
         async with self._lock:
-            hold = await asyncio.to_thread(self._try_cluster_lock)
-            if hold is None:
-                return {"dry_run": False, "busy": True, "steps": []}
+            lock = SweepLock(self.engine)
             try:
+                if not await asyncio.to_thread(lock.acquire):
+                    return {"dry_run": False, "busy": True, "steps": []}
                 return await self._run_steps(scope, selected)
-            finally:
-                await asyncio.to_thread(self._release_cluster_lock, hold)
+            finally:  # shielded: a second cancel must not drop a release still waiting for a thread
+                await asyncio.shield(asyncio.to_thread(lock.release))
 
     async def _run_steps(self, scope: SweepScope, steps: list[RecoveryStep]) -> dict[str, Any]:
         reports = []
@@ -120,30 +172,6 @@ class RecoverySweep:
         else:
             logger.debug("recovery sweep %s: %s", scope.stamp.run_id, counts)
         return result
-
-    def _try_cluster_lock(self):
-        conn = self.engine.connect()
-        transaction = conn.begin()
-        if conn.dialect.name == "postgresql" and not conn.execute(
-            sa_text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"), {"key": RECOVERY_LOCK_KEY},
-        ).scalar():
-            transaction.rollback()
-            conn.close()
-            return None
-        if conn.dialect.name == "postgresql":
-            # This transaction only holds the lock, so it is idle for the whole
-            # pass; a slow one was ended midway by the 30 s limit (TASK-4364).
-            conn.execute(sa_text("SET LOCAL idle_in_transaction_session_timeout = 0"))
-            conn.detach()  # held while the steps take their own, so it must not occupy a pool slot
-        return conn, transaction
-
-    @staticmethod
-    def _release_cluster_lock(hold) -> None:
-        conn, transaction = hold
-        try:
-            transaction.rollback()  # ends the transaction: releases the xact lock
-        finally:
-            conn.close()
 
 
 class StartupRecoveryCheck:

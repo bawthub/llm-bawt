@@ -26,6 +26,8 @@ _REAL_CLIENT = httpx.Client
 
 from authlib.integrations.httpx_client._compat import httpx2 as _authlib_httpx  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("one_connection_at_a_time")
+
 
 @pytest.fixture(scope="module")
 def signing_key():
