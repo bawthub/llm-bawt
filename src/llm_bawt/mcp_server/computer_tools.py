@@ -143,8 +143,8 @@ class AccessRequestResult(BaseModel):
 @mcp.tool(
     access=Access.NOT_HISTORY,  # TASK-4073: asks the caller's own user; never changes the switch
     description=(
-        "Computer access off? Puts a card in chat asking the user to turn it on. purpose: one "
-        "plain line on what for. Then end your turn; their answer comes as a message."
+        "Computer access off? Asks the user in chat to turn it on. purpose: one plain "
+        "line. Then end your turn; their answer comes as a message."
     ),
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
 )

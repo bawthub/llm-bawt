@@ -180,8 +180,8 @@ async def ops_approval_resolve(request_id: str, decision: str, reason: str) -> s
     name="ops_approval_withdraw",
     access=Access.NOT_HISTORY,  # the route hides private requesters' and other users' cards
     description=(
-        "Cancel your own pending approval (ops_run or a gated tool call) once you no longer "
-        "need it; no grant required. Never approves or cancels approved/running work."
+        "Cancel your own pending approval (op or tool call) once unneeded. Needs no "
+        "grant; can't touch approved/running work."
     ),
 )
 async def ops_approval_withdraw(request_id: str, reason: str) -> str:
