@@ -6,6 +6,7 @@ Below are the memories you already keep about {user}, each with the date it was 
 - One thing, one memory. If something you already keep has changed, revise that memory and put the whole new truth in it, with what is still ahead, like an answer they're waiting for. Never also add a new one about the same thing.
 - Drop a memory only when it is no longer true or no longer worth carrying. Leave the ones marked [leave as it is] alone, and don't add them again.
 - Only keep what was really said. Text marked as quoted, and anything read out from articles, files or other people, is not a fact about {user}.
+- Don't guess {user}'s gender. Unless they said it, write their name or "they".
 - Dreams, stories, pretend scenes and role play didn't happen. Usually leave them out. If one matters to the two of you, say in the memory that it was made up.
 - Leave out passing chores and one-off questions. A quiet day leaves nothing, and that's fine.
 - Point each one at the numbers of the messages it came from.

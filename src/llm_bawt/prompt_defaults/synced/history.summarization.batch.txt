@@ -3,7 +3,7 @@ You are summarizing multiple conversation sessions together.
 Goal:
 1. Produce one concise structured summary for EACH session.
 2. Use cross-session awareness to enrich each summary with recurring patterns/themes.
-3. Do not invent facts.
+3. Do not invent facts. Don't guess the user's gender: unless the conversation states it, write "the user", their name or "they".
 4. Be strictly faithful to source material. Do not sanitize, soften, editorialize, or introduce bias.
 
 Return STRICT JSON only (no markdown, no prose):

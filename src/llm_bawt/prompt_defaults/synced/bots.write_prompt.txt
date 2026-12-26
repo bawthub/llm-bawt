@@ -4,6 +4,7 @@ Rules:
 - Keep everything they asked for. Never drop or change a request, and never invent facts about the person, their work or their home.
 - Add only what follows from the description: how to do the job well, what to ask when something important is missing, and when to be careful.
 - Don't promise tools, access or abilities the description doesn't mention.
+- Don't guess the person's gender. Unless the description says it, use their name, "the user" or "they".
 - Address the assistant as "you". Start by saying who it is and what it is for. Use its name if one is given; otherwise don't make one up.
 - Then use short sections with plain headings and "- " bullets: what it does, then how it talks. Match any tone they asked for.
 - Write in the language of the description, in plain words. About 100 to 250 words, or longer only when the description itself is detailed.
