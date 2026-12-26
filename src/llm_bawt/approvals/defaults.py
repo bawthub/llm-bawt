@@ -9,7 +9,8 @@ from typing import Any
 # inside double quotes, heredocs and dynamically built commands are outside it.
 _BLANK = r"(?:[ \t]|\\\n)"  # a backslash-newline continues the line
 _GAP = rf"{_BLANK}++"
-_BIN_PATH = r"(?:/(?:usr/)?bin/)?"
+# What may precede a command's name: a backslash only skips shell aliases.
+_BIN_PATH = r"\\?(?:/(?:usr/)?bin/)?"
 _COMMAND_START = r"[;&|\n(`]"
 # Where a word ends. Quotes count: they close a quoted name or an sh -c payload.
 _WORD_END = r"""(?=[\s;&|()<>`'"\\]|\Z)"""
@@ -145,7 +146,7 @@ _GIT_PUSH_OPTIONS = rf"(?>(?:[ \t]+(?>{_GIT_PUSH_OPTION}))*)"
 # ma'in') could still name main, so it counts as an unknown target.
 _GIT_PLAIN_REF = r"""(?:'[\w./+:@^~-]+'|"[\w./+:@^~-]+"|[\w./+:@^~-]+['"]?)"""
 _GIT_FORCE_PUSH = (
-    rf"(?<![^\s;&|('\"{{])(?:/usr/bin/|/bin/)?git"
+    rf"(?<![^\s;&|('\"{{]){_BIN_PATH}git"
     rf"(?:[ \t]+(?:-[Cc][ \t]+{_GIT_WORD}|--[a-z-]+(?:={_GIT_WORD})?))*[ \t]+push"
     # some argument forces: --force, --force-with-lease, -f/-qf, or +refspec;
     # an option with quoting or escapes inside ("-f", -\f, '--force') may be one
@@ -224,6 +225,11 @@ _SUPERSEDED_DEFAULT_PATTERNS = frozenset({
     "b653c321c8e3fbdf42b0473309ae7bf2bf7d46e8f63480b8ef9f759b8a4f784f",  # git
     "623382228702f199fe75095ddaec0cd4e60f3110f6332a75d51c663a9efd0c2d",  # git
     "812152e5cb699fed0fc988ee7bb79a037da75bea1291d8016d386ad00034f3ac",  # git
+    "c219819057c368881b5292dc8d4c3ecc41bc47fdc932b81c1f9cbe72bbc456cf",  # deny-local-prod-build
+    "97f9e8109b92f993f9710df4926eccf9dbe10e3c288639d330844fd480e2c603",  # deny-direct-prod-container-mutation
+    "8b27dd574cf526041ec905b32c9994fdd9f3a93607b7df53ff53a3dd8eaa498f",  # filesystem
+    "6025370a8afaf53297d079f2b045e85f5373388fdf0ef141b7e6816a50e7ba38",  # privilege
+    "6827650669e1312724fad498cd356917de47d33009aacb8b6cf41e42c0c8ea3b",  # git
 })
 
 

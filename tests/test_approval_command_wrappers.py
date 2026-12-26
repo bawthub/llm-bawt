@@ -39,10 +39,14 @@ WRAPPERS = [
     "x=$({command})",
     "while {command}; do :; done",
     "find . -name find -exec {command} \\;",
+    "\\xargs {command}",
 ]
 
 
-@pytest.mark.parametrize("category,command", [("filesystem", "rm -rf x"), ("privilege", "sudo id")])
+@pytest.mark.parametrize("category,command", [
+    ("filesystem", "rm -rf x"), ("privilege", "sudo id"),
+    ("filesystem", "\\rm -rf x"), ("privilege", "\\sudo id"),  # TASK-4528: skips aliases only
+])
 @pytest.mark.parametrize("wrapper", WRAPPERS)
 def test_execution_wrappers_are_command_positions(category, command, wrapper):
     rule = next(p for p in _DEFAULT_POLICIES if p["category"] == category)
@@ -64,6 +68,10 @@ def test_execution_wrappers_are_command_positions(category, command, wrapper):
     "for f in a; do echo 'sudo id'; done",
     "xargs rm -- -rf",
     "FOO=1 rm ./prefix-rf",
+    "\\rm ./x",
+    "echo \\rm -rf x",
+    "echo \\; \\rm -rf x",
+    "grep '\\sudo id' fixture",
 ])
 def test_wrapped_arguments_are_still_data(command):
     for rule in _DEFAULT_POLICIES[:2]:
@@ -86,6 +94,7 @@ def _force_push_rule() -> str:
     "git push origin +main",
     "git push --force-with-lease origin main",
     "git push -qf origin HEAD:main",
+    "\\git push -f origin main",
     "git push -f origin HEAD:refs/heads/main",
     "git -C repo push -f",
     "cd x && git push -f origin main 2>&1 | tail -3",
