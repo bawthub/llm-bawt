@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ..media.models import spaced_gpt
 from .maintenance_default import _NOT_CHAT, _cheapest_ids, _version_key
 
 GB = 1024 ** 3
@@ -135,7 +136,7 @@ _BRANDS = {"gpt": "GPT", "glm": "GLM", "deepseek": "DeepSeek", "claude": "Claude
 
 
 def display_name(model_id: str, row: Mapping[str, Any] | None = None, *, local: bool = False) -> str:
-    """A model's name as its company writes it: "Claude Opus 5.6", "GPT-6.3 Astra"."""
+    """A model's readable name: "Claude Opus 5.6", "GPT 6.3 Astra"."""
     if local:
         return model_id
     words = [w for w in re.split(r"[-_]", model_id.split("/")[-1].split("[")[0])
@@ -144,7 +145,7 @@ def display_name(model_id: str, row: Mapping[str, Any] | None = None, *, local: 
     listed = listed.split(": ", 1)[-1].strip()
     # Some lists describe the model instead of naming it.
     if listed and words and words[0].lower() in listed.lower() and len(listed) <= 48 and not listed.endswith("."):
-        return listed
+        return spaced_gpt(listed)
     joined: list[str] = []
     for word in words:
         if joined and word.isdigit() and joined[-1].replace(".", "").isdigit() and len(word) < 3:
@@ -153,6 +154,4 @@ def display_name(model_id: str, row: Mapping[str, Any] | None = None, *, local: 
             joined.append(word)
     named = [_BRANDS.get(w.lower(), w if any(c.isdigit() for c in w[1:]) and w[0].isupper() else w[:1].upper() + w[1:])
              for w in joined]
-    if named and named[0] in ("GPT", "GLM") and len(named) > 1:
-        named[:2] = [f"{named[0]}-{named[1]}"]
     return " ".join(named) or model_id

@@ -325,6 +325,11 @@ class MediaModelStore:
                        "image_input": found.image_input})
 
 
+def spaced_gpt(name: str) -> str:
+    """The app's one spelling, "GPT 6.3 Astra", for a list that writes "GPT-6.3 Astra" (TASK-4306)."""
+    return re.sub(r"\bGPT-(?=\w)", "GPT ", name)
+
+
 def display_name(model_id: str) -> str:
     """``grok-imagine-image-2.0`` as "Grok Imagine Image 2.0"; the user can rename it."""
     return " ".join("GPT" if word == "gpt" else word[:1].upper() + word[1:]

@@ -850,7 +850,7 @@ def picker_rows(provider: str, rows: list[dict[str, Any]]) -> list[dict[str, Any
     both run at the same size; the dropped id is kept in ``aliases``, so the
     window still knows the model is already added under it.
     """
-    from ..media.models import display_name
+    from ..media.models import display_name, spaced_gpt
 
     provider_key = provider.strip().lower()
     local = provider_key in (*OllamaDiscoveryProvider.aliases, *LlamaServerDiscoveryProvider.aliases)
@@ -873,10 +873,10 @@ def picker_rows(provider: str, rows: list[dict[str, Any]]) -> list[dict[str, Any
                 name += " (1M)"
         elif provider_key in OpenRouterDiscoveryProvider.aliases:
             # Listed as "Vendor: Model".
-            name, blurb = blurb.split(": ", 1)[-1].strip() or display_name(model_id.split("/")[-1]), ""
+            name, blurb = spaced_gpt(blurb.split(": ", 1)[-1].strip()) or display_name(model_id.split("/")[-1]), ""
         else:
             name = display_name(model_id)
-            if blurb.lower() in name.lower():
+            if spaced_gpt(blurb).lower() in name.lower():
                 blurb = ""
         shown = {**row, "name": name, "description": blurb}
         twin = f"{model_id}{CLAUDE_CODE_1M_SUFFIX}"

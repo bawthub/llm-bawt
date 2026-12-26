@@ -79,12 +79,13 @@ def test_a_local_pick_fits_the_graphics_card_and_can_use_tools():
 @pytest.mark.parametrize("model_id, description, expected", [
     ("claude-opus-5-6", "Claude Opus 5.6 · 1M context", "Claude Opus 5.6"),
     ("claude-opus-5-6", "", "Claude Opus 5.6"),
-    ("gpt-6.3-astra", "Our most capable and intuitive model.", "GPT-6.3 Astra"),
+    ("gpt-6.3-astra", "Our most capable and intuitive model.", "GPT 6.3 Astra"),
+    ("openai/gpt-6.3-astra", "OpenAI: GPT-6.3 Astra", "GPT 6.3 Astra"),
     ("deepseek/deepseek-v4.1-flash", "DeepSeek: DeepSeek V4.1 Flash", "DeepSeek V4.1 Flash"),
     ("grok-4.20-0309-non-reasoning", "", "Grok 4.20 Non Reasoning"),
-    ("glm-5.4", "", "GLM-5.4"),
+    ("glm-5.4", "", "GLM 5.4"),
 ])
-def test_names_read_the_way_the_company_writes_them(model_id, description, expected):
+def test_models_have_readable_names(model_id, description, expected):
     assert display_name(model_id, {"description": description}) == expected
 
 
