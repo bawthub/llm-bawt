@@ -18,7 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..prompts.text import prompt_text
 from ..topic_reports import store as reports
-from ..topic_reports.writer import greeting
+from ..topic_reports.writer import TOO_SMALL, greeting
 from ..user_time_zone import save_user_time_zone
 from ..utils.bot_partition import sanitize_table_name
 from .dependencies import get_runtime_settings_store
@@ -105,6 +105,7 @@ OFFERS = {
 def offer(config, bot_id: str, user_id: str) -> str | None:
     """The job the coordinator's hello ends by offering. Nothing starts until the person says yes.
 
+    A bot on a very small model can't do that job, so its hello says how to change the model instead.
     Null for any other bot or person than the two setup introduced, and after their first week.
     """
     from ..utils.db import get_shared_engine
@@ -112,8 +113,9 @@ def offer(config, bot_id: str, user_id: str) -> str | None:
     if not in_first_week(get_runtime_settings_store(config), bot_id, user_id):
         return None
     with get_shared_engine(config).connect() as conn:
-        if runs_locally(conn, bot_id):
-            return OFFERS["faster"]
+        local = local_model(conn, bot_id)
+    if local:
+        return TOO_SMALL if runs_small(config, *local) else OFFERS["faster"]
     return OFFERS["graphics" if install_facts(config).get("graphics_usable") else "computer"]
 
 
@@ -123,12 +125,12 @@ def offer_in(message: str) -> str | None:
 
 
 def offered(conn, bot_id: str, *, besides: str = "") -> bool:
-    """Whether the bot ever made its offer, not counting the message ``besides``."""
+    """Whether the bot ever made its offer or said its model is too small, not counting the message ``besides``."""
     return conn.execute(text(
         "SELECT 1 FROM messages WHERE bot_id = :bot AND role = 'assistant' AND id <> :besides"
         " AND content LIKE ANY(:endings) LIMIT 1"),
         {"bot": sanitize_table_name(bot_id), "besides": besides,
-         "endings": [f"%{line}" for line in OFFERS.values()]}).first() is not None
+         "endings": [f"%{line}" for line in (*OFFERS.values(), TOO_SMALL)]}).first() is not None
 
 
 def in_first_week(settings, bot_id: str, user_id: str) -> bool:
@@ -138,11 +140,28 @@ def in_first_week(settings, bot_id: str, user_id: str) -> bool:
             and datetime.now(UTC) - datetime.fromisoformat(chosen["at"]) <= WEEK)
 
 
-def runs_locally(conn, bot_id: str) -> bool:
-    """Whether the bot's own model runs on this computer."""
-    return bool(conn.execute(text(
-        "SELECT a.vendor = 'local' FROM bot_profiles b JOIN model_endpoints e ON e.id = b.endpoint_id"
-        " JOIN access_paths a ON a.id = e.access_path_id WHERE b.slug = :bot"), {"bot": bot_id}).scalar())
+def local_model(conn, bot_id: str) -> tuple[str, str] | None:
+    """The connection and name of the bot's own model, when it runs on this computer."""
+    row = conn.execute(text(
+        "SELECT a.key, COALESCE(e.upstream_model_id, m.key) FROM bot_profiles b"
+        " JOIN model_endpoints e ON e.id = b.endpoint_id JOIN models m ON m.id = e.model_id"
+        " JOIN access_paths a ON a.id = e.access_path_id WHERE b.slug = :bot AND a.vendor = 'local'"),
+        {"bot": bot_id}).first()
+    return tuple(row) if row else None
+
+
+def runs_small(config, access_key: str, model: str) -> bool:
+    """Whether setup would call this local model very small. A size its server can't say is not a small one."""
+    from .model_discovery import discover_models
+    from .ollama.bot_fit import is_small
+
+    listing = "llama-server" if access_key == "llama-server" else "ollama"
+    try:
+        rows = discover_models(listing, config, access_key)
+    except Exception as error:  # noqa: BLE001 - the hello matters more
+        log.warning("Could not read the model's size: %s", type(error).__name__)
+        return False
+    return any(is_small(row) for row in rows if row["id"] == model)
 
 
 def say_hello(config, bot_id: str, user_id: str) -> None:

@@ -17,6 +17,7 @@ from llm_bawt.service import first_run
 from llm_bawt.service.jobs.topic_reports import post_message
 from llm_bawt.service.topic_report_notice import add_app_messages
 from llm_bawt.topic_reports import store
+from llm_bawt.topic_reports.writer import TOO_SMALL
 from llm_bawt.user_time_zone import user_time_zone
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
@@ -85,7 +86,8 @@ def test_the_first_topic_starts_once(env):
 ])
 def test_nothing_yet_still_gets_a_hello_that_ends_with_an_offer(env, monkeypatch, facts, local, kind):
     env.settings.set_value("global", "*", first_run.FACTS_KEY, facts)
-    monkeypatch.setattr(first_run, "runs_locally", lambda conn, bot: local)
+    monkeypatch.setattr(first_run, "local_model", lambda conn, bot: ("ollama-anthropic", "m") if local else None)
+    monkeypatch.setattr(first_run, "runs_small", lambda config, *model: False)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     (hello,) = chat(env)
@@ -100,6 +102,51 @@ def test_nothing_yet_still_gets_a_hello_that_ends_with_an_offer(env, monkeypatch
     env.say(session, "The reply to whatever they wrote")
     assert env.told(session) is None
     assert first_run.view(env.config)["started"]["topic"] is None
+
+
+@pytest.fixture
+def on_small_model(env, monkeypatch):
+    """The bot really runs on a local 3.4B model; the server's list is what says so."""
+    with env.engine.begin() as conn:
+        model = conn.execute(text(
+            "INSERT INTO models (key, vendor, display_name, default_context_window)"
+            " VALUES ('tiny:3b-32k', 'local', 'tiny:3b-32k', 32768) RETURNING id")).scalar_one()
+        conn.execute(text(
+            "INSERT INTO access_paths (key, vendor, protocol, base_url, auth_mechanism)"
+            " VALUES ('ollama-anthropic', 'local', 'anthropic-messages', 'http://box:11434', 'none')"
+            " ON CONFLICT (key) DO NOTHING"))
+        endpoint = conn.execute(text(
+            "INSERT INTO model_endpoints (model_id, access_path_id, upstream_model_id)"
+            " SELECT :model, id, 'tiny:3b-32k' FROM access_paths WHERE key = 'ollama-anthropic'"
+            " RETURNING id"), {"model": model}).scalar_one()
+        conn.execute(text(
+            "INSERT INTO bot_profiles (slug, name, description, system_prompt, harness, agent_backend, default_model,"
+            " endpoint_id, requires_memory, voice_optimized, uses_tools, uses_search, uses_home_assistant,"
+            " created_at, updated_at) VALUES (:b, 'Rowan', '', '', 'claude-proxy', 'claude-code', 'tiny:3b-32k', :e,"
+            " true, false, false, false, false, now(), now())"), {"b": BOT, "e": endpoint})
+    listed = [{"id": "tiny:3b-32k", "parameters": 3_400_000_000}, {"id": "other:8b", "parameters": 8_800_000_000}]
+    monkeypatch.setattr("llm_bawt.service.model_discovery.discover_models", lambda *args: listed)
+    yield listed
+    with env.engine.begin() as conn:
+        conn.execute(text("DELETE FROM bot_profiles WHERE slug = :b"), {"b": BOT})
+        conn.execute(text("DELETE FROM model_endpoints WHERE id = :e"), {"e": endpoint})
+        conn.execute(text("DELETE FROM models WHERE id = :m"), {"m": model})
+
+
+def test_a_very_small_model_promises_no_job_and_says_where_to_change_it(env, on_small_model):
+    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
+    (hello,) = chat(env)
+    assert hello.split("\n\n")[1:] == [TOO_SMALL] and "/settings/models" in TOO_SMALL
+    assert env.told(env.session()) is None  # no offer, so a "yes" has nothing to answer
+    with env.engine.connect() as conn:
+        assert first_run.offered(conn, BOT)  # said once, not under every report
+
+
+@pytest.mark.parametrize("size", [{"parameters": 8_800_000_000}, {}])
+def test_a_local_model_that_is_big_enough_or_of_unknown_size_keeps_the_offer(env, on_small_model, size):
+    on_small_model[0] = {"id": "tiny:3b-32k", **size}
+    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
+    assert chat(env)[0].endswith(first_run.OFFERS["faster"])
 
 
 def test_the_offer_is_only_for_the_two_setup_introduced(env):
