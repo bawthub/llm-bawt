@@ -44,7 +44,8 @@ BawtHub can pin a chat beside any page (`WorkspaceSplitLayout`). The routed pane
 
 ## Touch and accessibility
 
-- Targets 44 px with gaps (composer buttons are the documented 36 px exception); visible press feedback; never hover-only.
+- Targets 44 px with gaps (composer buttons are the documented 36 px exception); never hover-only.
+- Every button answers the tap at once, before any work starts. The pressed look is global (`lib/pressFeedback.ts`), so add no `active:` classes. Slow work also shows as busy and ignores repeat taps: its own disabled state, or `onClick={(event) => busyClick(event, () => save())}` (`busyButtonRule.test.ts` checks).
 - Action icons show a short word under the icon by default (Reply, Archive, Delete); a hover tooltip alone is not a label. Icon-only exceptions: the chat composer (compact by design at every width, including its call and audio controls; never add words there), a universal close X in tight space, and dense per-row controls.
 - Icon-only buttons get an accessible label; visible focus rings; keyboard order follows the screen; status never by colour alone.
 - Text contrast 4.5:1; tabular figures for timers, counts and money; ellipsis only with the full text reachable.

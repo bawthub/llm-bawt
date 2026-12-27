@@ -9,7 +9,7 @@ the model's own window is rarely the one that acts.
 | What | Where it is set | Default | What it does |
 |---|---|---|---|
 | Model window | catalog `models.default_context_window` | per model | What the model can hold. Compacts nothing by itself; it caps the other limits. |
-| Compact size (threshold) | the bot's own `agent_compact_size`, else catalog `models.compact_threshold`, else global `agent_compact_threshold` | empty, empty, 200000 | How large we let an agent session get. A bot's own size stops at its model's window. |
+| Compact threshold ("Compact size" in the UI) | the bot's own `agent_compact_size`, else catalog `models.compact_threshold`, else global `agent_compact_threshold` | 200000 | How large we let an agent session get. 0 means no BawtHub limit: the CLI then uses its own. |
 | Native compact point | the CLI, from the threshold | threshold minus 33K on Claude Code (250K → 217K, 500K → 467K) | The CLI summarizes the session in place, even mid-turn. |
 | Start fresh before compacting | `agent_auto_new` (per bot), `agent_auto_new_percent` (global) | on, 80% | A turn that **ended** above this share of the threshold makes the next turn a new session. |
 | Start fresh on expired cache | `agent_auto_new_cache_expired` (per bot), `agent_auto_new_cache_min_tokens` (global) | off, 100000 | See below. |
@@ -25,7 +25,9 @@ pgq llm-bawt -c "select key, default_context_window, compact_threshold from mode
 ```
 
 What a session really ran with is in `turn_logs.token_usage_json`:
-`context_window` and `auto_compact_threshold`.
+`context_window` and `auto_compact_threshold`. Skip turns whose `usage_status`
+is `estimated`, such as a bare `/new`: those never reached the model and record
+its full window.
 
 ## Which one acts first
 
@@ -66,12 +68,9 @@ compact threshold, whichever is smaller.
 
 ## Raising a limit
 
-- For one bot, set **Compact size** on its page (Bots, Configuration): 100,000 up
-  to its model's window; blank uses the model's setting, 0 is no BawtHub limit (the model's window still applies). By API it is the bot-scope
-  runtime setting `agent_compact_size`. Never add a second catalog model for this.
-- For every bot on a model, set `compact_threshold` on the model (100,000 to
-  1,000,000) with `PUT /v1/models/catalog/models/{key}`, keeping its other
-  fields. The global setting changes every model that has no value of its own.
+- Set `compact_threshold` on the model (100,000 to 1,000,000) with
+  `PUT /v1/models/catalog/models/{key}`, keeping its other fields. The global
+  setting changes every model that has no value of its own.
 - Keep `default_context_window` at the provider's real figure.
 - The cost is usage: a larger session re-reads more on every request, and much
   more after its cache expires. Work out that cost from `turn_logs` first, and
@@ -80,6 +79,11 @@ compact threshold, whichever is smaller.
   about $0.06 per call at list price, half of sessions reached the limit, and
   the cheapest session size was about 150K to 175K. A 500K limit was reverted
   to 250K for that reason.
+- If one bot really needs more, set Compact size on its page (Bots → the bot →
+  Model), or `agent_compact_size` in bot scope with `PUT /v1/settings`: 100,000
+  up to the model's window. Blank follows the model. Never add a second catalog
+  model for this. Claude 5 and later already hold 1M tokens under the plain id;
+  only Opus 4.6 and Sonnet 4.6 need the `[1m]` id for it.
 - Confirm on a finished turn in `turn_logs`, not from the settings.
 
 ## Code
@@ -88,7 +92,7 @@ compact threshold, whichever is smaller.
 |---|---|
 | Start-fresh decisions, who counts as a person | `llm_bawt/service/session_lifecycle/auto_new.py` |
 | Cache expiry | `llm_bawt/service/session_lifecycle/cache_expiry.py` |
-| Resolving the size for a bot | `llm_bawt/runtime_setting_resolution.py` (`resolve_compact_threshold`) |
+| Resolving the threshold for a bot | `llm_bawt/service/core.py` |
 | Passing it to the CLI | `claude_code_bridge/context_env.py`, `codex_bridge/context_window.py` |
 | Reset for bot messages | `llm_bawt/delivery/send.py` (`_preventive_policy`) |
 | New-session size | `llm_bawt/service/routes/history_seed.py` |

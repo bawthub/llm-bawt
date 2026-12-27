@@ -29,11 +29,12 @@ architecture. MCP names below are stable; harnesses may prefix `mcp__bawthub__`.
    checks receipts and closes complete backend/infra/tooling/skill work as
    `COMPLETED`, including their own reviewed work; no extra closure reviewer.
    Incomplete work stays open. Agents cannot leave `BUG` (human-only transition).
-   Passing bot_id defaults the REVIEW owner unless agent_bot_id is explicit.
+   Moving an unowned card to PLANNING, IN_PROGRESS, WAITING or REVIEW makes you
+   its owner unless agent_bot_id is explicit.
 
 For new work use `<mcp>tasks_create(title, description, bot_id=<self>,
-associate_current_turn=true)` when starting now; omit association for queued
-follow-ups. The server generates shortId and correlation identifiers. Callers
+status="IN_PROGRESS", associate_current_turn=true)` when starting now; you own
+it. A QUEUED follow-up stays unassigned, linked or not. The server generates shortId and correlation identifiers. Callers
 without trusted request-local context fail closed for association. A mutation
 may succeed while its returned `currentTurnAssociation` fails: inspect both;
 do not create the task again to repair a link.
@@ -59,7 +60,10 @@ do not create the task again to repair a link.
 - REVIEW is for what only the operator can do (see step 4), never sign-off, and a bot, cron or system caller entering
   it must send `check_links` (400 without; people moving a card are exempt).
   Links show at the top of the task popup and as a pill on REVIEW cards;
-  `check_links` replaces the list. Paths are app-relative and open on whatever
+  `check_links` replaces the list. A link to a Playground item is also a row on Home's
+  Look at list: keep its label to a few words naming the subject, and end its steps with
+  the one short question you want answered (the row shows the last question, or with none
+  the longest step). Paths are app-relative and open on whatever
   origin the reader is on, so for dev-only changes add a step saying to open it
   on the dev site. For backend, infra,
   tooling and skill work, record the review, pushed commit and verification;

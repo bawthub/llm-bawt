@@ -7,7 +7,7 @@
 **AgentTask** — the core work unit
 - `id`, `shortId` (e.g. "TASK-42"), `title`, `description`, `imageUrls`
 - `status`: QUEUED → PLANNING → REFINED → IN_PROGRESS → COMPLETED;
-  `REVIEW` for visual UI/UX, `BLOCKED` for concrete internal or external
+  `REVIEW` when the operator is needed, `BLOCKED` for concrete internal or external
   dependencies (lifecycle and one-task-per-bot rule: parent agent-system skill;
   also FAILED, BUG, CANCELLED, DELETED)
 - `priority`: URGENT | HIGH | MEDIUM | LOW | NONE

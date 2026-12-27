@@ -99,6 +99,10 @@ Read the returned image before deciding whether to iterate. Reuse its asset_id
 as reference_asset_id with a change prompt; use returned URLs for links.
 Inspect error payloads rather than claiming an image was generated.
 
+The user already sees every image you generate, in your chat, on the tool call and
+under your reply, so don't send it to Playground just to show it. Use Playground when
+the page adds something, such as a comparison or a mockup, or when the user asks.
+
 ## PDF conversion
 
 `<mcp>pdf_convert(ref, max_pages=100)` turns a PDF in BawtHub media (`ma_` id or
@@ -157,6 +161,21 @@ real classes and copied component markup look like the app. Only classes the app
 already uses are styled. How to build one:
 [ui-ux-guidelines](../../ui-ux-guidelines/SKILL.md). Without the meta the page
 renders plain, as any other web page. The flag lives in the HTML, so revisions keep it.
+
+## Home's Look at list
+
+`<mcp>home_look_at(bot_id, items=[{text, ask, link}])` (coordinators) replaces your up to
+4 lines on the user's Home page; `[]` clears them, no `items` reads them. Each is one row:
+
+- `text`: the subject in a few words ("Calls in the car"), not a sentence.
+- `ask`: the one thing you want from them, specific to this item: a question or an action
+  ("Next drive, try interrupting and switching bots."). Never the same words on every row.
+- `link`: the exact app page. The row's task badge comes from a card link, or from the card
+  its Playground item belongs to; you don't set it.
+
+REVIEW cards with a Playground `check_link` appear by themselves, so don't add those.
+Their row shows the link's label and the last question in its steps
+([tasks](tasks.md)).
 
 ## Secrets from the user
 
@@ -279,6 +298,10 @@ not a total output cap. Results include source attribution. An empty result plus
 error can mean no provider is configured. Use crawl4ai tools to fetch a specific
 page rather than treating snippets as the full document.
 
+Reddit gives out no new API keys and closes API access in March 2027, so never
+send a user to get one. `provider=reddit` works only where a key is already
+saved; otherwise search normally with `site:reddit.com` in the query.
+
 ### X public-post search
 
 `<mcp>x_search(query, max_results=10, start_time?, end_time?, next_token?, sort_order="recency", include_authors=false)`
@@ -374,21 +397,25 @@ await page.waitForTimeout(9000);   // the page then reads "<Bot> · <Model>"
 // afterwards: await page.unroute('**/api/preferences')
 ```
 
+## The user's computer (`<mcp>computer_use`)
+
+One bot at a time per computer: `busy` names the bot that has it, and it is free when that bot's turn ends or 2 minutes after its last action. Do other work and try later.
+
 ## Throwaway test bots
 
-A test bot must not spend the operator's prepaid credit on work that doesn't need it.
-Never put one on `anthropic-api` unless the test is about that connection. When the harness
-doesn't matter, use a cheap `openrouter-chat` model, or `--harness claude-code` on an
-endpoint that uses the subscription.
+If this installation's own skill names a model for test bots, use that. Otherwise don't spend
+the operator's prepaid API credit on work that doesn't need it: when the harness doesn't
+matter, use a cheap `openrouter-chat` model, or `--harness claude-code` on an endpoint that
+uses the subscription.
 
 Pick a connected endpoint id live (they change), for the harness you want: `chat`,
-`claude-code` or `codex`. This list leaves `anthropic-api` out:
+`claude-code` or `codex`. The third column is the connection that pays:
 
 ```sh
 bh api get /v1/models/catalog/endpoints harness=chat --raw | python3 -c '
 import json, sys
 for e in json.load(sys.stdin)["endpoints"]:
-    if (e.get("connection") or {}).get("connected") and (e.get("eligibility") or {}).get("eligible") and e["access_path_key"] != "anthropic-api":
+    if (e.get("connection") or {}).get("connected") and (e.get("eligibility") or {}).get("eligible"):
         print(e["id"], e["model_key"], e["access_path_key"])'
 
 bawt-testbot create <slug> --endpoint <id> --prompt 'Answer in one short sentence.'   # add --harness claude-code to match

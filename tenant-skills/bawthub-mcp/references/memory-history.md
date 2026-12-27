@@ -106,6 +106,16 @@ argument.
 
 Forgetting a memory never deletes chat history.
 
+## Dreams
+
+`<mcp>dreams(action, id)` covers only the calling bot's own dreams with its own user.
+
+- `list` / `read` (`id`, default `latest`): saved night dreams, newest first.
+- `dream_now`: a new one, only when the user asks, whether or not the Dreams setting
+  is on. It can take a minute or more. Nothing is saved: it never appears in `list`,
+  in later turns or in place of tonight's dream. A bot on a subscription sign-in gets
+  the writing prompt back and writes the dream in its reply.
+
 ## Profiles and maintenance
 
 `profile` handles structured attributes, not semantic facts. entity_type is
