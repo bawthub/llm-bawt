@@ -1278,7 +1278,8 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         required_vars=("offer",),
         metadata={"notes": (
             "Added to the user's first message after the app's hello offered a job, in that chat only "
-            "(TASK-4077). offer is how the hello ended."
+            "(TASK-4077). offer is how the hello ended. How to do the job, and a yes that comes later, "
+            "are in setup.first_week, which outlasts a compacted chat."
         )},
     ),
     "media.prompt_expansion.video": PromptDefinition(
