@@ -392,8 +392,9 @@ class BotProfileStore(DatabaseStore):
                 )
             else:
                 name = str(payload.get("name", row.name) or row.name)
-                if name != row.name:
+                if name != row.name or payload.get(profile_changes.NAME_SENT):
                     # TASK-4564: the ID follows the name; one that is taken refuses the save.
+                    # Saving the same name again brings along an ID an earlier change left behind.
                     from .renaming import bot_renames
                     bot_renames.stage(session.connection(), slug=slug, old_name=row.name, new_name=name,
                                       requested_by=str(payload.get(profile_changes.CHANGED_BY) or API_ASSIGNER))

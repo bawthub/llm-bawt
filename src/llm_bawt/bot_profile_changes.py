@@ -30,6 +30,8 @@ ROW_VERSION = "_expected_row_version"
 CHANGED_BY = "_changed_by"
 # TASK-3327: payload key a create carries its ``created_via`` in; never audited.
 CREATED_VIA = "_created_via"
+# The save names the bot, even if the name is the one it has (TASK-4564).
+NAME_SENT = "_name_sent"
 CHANGE_NOTE = "change_note"
 CHANGE_TABLE = "bot_profile_changes"
 

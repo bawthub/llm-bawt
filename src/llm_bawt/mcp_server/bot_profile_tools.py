@@ -43,6 +43,7 @@ import logging
 from typing import Any
 
 from llm_bawt.service_urls import app_url
+from llm_bawt.renaming.bot_renames import slug_after
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.bot_tags import BehaviorTag
@@ -463,7 +464,9 @@ async def bots_profile_patch(
         return _error("conflict", "fields changed since you read them; nothing was saved",
                       code="fields_changed", current=stale)
     changed = {field: value for field, value in changes.items()
-               if not _same(field, value, _current(profile, field))}
+               if not _same(field, value, _current(profile, field))
+               # A bot can have its name already and still be on an older ID.
+               or (field == "name" and slug_after(slug, str(value)))}
     if not changed:
         return _error("no_change", "every field already has the requested value")
 

@@ -138,6 +138,20 @@ def test_a_second_name_replaces_the_first_and_the_old_name_cancels_it(rig):  # n
     assert _queue(rig) == []
 
 
+def test_saving_the_same_name_brings_an_old_id_along_and_other_saves_do_not(rig, fresh):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    with rig.engine.begin() as conn:
+        conn.execute(text("UPDATE bot_profiles SET name=:n WHERE slug=:s"), {"n": _name(fresh), "s": slug})
+
+    unsent = settings._patch_payload(rig.store.get(slug), settings.BotProfilePatchRequest(description="x"), "person")
+    rig.store.upsert(unsent, require_existing=True)
+    assert _queue(rig) == []
+    sent = settings._patch_payload(rig.store.get(slug), settings.BotProfilePatchRequest(name=_name(fresh)), "person")
+    rig.store.upsert(sent, require_existing=True)
+    assert _queue(rig) == [(slug, fresh, "pending")]
+
+
 def test_a_bot_can_go_back_to_an_id_it_had(rig, fresh):  # noqa: F811
     slug = rig.new_slug()
     _create(rig, slug)

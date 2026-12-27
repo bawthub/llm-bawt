@@ -1234,6 +1234,7 @@ def _patch_payload(existing, request: BotProfilePatchRequest,
     }
     for field_name in request.model_fields_set - {"updated_by"}:
         payload[field_name] = getattr(request, field_name)
+    payload[profile_changes.NAME_SENT] = "name" in request.model_fields_set
     # TASK-2836: the quota-fallback secondary is chosen for one harness; a
     # harness change drops it unless this PATCH names a new one.
     if ("secondary_endpoint_id" not in request.model_fields_set

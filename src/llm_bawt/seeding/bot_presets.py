@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Mapping
@@ -301,8 +302,9 @@ def presets_by_ref(packs: Iterable[PresetPack]) -> dict[str, BotPreset]:
 
 
 def slug_for_name(name: str) -> str:
-    """The bot ID a display name implies; the wizard's ``slugify`` does the same."""
-    slug = re.sub(r"[^a-z0-9_-]+", "-", name.strip().lower()).strip("-")[:MAX_BOT_SLUG]
+    """The bot ID a display name implies; BawtHub's ``botSlugFromName`` does the same."""
+    plain = re.sub("[\u0300-\u036f'’]", "", unicodedata.normalize("NFKD", name)).lower()
+    slug = re.sub(r"^[^a-z0-9]+", "", re.sub(r"[^a-z0-9_-]+", "-", plain))[:MAX_BOT_SLUG].rstrip("-")
     return slug if _SLUG.fullmatch(slug) else ""
 
 

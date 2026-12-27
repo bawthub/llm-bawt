@@ -728,5 +728,6 @@ def test_setup_rename_onto_another_chosen_bot_is_refused(crew_catalog):
 def test_slug_for_name_matches_the_wizard():
     assert bp.slug_for_name("  Cool Guy ") == "cool-guy"
     assert bp.slug_for_name("Snarky_Poo") == "snarky_poo"
+    assert bp.slug_for_name("Zoë's Café") == "zoes-cafe"
     assert bp.slug_for_name("X") == "" and bp.slug_for_name("🦊") == ""
     assert len(bp.slug_for_name("long name " * 10)) == bp.MAX_BOT_SLUG

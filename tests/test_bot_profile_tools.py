@@ -137,6 +137,14 @@ def test_a_private_bot_can_rename_itself_and_is_told_its_new_id(rig):
     assert len(rig.app.writes) == 1
 
 
+def test_a_bot_whose_id_never_followed_its_name_can_be_renamed_to_the_same_name(rig):
+    rig.app.profile = _profile(name="Lantern", renaming_to="lantern")
+
+    assert _call(changes={"name": "Lantern"})["new_bot_id"] == "lantern"
+    rig.app.profile = _profile(name="Fixture Target")
+    assert _call(changes={"name": "Fixture Target"})["error"] == "no_change"
+
+
 def test_a_bot_that_reads_back_private_is_refused(rig):
     rig.app.profile = _profile(tags=["private"])
 
