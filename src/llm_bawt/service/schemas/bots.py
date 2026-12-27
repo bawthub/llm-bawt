@@ -250,6 +250,9 @@ class BotCreateRequest(BotProfileUpsertRequest):
     prompt_override_id: int | None = None
     tags: list[str] = Field(description="Full tag set; [] is an explicit empty set")
     runtime_settings: dict[str, Any] = Field(default_factory=dict)
+    test_bot: bool = Field(default=False, description=(
+        "From an agent's own turn: a throwaway. What it saves to anyone's profile stays "
+        "private to it and is deleted with it."))
 
     @field_validator("slug", "name", "system_prompt")
     @classmethod

@@ -235,6 +235,7 @@ def test_created_via_records_how_the_bot_was_created(monkeypatch, signed, user_i
     monkeypatch.setattr(settings, "open_task_turn_context", lambda _cap: SimpleNamespace(bot_id="agent"))
     request = SimpleNamespace(headers={settings.TASK_TURN_CONTEXT_HEADER: "signed"} if signed else {})
     assert settings._created_via(request, user_id) == expected
+    assert settings._created_via(request, user_id, True) == ("test" if signed else expected)
 
 
 @pytest.mark.parametrize("query, signed, disposable, allowed", [

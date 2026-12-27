@@ -1106,7 +1106,7 @@ def profile_actor(http_request: Request, user_id: str | None, claimed: str | Non
 # Creates a plain delete may purge while young (TASK-3327): only a bot's own
 # signed turn proves the creator was an agent. The owner's UI, the service
 # client and any unidentified caller keep profile-only deletes.
-DISPOSABLE_CREATED_VIA = frozenset({"bot"})
+DISPOSABLE_CREATED_VIA = frozenset({"bot", profile_changes.VIA_TEST})
 
 
 def signed_bot(http_request: Request) -> str | None:
@@ -1124,10 +1124,10 @@ def signed_bot(http_request: Request) -> str | None:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
-def _created_via(http_request: Request, user_id: str | None) -> str:
-    """'bot' for a signed agent turn, 'user' for a bound user, else 'api'."""
+def _created_via(http_request: Request, user_id: str | None, test_bot: bool = False) -> str:
+    """'bot' for a signed agent turn ('test' if it makes a test bot), 'user' for a bound user, else 'api'."""
     if signed_bot(http_request):
-        return "bot"
+        return profile_changes.VIA_TEST if test_bot else "bot"
     if isinstance(user_id, str) and user_id.strip():
         return "user"
     return "api"
@@ -1146,7 +1146,7 @@ async def create_bot(request: BotCreateRequest, http_request: Request,
     """Create a new bot profile. Returns 409 when slug already exists."""
     actor = profile_actor(http_request, user_id)
     payload = _stamp_actor(_request_to_profile_payload(request.slug, request), actor)
-    payload[profile_changes.CREATED_VIA] = _created_via(http_request, user_id)
+    payload[profile_changes.CREATED_VIA] = _created_via(http_request, user_id, request.test_bot)
     return await _persist_bot_profile(payload, create_only=True,
                                       runtime_settings=request.runtime_settings)
 

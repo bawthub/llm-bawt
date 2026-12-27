@@ -41,6 +41,18 @@ def _turn_message_id() -> str | None:
         return None
 
 
+def _made_for_a_test(manager, bot_id: str | None) -> bool:
+    """Whether ``bawt-testbot`` made the calling bot (TASK-4602)."""
+    if not bot_id:
+        return False
+    from sqlalchemy import text
+
+    from llm_bawt.bot_profile_changes import VIA_TEST
+    with manager.engine.connect() as conn:
+        return conn.execute(text("SELECT created_via FROM bot_profiles WHERE slug = :s"),
+                            {"s": bot_id}).scalar() == VIA_TEST
+
+
 @mcp.tool(
     name="profile",
     access=Access.PROFILE,
@@ -135,14 +147,20 @@ def _profile(action: str, entity_type: str, entity_id: str | None, category: str
             f"[{attr.category}] {attr.key}: {attr.value} (confidence={attr.confidence})"
             if attr else f"Attribute '{key}' not found."
         )
+    # What a test bot saves about anyone but itself is its own private trait:
+    # nobody else sees it, it replaces nothing, and it is deleted with the bot.
+    test_bot = (action in ("set", "delete")
+                and not (entity == EntityType.BOT and entity_id.lower() == viewer)
+                and _made_for_a_test(manager, viewer))
     if action == "set":
         if not key or value is None:
             return _refused("'key' and 'value' are required for action='set'.")
         selected = category or AttributeCategory.FACT
         # Link the trait to the turn that set it, so wiping that turn removes it (TASK-3469).
         manager.set_attribute(entity, entity_id, selected, key, value,
-                              source_message_id=_turn_message_id())
-        if entity == EntityType.USER and selected == AttributeCategory.FACT and key.strip().lower() == "name":
+                              source_message_id=_turn_message_id(),
+                              owner_bot_id=viewer if test_bot else None)
+        if not test_bot and entity == EntityType.USER and selected == AttributeCategory.FACT and key.strip().lower() == "name":
             # A stored legacy summary hides attributes in the default render,
             # but display_name always shows, so a confirmed name fills it if
             # empty (TASK-2643). The fill is one conditional UPDATE, so an
@@ -152,11 +170,8 @@ def _profile(action: str, entity_type: str, entity_id: str | None, category: str
     if action == "delete":
         if not key:
             return _refused("'key' is required for action='delete'.")
-        deleted = manager.delete_attribute(entity, entity_id, category, key) if category else False
-        if not category:
-            for candidate in categories:
-                if manager.delete_attribute(entity, entity_id, candidate, key):
-                    deleted = True
-                    break
+        deleted = any(
+            manager.delete_attribute(entity, entity_id, candidate, key, viewer, own_only=test_bot)
+            for candidate in ([category] if category else categories))
         return f"Deleted: {deleted}"
     return _refused(f"Unknown action: {action}. Valid: summary, list, get, set, delete.")

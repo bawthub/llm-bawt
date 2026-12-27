@@ -164,7 +164,8 @@ class BotProfile(SQLModel, table=True):
         default=False, sa_column=Column(Boolean, nullable=False, server_default=text("false"))
     )
     # TASK-3327: how POST /v1/bots was reached ('app' = the owner's UI, 'bot' =
-    # an agent's signed turn, 'api' = any other caller). Set once on create;
+    # an agent's signed turn, 'test' = the same through bawt-testbot (TASK-4602),
+    # 'api' = any other caller). Set once on create;
     # NULL for older rows and other creators. Drives the plain-delete purge.
     created_via: str | None = Field(default=None, sa_column=Column(String(16), nullable=True))
     created_at: datetime = Field(

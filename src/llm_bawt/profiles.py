@@ -358,10 +358,12 @@ class ProfileManager:
         confidence: float = 1.0,
         source: str = "explicit",
         source_message_id: str | None = None,
+        owner_bot_id: str | None = None,
     ) -> ProfileAttribute:
         """Set or update an attribute for an entity.
-        
-        If the attribute already exists, it will be updated.
+
+        If the attribute already exists, it will be updated. With
+        ``owner_bot_id`` it is that bot's private one; the shared one stays as is.
         """
         entity_id = entity_id.lower().strip()
         key = key.lower().strip()
@@ -371,9 +373,10 @@ class ProfileManager:
         self.get_or_create_profile(entity_type, entity_id)
         
         with Session(self.engine) as session:
-            # A shared write must not replace a bot's private fact with the same key.
+            # A shared write must not replace a bot's private fact with the same
+            # key, nor a private write the shared one (None compares as IS NULL).
             statement = select(ProfileAttribute).where(
-                ProfileAttribute.owner_bot_id.is_(None),  # type: ignore[union-attr]
+                ProfileAttribute.owner_bot_id == owner_bot_id,
                 ProfileAttribute.entity_type == entity_type,
                 ProfileAttribute.entity_id == entity_id,
                 ProfileAttribute.category == category,
@@ -400,8 +403,9 @@ class ProfileManager:
                     confidence=confidence,
                     source=source,
                     source_message_id=source_message_id,
+                    owner_bot_id=owner_bot_id,
                 )
-            
+
             session.add(attr)
             session.commit()
             session.refresh(attr)
@@ -511,25 +515,31 @@ class ProfileManager:
         entity_id: str,
         category: str,
         key: str,
+        viewer_bot_id: Any = ALL_ROWS,
+        own_only: bool = False,
     ) -> bool:
-        """Delete a specific attribute."""
+        """Delete a specific attribute ``viewer_bot_id`` can see, its private one first.
+
+        ``own_only`` leaves the shared one alone.
+        """
         entity_id = entity_id.lower().strip()
         key = key.lower().strip()
         category = category.lower().strip()
-        
+
         with Session(self.engine) as session:
-            statement = select(ProfileAttribute).where(
+            statement = visible_to(select(ProfileAttribute).where(
                 ProfileAttribute.entity_type == entity_type,
                 ProfileAttribute.entity_id == entity_id,
                 ProfileAttribute.category == category,
                 ProfileAttribute.key == key,
                 ProfileAttribute.status == STATUS_LIVE,
-            )
+            ), viewer_bot_id).order_by(ProfileAttribute.owner_bot_id.is_(None))  # type: ignore[union-attr]
             attr = session.exec(statement).first()
 
-            if attr:
+            if attr and not (own_only and attr.owner_bot_id is None):
                 session.delete(attr)
-                self._invalidate_summary(session, entity_type, entity_id)
+                if attr.owner_bot_id is None:  # a stored summary holds shared traits only
+                    self._invalidate_summary(session, entity_type, entity_id)
                 session.commit()
                 logger.debug(f"Deleted attribute {entity_type}/{entity_id}: {category}.{key}")
                 return True

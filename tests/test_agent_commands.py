@@ -166,6 +166,7 @@ def test_testbot_creates_a_marked_throwaway_and_deletes_its_data(run):
     method, path, headers, body = _App.seen[-1]
     assert (method, path) == ("POST", "/v1/bots")
     assert json.loads(body)["tags"] == ["no_global_search"] and json.loads(body)["endpoint_id"] == 7
+    assert json.loads(body)["test_bot"] is True
     assert headers["x-llm-bawt-task-turn-context"] == "turn-cap"
     assert run("bawt-testbot", "delete", "sample-bot", LLM_BAWT_TASK_TURN_CONTEXT="turn-cap").returncode == 0
     assert _App.seen[-1][:2] == ("DELETE", "/v1/bots/sample-bot/profile?throwaway=true")

@@ -393,12 +393,13 @@ def test_complete_create_commits_profile_tags_and_only_explicit_settings(rig):
                             {"b": slug}).scalar_one() is False
 
 
-@pytest.mark.parametrize("signed,user_id,created_via,disposable", [
-    (True, "owner", "bot", True),  # an agent's own signed turn: a test bot
-    (False, "owner", "user", False),  # any UI version, or an agent posing as the user
-    (False, None, "api", False),  # the service client / unidentified caller
+@pytest.mark.parametrize("signed,user_id,test_bot,created_via,disposable", [
+    (True, "owner", False, "bot", True),  # an agent's own signed turn
+    (True, "owner", True, "test", True),  # the same through bawt-testbot
+    (False, "owner", True, "user", False),  # any UI version, or an agent posing as the user
+    (False, None, False, "api", False),  # the service client / unidentified caller
 ])
-def test_create_records_created_via_for_the_plain_delete_purge(rig, monkeypatch, signed, user_id,
+def test_create_records_created_via_for_the_plain_delete_purge(rig, monkeypatch, signed, user_id, test_bot,
                                                                created_via, disposable):
     """TASK-3327: only an agent's signed create makes a bot disposable."""
     monkeypatch.setattr(settings, "open_task_turn_context", lambda _cap: SimpleNamespace(bot_id="Agent"))
@@ -406,7 +407,7 @@ def test_create_records_created_via_for_the_plain_delete_purge(rig, monkeypatch,
     slug = rig.new_slug()
     asyncio.run(settings.create_bot(BotCreateRequest(
         slug=slug, name="New", system_prompt="Fixture persona", tags=[], runtime_settings={},
-        **rig.route("local"),
+        test_bot=test_bot, **rig.route("local"),
     ), request, user_id))
     assert rig.store.get(slug).created_via == created_via
     assert settings._is_disposable(rig.config, slug) is disposable

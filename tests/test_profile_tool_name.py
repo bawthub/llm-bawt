@@ -103,6 +103,44 @@ def test_a_refused_call_is_reported_as_a_failure(manager, monkeypatch, args):
     assert reports_failure([TextContent(type="text", text=answer)])
 
 
+def test_a_test_bot_leaves_a_persons_profile_as_it_was(manager, monkeypatch):
+    """TASK-4602: a made-up test fact landed on the operator's real profile."""
+    from llm_bawt import bots
+
+    monkeypatch.setattr(bots, "refresh_bots", lambda: None)
+    monkeypatch.setattr(bots, "BotManager", lambda _config: SimpleNamespace(get_bot=lambda _slug: None))
+    with manager.engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE bot_profiles (slug TEXT, created_via TEXT)")
+        conn.exec_driver_sql("INSERT INTO bot_profiles VALUES ('zz-test', 'test'), ('helper', 'bot')")
+
+    def call(bot, action, key, value=None):
+        monkeypatch.setattr(profile_tools, "_viewer", lambda: bot)
+        return asyncio.run(profile_tools.profile(
+            action=action, entity_id="sample", category="fact", key=key, value=value))
+
+    def shared():
+        return {row.key: row.value for row in manager.get_all_attributes(U, "sample", None)}
+
+    call("helper", "set", "city", "Springfield")
+    manager.update_profile(U, "sample", summary="Shared summary.")
+    call("zz-test", "set", "city", "Atlantis")
+    call("zz-test", "set", "name", "Avery")
+    assert shared() == {"city": "Springfield"}
+    assert "Atlantis" in call("zz-test", "get", "city") and "Springfield" in call("helper", "get", "city")
+
+    assert call("helper", "delete", "name") == "Deleted: False"  # can't see it, can't delete it
+    assert call("zz-test", "delete", "city") == "Deleted: True"  # its own
+    assert call("zz-test", "delete", "city") == "Deleted: False"  # the shared one is not its to delete
+    assert shared() == {"city": "Springfield"}
+    profile = manager.get_profile(U, "sample")
+    assert (profile.summary, profile.display_name) == ("Shared summary.", None)
+    # Left for the bot's own delete, which takes every row it owns.
+    assert [r.owner_bot_id for r in manager.get_all_attributes(U, "sample", "zz-test") if r.key == "name"] == ["zz-test"]
+
+    assert call("helper", "delete", "city") == "Deleted: True"
+    assert shared() == {}
+
+
 def test_other_keys_and_categories_leave_display_name_alone(manager):
     manager.get_or_create_profile(U, "sample")
     set_name("sample", "Avery", key="nickname")
