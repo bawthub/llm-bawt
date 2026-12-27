@@ -1,0 +1,34 @@
+Someone wants daily news on this topic: {topic}
+
+Headlines about some topics never say the topic's words, only a name. A story about sports in Texas says "Dallas Cowboys", not "Texas sports". List the names to look for in today's headlines.
+
+Examples:
+Topic: Texas pro and college sports
+Dallas Cowboys
+Houston Texans
+Texas Longhorns
+Dallas Mavericks
+Houston Astros
+Texas A&M Aggies
+
+Topic: streaming services
+Netflix
+Disney Plus
+Hulu
+
+Topic: knitting
+NONE
+
+Topic: Canadian politics
+Mark Carney
+Pierre Poilievre
+Liberal Party of Canada
+
+Rules:
+- Start with the most famous ones, the names everybody knows. Leave out small or local ones few people follow.
+- Only teams, companies, people or products that are part of the topic itself, so that nearly every story about the name is a story on the topic.
+- No cities, shops, governments, agencies or associations: most of their news is about something else.
+- If the topic is a hobby, an activity or a general subject, answer NONE.
+- Write each name in full, a person without their title, and nothing else on the line. At most {max_names}.
+
+Topic: {topic}

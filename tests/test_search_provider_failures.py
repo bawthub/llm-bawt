@@ -29,7 +29,8 @@ def tavily(monkeypatch):
 def ddg(monkeypatch):
     monkeypatch.setattr(ddgs_client, "is_ddgs_available", lambda: True)
     client = ddgs_client.DuckDuckGoClient()
-    client._client = Mock()
+    client._client = same = Mock()
+    monkeypatch.setattr(client, "_get_client", lambda: same)
     client._client.news.return_value = []
     return client
 
@@ -168,11 +169,12 @@ def test_ddg_web_search_skips_the_engine_without_page_addresses(ddg):
 def test_ddg_news_genuine_empty_and_no_results_exception_stay_empty(ddg):
     from ddgs.exceptions import DDGSException
 
+    engine = ddg._client
     assert ddg.search_news("query") == []
-    ddg._client.news.side_effect = DDGSException("No results found.")
+    engine.news.side_effect = DDGSException("No results found.")
     assert ddg.search_news("query") == []
     # Only the exact library sentinel is an empty answer.
-    ddg._client.news.side_effect = RuntimeError("No results found.")
+    engine.news.side_effect = RuntimeError("No results found.")
     with pytest.raises(SearchError):
         ddg.search_news("query")
 
@@ -278,6 +280,46 @@ def test_ddgs_calls_are_serialized_across_threads():
     finally:
         mod.is_ddgs_available = orig
     assert peak == 1
+
+
+@pytest.fixture
+def browsers(monkeypatch):
+    """``browsers(answer, …)``: a news search whose ddgs clients get these answers, one each, and the engines asked."""
+    import ddgs
+
+    from llm_bawt.search import ddgs_client as mod
+
+    def make(*answers):
+        left, asked = list(answers), []
+
+        class FakeDDGS:
+            def __init__(self, timeout):
+                self.answer = left.pop(0) if left else []
+
+            def news(self, query, max_results, timelimit, backend):
+                asked.append(backend)
+                if backend == "yahoo" and self.answer is None:
+                    raise RuntimeError("down")
+                return [{"title": query, "url": "https://example.com", "body": ""}] if query in (self.answer or ()) else []
+
+        monkeypatch.setattr(mod, "is_ddgs_available", lambda: True)
+        monkeypatch.setattr(ddgs, "DDGS", FakeDDGS)
+        return mod.DuckDuckGoClient(), asked
+
+    return make
+
+
+def test_an_empty_news_answer_is_asked_again_as_another_browser(browsers):
+    client, asked = browsers([], [], ["cars"])
+    assert [found.title for found in client.search_news("cars")] == ["cars"] and asked == ["yahoo"] * 3
+    assert client.search_news("ferrets") == [] and len(asked) == 4, "one that gets news is believed"
+
+
+def test_news_nobody_has_is_an_empty_answer_and_only_a_failure_asks_the_slow_engine(browsers):
+    client, asked = browsers()
+    assert client.search_news("cars") == [] and set(asked) == {"yahoo"} and len(asked) < 10
+    client, asked = browsers(None)
+    assert client.search_news("cars") == [] and asked == ["yahoo", "duckduckgo"]
 
 
 @pytest.mark.parametrize("call, path", [

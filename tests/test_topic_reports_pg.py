@@ -10,7 +10,7 @@ from sqlalchemy import text
 from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
 from llm_bawt.service import first_run, topic_report_notice
 from llm_bawt.service.jobs import topic_reports as job
-from llm_bawt.topic_reports import news, sources, store
+from llm_bawt.topic_reports import news, packet, sources, store
 from llm_bawt.topic_reports.sources import Story
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
@@ -152,9 +152,10 @@ SEVEN = ["Alpha rocket launches", "Bravo probe lands", "Charlie crew returns", "
 
 
 def left_out(env, later):
-    """A report on the first of seven stories, with ``later`` the ones the model lists for a quiet day."""
+    """A report on the first of seven stories, with ``later`` the ones for a quiet day and the rest repeats."""
     env.titles = SEVEN
-    env.answer = f'{{"items": [{{"id": 1, "text": "Alpha rocket launches."}}], "later": {later}}}'
+    repeats = [n for n in range(2, 8) if n not in later]
+    env.answer = f'{{"items": [{{"id": 1, "text": "Alpha rocket launches."}}], "later": {later}, "repeats": {repeats}}}'
     assert run(env) == "written"
 
 
@@ -173,6 +174,22 @@ def test_quiet_days_show_the_stories_left_out_once_each_then_nothing(env):
     assert len(second) == 1 and sorted(first + second) == SEVEN[1:5], "6 and 7 only repeat another"
     assert quiet(env) == [] and env.calls == 1
     assert chat(env)[-1].startswith("Nothing new in space since your last report. I'll check again")
+
+
+def test_stories_the_model_never_mentioned_come_after_the_ones_it_kept(env):
+    env.titles = SEVEN
+    env.answer = '{"items": [{"id": 1, "text": "Alpha rocket launches."}], "later": [6], "repeats": [7]}'
+    assert run(env) == "written"
+    first = quiet(env)
+    assert first[0] == SEVEN[5] and sorted(first + quiet(env)) == SEVEN[1:6]
+    assert quiet(env) == [] and env.calls == 1
+
+
+def test_stories_past_the_ones_the_model_saw_are_kept_too(env):
+    env.titles = [f"{chr(65 + n) * 5} event{n} happened{n}" for n in range(packet.MAX_OFFERED + 1)]
+    env.answer = f'{{"items": [{{"id": 1, "text": ""}}], "repeats": {list(range(2, packet.MAX_OFFERED + 1))}}}'
+    assert run(env) == "written"
+    assert quiet(env) == env.titles[-1:]
 
 
 def test_headlines_between_reports_are_only_the_new_ones_and_change_nothing(env):
@@ -251,7 +268,7 @@ def test_stories_the_model_picked_none_of_stay_and_are_never_denied(env):
     due(env)
     assert run(env) == "nothing_new"
     assert [i["text"] for i in view(env)["report"]["items"]] == env.titles[5:], "one not shown yet can still come"
-    assert "I didn't pick any of these" in chat(env)[-1] and "https://news.example/Foxtrot" in chat(env)[-1]
+    assert "I found one headline and didn't pick it" in chat(env)[-1] and "https://news.example/Foxtrot" in chat(env)[-1]
     due(env)
     assert run(env) == "nothing_new" and view(env)["report"]["items"] == []
     assert chat(env)[-1].startswith("Nothing new in space since your last report"), "they count as told"

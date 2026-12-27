@@ -1261,6 +1261,16 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "stories, checks every number against them and adds the links itself."
         )},
     ),
+    "reports.topic_names": PromptDefinition(
+        key="reports.topic_names",
+        title="Names to Look For in a Typed Topic",
+        category="reports",
+        required_vars=("topic", "max_names"),
+        metadata={"notes": (
+            "One tool-less call on the reporting bot's own model, when a typed topic's own words find few "
+            "stories (TASK-4588). The app searches the news for each name; one that finds nothing is ignored."
+        )},
+    ),
     "setup.first_week": PromptDefinition(
         key="setup.first_week",
         title="Setup: First Week",

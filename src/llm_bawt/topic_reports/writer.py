@@ -81,8 +81,9 @@ def is_earlier(items: list[dict[str, Any]]) -> bool:
 
 
 def write(ask: Callable[[str], str], *, topic: Topic, stories: list[Story],
-          reported: list[str]) -> tuple[list[dict[str, Any]], list[Story]]:
-    """Report items from ``stories``, developments of earlier reports first, and the stories left out.
+          reported: list[str]) -> tuple[list[dict[str, Any]], list[Story], list[Story]]:
+    """Report items from ``stories``, developments of earlier reports first, the stories left out, and the
+    ones the model never mentioned, which a small model does with most of them.
 
     The ones left out had no room; a story that only repeats another isn't among
     them. No items means the model found nothing worth telling. The link and
@@ -124,7 +125,8 @@ def write(ask: Callable[[str], str], *, topic: Topic, stories: list[Story],
     repeated = [stories[number - 1] for number in repeats if type(number) is int and 1 <= number <= len(stories)]
     left_out = [item.pop("story") for item in items][MAX_ITEMS:] + list(filter(None, map(named, later)))
     left_out = [story for story in left_out if story not in repeated]
-    return items[:MAX_ITEMS], left_out
+    unmentioned = [story for number, story in enumerate(stories, start=1) if number not in used and story not in repeated]
+    return items[:MAX_ITEMS], left_out, unmentioned
 
 
 # ---- what the app says ---------------------------------------------------------
@@ -163,18 +165,21 @@ def greeting(name: str, first: str, *, offer: str | None, more: str = MORE) -> s
     return "\n\n".join(filter(None, (f"Hi, I'm {name}. {first}", more if offer != TOO_SMALL else None, offer)))
 
 
-def hello(*, name: str, topic: Topic, status: str, next_at: str, offer: str | None, found: bool = False,
+def hello(*, name: str, topic: Topic, status: str, next_at: str, offer: str | None, found: int = 0,
           earlier: bool = False) -> str:
     """The coordinator's first message, once the first report has an outcome.
 
-    ``found`` is whether it has any stories to show, ``earlier`` whether those are left over from before.
+    ``found`` is how many stories it has to show, ``earlier`` whether those are left over from before.
     """
     noun, news = _escape(topic.noun), _escape(topic.news)
     first = {
         "written": f"Your first {noun} report is ready, and I'll be back with the next one {next_at}.",
         "headlines": f"My model didn't answer, so I couldn't write your first {noun} report."
-                     f" Today's headlines are on the page, and I'll write the next one {next_at}.",
-        "nothing_new": f"I found some {news}, but didn't pick any of it for a written report."
+                     f" {'The one headline I found is' if found == 1 else 'The headlines are'} on the page,"
+                     f" and I'll write the next one {next_at}.",
+        "nothing_new": f"I found one {news} story, but didn't pick it for a written report."
+                       f" The headline is on the page, and I'll check again {next_at}." if found == 1
+                       else f"I found some {news}, but didn't pick any of it for a written report."
                        f" The headlines are on the page, and I'll check again {next_at}." if found
                        else f"I found no {news} from the last 24 hours. I'll check again {next_at}.",
         "no_sources": f"I couldn't get today's news, so there's no {noun} report yet."
@@ -220,9 +225,11 @@ def message(*, topic: Topic, status: str, items: list[dict[str, Any]], missing: 
     local = slot.astimezone(ZoneInfo(zone))
     lines = [f"**{_escape(topic.label)}, {local:%A}, {local:%B} {local.day}**"]
     if status == "headlines":
-        lines.append("My model didn't answer, so these are the headlines I collected, not a written report.")
+        which = "this is the one headline" if len(items) == 1 else "these are the headlines"
+        lines.append(f"My model didn't answer, so {which} I collected, not a written report.")
     if status == "nothing_new":
-        lines.append("I didn't pick any of these for a written report. They're the headlines I found.")
+        lines.append("I found one headline and didn't pick it for a written report." if len(items) == 1
+                     else "I didn't pick any of these for a written report. They're the headlines I found.")
     lines.append(listed)
     if status == "written" and len(items) <= FEW:
         # A ready-made topic's feeds reach further back than that.

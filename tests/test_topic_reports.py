@@ -104,7 +104,7 @@ STORIES = [story("Loop fails", summary="One of 2 loops failed on 1,200 missions.
 
 def write(answer, reported=()):
     asked = []
-    items, _ = writer.write(lambda prompt: asked.append(prompt) or answer, topic=SPACE, stories=STORIES,
+    items, *_ = writer.write(lambda prompt: asked.append(prompt) or answer, topic=SPACE, stories=STORIES,
                             reported=list(reported))
     return items, asked[0]
 
@@ -155,13 +155,17 @@ def test_an_unusable_answer_is_a_failure_not_an_empty_report(bad):
 def test_stories_left_out_are_the_ones_past_the_limit_and_those_the_model_lists():
     stories = [story(f"Story {n}", url=f"https://news.example/{n}") for n in range(1, 10)]
 
-    def left_out(**more):
+    def sorted_out(**more):
         rows = [{"id": n, "text": f"Story {n}"} for n in range(1, 7)]
-        items, left = writer.write(lambda _: json.dumps({"items": rows, **more}), topic=SPACE, stories=stories, reported=[])
+        items, *rest = writer.write(lambda _: json.dumps({"items": rows, **more}), topic=SPACE, stories=stories, reported=[])
         assert len(items) == 5 and not any("story" in item for item in items)
-        return [one.title for one in left]
+        return [[one.title for one in stories] for stories in rest]
 
-    assert left_out(later=[8, 1, 8, 99, "7", True]) == ["Story 6", "Story 8"], "7 and 9 were not listed"
+    def left_out(**more):
+        return sorted_out(**more)[0]
+
+    assert sorted_out(later=[8, 1, 8, 99, "7", True]) == [["Story 6", "Story 8"], ["Story 7", "Story 9"]], "none is lost"
+    assert sorted_out(repeats=[7, 8], later=[9]) == [["Story 6", "Story 9"], []], "a repeat was mentioned"
     assert left_out(repeats=[8], later=[8, 9]) == ["Story 6", "Story 9"], "a repeat never counts as left out"
     assert left_out(repeats=[6, "9", 99], later=[9]) == ["Story 9"], "nor does one past the limit"
     assert left_out() == left_out(later=None) == ["Story 6"], "an edited prompt may not ask for them"
@@ -227,7 +231,7 @@ def test_earlier_stories_are_never_said_to_be_new():
     assert "A few earlier stories that didn't make a report:" in message(3)
     assert message(3, offer_weekly=True).endswith("once a week instead if you like.")
     hello = writer.hello(name="Rowan", topic=SPACE, status="nothing_new", next_at="at 7:00 AM", offer=None,
-                         found=True, earlier=True)
+                         found=3, earlier=True)
     assert "Nothing new in space since your last report. The page has earlier stories" in hello
 
 
@@ -237,7 +241,20 @@ def test_no_sentence_doubles_news():
             assert "news news" not in writer.hello(
                 name="Rowan", topic=topic, status=status, next_at="at 7:00 AM", offer=None)
         assert "news news" not in writer.hello(
-            name="Rowan", topic=topic, status="nothing_new", next_at="at 7:00 AM", offer=None, found=True)
+            name="Rowan", topic=topic, status="nothing_new", next_at="at 7:00 AM", offer=None, found=2)
+
+
+@pytest.mark.parametrize("status", ["headlines", "nothing_new"])
+def test_one_headline_is_never_said_to_be_several(status):
+    item = {"text": "Christmas in orbit", "source": "Example", "url": "https://news.example/a"}
+
+    def said(n):
+        return (writer.message(topic=SPACE, status=status, items=[item] * n, missing=[], answered=4, slot=NOW, zone="UTC",
+                               next_at="at 7:00 AM")
+                + writer.hello(name="Rowan", topic=SPACE, status=status, next_at="at 7:00 AM", offer=None, found=n))
+
+    assert "headlines" not in said(1) and "any of" not in said(1) and "one headline" in said(1)
+    assert "the headlines I" in said(2) and "one headline" not in said(2)
 
 
 # ---- when ----------------------------------------------------------------------
@@ -302,13 +319,14 @@ def test_a_feed_story_counts_when_it_names_the_topic(label, title, on):
 class Search:
     PROVIDER, REQUIRES_API_KEY = "stub", False
 
-    def __init__(self, *answers):
-        self.answers = list(answers)
+    def __init__(self, *answers, **by_name):
+        self.answers, self.by_name, self.asked = list(answers), by_name, []
 
     def search_news(self, query, max_results, time_range):
         from llm_bawt.search.base import SearchError
 
-        answer = self.answers.pop(0) if self.answers else []
+        self.asked.append(query)
+        answer = self.by_name.get(query, []) if self.by_name else self.answers.pop(0) if self.answers else []
         if answer is None:
             raise SearchError(self.PROVIDER, "down")
         return answer
@@ -324,12 +342,11 @@ def row(title, url="https://paper.example/a", date="2026-01-05T10:00:00+00:00", 
 def look(monkeypatch):
     """``look(topic, feeds, *searches)`` with these feed stories and search clients."""
     news._kept.clear()
-    monkeypatch.setattr(news.time, "sleep", lambda _: None)
 
-    def run(topic, feeds, *clients, ask=news.collect):
+    def run(topic, feeds, *clients, ask=news.collect, model=None):
         monkeypatch.setattr(news, "_clients", lambda config: iter(clients))
         monkeypatch.setattr(news, "_feed_stories", lambda: feeds)
-        return ask(None, sources.typed(topic), now=NOW, window=timedelta(hours=26))
+        return ask(None, sources.typed(topic), now=NOW, window=timedelta(hours=26), ask=model)
 
     yield run
     news._kept.clear()
@@ -367,10 +384,8 @@ def test_a_headline_leaves_out_the_site_it_came_from(title, url, kept):
     assert news._story(row(title, url=url)).title == kept
 
 
-def test_an_empty_answer_is_asked_again_and_a_failed_search_passes_to_the_next(look):
-    late = [row("Ferret shows return")]
-    assert look("ferrets", [], Search([], [], late)).stories[0].source == "Paper"
-    assert look("ferrets", [], Search(None, None, None, None), Search(late)).stories
+def test_a_failed_search_passes_to_the_next(look):
+    assert look("ferrets", [], Search(None, None), Search([row("Ferret shows return")])).stories
 
 
 def test_an_empty_connected_search_passes_to_the_keyless_one(look):
@@ -379,7 +394,7 @@ def test_an_empty_connected_search_passes_to_the_keyless_one(look):
     assert look("ferrets", [], connected, Search([row("Ferret shows return")])).stories
 
 
-@pytest.mark.parametrize("answers", [(), (None,) * 4, ([], None, None, [])], ids=["empty", "failed", "both"])
+@pytest.mark.parametrize("answers", [(), (None, None), ([], None)], ids=["empty", "failed", "both"])
 def test_a_search_that_gave_nothing_never_says_there_is_no_news(look, answers):
     assert not look("ferrets", [], Search(*answers)).answered
     found = look("AI", [story("AI")], Search(*answers))
@@ -395,5 +410,73 @@ def test_starting_a_checked_topic_does_not_look_twice_unless_the_look_failed(loo
     def titles(*answers):
         return [s.title for s in look("ferrets", [], Search(*answers), ask=news.check).stories]
 
-    assert titles(None, None, None, None) == [] == titles()
+    assert titles(None, None) == [] == titles()
     assert titles([row("Ferrets")]) == ["Ferrets"] == titles([row("Other ferrets")])
+
+
+# ---- the names a topic goes by -------------------------------------------------
+
+TEXAS = "Texas pro and college sports"
+
+
+def texas(**more):
+    """What a search has on each question: the topic itself, then the names."""
+    return Search(**{
+        TEXAS: [row("Fox hunting sports club rides out", url="https://p.example/fox"),
+                row("Texas lottery numbers", url="https://p.example/lottery"),
+                row("Texas college sports budget grows", url="https://p.example/budget")],
+        "Dallas Cowboys": [row("Cowboys sign a kicker", url="https://p.example/c1", body="TheDallas Cowboyssigned one."),
+                           row("Cowboys rule out two", url="https://p.example/c2"),
+                           row("Vikings win again", url="https://p.example/v")],
+        "Houston Astros": [row("Houston Astros trade a pitcher", url="https://p.example/a")], **more})
+
+
+def test_a_broad_topic_finds_its_teams_and_drops_what_shares_one_word(look):
+    titles = [s.title for s in look(TEXAS, [], texas(), model=lambda _: "- Dallas Cowboys\n2. Houston Astros (MLB)").stories]
+    assert sorted(titles) == ["Cowboys rule out two", "Cowboys sign a kicker", "Houston Astros trade a pitcher",
+                              "Texas college sports budget grows"]
+    assert titles.index("Houston Astros trade a pitcher") < 3, "the team with most stories doesn't take every place"
+
+
+def test_a_name_no_story_gives_in_full_finds_nothing(look):
+    search = texas(**{"Dallas Reading Cowboys": [row("Cowboys sign a kicker"), row("Reading is fun")]})
+    titles = [s.title for s in look(TEXAS, [], search, model=lambda _: "Dallas Reading Cowboys").stories]
+    assert titles == ["Texas college sports budget grows"]
+
+
+@pytest.mark.parametrize("answer", ["", "NONE", "Topic: Texas sports", "the local teams"])
+def test_without_names_a_topic_is_searched_by_its_own_words(look, answer):
+    search = texas()
+    assert len(look(TEXAS, [], search, model=lambda _: answer).stories) == 3
+    assert search.asked == [TEXAS, f"{TEXAS} news"]
+
+
+def test_a_model_that_is_down_or_names_that_find_nothing_never_empty_a_topic(look):
+    def down(_):
+        raise TimeoutError
+
+    plain = look(TEXAS, [], texas()).stories
+    assert look(TEXAS, [], texas(), model=down).stories == plain
+    only = Search(**{"home gardening": [row("Garden shows return to homes")]})
+    assert look("home gardening", [], only, model=lambda _: "Example Seeds").stories
+
+
+def test_names_are_asked_for_once_and_never_searched_on_a_paid_search(look):
+    asked, paid, free = [], texas(), texas()
+    paid.REQUIRES_API_KEY = True
+    for _ in range(2):
+        look(TEXAS, [], paid, free, model=lambda prompt: asked.append(prompt) or "Dallas Cowboys")
+    assert len(asked) == 1 and TEXAS in asked[0]
+    assert "Dallas Cowboys" not in paid.asked and free.asked == ["Dallas Cowboys"] * 2
+
+
+def test_a_topic_its_own_words_fill_needs_no_names(look):
+    feeds = [story(f"AI story {n}", url=f"https://news.example/{n}") for n in range(packet.MAX_OFFERED)]
+    assert look("AI", feeds, Search(), model=lambda _: pytest.fail("asked")).stories
+
+
+def test_one_word_of_a_topic_only_counts_when_it_is_the_telling_one(look):
+    feeds = [story("Fire at a home", url="https://news.example/1"), story("Home prices rise", url="https://news.example/2")]
+    search = Search([row("Crystals for your home", url="https://p.example/1"),
+                     row("Gardening in the cold", url="https://p.example/2")])
+    assert [s.title for s in look("home gardening", feeds, search).stories] == ["Gardening in the cold"]
