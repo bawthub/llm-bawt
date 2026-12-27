@@ -51,6 +51,7 @@ NOT_BOT_REFERENCES = frozenset({
     # Bot definition, tags and aliases are deleted (or refused) by the purge itself.
     "bot_profiles.slug", "bot_tag_catalog.slug", "bot_profile_tags.tag_slug",
     "bot_slug_aliases.old_slug", "bot_renames.old_slug", "bot_renames.new_slug",
+    "bot_renames.bawthub_slug",
     # Other identities and opaque ids/types.
     "mcp_servers.slug", "mcp_server_grants.server_slug", "ops_operations.slug",
     "ops_catalog_proposals.operation_slug", "ops_operation_revisions.operation_slug",

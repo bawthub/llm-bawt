@@ -32,10 +32,13 @@ TABLES = {
             old_name VARCHAR(255) NOT NULL,
             new_name VARCHAR(255) NOT NULL,
             -- pending: waiting for the bot to be idle. moved: the bot has its new
-            -- ID, BawtHub's own rows still follow. done / refused: finished.
+            -- ID, rows written meanwhile still follow. done / refused: finished.
             status VARCHAR(16) NOT NULL DEFAULT 'pending'
                 CONSTRAINT ck_bot_renames_status CHECK (status IN ('pending', 'moved', 'done', 'refused')),
             requested_by VARCHAR(128) NOT NULL,
+            -- Set while BawtHub's rows may already be under this ID and the bot
+            -- isn't: they go back before anything else happens to the bot's ID.
+            bawthub_slug VARCHAR(128),
             error TEXT,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             moved_at TIMESTAMPTZ,

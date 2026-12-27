@@ -135,7 +135,7 @@ def test_a_second_name_replaces_the_first_and_the_old_name_cancels_it(rig):  # n
     _rename(rig, slug, "Second")
     assert _queue(rig) == [(slug, "second", "pending")]
     _rename(rig, slug, slug.upper())
-    assert _queue(rig) == []
+    assert _queue(rig) == [(slug, "second", "refused")]
 
 
 def test_saving_the_same_name_brings_an_old_id_along_and_other_saves_do_not(rig, fresh):  # noqa: F811
@@ -150,6 +150,15 @@ def test_saving_the_same_name_brings_an_old_id_along_and_other_saves_do_not(rig,
     sent = settings._patch_payload(rig.store.get(slug), settings.BotProfilePatchRequest(name=_name(fresh)), "person")
     rig.store.upsert(sent, require_existing=True)
     assert _queue(rig) == [(slug, fresh, "pending")]
+
+
+def test_a_name_no_id_can_be_made_from_is_refused_and_changes_nothing(rig, fresh):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    with pytest.raises(bot_renames.BotSlugRefused, match="at least one letter from A to Z or a digit"):
+        _rename(rig, slug, "\U0001f98a")
+    assert rig.store.get(slug).name == _name(fresh) and _queue(rig) == [(slug, fresh, "pending")]
 
 
 def test_a_bot_can_go_back_to_an_id_it_had(rig, fresh):  # noqa: F811
@@ -213,42 +222,149 @@ def _service(rig):  # noqa: F811
     return SimpleNamespace(config=rig.config, dispatcher=SimpleNamespace(wake=lambda _bot: None))
 
 
-def test_the_loop_waits_for_a_call_then_moves_then_tells_bawthub(rig, fresh, monkeypatch):  # noqa: F811
-    slug = rig.new_slug()
-    _create(rig, slug)
-    _rename(rig, slug, _name(fresh))
-    calls, told, bawthub_up = [{"bot_id": slug}], [], []
+class _BawtHub:
+    """BawtHub and its voice service, as far as a rename talks to them."""
 
-    async def bawthub(method, path, **kwargs):
+    def __init__(self, bots):
+        self.bots, self.rows_under, self.on_call, self.up = bots, None, False, True
+        self.told, self.held = [], []
+
+    async def __call__(self, method, path, json=None):
         request = httpx.Request(method, f"http://bawthub{path}")
-        if path.endswith("/voice/sessions"):
-            return httpx.Response(200, json={"sessions": calls}, request=request)
-        told.append((path, kwargs["json"]))
-        return httpx.Response(200 if bawthub_up else 502, json={}, request=request)
+        *_, slug, action = path.split("/")
+        self.told.append((action, slug, json and [*json.values()][0]))
+        if action == "hold-calls":
+            if self.on_call:
+                return httpx.Response(409, json={}, request=request)
+            self.held.append(slug)
+            return httpx.Response(200, json={"seconds": 45}, request=request)
+        if action == "release-calls":
+            self.held.remove(slug)
+            return httpx.Response(200, json={}, request=request)
+        if not self.up:
+            return httpx.Response(503, json={}, request=request)
+        assert [bot for bot in (slug, json["slug"]) if self.bots(bot)], "neither ID is a bot"
+        self.rows_under = json["slug"]
+        return httpx.Response(200, json={}, request=request)
 
-    events = []
+
+@pytest.fixture
+def looped(rig, monkeypatch):  # noqa: F811
+    """One pass of the loop at a time, against a stand-in BawtHub."""
+    bawthub, events = _BawtHub(rig.store.get), []
 
     async def published(_service, bot, runtime=None, *, renamed_from=None):
         events.append((bot, renamed_from))
 
-    live = loop.LiveBots(lambda *_a, **_k: None, published)
     monkeypatch.setattr(loop, "_bawthub", bawthub)
     monkeypatch.setattr("llm_bawt.bot_reference_sweep.app_redis", lambda _config: None)
+    live = loop.LiveBots(lambda *_a, **_k: None, published)
+    return SimpleNamespace(bawthub=bawthub, events=events,
+                           run=lambda: asyncio.run(loop.run_pass(_service(rig), rig.engine, live)))
 
-    def run():
-        return asyncio.run(loop.run_pass(_service(rig), rig.engine, live))
 
-    assert run() is True and _queue(rig) == [(slug, fresh, "pending")]
+def test_the_loop_waits_for_a_call_then_moves_then_finishes(rig, fresh, looped):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    looped.bawthub.on_call = True
+    assert looped.run() is True and _queue(rig) == [(slug, fresh, "pending")]
     assert "on a call" in _rows(rig, "SELECT error FROM bot_renames")[0][0]
-    calls.clear()
-    assert run() is True and _queue(rig) == [(slug, fresh, "moved")]
-    assert events == [(fresh, slug)] and renamed_bots.current(slug) == fresh
-    assert run() is True and _queue(rig) == [(slug, fresh, "moved")]
-    bawthub_up.append(True)
-    run()
-    assert _queue(rig) == [(slug, fresh, "done")]
-    assert told[-1] == (f"/api/system/bots/{slug}/renamed", {"slug": fresh})
-    assert run() is False
+
+    looped.bawthub.on_call = False
+    looped.bawthub.told.clear()
+    assert looped.run() is True and _queue(rig) == [(slug, fresh, "moved")]
+    assert looped.bawthub.told == [("hold-calls", slug, None), ("renamed", slug, fresh), ("release-calls", slug, fresh)]
+    assert looped.events == [(fresh, slug)] and renamed_bots.current(slug) == fresh
+    assert looped.run() is False and _queue(rig) == [(slug, fresh, "done")]
+    assert looped.bawthub.told[-1] == ("renamed", slug, fresh)  # rows written meanwhile
+    assert looped.run() is False
+
+
+def test_when_bawthub_cannot_move_its_rows_the_bot_stays_as_it_was(rig, fresh, looped):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    _message(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    looped.bawthub.up = False
+    for _ in range(2):  # the second pass starts from what the first left
+        assert looped.run() is True and _queue(rig) == [(slug, fresh, "pending")]
+        assert rig.store.get(slug) is not None and rig.store.get(fresh) is None
+        assert _rows(rig, "SELECT bot_id FROM messages") == [(sanitize_table_name(slug),)]
+        assert not looped.events and not looped.bawthub.held
+    looped.bawthub.up = True
+    looped.run()
+    assert _queue(rig) == [(slug, fresh, "moved")] and looped.bawthub.rows_under == fresh
+
+
+@pytest.mark.parametrize("undone_at_once", [True, False])
+def test_a_commit_that_fails_puts_bawthubs_rows_back(rig, fresh, looped, monkeypatch, undone_at_once):  # noqa: F811
+    slug, other = rig.new_slug(), f"{fresh}-other"
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    real = bot_renames._move_in_snapshot
+
+    def cut_off(raw, rename, last_step):
+        def then_fail():
+            last_step()
+            looped.bawthub.up = undone_at_once
+            raise RuntimeError("connection lost")
+        return real(raw, rename, then_fail)
+
+    monkeypatch.setattr(bot_renames, "_move_in_snapshot", cut_off)
+    assert looped.run() is True and _queue(rig) == [(slug, fresh, "pending")]
+    assert rig.store.get(slug) is not None
+    assert looped.bawthub.rows_under == (slug if undone_at_once else fresh)
+    monkeypatch.setattr(bot_renames, "_move_in_snapshot", real)
+    if undone_at_once:
+        return
+    # Its rows are still under the first new name. Nobody else gets that ID, and
+    # they come back first even though the bot is now getting another one.
+    taker = rig.new_slug()
+    _create(rig, taker)
+    with pytest.raises(bot_renames.BotSlugRefused):
+        _rename(rig, taker, _name(fresh))
+    _rename(rig, slug, "New")
+    _rename(rig, slug, _name(other))
+    looped.run()
+    assert rig.store.get(slug) is not None and rig.store.get(other) is None
+    looped.bawthub.up = True
+    looped.bawthub.told.clear()
+    looped.run()
+    assert [told for told in looped.bawthub.told if told[0] == "renamed"] == [
+        ("renamed", fresh, slug), ("renamed", slug, other)]
+    assert rig.store.get(other) is not None
+
+
+def test_a_commit_whose_answer_is_lost_still_counts(rig, fresh, looped, monkeypatch):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    real = bot_renames._move_in_snapshot
+
+    def answer_lost(*args):
+        real(*args)
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(bot_renames, "_move_in_snapshot", answer_lost)
+    looped.run()
+    assert _queue(rig) == [(slug, fresh, "moved")] and looped.bawthub.rows_under == fresh
+    assert looped.events == [(fresh, slug)]
+
+
+def test_a_second_id_waits_until_the_first_one_is_finished(rig, fresh, looped):  # noqa: F811
+    slug, second = rig.new_slug(), f"{fresh}-second"
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    looped.run()
+    _rename(rig, fresh, _name(second))
+    looped.bawthub.up = False
+    looped.run()
+    assert _queue(rig) == [(slug, fresh, "moved"), (fresh, second, "pending")]
+    looped.bawthub.up = True
+    looped.run()
+    looped.run()
+    assert _queue(rig) == [(slug, fresh, "done"), (fresh, second, "done")]
 
 
 # -- old names in requests ---------------------------------------------------

@@ -64,7 +64,9 @@ def require_usable_new_slug(conn, slug: str, *, renaming: str | None = None) -> 
     others = [] if renaming is None else [bot for bot in saved if bot != renaming]
     if conn.dialect.name == "postgresql":
         others += conn.execute(text(
-            "SELECT new_slug FROM bot_renames WHERE status = 'pending' AND old_slug IS DISTINCT FROM :bot"),
+            "SELECT new_slug FROM bot_renames WHERE status = 'pending' AND old_slug IS DISTINCT FROM :bot "
+            "UNION SELECT bawthub_slug FROM bot_renames "
+            "WHERE bawthub_slug IS NOT NULL AND old_slug IS DISTINCT FROM :bot"),
             {"bot": renaming}).scalars()
     if slug in others or slug in unusable_bot_slugs([*saved, *others, slug]):
         raise BotSlugRefused(

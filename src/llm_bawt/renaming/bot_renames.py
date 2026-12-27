@@ -9,8 +9,11 @@ running under the ID it started with.
 ``service/renaming/loop.py`` calls :func:`move` when the bot is idle. It is one
 transaction under the bot's own locks: every column that names the bot (found
 from the live schema, like the throwaway sweep) and the profile change together,
-or nothing does. The old ID becomes an alias with ``renamed_from`` set, which
-``renamed_bots`` uses to send old links and messages to the bot.
+or nothing does. BawtHub moves its own rows as the last step before the commit,
+so when it can't, nothing changes here either. When BawtHub did move them and
+the commit then fails, ``bawthub_slug`` says so until they are put back. The old
+ID becomes an alias with ``renamed_from`` set, which ``renamed_bots`` uses to
+send old links and messages to the bot.
 
 A request that was already past its checks when the move committed can still
 write a row under the old ID. :func:`settle` moves such rows over.
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import bindparam, text
@@ -60,6 +64,8 @@ class Rename:
     old_slug: str
     new_slug: str
     status: str
+    #: Where BawtHub's rows may be although the bot isn't.
+    bawthub_slug: str | None = None
 
 
 class NotYet(Exception):
@@ -75,8 +81,7 @@ class Impossible(Exception):
 def slug_after(slug: str, name: str) -> str | None:
     """The ID ``slug`` gets when its bot is called ``name``, or None when it keeps the one it has.
 
-    A name with no letters or digits has no ID of its own, and one that differs
-    only in case or punctuation is the same ID as far as storage goes.
+    One that differs only in case or punctuation is the same ID as far as storage goes.
     """
     from ..seeding.bot_presets import slug_for_name
 
@@ -90,11 +95,17 @@ def stage(conn, *, slug: str, old_name: str, new_name: str, requested_by: str) -
     Runs in the save's transaction, under the bot's lock. A second name before
     the move replaces the first; a name that fits the current ID drops it.
     """
+    from ..seeding.bot_presets import slug_for_name
+
     if conn.dialect.name != "postgresql":
         return
+    if new_name != old_name and not slug_for_name(new_name):
+        raise BotSlugRefused("The name was not changed: a bot's ID is made from its name, so the name needs "
+                             "at least one letter from A to Z or a digit.", 422)
     new_slug = slug_after(slug, new_name)
     if new_slug is None:
-        conn.execute(text("DELETE FROM bot_renames WHERE old_slug=:slug AND status='pending'"), {"slug": slug})
+        conn.execute(text("UPDATE bot_renames SET status='refused', error='another name was chosen', "
+                          "finished_at=now() WHERE old_slug=:slug AND status='pending'"), {"slug": slug})
         return
     require_available(conn, slug, new_slug)
     conn.execute(text("""
@@ -148,10 +159,10 @@ def _has_former_data(conn, new_slug: str, storage: str) -> bool:
 # -- reading the queue -------------------------------------------------------
 
 def unfinished(conn) -> list[Rename]:
-    """Renames still to do, oldest first."""
+    """Renames still to do or to undo in BawtHub, oldest first."""
     return [Rename(*row) for row in conn.execute(text(
-        "SELECT id, old_slug, new_slug, status FROM bot_renames "
-        "WHERE status IN ('pending', 'moved') ORDER BY id")).all()]
+        "SELECT id, old_slug, new_slug, status, bawthub_slug FROM bot_renames "
+        "WHERE status IN ('pending', 'moved') OR bawthub_slug IS NOT NULL ORDER BY id")).all()]
 
 
 def pending_slugs(conn, slugs: list[str] | None = None) -> dict[str, str]:
@@ -166,6 +177,17 @@ def pending_slugs(conn, slugs: list[str] | None = None) -> dict[str, str]:
 def finish(conn, rename_id: int) -> None:
     conn.execute(text("UPDATE bot_renames SET status='done', finished_at=now(), error=NULL WHERE id=:id"),
                  {"id": rename_id})
+
+
+def set_bawthub_slug(conn, rename_id: int, slug: str | None) -> None:
+    """Note where BawtHub's rows may be from here on, or that they are with the bot."""
+    conn.execute(text("UPDATE bot_renames SET bawthub_slug=:slug WHERE id=:id"), {"id": rename_id, "slug": slug})
+
+
+def has_moved(conn, rename_id: int) -> bool:
+    """Whether the bot has its new ID; also answers for a commit whose reply was lost."""
+    return conn.execute(text("SELECT status FROM bot_renames WHERE id=:id"),
+                        {"id": rename_id}).scalar() in (MOVED, DONE)
 
 
 def note_error(conn, rename_id: int, error: str) -> None:
@@ -240,8 +262,10 @@ def _update_values(conn, params: dict[str, str]) -> None:
                  {"old": json.dumps(params["slug"]), "new": json.dumps(params["new_slug"])})
 
 
-def move(engine, rename: Rename) -> dict[str, int]:
+def move(engine, rename: Rename, last_step: Callable[[], None] = lambda: None) -> dict[str, int]:
     """Give the bot its new ID, with everything it has, in one transaction.
+
+    ``last_step`` runs when all that is left is the commit; if it raises, nothing changed.
 
     Raises :class:`NotYet` while the bot has something going on. When the move
     can't ever happen the old name is put back and :class:`Impossible` raised.
@@ -260,7 +284,7 @@ def move(engine, rename: Rename) -> dict[str, int]:
                 _acquire_fences(raw, slug)
             for attempt in range(1, SNAPSHOT_ATTEMPTS + 1):
                 try:
-                    moved = _move_in_snapshot(raw, rename)
+                    moved = _move_in_snapshot(raw, rename, last_step)
                     break
                 except DBAPIError as exc:
                     if attempt == SNAPSHOT_ATTEMPTS or getattr(exc.orig, "pgcode", None) not in _RETRYABLE:
@@ -285,7 +309,7 @@ def move(engine, rename: Rename) -> dict[str, int]:
     return moved
 
 
-def _move_in_snapshot(raw, rename: Rename) -> dict[str, int]:
+def _move_in_snapshot(raw, rename: Rename, last_step: Callable[[], None]) -> dict[str, int]:
     from ..bot_policy_events import policy_changed
     from ..bot_purge_execute import LOCK_TIMEOUT
     from ..utils.commit_wake import notify_in_transaction
@@ -302,6 +326,10 @@ def _move_in_snapshot(raw, rename: Rename) -> dict[str, int]:
             raise NotYet("a newer name replaced this one")
         if profile is None:
             raise Impossible(f"the bot '{old}' no longer exists")
+        # Rows of an earlier change that are still on their way would be left behind.
+        if conn.execute(text("SELECT 1 FROM bot_renames WHERE id <> :id AND ((status='moved' AND new_slug=:slug) "
+                             "OR (bawthub_slug IS NOT NULL AND old_slug=:slug))"), {"id": rename.id, "slug": old}).first():
+            raise NotYet(f"the last ID change of {old} is still finishing")
         _require_idle(conn, old)
         try:
             require_available(conn, old, new)
@@ -326,10 +354,12 @@ def _move_in_snapshot(raw, rename: Rename) -> dict[str, int]:
                      .bindparams(bindparam("changes", type_=JSONB)),
                      {"bot": new, "by": new_actor(current.requested_by, old, new),
                       "changes": {"slug": {"before": old, "after": new}}})
-        conn.execute(text("UPDATE bot_renames SET status='moved', moved_at=now(), error=NULL WHERE id=:id"),
+        conn.execute(text("UPDATE bot_renames SET status='moved', moved_at=now(), error=NULL, "
+                          "bawthub_slug=NULL WHERE id=:id"),
                      {"id": rename.id})
         policy_changed(conn)
         notify_in_transaction(conn)
+        last_step()
     return moved
 
 
@@ -404,5 +434,5 @@ def settle(engine, rename: Rename) -> int:
     return moved
 
 
-__all__ = ["Impossible", "NotYet", "Rename", "finish", "forget", "move", "note_error", "pending_slugs",
-           "rename_targets", "require_available", "settle", "slug_after", "stage", "unfinished"]
+__all__ = ["Impossible", "NotYet", "Rename", "finish", "forget", "has_moved", "move", "note_error", "pending_slugs",
+           "rename_targets", "require_available", "set_bawthub_slug", "settle", "slug_after", "stage", "unfinished"]
