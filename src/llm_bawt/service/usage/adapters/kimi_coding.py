@@ -157,9 +157,11 @@ class KimiCodingUsageAdapter(UsageAdapter):
     display_name = "Kimi For Coding"
     backend = "claude-code"
     access_path_keys = ("kimi-coding-chat",)
+    connection_id = "kimi-coding"
 
     async def fetch(self) -> ProviderUsage:
-        stored = await stored_api_key("kimi-coding", "Kimi For Coding", KimiCodingKeyAdapter.env_vars)
+        stored = await stored_api_key(
+            self.connection_id, "Kimi For Coding", KimiCodingKeyAdapter.env_vars)
         if stored.key is None:
             return self._base(available=False, status=stored.status, error=stored.error, limits=[])
         key = stored.key

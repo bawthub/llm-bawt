@@ -50,7 +50,7 @@ class Passthrough(AnthropicPassthroughAdapter):
     DEFAULT_BASE_URL = "https://fixture.invalid"
     BASE_URL_ENV = "UNUSED_FIXTURE_URL"
 
-    def _api_key(self):
+    def _api_key(self, _path=None):
         return "test-only-key"
 
 

@@ -167,6 +167,7 @@ class ClaudeStreamMixin:
         prompt_cache_ttl: str | None = None,
         injected_skills: str | None = None,
         room_freeze: str | None = None,
+        access_path: str | None = None,
     ) -> dict:
         """Build the environment dict handed to ``ClaudeAgentOptions(env=...)``.
 
@@ -262,6 +263,7 @@ class ClaudeStreamMixin:
                     responses_transport=responses_transport,
                     openrouter_provider=openrouter_provider,
                     local_base_url=local_base_url,
+                    access_path=access_path,
                     strict_tools=strict_tools,
                     apply_patch=apply_patch,
                     skill_names=claude_skill_names(managed_skills),

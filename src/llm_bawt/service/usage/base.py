@@ -20,6 +20,7 @@ import time
 from abc import ABC, abstractmethod
 from datetime import datetime
 
+from ...providers.account_numbers import numbered
 from .balance import BALANCE_ANCHOR
 from .canonical import ProviderUsage
 
@@ -35,6 +36,17 @@ class UsageAdapter(ABC):
     balance_mode: str | None = None
     # Seconds a successful report is reused; None = LLM_BAWT_USAGE_CACHE_TTL.
     report_ttl: float | None = None
+    # providers.registry id of the key or login this report belongs to. Set it on
+    # a provider that can have several: each further one is ``type(self)(number)``.
+    connection_id: str = ""
+    number: int = 1
+
+    def __init__(self, number: int = 1) -> None:
+        if number != 1:
+            self.number = number
+            self.provider = numbered(self.provider, number)
+            self.connection_id = numbered(self.connection_id, number)
+            self.access_path_keys = tuple(numbered(key, number) for key in self.access_path_keys)
 
     @abstractmethod
     async def fetch(self) -> ProviderUsage:

@@ -15,29 +15,22 @@ is pure naming; it never touches the DB.
 
 from __future__ import annotations
 
-import re
+from .providers.account_numbers import numbered, split
 
 DEFAULT_PROVIDER_ID = "claude"
 DEFAULT_ACCESS_PATH = "anthropic-oauth"
 
-_PATH_RE = re.compile(r"^anthropic-oauth(?:-([2-9]|[1-9]\d+))?$")
-_PROVIDER_RE = re.compile(r"^claude(?:-([2-9]|[1-9]\d+))?$")
-
 
 def account_number_for_access_path(key: str | None) -> int | None:
     """1 for ``anthropic-oauth``, N for ``anthropic-oauth-N``, else None."""
-    match = _PATH_RE.match(str(key or ""))
-    if not match:
-        return None
-    return int(match.group(1)) if match.group(1) else 1
+    found = split(key, (DEFAULT_ACCESS_PATH,))
+    return found[1] if found else None
 
 
 def account_number_for_provider(provider_id: str | None) -> int | None:
     """1 for ``claude``, N for ``claude-N``, else None."""
-    match = _PROVIDER_RE.match(str(provider_id or ""))
-    if not match:
-        return None
-    return int(match.group(1)) if match.group(1) else 1
+    found = split(provider_id, (DEFAULT_PROVIDER_ID,))
+    return found[1] if found else None
 
 
 def is_claude_account_path(key: str | None) -> bool:
@@ -51,11 +44,11 @@ def is_extra_account_path(key: str | None) -> bool:
 
 
 def provider_id(number: int) -> str:
-    return DEFAULT_PROVIDER_ID if number == 1 else f"{DEFAULT_PROVIDER_ID}-{number}"
+    return numbered(DEFAULT_PROVIDER_ID, number)
 
 
 def access_path(number: int) -> str:
-    return DEFAULT_ACCESS_PATH if number == 1 else f"{DEFAULT_ACCESS_PATH}-{number}"
+    return numbered(DEFAULT_ACCESS_PATH, number)
 
 
 def label(number: int) -> str:

@@ -12,6 +12,7 @@ from __future__ import annotations
 from sqlalchemy import Engine, text
 
 from .. import claude_accounts
+from .key_accounts import copy_access_path
 
 
 def add_claude_account(engine: Engine) -> int:
@@ -31,33 +32,7 @@ def add_claude_account(engine: Engine) -> int:
         ).scalars()
         numbers = [claude_accounts.account_number_for_access_path(k) for k in keys]
         number = max([1, *(n for n in numbers if n)]) + 1
-        new_id = conn.execute(
-            text(
-                """
-                INSERT INTO access_paths
-                    (key, vendor, protocol, base_url, auth_mechanism, engine_kind,
-                     system_prompt_overrides)
-                SELECT :key, vendor, protocol, base_url, auth_mechanism, engine_kind,
-                       system_prompt_overrides
-                FROM access_paths WHERE id = :source
-                RETURNING id
-                """
-            ),
-            {"key": claude_accounts.access_path(number), "source": source},
-        ).scalar_one()
-        conn.execute(
-            text(
-                """
-                INSERT INTO model_endpoints
-                    (model_id, access_path_id, upstream_model_id, serving_config,
-                     context_window_override, tool_support_override, pricing)
-                SELECT model_id, :new_id, upstream_model_id, serving_config,
-                       context_window_override, tool_support_override, pricing
-                FROM model_endpoints WHERE access_path_id = :source
-                """
-            ),
-            {"new_id": new_id, "source": source},
-        )
+        copy_access_path(conn, source, claude_accounts.access_path(number))
     return number
 
 

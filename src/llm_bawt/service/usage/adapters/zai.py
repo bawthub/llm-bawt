@@ -130,9 +130,10 @@ class ZaiUsageAdapter(UsageAdapter):
     display_name = "z.ai · GLM"
     backend = "claude-code"
     access_path_keys = ("zai-anthropic",)
+    connection_id = "zai"
 
     async def fetch(self) -> ProviderUsage:
-        stored = await stored_api_key("zai", "Z.AI", ZaiKeyAdapter.env_vars)
+        stored = await stored_api_key(self.connection_id, "Z.AI", ZaiKeyAdapter.env_vars)
         if stored.key is None:
             return self._base(available=False, status=stored.status, error=stored.error)
         key = stored.key

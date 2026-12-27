@@ -36,7 +36,7 @@ import httpx
 
 from .base import ProviderAdapter
 from ..errors import upstream_failure
-from ..request_context import ProxyRequestContext, report_egress
+from ..request_context import ProxyRequestContext, key_path, report_egress
 from ..passthrough_telemetry import PassthroughTelemetry
 from ..text_only_images import without_images
 from ..stream_idle import cut_when_idle
@@ -114,10 +114,11 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
 
     # -- credentials -----------------------------------------------------
 
-    def _api_key(self) -> str:
+    def _api_key(self, access_path: str | None = None) -> str:
         """The app broker's key, else a legacy env key. Blocking I/O."""
         return provider_api_key(
             self.BROKER_PROVIDER_ID, self.LABEL, legacy_envs=self.API_KEY_ENVS,
+            access_path=access_path,
         )
 
     @classmethod
@@ -137,11 +138,11 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
         """
         return {"x-api-key": api_key}
 
-    async def authorize(self) -> tuple[str, str]:
+    async def authorize(self, context: ProxyRequestContext | None = None) -> tuple[str, str]:
         # Not used by ``call`` below (it builds its own headers), but the ABC
         # requires it and it keeps the adapter usable by the default
         # Responses-API path should the provider ever expose one.
-        return await asyncio.to_thread(self._api_key), self._base_url()
+        return await asyncio.to_thread(self._api_key, key_path(context)), self._base_url()
 
     # -- the shared passthrough -----------------------------------------
 
@@ -152,7 +153,7 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
         context: ProxyRequestContext | None = None,
     ) -> AsyncIterator[bytes]:
         """Stream the Anthropic request straight upstream, relay SSE back."""
-        api_key = await asyncio.to_thread(self._api_key)
+        api_key = await asyncio.to_thread(self._api_key, key_path(context))
         url = f"{self._request_base_url(context)}{self.MESSAGES_PATH}"
 
         # The SDK sent model="<provider>/<upstream>"; the upstream wants the

@@ -35,6 +35,7 @@ from .nextcloud import router as nextcloud_router
 from .nextcloud_setup import router as nextcloud_setup_router
 from .prompts import router as prompts_router
 from .profiles import router as profiles_router
+from .provider_keys import router as provider_keys_router
 from .providers import router as providers_router
 from .integrations import router as integrations_router
 from .mcp_servers import router as mcp_servers_router
@@ -111,6 +112,7 @@ all_routers = [
     companion_memory_router,
     memory_router,
     prompts_router,
+    provider_keys_router,
     providers_router,
     nextcloud_setup_router,  # Specific setup routes precede generic integration paths.
     mcp_servers_router,

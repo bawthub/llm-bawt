@@ -178,7 +178,7 @@ def test_api_key_route_without_connected_key_fails_closed_naming_the_fix(monkeyp
     with pytest.raises(NativeCredentialUnavailable) as raised:
         _sdk_env(AnthropicApiKeyRoute())
     assert str(raised.value) == (
-        "endpoint is anthropic-api but no Anthropic API key is connected; "
+        "endpoint is anthropic-api but its Anthropic API key is not connected; "
         "repoint the bot to anthropic-oauth or connect a key"
     )
     assert sources.calls == [("api-key", "anthropic-api")]  # no OAuth substitute
@@ -500,7 +500,7 @@ def test_api_key_tripwire_reaches_the_user_as_the_turn_error(monkeypatch, parent
                         lambda **_: pytest.fail("SDK must not start"))
     asyncio.run(_send(harness, access_path="anthropic-api"))
     error, = _errors(harness)
-    assert "endpoint is anthropic-api but no Anthropic API key is connected" in error.text
+    assert "endpoint is anthropic-api but its Anthropic API key is not connected" in error.text
     assert "repoint the bot to anthropic-oauth or connect a key" in error.text
     assert CLAUDE_CREDENTIAL_ERROR_MARKER not in error.text
 

@@ -25,11 +25,14 @@ import os
 import time
 from typing import Any
 
+from ...providers.account_numbers import access_paths, api_key_provider, split
+from ...providers.key_accounts import extra_key_ids
 from .balance import BALANCE_ANCHOR
 from .base import UsageAdapter
 from .canonical import (
     AllUsage,
     ProviderUsage,
+    UsageKey,
     STATUS_OK,
     STATUS_RATE_LIMITED,
     STATUS_ERROR,
@@ -67,20 +70,18 @@ def register(adapter: UsageAdapter) -> None:
         _ACCESS_PATH_ADAPTERS[key] = adapter
 
 
-def _ensure_claude_account(number: int | None) -> None:
-    """Register the usage card for a later Claude account on first sight (TASK-3033)."""
-    if number is None or number < 2:
+def _ensure_numbered(name: str, known: dict[str, UsageAdapter]) -> None:
+    """Register the report of a later account or key on first sight.
+
+    ``name`` is a usage provider or an access path, ``known`` the matching
+    registry. Covers Claude accounts (TASK-3033) and API keys (TASK-4548).
+    """
+    if name in known:
         return
-    from ... import claude_accounts  # noqa: PLC0415
-
-    if claude_accounts.provider_id(number) not in _REGISTRY:
-        register(ClaudeUsageAdapter(number))
-
-
-def _ensure_claude_provider(provider: str) -> None:
-    from ... import claude_accounts  # noqa: PLC0415
-
-    _ensure_claude_account(claude_accounts.account_number_for_provider(provider))
+    bases = {key: a for key, a in list(known.items()) if a.connection_id and a.number == 1}
+    found = split(name, bases)
+    if found is not None:
+        register(type(bases[found[0]])(found[1]))
 
 
 def normalize_access_path(key: str | None) -> str:
@@ -89,10 +90,8 @@ def normalize_access_path(key: str | None) -> str:
 
 def usage_adapter_for_access_path(key: str | None) -> UsageAdapter | None:
     """Exact report owner; unknown/local/API paths without reporting return None."""
-    from ... import claude_accounts  # noqa: PLC0415
-
     normalized = normalize_access_path(key)
-    _ensure_claude_account(claude_accounts.account_number_for_access_path(normalized))
+    _ensure_numbered(normalized, _ACCESS_PATH_ADAPTERS)
     return _ACCESS_PATH_ADAPTERS.get(normalized)
 
 
@@ -145,7 +144,7 @@ def list_providers() -> list[str]:
 
 
 def has_provider(provider: str) -> bool:
-    _ensure_claude_provider(provider)
+    _ensure_numbered(provider, _REGISTRY)
     return provider in _REGISTRY
 
 
@@ -218,13 +217,40 @@ def _with_ledger_spend(adapter: UsageAdapter, snap: ProviderUsage) -> ProviderUs
     return out
 
 
-def set_balance(provider: str, amount) -> None:
+def _with_key(adapter: UsageAdapter, snap: ProviderUsage) -> ProviderUsage:
+    """Name the API key a report is about. Never cached: a rename shows at once."""
+    from ...providers.base import CredentialStore
+    from ...providers.key_accounts import described
+    from ...utils.config import Config
+
+    if api_key_provider(adapter.connection_id) is None:
+        return snap
+    try:
+        key = described(adapter.connection_id, CredentialStore(Config()).load(adapter.connection_id))
+    except Exception as exc:  # noqa: BLE001 — a report without its key's name still reports
+        logger.warning("Key name read failed for %s: %s", adapter.provider, type(exc).__name__)
+        return snap
+    return snap.model_copy(update={"key": UsageKey(**key)})
+
+
+def set_balance(provider: str, amount, credits=None) -> None:
     """Anchor a user-entered balance as of now (``balance_mode == "anchor"`` only)."""
-    _balance_store().set_anchor(provider, amount)
+    _balance_store().set_anchor(provider, amount, credits)
+
+
+def set_expiries(provider: str, expiries) -> bool:
+    """Change only when each credit ends; False when the credits on record don't match."""
+    return _balance_store().set_expiries(provider, expiries) is not None
 
 
 def clear_balance(provider: str) -> bool:
     return _balance_store().clear(provider)
+
+
+def _connection_adapters(connection_id: str) -> list[UsageAdapter]:
+    for path in access_paths(connection_id):
+        _ensure_numbered(path, _ACCESS_PATH_ADAPTERS)
+    return [a for a in list(_REGISTRY.values()) if a.connection_id == connection_id]
 
 
 async def credential_saved(connection_id: str, *, key_changed: bool) -> None:
@@ -236,7 +262,7 @@ async def credential_saved(connection_id: str, *, key_changed: bool) -> None:
     windows, which never refetch on their own. Re-saving the same key keeps
     the anchor. Never raises: the key is saved either way.
     """
-    adapters = [a for a in list(_REGISTRY.values()) if getattr(a, "connection_id", None) == connection_id]
+    adapters = _connection_adapters(connection_id)
     for adapter in adapters:
         try:
             mode = await asyncio.to_thread(getattr, adapter, "balance_mode")
@@ -253,7 +279,7 @@ async def credential_saved(connection_id: str, *, key_changed: bool) -> None:
 
 
 def get_adapter(provider: str) -> UsageAdapter | None:
-    _ensure_claude_provider(provider)
+    _ensure_numbered(provider, _REGISTRY)
     return _REGISTRY.get(provider)
 
 
@@ -271,7 +297,7 @@ def _cached_copy(snap: ProviderUsage) -> ProviderUsage:
 
 async def get_usage(provider: str, *, force: bool = False) -> ProviderUsage | None:
     """Return a canonical snapshot for one provider, or None if unregistered."""
-    _ensure_claude_provider(provider)
+    _ensure_numbered(provider, _REGISTRY)
     adapter = _REGISTRY.get(provider)
     if adapter is None:
         return None
@@ -284,7 +310,7 @@ async def get_usage(provider: str, *, force: bool = False) -> ProviderUsage | No
             snap = await asyncio.to_thread(_with_anchored_balance, adapter, snap)
         if mode:
             snap = await asyncio.to_thread(_with_ledger_spend, adapter, snap)
-    return snap
+    return await asyncio.to_thread(_with_key, adapter, snap)
 
 
 async def _report(adapter: UsageAdapter, *, force: bool) -> ProviderUsage:
@@ -364,11 +390,9 @@ def providers_with_models(catalog: Any) -> list[str]:
     """
     if catalog is None:
         return []
-    from ... import claude_accounts  # noqa: PLC0415
-
     served = {normalize_access_path(e.access_path.key) for e in catalog.endpoints()}
     for key in served:
-        _ensure_claude_account(claude_accounts.account_number_for_access_path(key))
+        _ensure_numbered(key, _ACCESS_PATH_ADAPTERS)
     return [
         provider
         for provider, adapter in _REGISTRY.items()
@@ -386,6 +410,10 @@ def _key_connected(adapter: UsageAdapter) -> bool:
 
 def providers_with_keys() -> list[str]:
     """Providers whose pay-per-token key is connected. Reads the credential store."""
+    from ...utils.config import Config
+
+    for provider_id in extra_key_ids(Config()):
+        _connection_adapters(provider_id)
     return [provider for provider, adapter in list(_REGISTRY.items()) if _key_connected(adapter)]
 
 
@@ -417,6 +445,7 @@ __all__ = [
     "invalidate_cache",
     "get_adapter",
     "set_balance",
+    "set_expiries",
     "clear_balance",
     "list_providers",
     "has_provider",

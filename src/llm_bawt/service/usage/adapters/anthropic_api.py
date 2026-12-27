@@ -98,6 +98,8 @@ class AnthropicApiUsageAdapter(ApiKeyBalanceAdapter):
     connection_id = INFERENCE_CONNECTION
 
     def _admin_key(self) -> str | None:
+        if self.number != 1:
+            return None  # the cost report covers a whole account, not this one key
         from ...dependencies import get_service
         from ....providers.base import CredentialStore, STATUS_CONNECTED
 

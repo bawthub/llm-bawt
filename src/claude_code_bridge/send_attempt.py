@@ -185,6 +185,7 @@ class SendAttempt:
             injected_skills=req.injected_skills,
             room_freeze=req.room_freeze,
             native_route=turn.route.native_route,
+            access_path=turn.route.access_path,
             prompt_cache_ttl=req.prompt_cache_ttl,
         )
         # TASK-3002: a private session's harness writes only into its

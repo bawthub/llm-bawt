@@ -81,6 +81,7 @@ def test_anchored_balance_is_one_row_read_with_every_field_set():
         "amount_usd": 100.0, "remaining_usd": 97.5, "used_usd": 2.5,
         "as_of": int(NOW.timestamp()), "source": "bawt_recorded_estimate",
         "updated_at": (NOW + timedelta(minutes=5)).timestamp(), "unpriced_turns": 0,
+        "credits": [], "next_expiry": None,
     }
 
 
@@ -348,7 +349,7 @@ def anchors(monkeypatch):
 @pytest.mark.parametrize("amount", ["157.25", 157, 0.5, 0, "0", "0.00"])
 async def test_put_balance_anchors_the_amount_and_returns_the_report(anchors, amount):
     snap = await usage_routes.set_balance_endpoint(
-        "anthropic_api", usage_routes.BalanceAnchorRequest(amount_usd=amount))
+        "anthropic_api", usage_routes.BalanceRequest(amount_usd=amount))
     assert anchors == [("set", "anthropic_api", Decimal(str(amount)))]
     assert snap.provider == "anthropic_api" and snap.kind == "balance"
 
@@ -359,7 +360,7 @@ async def test_put_balance_anchors_the_amount_and_returns_the_report(anchors, am
 async def test_put_balance_rejects_negative_blank_non_finite_or_absurd_amounts(anchors, amount):
     with pytest.raises(HTTPException) as err:
         await usage_routes.set_balance_endpoint(
-            "anthropic_api", usage_routes.BalanceAnchorRequest(amount_usd=amount))
+            "anthropic_api", usage_routes.BalanceRequest(amount_usd=amount))
     assert err.value.status_code == 400 and anchors == []
 
 
@@ -374,7 +375,7 @@ async def test_balance_writes_refuse_provider_reported_unknown_and_subscription_
     monkeypatch.setitem(usage_registry._REGISTRY, "moonshot", MoonshotUsageAdapter())
     for provider, code in [("moonshot", 409), ("claude", 409), ("nope", 404)]:
         for call in (lambda: usage_routes.set_balance_endpoint(
-                         provider, usage_routes.BalanceAnchorRequest(amount_usd=5)),
+                         provider, usage_routes.BalanceRequest(amount_usd=5)),
                      lambda: usage_routes.clear_balance_endpoint(provider)):
             with pytest.raises(HTTPException) as err:
                 await call()

@@ -26,6 +26,7 @@ from abc import ABC, abstractmethod
 from typing import Callable, ClassVar
 
 import llm_bawt.claude_accounts as claude_accounts
+from llm_bawt.providers.account_numbers import numbered, provider_for_api_key_path, split
 
 from ._bridge_helpers import _fetch_broker_token, _get_fresh_oauth_token
 from .provider_key_broker import BrokerKeyError, BrokerKeyNotInstalled, fetch_provider_api_key
@@ -158,25 +159,28 @@ class AnthropicOAuthRoute(NativeAuthRoute):
 
 
 class AnthropicApiKeyRoute(NativeAuthRoute):
-    """``anthropic-api``: the connected Anthropic API key, broker only."""
+    """``anthropic-api[-N]``: a connected Anthropic API key, broker only."""
 
     access_path = "anthropic-api"
     oauth_gateway_eligible = False
     claude_subscription = False
 
+    def __init__(self, number: int = 1) -> None:
+        self.access_path = numbered("anthropic-api", number)  # type: ignore[misc]
+
     def env(self, *, force_refresh: bool, gateway_base_url: str | None) -> dict[str, str]:
         # Static key: a post-401 retry simply rereads the broker, which picks
         # up a rotated key. There is deliberately no env-key fallback.
         try:
-            key = fetch_provider_api_key("anthropic-api")
+            key = fetch_provider_api_key(provider_for_api_key_path(self.access_path))
         except BrokerKeyNotInstalled:
             raise NativeCredentialUnavailable(
-                "endpoint is anthropic-api but no Anthropic API key is "
-                "connected; repoint the bot to anthropic-oauth or connect a key"
+                f"endpoint is {self.access_path} but its Anthropic API key is "
+                "not connected; repoint the bot to anthropic-oauth or connect a key"
             ) from None
         except BrokerKeyError as exc:
             raise NativeCredentialUnavailable(
-                f"endpoint is anthropic-api but its key is unavailable: {exc}"
+                f"endpoint is {self.access_path} but its key is unavailable: {exc}"
             ) from exc
         env = self._cleared()
         env["ANTHROPIC_API_KEY"] = key
@@ -226,6 +230,9 @@ def resolve_native_route(
     account = claude_accounts.account_number_for_access_path(access_path)
     if native is None and account is not None:
         native = lambda: AnthropicOAuthRoute(account)  # noqa: E731
+    extra_key = split(access_path, (AnthropicApiKeyRoute.access_path,))
+    if native is None and extra_key is not None:
+        native = lambda: AnthropicApiKeyRoute(extra_key[1])  # noqa: E731
     if proxy_provider:
         if native is not None:
             raise EndpointRouteError(

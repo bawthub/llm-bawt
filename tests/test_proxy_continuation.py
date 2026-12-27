@@ -63,7 +63,7 @@ class FixtureAdapter(ProviderAdapter):
     async def start(self):
         pass
 
-    async def authorize(self):
+    async def authorize(self, context=None):
         return "fake", "https://fixture.test"
 
     def reasoning_codec(self, *args):

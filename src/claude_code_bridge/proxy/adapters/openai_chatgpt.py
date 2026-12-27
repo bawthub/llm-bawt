@@ -209,7 +209,7 @@ class OpenAIChatGPTAdapter(ProviderAdapter):
             raise retry_mod.BrokerAuthorizationError(f"ChatGPT token broker unreachable: {e}") from e
 
     # ── ProviderAdapter ──────────────────────────────────────────────────
-    async def authorize(self) -> tuple[str, str]:
+    async def authorize(self, context: ProxyRequestContext | None = None) -> tuple[str, str]:
         """Resolve the ChatGPT access token via the app broker.
 
         Uses an in-memory cache to avoid a broker round-trip on every request.

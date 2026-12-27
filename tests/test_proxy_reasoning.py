@@ -290,7 +290,7 @@ def test_auth_refresh_preserves_or_rejects_reasoning_scope(monkeypatch, changed_
         adapter.start = AsyncMock()
         adapter._responses_client = NS(with_options=lambda **_: object())
         authorizations = 0
-        async def authorize():
+        async def authorize(_context=None):
             nonlocal authorizations
             authorizations += 1
             adapter._cached_account_id = "account-b" if changed_account and authorizations > 1 else "account-a"

@@ -61,9 +61,9 @@ class ResponsesClient(LLMClient):
         if api_key is None:
             # Stored OpenAI connection only. Subclasses (GrokClient) pass
             # their own resolved key explicitly.
-            from ..providers.api_key import resolve_api_key
+            from ..providers.api_key import key_provider_for, resolve_api_key
 
-            api_key = resolve_api_key(config, "openai-api")
+            api_key = resolve_api_key(config, key_provider_for(model_definition, "openai-api"))
         self.api_key = api_key
 
         if not self.api_key and not base_url:

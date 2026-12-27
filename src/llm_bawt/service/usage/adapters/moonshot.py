@@ -107,7 +107,7 @@ class MoonshotUsageAdapter(ApiKeyBalanceAdapter):
     # -- fetch -----------------------------------------------------------
 
     async def fetch(self):
-        stored = await stored_api_key("moonshot", "Moonshot", MoonshotKeyAdapter.env_vars)
+        stored = await stored_api_key(self.connection_id, "Moonshot", MoonshotKeyAdapter.env_vars)
         if stored.key is None:
             return self._base(available=False, status=stored.status, error=stored.error, limits=[])
         key = stored.key

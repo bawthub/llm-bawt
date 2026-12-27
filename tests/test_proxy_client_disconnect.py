@@ -82,7 +82,7 @@ async def _hang_up(monkeypatch, stage, *, model_name="local/m", path="/v1/messag
     upstream = await asyncio.start_server(model.handle, "127.0.0.1", 0)
     upstream_url = f"http://127.0.0.1:{upstream.sockets[0].getsockname()[1]}"
     monkeypatch.setenv(openai_adapter.BASE_URL_ENV, upstream_url)
-    monkeypatch.setattr(openai_adapter, "provider_api_key", lambda *_: "test-key")
+    monkeypatch.setattr(openai_adapter, "provider_api_key", lambda *_, **_kw: "test-key")
     monkeypatch.setattr(claude_oauth, "_fetch_broker_token", lambda **_: ("test-token", None))
     build_request = httpx.AsyncClient.build_request
 

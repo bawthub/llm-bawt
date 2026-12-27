@@ -56,7 +56,7 @@ class ChatGPTAppAdapter(ProviderAdapter):
         except (httpx.HTTPError, ValueError):
             raise retry_mod.BrokerAuthorizationError("ChatGPT app token broker is unavailable") from None
 
-    async def authorize(self):
+    async def authorize(self, context=None):
         # Resolve every request, so disconnect/reconnect isn't hidden behind a
         # long-lived bridge token cache. No bridge-side refresh or persistence.
         payload = await asyncio.to_thread(self._fetch_token)

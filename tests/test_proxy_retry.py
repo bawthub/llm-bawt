@@ -718,7 +718,7 @@ class _FakeAdapter(base_mod.ProviderAdapter):
     async def close(self):
         return
 
-    async def authorize(self):
+    async def authorize(self, context=None):
         return "fake-bearer", "http://127.0.0.1"
 
 
@@ -1060,7 +1060,7 @@ class _FakeBrokerAdapter(_FakeAdapter):
         self._cached_expires_at = 9_999_999_999.0  # "valid" cache, revoked upstream
         self.authorize_calls = 0
 
-    async def authorize(self):
+    async def authorize(self, context=None):
         self.authorize_calls += 1
         return f"bearer-{self.authorize_calls}", "http://127.0.0.1"
 

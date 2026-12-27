@@ -20,7 +20,7 @@ import httpx
 from ..errors import upstream_failure
 from ..stream_cc import chat_completions_to_anthropic_sse
 from ..translate_cc import anthropic_to_chat_completions
-from ..request_context import ProxyRequestContext, report_egress
+from ..request_context import ProxyRequestContext, key_path, report_egress
 from .base import ProviderAdapter
 from ..stream_idle import cut_when_idle
 from ...provider_key_broker import provider_api_key
@@ -40,18 +40,18 @@ class KimiCodingAdapter(ProviderAdapter):
     name: ClassVar[str] = "kimi_coding"
 
     @staticmethod
-    def _api_key() -> str:
+    def _api_key(access_path: str | None = None) -> str:
         """The stored key; legacy env only when none is stored. Blocking I/O."""
         return provider_api_key(
-            _BROKER_PROVIDER_ID, "Kimi For Coding", legacy_envs=_KEY_ENVS,
+            _BROKER_PROVIDER_ID, "Kimi For Coding", legacy_envs=_KEY_ENVS, access_path=access_path,
         )
 
     @staticmethod
     def _base_url() -> str:
         return (os.getenv("KIMI_CODING_BASE_URL") or _DEFAULT_BASE_URL).rstrip("/")
 
-    async def authorize(self) -> tuple[str, str]:
-        return await asyncio.to_thread(self._api_key), self._base_url()
+    async def authorize(self, context: ProxyRequestContext | None = None) -> tuple[str, str]:
+        return await asyncio.to_thread(self._api_key, key_path(context)), self._base_url()
 
     async def call(
         self,
@@ -59,7 +59,7 @@ class KimiCodingAdapter(ProviderAdapter):
         upstream_model: str,
         context: ProxyRequestContext | None = None,
     ) -> AsyncIterator[bytes]:
-        key, base_url = await self.authorize()
+        key, base_url = await self.authorize(context)
         body = anthropic_to_chat_completions(
             anthropic_body,
             upstream_model,

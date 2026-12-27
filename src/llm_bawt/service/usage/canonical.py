@@ -67,6 +67,14 @@ class UsageSpend(BaseModel):
     daily: list[UsageSpendDay] | None = None
 
 
+class UsageCredit(BaseModel):
+    """One dated part of a balance the user entered (TASK-4548)."""
+
+    amount_usd: float  # when the balance was set
+    remaining_usd: float  # 0 once it expired
+    expires_at: int | None = None  # unix seconds; None = no date
+
+
 class UsageBalance(BaseModel):
     """Prepaid API credit (see ``usage.balance``).
 
@@ -84,6 +92,20 @@ class UsageBalance(BaseModel):
     source: str = "bawt_recorded_estimate"  # bawt_recorded_estimate | provider_reported
     updated_at: float | None = None  # fractional unix seconds; orders turn_complete updates
     unpriced_turns: int = 0  # bawt_recorded_estimate only: counted turns with no recorded cost
+    # bawt_recorded_estimate only, in the order entered. The credit that ends
+    # first is spent first, and one that expired no longer counts.
+    credits: list[UsageCredit] = Field(default_factory=list)
+    next_expiry: int | None = None  # when the next credit with money left ends
+
+
+class UsageKey(BaseModel):
+    """Which of a provider's API keys a report is about (TASK-4548)."""
+
+    id: str  # permanent: the provider connection id, e.g. "anthropic-api-2"
+    provider: str  # the first key's connection id, shared by all of them
+    number: int
+    name: str
+    last4: str | None = None
 
 
 class ProviderUsage(BaseModel):
@@ -92,6 +114,7 @@ class ProviderUsage(BaseModel):
     provider: str                  # canonical provider id, e.g. "claude"
     display_name: str              # human label, e.g. "Claude"
     backend: str | None = None     # owning agent backend, e.g. "claude-code"
+    key: UsageKey | None = None    # the API key that pays; None for a login
     kind: str = "subscription_windows"  # subscription_windows | balance (spend: pre-counter servers)
     access_path_key: str | None = None  # echoed for a path/bot query: the route it resolved
     available: bool = False        # True only when live limits were fetched

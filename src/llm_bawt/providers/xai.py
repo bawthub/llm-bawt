@@ -12,6 +12,7 @@ import logging
 
 import httpx
 
+from .account_numbers import API_KEY_PATHS
 from .api_key import ApiKeyAdapter
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ class XaiAdapter(ApiKeyAdapter):
     id = "xai"
     label = "xAI"
     keeps_disconnected_record = True
-    access_path_keys = ("xai-chat", "xai-responses")
+    access_path_keys = API_KEY_PATHS["xai"]
     billing_mode = "metered"
 
     @staticmethod

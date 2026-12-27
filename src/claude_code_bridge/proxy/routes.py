@@ -38,6 +38,7 @@ from .heartbeat import _PING_FRAME, DEFAULT_INTERVAL, with_heartbeat
 from .tool_recovery import ToolArgumentGenerationError, carrier_allowed, recovery_frames
 from .observability import OBSERVABILITY
 from .request_context import (
+    ACCESS_PATH_HEADER,
     LOCAL_BASE_URL_HEADER,
     normalize_local_base_url,
     BOT_HEADER,
@@ -678,6 +679,7 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
         local_base_url=normalize_local_base_url(
             request_headers.get(LOCAL_BASE_URL_HEADER)
         ),
+        access_path=(request_headers.get(ACCESS_PATH_HEADER) or "").strip() or None,
         # TASK-1550: an ambient run adds the skills the request advertises
         # (bundled/plugin); a managed catalog stays exactly as sent.
         skill_names=callable_skill_names(

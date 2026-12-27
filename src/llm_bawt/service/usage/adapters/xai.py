@@ -35,6 +35,8 @@ class XaiUsageAdapter(ApiKeyBalanceAdapter):
     report_ttl = 10.0  # debounce on-demand refreshes, including turn completions
 
     def _management_connection(self):
+        if self.number != 1:
+            return None  # the management report covers one account: the first key's
         from ....utils.config import Config
         from ....providers.base import CredentialStore
 

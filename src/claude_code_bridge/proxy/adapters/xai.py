@@ -34,7 +34,7 @@ from typing import ClassVar
 
 from ...provider_key_broker import provider_api_key
 from .base import ProviderAdapter
-from ..request_context import ProxyRequestContext
+from ..request_context import ProxyRequestContext, key_path
 
 logger = logging.getLogger(__name__)
 
@@ -54,15 +54,15 @@ class XaiAdapter(ProviderAdapter):
 
     name: ClassVar[str] = "xai"
 
-    def _api_key(self) -> str:
+    def _api_key(self, access_path: str | None = None) -> str:
         """The DB-connected key from the app broker, never a deployment env key."""
-        return provider_api_key("xai", "xAI")
+        return provider_api_key("xai", "xAI", access_path=access_path)
 
     @staticmethod
     def _base_url() -> str:
         return (os.getenv(BASE_URL_ENV) or DEFAULT_BASE_URL).rstrip("/")
 
-    async def authorize(self) -> tuple[str, str]:
+    async def authorize(self, context: ProxyRequestContext | None = None) -> tuple[str, str]:
         """Return ``(bearer, base_url)`` for the shared Responses-API path.
 
         xAI keys are static — no refresh, no OAuth bundle — so this just
@@ -70,7 +70,7 @@ class XaiAdapter(ProviderAdapter):
         and hands back the API root the ``openai`` client appends
         ``/responses`` to.
         """
-        return await asyncio.to_thread(self._api_key), self._base_url()
+        return await asyncio.to_thread(self._api_key, key_path(context)), self._base_url()
 
     def prepare_request(
         self,

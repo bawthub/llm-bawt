@@ -29,6 +29,7 @@ from ..dependencies import get_service
 from ...utils.health_changes import health_changes, publish
 from ..http_errors import internal_error
 from ..model_catalog_reload import reload_model_catalog
+from ...providers.account_numbers import account_number
 from ...providers.base import (
     AUTH_API_KEY,
     AUTH_CLI_OAUTH,
@@ -432,7 +433,12 @@ async def vaultwarden_password(request: Request, response: Response):
 @router.delete("/v1/providers/{provider_id}", dependencies=_SERVICE)
 async def disconnect(provider_id: str):
     adapter = _adapter_or_404(provider_id)
-    result = await run_in_threadpool(adapter.disconnect)
+    if account_number(provider_id) > 1:
+        from .provider_keys import disconnect_extra_key
+
+        result = await disconnect_extra_key(adapter)
+    else:
+        result = await run_in_threadpool(adapter.disconnect)
     # File-backed credentials (Claude) can clear without a DB row (TASK-2105 S3).
     publish(f"disconnect: {provider_id}")
     return result if isinstance(result, dict) else {"disconnected": result}

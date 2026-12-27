@@ -25,6 +25,7 @@ from ..dependencies import get_model_catalog_engine, get_service
 from ..ollama import routes as ollama_routes
 from ..http_errors import internal_error
 from ..model_catalog_reload import reload_model_catalog
+from ...providers.key_accounts import copy_endpoint_to_keys
 from ...providers.registry import access_path_billing_mode, access_path_connections, route_eligibility
 from ...shared.reasoning_effort import agent_efforts, chat_efforts
 from .service_auth import require_service_token
@@ -579,6 +580,8 @@ def put_endpoint(model_key: str, access_key: str, request: EndpointWrite):
         if access_key in ollama_routes.PAIR:
             # One Ollama server serves chat and agent bots alike (TASK-3734).
             ollama_routes.add_twin(conn, ids["model_id"])
+        if existing is None:
+            copy_endpoint_to_keys(conn, ids["model_id"], access_key)
     _refresh_catalog()
     return dict(row)
 

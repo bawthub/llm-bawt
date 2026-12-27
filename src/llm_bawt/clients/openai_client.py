@@ -107,9 +107,9 @@ class OpenAIClient(LLMClient):
 
     def _get_api_key(self) -> str | None:
         """The encrypted OpenAI connection, without deployment env fallback."""
-        from ..providers.api_key import resolve_api_key
+        from ..providers.api_key import key_provider_for, resolve_api_key
 
-        return resolve_api_key(self.config, "openai-api")
+        return resolve_api_key(self.config, key_provider_for(self.model_definition, "openai-api"))
 
     def supports_native_tools(self) -> bool:
         return True

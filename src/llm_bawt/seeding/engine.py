@@ -36,6 +36,7 @@ from typing import Any
 from sqlalchemy import Engine, text
 
 from ..bot_tags.catalog import STARTER_ROLE_SKILLS
+from ..providers.key_accounts import copy_endpoint_to_keys
 from .data import EndpointSeed, ModelSeed
 
 logger = logging.getLogger(__name__)
@@ -127,6 +128,9 @@ class TenantSeeder:
             models = self._seed_models(conn, (model,))
             endpoints = self._seed_endpoints(conn, (endpoint,))
             endpoint_id = self._resolve_endpoint_id(conn, key, access_path_key)
+            if endpoints["created"]:
+                copy_endpoint_to_keys(conn, conn.execute(
+                    text("SELECT id FROM models WHERE key = :k"), {"k": key}).scalar_one(), access_path_key)
         return {
             "models": models,
             "endpoints": endpoints,

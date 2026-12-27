@@ -1,0 +1,248 @@
+"""Several named API keys per provider: add, rename and remove (TASK-4548).
+
+A second key is its own connection with its own access paths, so a bot picks it
+like any other endpoint and nothing moves to it by itself. Key names, numbers
+and rows live in ``providers.key_accounts``.
+"""
+
+from __future__ import annotations
+
+import logging
+from decimal import Decimal
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, ConfigDict, SecretStr
+from sqlalchemy import text
+
+from ...providers import key_accounts
+from ...providers.account_numbers import access_paths, api_key_provider
+from ...providers.api_key import ApiKeyAdapter, numbered_key_adapter
+from ...providers.base import STATUS_CONNECTED, ConnectionRecord
+from ...utils.health_changes import publish
+from ..dependencies import get_model_catalog_engine, get_service
+from .model_catalog import _clear_quota_fallback, _setting_using
+from .providers import (
+    _SERVICE,
+    _adapter_or_404,
+    _background_model_after_connect,
+    _reload_catalog_after_endpoint_change,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+_NO_STORE = {"Cache-Control": "no-store"}
+
+
+class AddKeyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    api_key: SecretStr
+    credits: Any = None  # [{amount_usd, expires_at}], as PUT /v1/usage/{provider}/balance takes
+
+
+class RenameKeyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+
+
+def _refuse(status: int, detail: str) -> HTTPException:
+    return HTTPException(status_code=status, detail=detail, headers=_NO_STORE)
+
+
+async def _body(request: Request, model: type[BaseModel]) -> Any:
+    """The parsed body. FastAPI's own error would echo the input, a key included."""
+    try:
+        return model.model_validate(await request.json())
+    except (ValueError, TypeError):
+        raise _refuse(400, "Invalid key details") from None
+
+
+def _catalog_engine():
+    engine = get_model_catalog_engine(get_service().config)
+    if engine is None:
+        raise _refuse(503, "Model catalog database unavailable")
+    return engine
+
+
+def _key_adapter_or_404(provider_id: str) -> ApiKeyAdapter:
+    adapter = _adapter_or_404(provider_id)
+    if api_key_provider(provider_id) is None:
+        raise _refuse(404, f"{provider_id} has no API keys to name")
+    return adapter
+
+
+def _checked_credits(first: ApiKeyAdapter, raw: Any) -> tuple[list[Decimal], list[int | None]] | None:
+    """The credits to save with a new key, checked before anything is stored."""
+    from ..usage import _connection_adapters
+    from .usage import balance_credits
+
+    if raw is None:
+        return None
+    amounts, ends = balance_credits(raw)
+    if amounts is None:
+        raise _refuse(400, "Enter the credit left with its expiry date")
+    # A further key may count its balance where the first one's provider reports it.
+    if not any(type(a)(2).capabilities()["manual_balance_supported"] for a in _connection_adapters(first.id)):
+        raise _refuse(409, "This provider reports its own balance")
+    return amounts, ends
+
+
+def _add(first: ApiKeyAdapter, name: str, key: str) -> tuple[ApiKeyAdapter, ConnectionRecord]:
+    """Check the key with its provider, then save it, its name and its paths together."""
+    engine, base, store = _catalog_engine(), first.id, first.store
+
+    def target(conn) -> ApiKeyAdapter:
+        held = store.load(base, connection=conn)
+        if held is None or held.status != STATUS_CONNECTED:
+            return first  # the provider's own slot is free
+        number = key_accounts.next_number(conn, base)
+        return numbered_key_adapter(type(first), number)(first.config)
+
+    def named(conn, provider_id: str) -> str:
+        return key_accounts.checked_name(name, key_accounts.siblings(conn, base), provider_id)
+
+    with engine.connect() as conn:
+        adapter = target(conn)
+        named(conn, adapter.id)  # say so before asking the provider
+    record, problem = adapter.checked_record(key)
+    if record is None:
+        raise _refuse(400, problem or "invalid API key")
+    with engine.begin() as conn:
+        key_accounts.lock_keys(conn, base)
+        adapter = target(conn)
+        same = key_accounts.key_in_use(store, adapter.id, record.secret["api_key"], conn=conn)
+        if same:
+            raise _refuse(400, f"This key is already added as {same}.")
+        record.provider = adapter.id
+        record.meta = {**record.meta, "name": named(conn, adapter.id)}
+        if adapter is not first:
+            key_accounts.create_paths(conn, adapter.id)
+        store.save_in(conn, record)
+    return adapter, record
+
+
+@router.post("/v1/providers/{provider_id}/keys", dependencies=_SERVICE)
+async def add_key(provider_id: str, request: Request, response: Response):
+    """Add a named key. It gets its own endpoints; no bot moves to it."""
+    from ..usage import _connection_adapters, credential_saved
+    from .usage import _published_report, save_balance
+
+    response.headers.update(_NO_STORE)
+    first = _key_adapter_or_404(provider_id)
+    if api_key_provider(provider_id)[1] != 1:
+        raise _refuse(404, f"Add keys to {api_key_provider(provider_id)[0]}")
+    body = await _body(request, AddKeyRequest)
+    credits = await run_in_threadpool(_checked_credits, first, body.credits)
+    try:
+        adapter, record = await run_in_threadpool(_add, first, body.name, body.api_key.get_secret_value())
+    except key_accounts.KeyNameError as error:
+        raise _refuse(400, str(error)) from None
+    except HTTPException:
+        raise
+    except Exception as error:  # noqa: BLE001 — storage/upstream errors may contain credentials
+        logger.warning("adding a key failed for %s: %s", provider_id, type(error).__name__)
+        raise _refuse(502, "The key could not be saved") from None
+    await run_in_threadpool(_reload_catalog_after_endpoint_change)
+    publish(f"api key added: {adapter.id}")
+    await run_in_threadpool(adapter.key_saved, record)
+    await credential_saved(adapter.id, key_changed=True)
+    if credits is not None:
+        for usage in _connection_adapters(adapter.id):
+            await save_balance(usage.provider, *credits)
+            await _published_report(usage.provider)
+    return {
+        "provider_id": adapter.id,
+        "key": key_accounts.described(adapter.id, record),
+        "background_model": await run_in_threadpool(_background_model_after_connect),
+    }
+
+
+def _rename(adapter: ApiKeyAdapter, name: str) -> ConnectionRecord:
+    base = api_key_provider(adapter.id)[0]
+    with _catalog_engine().begin() as conn:
+        key_accounts.lock_keys(conn, base)
+        record = adapter.store.load(adapter.id, connection=conn)
+        if record is None or key_accounts.is_removed(record):
+            raise _refuse(404, "This key isn't connected")
+        tidy = key_accounts.checked_name(name, key_accounts.siblings(conn, base), adapter.id)
+        record.meta = {**(record.meta or {}), "name": tidy}
+        adapter.store.save_in(conn, record)
+    return record
+
+
+@router.patch("/v1/providers/{provider_id}/key", dependencies=_SERVICE)
+async def rename_key(provider_id: str, request: Request, response: Response):
+    """Rename a key. Its id, endpoints, balance and past cost stay as they are."""
+    from ..usage import _connection_adapters
+    from .usage import _published_report
+
+    response.headers.update(_NO_STORE)
+    adapter = _key_adapter_or_404(provider_id)
+    body = await _body(request, RenameKeyRequest)
+    try:
+        record = await run_in_threadpool(_rename, adapter, body.name)
+    except key_accounts.KeyNameError as error:
+        raise _refuse(400, str(error)) from None
+    for usage in _connection_adapters(provider_id):
+        await _published_report(usage.provider)
+    return {"provider_id": provider_id, "key": key_accounts.described(provider_id, record)}
+
+
+def _in_use(conn, paths: list[str]) -> str | None:
+    """What still needs these endpoints: a bot, or a setting that names one."""
+    bot = conn.execute(text("""
+        SELECT b.slug FROM bot_profiles b JOIN model_endpoints e ON e.id = b.endpoint_id
+        JOIN access_paths a ON a.id = e.access_path_id WHERE a.key = ANY(:paths) ORDER BY b.slug LIMIT 1
+    """), {"paths": paths}).scalar()
+    if bot:
+        return f"bot '{bot}'"
+    for model, path in conn.execute(text("""
+        SELECT m.key, a.key FROM model_endpoints e JOIN models m ON m.id = e.model_id
+        JOIN access_paths a ON a.id = e.access_path_id WHERE a.key = ANY(:paths)
+    """), {"paths": paths}).all():
+        if setting := _setting_using(conn, model, path):
+            return f"setting '{setting}'"
+    return None
+
+
+def _drop(adapter: ApiKeyAdapter) -> str | None:
+    """Remove a disconnected extra key and its endpoints, or say what still uses it."""
+    paths = list(access_paths(adapter.id))
+    with _catalog_engine().begin() as conn:
+        key_accounts.lock_keys(conn, api_key_provider(adapter.id)[0])
+        record = adapter.store.load(adapter.id, connection=conn)
+        if record is not None and record.status == STATUS_CONNECTED:
+            return "a new connection"
+        if user := _in_use(conn, paths):
+            return user
+        _clear_quota_fallback(conn, conn.execute(text(
+            "SELECT e.id FROM model_endpoints e JOIN access_paths a ON a.id = e.access_path_id"
+            " WHERE a.key = ANY(:paths)"), {"paths": paths}).scalars())
+        key_accounts.delete_paths(conn, adapter.id)
+        adapter.store.save_in(conn, key_accounts.removed_record(adapter.id, record))
+    return None
+
+
+async def disconnect_extra_key(adapter: ApiKeyAdapter) -> dict[str, Any]:
+    """Disconnect a second or later key and remove it, unless something still uses it.
+
+    A bot pinned to it keeps its endpoint and fails with a clear error rather
+    than being moved to another key. Disconnect again once nothing uses it.
+    """
+    from ..usage import _connection_adapters, clear_balance
+
+    disconnected = await run_in_threadpool(adapter.disconnect)
+    used_by = await run_in_threadpool(_drop, adapter)
+    if used_by is None:
+        await run_in_threadpool(_reload_catalog_after_endpoint_change)
+        for usage in _connection_adapters(adapter.id):
+            await run_in_threadpool(clear_balance, usage.provider)
+    return {"disconnected": disconnected, "removed": used_by is None, "used_by": used_by}
+
+
+__all__ = ["disconnect_extra_key", "router"]

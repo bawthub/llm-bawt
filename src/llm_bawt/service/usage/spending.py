@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 MAX_DAYS = 90
 BALANCE_WAIT_SECONDS = 6
 DELETED_CHAT_MODEL = "not kept (the chat was deleted)"
+#: What a second or later API key adds to its provider and access path.
+NUMBERED_KEY = r"-[0-9]+$"
 OTHER_JOBS = "other background work"
 #: BawtHub's own jobs in plain words. ``caller`` is free text on /v1/llm/complete
 #: and may name a bot or a project, so any other value is only ever "other".
@@ -97,9 +99,11 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str],
     ``paths`` is :func:`ledgered_paths`, read before ``conn`` is taken: it can
     need a connection of its own.
     """
-    from . import list_providers
+    from ...providers.key_accounts import names
+    from . import get_adapter, list_providers
 
-    span = {"start": start, "end": end, "maint": SOURCE_MAINTENANCE}
+    # Every key of a provider counts, one removed since then too (TASK-4548).
+    span = {"start": start, "end": end, "maint": SOURCE_MAINTENANCE, "numbered": NUMBERED_KEY}
     rows = conn.execute(text("""
         SELECT l.provider, l.source = :maint AS background,
                CASE WHEN l.source = :maint THEN l.usage_json::jsonb ->> 'model'
@@ -108,7 +112,7 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str],
                COUNT(*) AS calls, COALESCE(SUM(l.cost_usd), 0) AS cost,
                COUNT(*) FILTER (WHERE l.cost_usd IS NULL) AS unpriced
         FROM api_balance_ledger l LEFT JOIN turn_logs t ON t.id = l.turn_id AND l.source <> :maint
-        WHERE l.provider = ANY(:providers) AND l.turn_created_at >= :start AND l.turn_created_at < :end
+        WHERE regexp_replace(l.provider, :numbered, '') = ANY(:providers) AND l.turn_created_at >= :start AND l.turn_created_at < :end
         GROUP BY 1, 2, 3 ORDER BY cost DESC, calls DESC
     """), {**span, "deleted": DELETED_CHAT_MODEL, "providers": list_providers()}).mappings().all()
     unknown = {
@@ -120,12 +124,12 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str],
     # Stopped waiting before the provider answered: it may have billed the call, and nothing says how much.
     unknown["utility_usage"] += conn.execute(text("""
         SELECT COUNT(*) FROM utility_usage WHERE created_at >= :start AND created_at < :end
-          AND outcome = 'timeout' AND cost_usd IS NULL AND split_part(model, '@', 2) = ANY(:paths)
+          AND outcome = 'timeout' AND cost_usd IS NULL AND regexp_replace(split_part(model, '@', 2), :numbered, '') = ANY(:paths)
     """), {**span, "paths": paths}).scalar_one()
     jobs = conn.execute(text("""
         SELECT u.caller AS job, COUNT(*) AS calls, SUM(u.cost_usd) AS cost FROM utility_usage u
         WHERE u.created_at >= :start AND u.created_at < :end AND u.cost_usd > 0
-          AND split_part(u.model, '@', 2) = ANY(:paths)
+          AND regexp_replace(split_part(u.model, '@', 2), :numbered, '') = ANY(:paths)
         GROUP BY 1
     """), {**span, "paths": paths}).mappings().all()
 
@@ -144,11 +148,16 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str],
     by_provider: dict[str, Any] = {}
     for row in rows:
         by_provider[row["provider"]] = by_provider.get(row["provider"], 0) + row["cost"]
+    key_names = names(conn)
+    by_key = [{"key_id": key_id, "provider": provider, "name": key_names[key_id], "cost_usd": _usd(cost)}
+              for provider, cost in by_provider.items()
+              if (key_id := get_adapter(provider).connection_id) in key_names]
     return {
         "recorded_total_usd": _usd(sum(r["cost"] for r in rows)),
         "chat": part(False, "replies", "turn_logs"),
         "background": part(True, "calls", "utility_usage"),
         "by_provider": {provider: _usd(cost) for provider, cost in by_provider.items()},
+        "by_key": by_key,
         "by_model": [{"model": r["model"], "provider": r["provider"],
                       "kind": "background" if r["background"] else "chat", "calls": r["calls"],
                       "cost_usd": _usd(r["cost"]), "without_a_known_price": r["unpriced"]} for r in rows[:15]],

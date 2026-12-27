@@ -13,6 +13,7 @@ import logging
 
 import httpx
 
+from .account_numbers import API_KEY_PATHS
 from .api_key import ApiKeyAdapter
 
 logger = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ class AnthropicKeyAdapter(ApiKeyAdapter):
 
     id = "anthropic-api"
     label = "Anthropic API"
-    access_path_keys = ("anthropic-api",)
+    access_path_keys = API_KEY_PATHS["anthropic-api"]
     billing_mode = "metered"
 
     @staticmethod

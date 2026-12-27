@@ -8,17 +8,29 @@ from typing import Any, Iterable, Mapping
 from sqlalchemy import Engine, text
 
 from . import claude_accounts
+from .providers.account_numbers import api_key_path, is_extra_key_path
+
+
+def _is_extra_account_path(key: str) -> bool:
+    """Paid by a second or later Claude account or API key."""
+    return claude_accounts.is_extra_account_path(key) or is_extra_key_path(key)
+
+
+def _first_key_path(key: str) -> str:
+    """The path as named for the provider's first API key."""
+    found = api_key_path(key)
+    return found[0] if found else key
 
 
 def _without_extra_accounts(endpoints):
-    """Drop later Claude accounts' endpoints (TASK-3033).
+    """Drop endpoints of later Claude accounts (TASK-3033) and API keys (TASK-4548).
 
     Those are only reached by exact endpoint (a bot pins one). A bare model key
-    keeps resolving to what it did before the account was added.
+    keeps resolving to what it did before the account or key was added.
     """
     return tuple(
         endpoint for endpoint in endpoints
-        if not claude_accounts.is_extra_account_path(endpoint.access_path.key)
+        if not _is_extra_account_path(endpoint.access_path.key)
     ) or tuple(endpoints)
 
 
@@ -169,7 +181,7 @@ class ProtocolCompatibility:
                 access_path.vendor == "anthropic"
                 and access_path.protocol == "anthropic-messages"
                 and (
-                    access_path.key == "anthropic-api"
+                    _first_key_path(access_path.key) == "anthropic-api"
                     or claude_accounts.is_claude_account_path(access_path.key)
                 )
             )
@@ -303,10 +315,10 @@ class ModelCatalog:
         result: dict[str, dict[str, Any]] = {}
         for key, endpoints in self._by_model.items():
             if len(endpoints) > 1 and len(_without_extra_accounts(endpoints)) == 1:
-                # A bare model key keeps meaning the first Claude account.
+                # A bare model key keeps meaning the first account or key.
                 result[key] = self._dispatch_config(_without_extra_accounts(endpoints)[0], harness=None)
                 for endpoint in endpoints:
-                    if claude_accounts.is_extra_account_path(endpoint.access_path.key):
+                    if _is_extra_account_path(endpoint.access_path.key):
                         result[endpoint.ref] = self._dispatch_config(endpoint, harness=None)
             elif len(endpoints) == 1:
                 result[key] = self._dispatch_config(endpoints[0], harness=None)
@@ -321,7 +333,7 @@ class ModelCatalog:
             return "openai_chatgpt"
         if access_path.key == "openai-chatgpt-app":
             return "chatgpt_app"
-        if access_path.key == "openai-responses":
+        if _first_key_path(access_path.key) == "openai-responses":
             return "openai"
         if access_path.vendor == "xai":
             return "xai"

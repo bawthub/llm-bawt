@@ -32,7 +32,7 @@ class GrokClient(ResponsesClient):
         model_definition: dict | None = None,
     ):
         self._provided_api_key = api_key
-        effective_key = self._resolve_api_key(config, api_key)
+        effective_key = self._resolve_api_key(config, api_key, model_definition)
 
         if not effective_key:
             raise ValueError(
@@ -56,12 +56,14 @@ class GrokClient(ResponsesClient):
         return {"extra_headers": {"x-grok-conv-id": key}}
 
     @staticmethod
-    def _resolve_api_key(config: Config, explicit: str | None) -> str | None:
+    def _resolve_api_key(
+        config: Config, explicit: str | None, model_definition: dict | None = None,
+    ) -> str | None:
         """The encrypted xAI connection, without deployment env fallback."""
-        from ..providers.api_key import resolve_api_key
+        from ..providers.api_key import key_provider_for, resolve_api_key
 
         return resolve_api_key(
             config,
-            "xai",
+            key_provider_for(model_definition, "xai"),
             explicit=explicit,
         )

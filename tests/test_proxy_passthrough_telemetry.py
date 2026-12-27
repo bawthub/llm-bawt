@@ -166,7 +166,7 @@ def install_upstream(monkeypatch, chunks, *, fail=False):
     async def http_client(self):
         return Client()
 
-    monkeypatch.setattr(ZaiAdapter, "_api_key", lambda self: "fixture-unused")
+    monkeypatch.setattr(ZaiAdapter, "_api_key", lambda self, _path=None: "fixture-unused")
     monkeypatch.setattr(ZaiAdapter, "http_client", http_client)
     return ZaiAdapter()
 

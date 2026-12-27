@@ -98,7 +98,7 @@ class LocalAdapter(AnthropicPassthroughAdapter):
         catalog_url = getattr(context, "local_base_url", None)
         return catalog_url.rstrip("/") if catalog_url else self._base_url()
 
-    def _api_key(self) -> str:
+    def _api_key(self, access_path: str | None = None) -> str:
         """Key is optional for local servers — never raise on a missing one."""
         for env in self.API_KEY_ENVS:
             key = os.getenv(env)

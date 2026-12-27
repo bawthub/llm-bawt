@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import httpx
 
+from .account_numbers import API_KEY_PATHS
 from .api_key import ApiKeyAdapter
 
 _KEY_CHECK_URL = "https://openrouter.ai/api/v1/key"
@@ -26,7 +27,7 @@ class OpenRouterAdapter(ApiKeyAdapter):
 
     id = "openrouter"
     label = "OpenRouter"
-    access_path_keys = ("openrouter-anthropic", "openrouter-chat")
+    access_path_keys = API_KEY_PATHS["openrouter"]
     billing_mode = "metered"
 
     def _probe(self, key: str) -> tuple[str | None, str | None]:

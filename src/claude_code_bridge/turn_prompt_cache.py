@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import llm_bawt.claude_accounts as claude_accounts
+from llm_bawt.providers.account_numbers import split
 
 from agent_bridge.prompt_cache_clock import prompt_cache_clock, sdk_session_ref
 
@@ -13,7 +14,6 @@ from .context_env import PROMPT_CACHE_TTL_ENV
 
 TTL_SECONDS = {"5m": 300, "1h": 3600}
 _CREATION_FIELDS = {"5m": "ephemeral_5m_input_tokens", "1h": "ephemeral_1h_input_tokens"}
-_NATIVE_PATHS = {"anthropic-api", "anthropic-oauth"}
 
 
 def _clock_ms() -> int:
@@ -47,7 +47,8 @@ class TurnPromptCache:
         # defaults, internal forced-TTL rules, or actual provider cache state.
         ttl = "not_applicable" if use_proxy else value if value in TTL_SECONDS else "unset"
         oauth = claude_accounts.is_claude_account_path(access_path)
-        route = "proxy" if use_proxy else "native" if (access_path in _NATIVE_PATHS or oauth) else "legacy_native"
+        is_anthropic_key = split(access_path, ("anthropic-api",)) is not None
+        route = "proxy" if use_proxy else "native" if (oauth or is_anthropic_key) else "legacy_native"
         relay = (route == "native" and oauth and bool(oauth_gateway_url)
                  and env.get("ANTHROPIC_BASE_URL") == oauth_gateway_url)
         return cls(ttl, route, access_path, model, _clock_ms(), resumed, _oauth_relay=relay)

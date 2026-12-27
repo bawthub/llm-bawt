@@ -434,6 +434,10 @@ class ProviderAdapter:
         self.config = config
         self.store = CredentialStore(config)
 
+    def display_label(self) -> str:
+        """The label for messages: names the exact key when a provider has several."""
+        return self.label
+
     # --- capability introspection -------------------------------------------
     def supports(self, method: str) -> bool:
         return method in self.auth_methods

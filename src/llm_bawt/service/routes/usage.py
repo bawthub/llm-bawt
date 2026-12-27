@@ -25,14 +25,17 @@ from pydantic import BaseModel
 from ..dependencies import get_service
 from ..usage import (AllUsage, ProviderUsage, clear_balance, get_adapter, get_all, get_usage,
                      has_provider, list_providers, normalize_access_path, providers_with_keys, set_balance,
-                     usage_adapter_for_access_path)
+                     set_expiries, usage_adapter_for_access_path)
 from ..usage.balance import BALANCE_PROVIDER
 from ..usage.canonical import STATUS_NOT_IMPLEMENTED
+from ..usage.credits import Credit
 from ..usage.routing import bot_access_path
 
 router = APIRouter()
 # NUMERIC(18, 8) holds under 10**10; a larger "balance" is a typo, not credit.
 MAX_BALANCE_USD = Decimal(10) ** 9
+MAX_CREDITS = 20
+MAX_EXPIRY = 4102444800  # the year 2100
 
 
 def _provider_for_bot(service, bot_id: str) -> str | None:
@@ -159,8 +162,48 @@ async def _provider_report(provider: str, *, force: bool = False) -> ProviderUsa
     return snap
 
 
-class BalanceAnchorRequest(BaseModel):
-    amount_usd: Any
+class BalanceRequest(BaseModel):
+    """One amount, or the dated credits it is made of."""
+
+    amount_usd: Any = None
+    credits: Any = None  # [{amount_usd, expires_at}]; leave every amount out to change only the dates
+
+
+def balance_amount(raw: Any) -> Decimal:
+    """A USD amount as typed, or a 400 that says what to enter."""
+    try:
+        amount = Decimal(str(raw))
+    except (InvalidOperation, TypeError, ValueError):
+        amount = Decimal("NaN")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)) or not amount.is_finite() \
+            or amount < 0 or amount >= MAX_BALANCE_USD:
+        raise HTTPException(status_code=400, detail="API balance must be a non-negative USD amount")
+    return amount
+
+
+def balance_credits(raw: Any) -> tuple[list[Decimal] | None, list[int | None]]:
+    """(amounts, or None when only the dates were sent; when each credit ends)."""
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_CREDITS or not all(isinstance(c, dict) for c in raw):
+        raise HTTPException(status_code=400, detail=f"Send 1 to {MAX_CREDITS} credits")
+    ends = [c.get("expires_at") for c in raw]
+    if any(e is not None and (type(e) is not int or not 0 < e < MAX_EXPIRY) for e in ends):
+        raise HTTPException(status_code=400, detail="A credit's expiry must be a time in unix seconds")
+    typed = [c.get("amount_usd") for c in raw]
+    if all(amount is None for amount in typed):
+        return None, ends
+    return [balance_amount(amount) for amount in typed], ends
+
+
+async def save_balance(provider: str, amounts: list[Decimal] | None, ends: list[int | None]) -> None:
+    """Store checked credits: as of now, or only their dates when ``amounts`` is None."""
+    if amounts is None:
+        if not await asyncio.to_thread(set_expiries, provider, ends):
+            raise HTTPException(status_code=409, detail="The credits changed; enter the amounts again")
+        return
+    if sum(amounts) >= MAX_BALANCE_USD:
+        raise HTTPException(status_code=400, detail="API balance must be a non-negative USD amount")
+    await asyncio.to_thread(set_balance, provider, sum(amounts),
+                            [Credit(a, e) for a, e in zip(amounts, ends, strict=True)])
 
 
 def _anchored_provider(provider: str) -> None:
@@ -174,18 +217,13 @@ def _anchored_provider(provider: str) -> None:
 
 
 @router.put("/v1/usage/{provider}/balance", tags=["Usage"])
-async def set_balance_endpoint(provider: str, request: BalanceAnchorRequest) -> ProviderUsage:
+async def set_balance_endpoint(provider: str, request: BalanceRequest) -> ProviderUsage:
     """Set "$X left as of now" (server clock); later turns on this provider count down."""
     await asyncio.to_thread(_anchored_provider, provider)
-    raw = request.amount_usd
-    try:
-        amount = Decimal(str(raw))
-    except (InvalidOperation, TypeError, ValueError):
-        amount = Decimal("NaN")
-    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)) or not amount.is_finite() \
-            or amount < 0 or amount >= MAX_BALANCE_USD:
-        raise HTTPException(status_code=400, detail="API balance must be a non-negative USD amount")
-    await asyncio.to_thread(set_balance, provider, amount)
+    if request.credits is not None:
+        await save_balance(provider, *balance_credits(request.credits))
+    else:
+        await asyncio.to_thread(set_balance, provider, balance_amount(request.amount_usd))
     return await _published_report(provider)
 
 

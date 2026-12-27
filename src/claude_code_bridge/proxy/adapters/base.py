@@ -191,8 +191,10 @@ class ProviderAdapter(ABC):
         return "default"
 
     @abstractmethod
-    async def authorize(self) -> tuple[str, str]:
+    async def authorize(self, context: ProxyRequestContext | None = None) -> tuple[str, str]:
         """Return ``(bearer_token, base_url)``.
+
+        ``context.access_path`` picks among a provider's API keys.
 
         Return current credentials from their owner (for example the app's
         token broker); do not add another refresher here. ``base_url`` is the API
@@ -259,7 +261,7 @@ class ProviderAdapter(ABC):
     async def prepare_call(self, anthropic_body, upstream_model, context) -> PreparedCall:
         from .. import translate
 
-        bearer, base_url = await self.authorize()
+        bearer, base_url = await self.authorize(context)
         # Capture all cache-derived values before another await can rotate them.
         codec = self.reasoning_codec(upstream_model, base_url)
         identity = self.retry_auth_identity(base_url)

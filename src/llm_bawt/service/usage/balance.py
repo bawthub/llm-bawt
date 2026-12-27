@@ -28,14 +28,16 @@ import contextlib
 import json
 import logging
 import time
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy import text
 
-from .canonical import UsageBalance, UsageSpendDay
+from . import credits as dated
+from .canonical import UsageBalance, UsageCredit, UsageSpendDay
 
 logger = logging.getLogger(__name__)
 
@@ -188,6 +190,9 @@ class BalanceRow:
     spent_usd: Decimal
     unpriced_turns: int
     updated_at: datetime
+    credits: tuple[dated.Credit, ...] | None = None  # None: one amount, no date
+    # Spending before each credit that already expired, by its ``expires_at``.
+    spent_by: dict[int, Decimal] = field(default_factory=dict)
 
 
 class ApiBalanceStore:
@@ -199,16 +204,28 @@ class ApiBalanceStore:
         self.engine = engine
 
     @staticmethod
-    def _select(conn, provider: str):
-        return conn.execute(text(
-            "SELECT provider, anchor_usd, anchor_at, spent_usd, unpriced_turns, updated_at"
+    def load(conn, provider: str) -> BalanceRow | None:
+        """The row as ``conn`` sees it, with the spending each expired credit absorbed."""
+        row = conn.execute(text(
+            "SELECT provider, anchor_usd, anchor_at, spent_usd, unpriced_turns, updated_at, credits"
             " FROM api_balances WHERE provider=:p"
         ), {"p": provider}).first()
+        if row is None:
+            return None
+        *fields, raw = row
+        credits = dated.from_json(raw)
+        now = datetime.now(timezone.utc)
+        spent_by = {credit.expires_at: conn.execute(text("""
+            SELECT COALESCE(SUM(cost_usd), 0) FROM api_balance_ledger
+            WHERE provider = :p AND turn_created_at > :since AND turn_created_at < :until
+        """), {"p": provider, "since": row.anchor_at,
+               "until": datetime.fromtimestamp(credit.expires_at, timezone.utc)}).scalar_one()
+            for credit in credits or () if credit.expired(now)}
+        return BalanceRow(*fields, credits=credits, spent_by=spent_by)
 
     def read(self, provider: str) -> BalanceRow | None:
         with self.engine.connect() as conn:
-            row = self._select(conn, provider)
-        return BalanceRow(*row) if row is not None else None
+            return self.load(conn, provider)
 
     def confirm_absent(self, provider: str, *, connection=None) -> tuple[BalanceRow | None, float]:
         """Re-read a missing row under the write lock: (row, unix time that orders it).
@@ -218,14 +235,16 @@ class ApiBalanceStore:
         """
         with contextlib.nullcontext(connection) if connection is not None else self.engine.begin() as conn:
             _lock_provider(conn, provider)
-            row = self._select(conn, provider)
+            row = self.load(conn, provider)
             if row is not None:
-                row = BalanceRow(*row)
                 return row, row.updated_at.timestamp()
             return None, time.time()
 
-    def set_anchor(self, provider: str, amount: Decimal) -> BalanceRow:
+    def set_anchor(self, provider: str, amount: Decimal,
+                   credits: Sequence[dated.Credit] | None = None) -> BalanceRow:
         """Anchor = amount as of now (app clock, like turn created_at); counter restarts.
+
+        ``credits`` are the dated parts ``amount`` is made of.
 
         The recount charges any turn created after ``anchor_at`` that finished
         while this write waited for the provider lock.
@@ -234,14 +253,36 @@ class ApiBalanceStore:
             _lock_provider(conn, provider)
             now = datetime.now(timezone.utc)
             conn.execute(text("""
-                INSERT INTO api_balances (provider, anchor_usd, anchor_at, spent_usd, unpriced_turns, updated_at)
-                VALUES (:p, :amount, :now, 0, 0, :now)
+                INSERT INTO api_balances (provider, anchor_usd, anchor_at, spent_usd, unpriced_turns, updated_at, credits)
+                VALUES (:p, :amount, :now, 0, 0, :now, CAST(:credits AS JSONB))
                 ON CONFLICT (provider) DO UPDATE SET anchor_usd = EXCLUDED.anchor_usd,
                     anchor_at = EXCLUDED.anchor_at, spent_usd = 0, unpriced_turns = 0,
-                    updated_at = EXCLUDED.updated_at
-            """), {"p": provider, "amount": amount, "now": now})
+                    updated_at = EXCLUDED.updated_at, credits = EXCLUDED.credits
+            """), {"p": provider, "amount": amount, "now": now,
+                   "credits": json.dumps(dated.to_json(credits)) if credits else None})
             _recount(conn, provider)
-            return BalanceRow(*self._select(conn, provider))
+            return self.load(conn, provider)
+
+    def set_expiries(self, provider: str, expiries: Sequence[int | None]) -> BalanceRow | None:
+        """Change only when each credit ends; amounts and counted spending stay.
+
+        ``expiries`` follow the stored order. None when they don't match the
+        credits on record, so the caller asks for the amounts again.
+        """
+        with self.engine.begin() as conn:
+            _lock_provider(conn, provider)
+            row = self.load(conn, provider)
+            if row is None:
+                return None
+            credits = row.credits or (dated.Credit(row.anchor_usd, None),)
+            if len(credits) != len(expiries):
+                return None
+            changed = [dated.Credit(c.amount_usd, end) for c, end in zip(credits, expiries, strict=True)]
+            conn.execute(text("UPDATE api_balances SET credits = CAST(:credits AS JSONB), updated_at = :now"
+                              " WHERE provider = :p"),
+                         {"p": provider, "credits": json.dumps(dated.to_json(changed)),
+                          "now": datetime.now(timezone.utc)})
+            return self.load(conn, provider)
 
     def clear(self, provider: str) -> bool:
         with self.engine.begin() as conn:
@@ -254,8 +295,7 @@ class ApiBalanceStore:
         with self.engine.begin() as conn:
             _lock_provider(conn, provider)
             _recount(conn, provider)
-            row = self._select(conn, provider)
-            return BalanceRow(*row) if row is not None else None
+            return self.load(conn, provider)
 
     def spend(self, provider: str, *, since: datetime, starts: tuple[datetime, ...]) -> tuple[Decimal, ...]:
         """Ledgered cost after ``since`` within each window start (indexed, no turn-log scan)."""
@@ -295,8 +335,18 @@ def anchored_balance(row: BalanceRow | None, connected_at: datetime | None) -> t
         return None, "API key changed after the balance was set; set the balance again"
     # Unpriced turns degrade the balance to an estimate, never void it: a turn
     # cut off before its cost arrived must not blank the balance until re-entry.
+    now = datetime.now(timezone.utc)
+    credits = row.credits or ()
+    # One that expired since the row was read absorbed everything spent until then.
+    left, over = dated.remaining(
+        credits, row.spent_usd, spent_by=lambda end: row.spent_by.get(end, row.spent_usd), now=now)
+    total = sum(left) - over if credits else row.anchor_usd - row.spent_usd
     return UsageBalance(
-        amount_usd=float(row.anchor_usd), remaining_usd=float(row.anchor_usd - row.spent_usd),
+        amount_usd=float(row.anchor_usd), remaining_usd=float(total),
+        credits=[UsageCredit(amount_usd=float(c.amount_usd), remaining_usd=float(rest), expires_at=c.expires_at)
+                 for c, rest in zip(credits, left, strict=True)],
+        next_expiry=min((c.expires_at for c, rest in zip(credits, left, strict=True)
+                         if rest > 0 and c.expires_at is not None), default=None),
         used_usd=float(row.spent_usd), as_of=int(row.anchor_at.timestamp()),
         source="bawt_recorded_estimate", updated_at=row.updated_at.timestamp(),
         unpriced_turns=int(row.unpriced_turns or 0),
@@ -333,8 +383,7 @@ def balance_update_for_turn(engine, token_usage_json: Any, *, connection=None) -
         else:
             # A terminal snapshot is frozen in the charge's transaction. Read
             # that transaction's new counter, not a second connection's old one.
-            raw = ApiBalanceStore._select(connection, adapter.provider)
-            row = BalanceRow(*raw) if raw is not None else None
+            row = ApiBalanceStore.load(connection, adapter.provider)
         if row is None:
             row, updated = ApiBalanceStore(engine).confirm_absent(adapter.provider, connection=connection)
         else:

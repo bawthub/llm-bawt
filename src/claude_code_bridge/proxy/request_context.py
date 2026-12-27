@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from agent_bridge.openrouter_routing import serialize_openrouter_provider
+from llm_bawt.providers.account_numbers import is_extra_key_path
+
 from .skill_catalog import AMBIENT_SCOPE, SKILL_SCOPE_HEADER
 from .strict_tools import STRICT_TOOLS_HEADER
 from .apply_patch import APPLY_PATCH_HEADER
@@ -31,6 +33,8 @@ SKILL_NAMES_HEADER = "X-LLM-Bawt-Skill-Names"
 SKILL_DISABLED_HEADER = "X-LLM-Bawt-Skill-Disabled"
 #: TASK-3052: the local access path's base URL (Ollama / llama-server).
 LOCAL_BASE_URL_HEADER = "X-LLM-Bawt-Local-Base-URL"
+#: TASK-4548: the turn's endpoint, sent only when another key than the first pays.
+ACCESS_PATH_HEADER = "X-LLM-Bawt-Access-Path"
 _LOCAL_BASE_URL_RE = re.compile(r"^https?://[^\s/?#]+(?:/[^\s?#]*)?$")
 
 _OPAQUE_ID_RE = re.compile(r"^[a-f0-9]{32}$")
@@ -67,6 +71,11 @@ def normalize_local_base_url(value: object) -> str | None:
     if not candidate or len(candidate) > 512:
         return None
     return candidate if _LOCAL_BASE_URL_RE.fullmatch(candidate) else None
+
+
+def key_path(context: ProxyRequestContext | None) -> str | None:
+    """The request's extra-key endpoint, else None for the provider's first key."""
+    return getattr(context, "access_path", None)
 
 
 def valid_skill_names(value: str | None) -> tuple[str, ...]:
@@ -122,6 +131,8 @@ class ProxyRequestContext:
     apply_patch: str | None = None
     # TASK-3052: catalog base URL for the local adapter (None = env/default).
     local_base_url: str | None = None
+    # The endpoint an extra API key pays for (None = the provider's first key).
+    access_path: str | None = None
     # Latest CLI working directory, for relative patch paths (set per request).
     patch_cwd: str | None = None
     skill_names: tuple[str, ...] = ()
@@ -242,6 +253,8 @@ def custom_header_env(context: ProxyRequestContext) -> str:
     local_base_url = normalize_local_base_url(context.local_base_url)
     if local_base_url:
         lines.append(f"{LOCAL_BASE_URL_HEADER}: {local_base_url}")
+    if is_extra_key_path(context.access_path):
+        lines.append(f"{ACCESS_PATH_HEADER}: {context.access_path}")
     if context.skill_names:
         names = [name for name in context.skill_names if _SKILL_NAME_RE.fullmatch(name)]
         if names:

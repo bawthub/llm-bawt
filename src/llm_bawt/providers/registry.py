@@ -22,7 +22,9 @@ from .base import (
     ProviderAdapter,
 )
 from .. import claude_accounts
-from . import claude_account_admin
+from . import claude_account_admin, key_accounts
+from .account_numbers import api_key_path, api_key_provider, provider_for_api_key_path
+from .api_key import numbered_key_adapter
 from .claude import ClaudeAdapter, claude_account_adapter
 from .claude_setup_token import ClaudeSetupTokenAdapter
 from .codex import CodexAdapter
@@ -103,12 +105,20 @@ _ACCESS_PATH_OWNERS = _access_path_owners()
 
 
 def _path_owner(access_path_key: str | None) -> type[ProviderAdapter] | None:
-    """Static owners, plus extra Claude accounts by name (TASK-3033)."""
+    """Static owners, plus extra Claude accounts (TASK-3033) and API keys (TASK-4548) by name."""
     key = str(access_path_key or "")
     cls = _ACCESS_PATH_OWNERS.get(key)
     if cls is None and claude_accounts.is_extra_account_path(key):
         cls = claude_account_adapter(claude_accounts.account_number_for_access_path(key))
+    found = api_key_path(key) if cls is None else None
+    if found is not None:
+        cls = _key_adapter(provider_for_api_key_path(key))
     return cls
+
+
+def _key_adapter(provider_id: str) -> type[ProviderAdapter]:
+    base, number = api_key_provider(provider_id)
+    return numbered_key_adapter(_ADAPTER_CLASSES[base], number)
 
 
 def access_path_billing_mode(access_path_key: str | None) -> BillingMode:
@@ -134,13 +144,16 @@ def get_adapter(config: Config, provider_id: str) -> ProviderAdapter | None:
         number = claude_accounts.account_number_for_provider(provider_id)
         if number is not None and number in claude_account_admin.extra_account_numbers(config):
             cls = claude_account_adapter(number)
+        elif api_key_provider(provider_id) and provider_id in key_accounts.extra_key_ids(config):
+            cls = _key_adapter(provider_id)
     if cls is None:
         return None
     return cls(config)
 
 
 def all_adapters(config: Config) -> list[ProviderAdapter]:
-    classes = [*_ADAPTER_CLASSES.values(), *_extra_claude_classes(config)]
+    classes = [*_ADAPTER_CLASSES.values(), *_extra_claude_classes(config),
+               *(_key_adapter(provider_id) for provider_id in key_accounts.extra_key_ids(config))]
     return [cls(config) for cls in classes]
 
 
@@ -156,6 +169,7 @@ def access_path_connections(config: Config, access_path_keys: Iterable[str]) -> 
     Each owning adapter's health is probed once, however many paths it owns.
     """
     health_by_provider: dict[str, dict[str, Any]] = {}
+    labels: dict[str, str] = {}
     result: dict[str, dict[str, Any] | None] = {}
     for key in access_path_keys:
         cls = _path_owner(key)
@@ -163,8 +177,11 @@ def access_path_connections(config: Config, access_path_keys: Iterable[str]) -> 
             result[key] = None
             continue
         if cls.id not in health_by_provider:
+            labels[cls.id] = cls.label
             try:
-                health_by_provider[cls.id] = cls(config).health()
+                adapter = cls(config)
+                health_by_provider[cls.id] = adapter.health()
+                labels[cls.id] = adapter.display_label()
             except Exception as exc:  # noqa: BLE001 — one bad adapter must not hide the rest
                 # The raw exception can carry hosts, paths or credential
                 # fragments: keep it in the log, show callers a fixed message.
@@ -174,7 +191,7 @@ def access_path_connections(config: Config, access_path_keys: Iterable[str]) -> 
         state = str(health.get("state") or HEALTH_UNKNOWN)
         result[key] = {
             "provider_id": cls.id,
-            "label": cls.label,
+            "label": labels[cls.id],
             "state": state,
             "detail": health.get("detail"),
             "connected": state in CONNECTED_HEALTH_STATES,

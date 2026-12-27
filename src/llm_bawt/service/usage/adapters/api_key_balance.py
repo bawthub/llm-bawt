@@ -36,7 +36,6 @@ class ApiKeyBalanceAdapter(UsageAdapter):
 
     kind = "balance"
     balance_mode = BALANCE_ANCHOR
-    connection_id: str = ""  # providers.registry id whose stored key pays these paths
 
     def _connection(self, db=None):
         from ....utils.config import Config

@@ -569,3 +569,36 @@ def test_kimi_usage_reports_an_empty_object_as_no_coding_plan(monkeypatch):
 def test_kimi_usage_without_parseable_limits_stays_an_error(monkeypatch, payload):
     snap = _kimi_usage(monkeypatch, payload)
     assert snap.status == "error"
+
+
+# ── a provider's further keys (TASK-4548) ─────────────────────────────
+
+
+@pytest.mark.parametrize("path, asked", [
+    (None, "openai-api"),
+    ("openai-responses", "openai-api"),
+    ("openai-responses-2", "openai-api-2"),
+    ("openai-api-12", "openai-api-12"),
+    # A subagent on this provider while its turn is on another one.
+    ("anthropic-api-2", "openai-api"),
+    ("claude-code-2", "openai-api"),
+])
+def test_a_request_uses_the_key_its_path_names(monkeypatch, path, asked):
+    seen = []
+    monkeypatch.setattr(provider_key_broker, "fetch_provider_api_key",
+                        lambda provider: seen.append(provider) or "sk-fixture")
+    provider_key_broker.provider_api_key("openai-api", "OpenAI", access_path=path)
+    assert seen == [asked]
+
+
+def test_an_environment_key_never_pays_for_a_further_key(monkeypatch):
+    def nothing(provider):
+        raise BrokerKeyNotInstalled("none")
+
+    monkeypatch.setattr(provider_key_broker, "fetch_provider_api_key", nothing)
+    monkeypatch.setenv("FIXTURE_KEY", "sk-from-env")
+    read = lambda path: provider_key_broker.provider_api_key(  # noqa: E731
+        "openai-api", "OpenAI", legacy_envs=("FIXTURE_KEY",), access_path=path)
+    assert read("openai-responses") == "sk-from-env"
+    with pytest.raises(BrokerKeyNotInstalled):
+        read("openai-responses-2")

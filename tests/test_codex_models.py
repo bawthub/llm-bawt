@@ -15,7 +15,7 @@ def test_codex_bridge_model_discovery_supplies_header_body(monkeypatch):
     observed = {}
 
     class Adapter:
-        async def authorize(self):
+        async def authorize(self, context=None):
             return "token", "https://chatgpt.example/backend-api/codex"
 
         def extra_headers(self, responses_body):

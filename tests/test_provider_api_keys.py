@@ -17,6 +17,8 @@ from llm_bawt.service.routes import providers as provider_routes
 
 
 class FakeStore:
+    available = False  # no database: no other keys to compare with
+
     def __init__(self, record: ConnectionRecord | None = None) -> None:
         self.record = record
         self.saved: list[ConnectionRecord] = []

@@ -290,7 +290,7 @@ def test_openrouter_round_trip_preserves_nested_slashes(fake_upstream, monkeypat
     monkeypatch.setenv("OPENROUTER_BASE_URL", base_url)
 
     adapter = OpenRouterAdapter()
-    monkeypatch.setattr(adapter, "_api_key", lambda: "sk-or-test")
+    monkeypatch.setattr(adapter, "_api_key", lambda _path=None: "sk-or-test")
 
     body = {
         "model": "openrouter/qwen/qwen3-coder",
@@ -385,7 +385,7 @@ def test_passthrough_decodes_and_rewrites_only_start_model(
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             adapter = ZaiAdapter()
-            monkeypatch.setattr(adapter, "_api_key", lambda: "offline-test-key")
+            monkeypatch.setattr(adapter, "_api_key", lambda _path=None: "offline-test-key")
 
             async def http_client():
                 return client

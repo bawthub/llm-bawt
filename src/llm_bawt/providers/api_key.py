@@ -21,6 +21,8 @@ from collections.abc import Sequence
 from ..utils.config import Config
 from ..utils.error_text import note_fallback
 from llm_bawt.settings_locations import PROVIDER_SETTINGS
+from . import key_accounts
+from .account_numbers import access_paths, api_key_provider, numbered, provider_for_api_key_path
 from .base import (
     AUTH_API_KEY,
     HEALTH_BROKEN,
@@ -39,6 +41,12 @@ logger = logging.getLogger(__name__)
 _SECRET_FIELD = "api_key"
 # These providers have completed the env-to-store cutover (TASK-1681).
 STORE_ONLY_PROVIDERS = frozenset({"openai-api", "xai"})
+
+
+def _store_only(provider_id: str) -> bool:
+    """True when env can't supply this key. A second or later key never came from env."""
+    found = api_key_provider(provider_id)
+    return provider_id in STORE_ONLY_PROVIDERS or (found is not None and found[1] > 1)
 
 
 class ApiKeyAdapter(ProviderAdapter):
@@ -67,6 +75,7 @@ class ApiKeyAdapter(ProviderAdapter):
             if removed:
                 self.store.save(ConnectionRecord(
                     provider=self.id, status=STATUS_DISCONNECTED, auth_method=AUTH_API_KEY,
+                    meta=key_accounts.name_meta(record),
                 ))
         self._relist_tools()
         return removed
@@ -109,30 +118,43 @@ class ApiKeyAdapter(ProviderAdapter):
 
     # --- api key -------------------------------------------------------------
     def set_api_key(self, api_key: str) -> ValidateResult:
+        record, detail = self.checked_record(api_key)
+        if record is None:
+            return ValidateResult(ok=False, detail=detail)
+        self.store.save(record)
+        self.key_saved(record)
+        return ValidateResult(ok=True, account=record.account)
+
+    def key_saved(self, record: ConnectionRecord) -> None:
+        """After a new key is committed: tools that need it can appear."""
+        self._relist_tools()
+        logger.info("%s API key connected (account=%s)", self.label, record.account)
+
+    def checked_record(self, api_key: str) -> tuple[ConnectionRecord | None, str | None]:
+        """Check a key upstream: (the record to save, None) or (None, why not). Saves nothing."""
         key = (api_key or "").strip()
         if not key:
-            return ValidateResult(ok=False, detail="API key is empty")
+            return None, "API key is empty"
+        other = key_accounts.key_in_use(self.store, self.id, key)
+        if other:
+            return None, f"This key is already added as {other}."
         account, detail, meta = self._probe_with_metadata(key)
         if account is None:
-            return ValidateResult(ok=False, detail=detail)
+            return None, detail
         # Re-saving the same key is not a new connection: keep its connected_at,
         # which floors its spend and keeps its balance anchor valid.
         prior = self.store.load(self.id)
         same_key = (prior is not None and prior.status == STATUS_CONNECTED
                     and (prior.secret or {}).get(_SECRET_FIELD) == key)
-        record = ConnectionRecord(
+        return ConnectionRecord(
             provider=self.id,
             status=STATUS_CONNECTED,
             auth_method=AUTH_API_KEY,
             account=account,
-            meta=meta,
+            meta={**meta, **key_accounts.name_meta(prior)},
             secret={_SECRET_FIELD: key},
             connected_at=prior.connected_at if same_key else None,
-        )
-        self.store.save(record)
-        self._relist_tools()
-        logger.info("%s API key connected (account=%s)", self.label, account)
-        return ValidateResult(ok=True, account=account)
+        ), None
 
     def validate(self, record: ConnectionRecord) -> ValidateResult:
         key = (record.secret or {}).get(_SECRET_FIELD)
@@ -146,6 +168,22 @@ class ApiKeyAdapter(ProviderAdapter):
         if account is None:
             return ValidateResult(ok=False, detail=detail)
         return ValidateResult(ok=True, account=account)
+
+    # --- several keys per provider (TASK-4548) -------------------------------
+    def descriptor(self) -> dict:
+        shown = super().descriptor()
+        if api_key_provider(self.id) is not None:
+            shown["key"] = key_accounts.described(self.id, self.store.load(self.id))
+        return shown
+
+    def display_label(self) -> str:
+        found = api_key_provider(self.id)
+        if found is None:
+            return self.label
+        record = self.store.load(self.id)
+        if found[1] == 1 and not key_accounts.name_meta(record):
+            return self.label
+        return f"{self.label} · {key_accounts.name_of(self.id, record)}"
 
     # --- broker / in-process access ------------------------------------------
     def api_key(self) -> str | None:
@@ -162,6 +200,12 @@ class ApiKeyAdapter(ProviderAdapter):
     def _probe_with_metadata(self, key: str) -> tuple[str | None, str | None, dict]:
         account, detail = self._probe(key)
         return account, detail, {}
+
+
+def key_provider_for(model_definition: dict | None, default: str) -> str:
+    """Which of ``default``'s keys pays for a model: the one its access path names."""
+    provider_id = provider_for_api_key_path((model_definition or {}).get("access_path"))
+    return provider_id if provider_id and api_key_provider(provider_id)[0] == default else default
 
 
 def resolve_api_key(
@@ -188,7 +232,7 @@ def resolve_api_key(
     if explicit:
         return explicit
 
-    if provider_id in STORE_ONLY_PROVIDERS:
+    if _store_only(provider_id):
         from .connection_secrets import ConnectionUnavailable  # noqa: PLC0415
 
         what = f"the stored {provider_id} key"
@@ -259,7 +303,7 @@ def resolve_stored_api_key(config: Config, provider_id: str, env_vars: Sequence[
     found = read_connection(config, "provider", provider_id, FieldSpec(secret=(_SECRET_FIELD,)))
     if found is not None:
         return found.secret[_SECRET_FIELD]
-    if provider_id in STORE_ONLY_PROVIDERS:
+    if _store_only(provider_id):
         return None
     for var in env_vars:
         value = os.getenv(var)
@@ -274,3 +318,27 @@ def resolve_stored_api_key(config: Config, provider_id: str, env_vars: Sequence[
                 )
             return value
     return None
+
+
+_numbered_classes: dict[tuple[type[ApiKeyAdapter], int], type[ApiKeyAdapter]] = {}
+
+
+def numbered_key_adapter(cls: type[ApiKeyAdapter], number: int) -> type[ApiKeyAdapter]:
+    """The adapter for a provider's key ``number``: same checks, its own id, row and paths.
+
+    A disconnected extra key keeps its record, so its name and the bots pinned
+    to it survive until it is reconnected or removed.
+    """
+    if number == 1:
+        return cls
+    found = _numbered_classes.get((cls, number))
+    if found is None:
+        provider_id = numbered(cls.id, number)
+        found = type(f"{cls.__name__}{number}", (cls,), {
+            "id": provider_id,
+            "access_path_keys": access_paths(provider_id),
+            "env_vars": (),
+            "keeps_disconnected_record": True,
+        })
+        _numbered_classes[(cls, number)] = found
+    return found

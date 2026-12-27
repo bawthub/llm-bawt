@@ -18,6 +18,7 @@ import os
 import httpx
 
 from agent_bridge import bridge_token
+from llm_bawt.providers.account_numbers import api_key_provider, provider_for_api_key_path
 from llm_bawt.settings_locations import MODELS_SETTINGS
 
 from .broker_http import broker_get
@@ -89,16 +90,37 @@ def fetch_provider_api_key(provider_id: str) -> str:
     return str(key)
 
 
-def provider_api_key(provider_id: str, label: str, *, legacy_envs: tuple[str, ...] = ()) -> str:
+def key_provider(provider_id: str, access_path: str | None) -> str:
+    """Whose key pays for a request: ``provider_id``, or one of its extra keys.
+
+    A request on ``openai-responses-2`` is paid by the provider's second key,
+    ``openai-api-2``. A turn's path rides on every request it makes, so a
+    subagent on another provider sees a path that isn't its own: it uses that
+    provider's first key.
+    """
+    owner = provider_for_api_key_path(access_path)
+    found = api_key_provider(owner)
+    return owner if owner and found and found[0] == provider_id else provider_id
+
+
+def provider_api_key(
+    provider_id: str, label: str, *, legacy_envs: tuple[str, ...] = (),
+    access_path: str | None = None,
+) -> str:
     """The key a proxy adapter sends upstream; a ``BrokerKeyError`` names ``label``.
 
     Only the broker's "nothing stored" answer lets a legacy env key apply. Any
     other broker failure (a disconnected or unreadable connection, the store
     down, the app unreachable) is raised, so a stale env key can't mask it.
+    ``access_path`` is the turn's endpoint; it picks among a provider's keys.
     Blocking I/O; async callers run it off the event loop.
     """
+    paid_by = key_provider(provider_id, access_path)
+    if paid_by != provider_id:
+        # An environment key can only stand in for the first key.
+        legacy_envs = ()
     try:
-        return fetch_provider_api_key(provider_id)
+        return fetch_provider_api_key(paid_by)
     except BrokerKeyNotInstalled:
         pass
     except BrokerKeyError as exc:

@@ -16,6 +16,7 @@ import os
 from typing import ClassVar
 
 from ...provider_key_broker import provider_api_key
+from ..request_context import ProxyRequestContext, key_path
 from .base import ProviderAdapter
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -28,14 +29,14 @@ class OpenAIAdapter(ProviderAdapter):
     name: ClassVar[str] = "openai"
     normalize_openai_schemas: ClassVar[bool] = True
 
-    def _api_key(self) -> str:
+    def _api_key(self, access_path: str | None = None) -> str:
         """The stored platform key, never a deployment env key. Blocking I/O."""
-        return provider_api_key("openai-api", "OpenAI")
+        return provider_api_key("openai-api", "OpenAI", access_path=access_path)
 
     @staticmethod
     def _base_url() -> str:
         return (os.getenv(BASE_URL_ENV) or DEFAULT_BASE_URL).rstrip("/")
 
-    async def authorize(self) -> tuple[str, str]:
-        key = await asyncio.to_thread(self._api_key)
+    async def authorize(self, context: ProxyRequestContext | None = None) -> tuple[str, str]:
+        key = await asyncio.to_thread(self._api_key, key_path(context))
         return key, self._base_url()
