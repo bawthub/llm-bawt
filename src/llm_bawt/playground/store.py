@@ -15,10 +15,11 @@ stays set until the blob is really gone, so a failed delete is retried.
 
 Revisions (TASK-2625). The sender can replace a live artifact's content in
 place. ``revision`` counts versions (NULL on older rows means 1) and
-``updated_at`` is when the last revision landed (the modified time). Folder
-state is kept and a revision adds no new bell, but it marks the artifact
-unread again so the user sees there is something new (TASK-3487). Lists sort
-by the modified time, falling back to ``created_at``.
+``updated_at`` is when the last revision landed (the modified time). A
+revision adds no new bell, but it marks the artifact unread again (TASK-3487)
+and brings an archived one back to the Inbox (TASK-4547), so the user sees
+there is something new. Lists sort by the modified time, falling back to
+``created_at``. Approving the latest revision archives the artifact.
 
 History (TASK-3487). Any bot may revise the user's artifact; the original
 sender stays and ``revised_by_bot_id`` names the last reviser. Each revision
@@ -235,7 +236,7 @@ class PlaygroundStore:
         Any bot may revise the user's artifact (TASK-3487); ``bot_id`` is
         recorded as ``revised_by_bot_id`` and the original sender stays. The
         replaced content is kept as a version row in the same transaction.
-        Folder state is kept; the artifact becomes unread again. Raises
+        The artifact becomes unread again, in the Inbox. Raises
         ``ReviseRefused`` with ``not_found`` (also another user's artifact), ``trashed`` or ``expired``.
         """
         c = artifacts.c
@@ -260,7 +261,8 @@ class PlaygroundStore:
                 update(artifacts)
                 .where(*mine, c.expired_at.is_(None), c.trashed_at.is_(None))
                 .values(**values, revision=func.coalesce(c.revision, 1) + 1,
-                        updated_at=_now(), revised_by_bot_id=bot_id, opened_at=None)
+                        updated_at=_now(), revised_by_bot_id=bot_id, opened_at=None,
+                        archived_at=None)
                 .returning(*c)
             ).mappings().first()
             if row is None:  # unreachable while the row lock is held
@@ -391,9 +393,12 @@ class PlaygroundStore:
     def approve(self, artifact_id: str, user_id: str, revision: int) -> dict[str, Any] | None:
         """Record that the user approved ``revision``; None when not found.
 
-        Idempotent, and other approved revisions stay approved. A revision the
-        artifact never had raises ``ValueError``; a content-gone row is
-        returned unchanged.
+        Approving the latest revision also archives the artifact (TASK-4547);
+        an earlier one's approval leaves the newer one waiting in the Inbox.
+        Idempotent: approving again changes nothing, so an artifact the user
+        moved back to the Inbox stays there. Other approved revisions stay
+        approved. A revision the artifact never had raises ``ValueError``; a
+        content-gone row is returned unchanged.
         """
         mine = [artifacts.c.id == artifact_id, artifacts.c.user_id == user_id]
         with self.engine.begin() as conn:
@@ -405,10 +410,12 @@ class PlaygroundStore:
             approved = set(json.loads(row["approved_revisions"] or "[]"))
             if revision in approved:
                 return dict(row)
-            value = json.dumps(sorted(approved | {revision}))
+            values = {"approved_revisions": json.dumps(sorted(approved | {revision}))}
+            if revision == (row["revision"] or 1):
+                values["archived_at"] = row["archived_at"] or _now()
             notify_in_transaction(conn)
-            conn.execute(update(artifacts).where(*mine).values(approved_revisions=value))
-        return {**row, "approved_revisions": value}
+            conn.execute(update(artifacts).where(*mine).values(**values))
+        return {**row, **values}
 
     @staticmethod
     def _state_values(action: str) -> dict[str, Any]:

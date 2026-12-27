@@ -331,6 +331,39 @@ def test_approving_a_revision_sticks_and_a_new_one_starts_unapproved(client, pg)
     assert pg.store.approve(row["id"], "intruder", 1) is None
 
 
+def test_approving_the_latest_revision_archives_it_until_a_new_one_arrives(client, pg):
+    """TASK-4547."""
+    row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>one</p>"))
+    path = f"/v1/playground/{row['id']}"
+
+    def approve(revision):
+        return client.post(f"{path}/approve", json={"revision": revision}).json()["folder"]
+
+    def folder():
+        return client.get(path).json()["folder"]
+
+    def revise():
+        pg.revise(row["id"], user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>new</p>"))
+
+    assert approve(1) == folder() == "archive"
+    assert client.get("/v1/playground").json()["items"] == []
+    assert client.post(f"{path}/open").status_code == 200  # its links still open it
+
+    # Moved back by hand: approving the same revision again leaves it there.
+    client.post(f"{path}/state", json={"action": "unarchive"})
+    assert approve(1) == folder() == "inbox"
+
+    client.post(f"{path}/state", json={"action": "archive"})
+    revise()
+    [back] = client.get("/v1/playground").json()["items"]
+    assert (back["revision"], back["status"], back["folder"]) == (2, "unopened", "inbox")
+
+    # A newer revision landed while the user was approving this one.
+    revise()
+    assert approve(2) == folder() == "inbox"
+    assert approve(3) == folder() == "archive"
+
+
 def test_rest_html_is_served_as_text_and_unknown_is_404(client, pg):
     row = pg.send(user_id=USER, bot_id="vex", title="Page", note=None,
                   source=source_from_inline("<script>x()</script>", "html"))
@@ -506,7 +539,7 @@ def _inline(text, fmt="html"):
     return source_from_inline(text, fmt)
 
 
-def test_revise_swaps_content_keeps_folder_and_marks_unread(pg):
+def test_revise_swaps_content_and_returns_to_the_inbox_unread(pg):
     row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>1</p>"))
     assert public_view(row)["revision"] == 1
     opened, token = pg.open(row["id"], USER)
@@ -515,8 +548,8 @@ def test_revise_swaps_content_keeps_folder_and_marks_unread(pg):
                         source=_inline("<p>2</p>"))
     view = public_view(revised)
     assert view["revision"] == 2 and view["updated_at"] and view["title"] == "Mock v2"
-    # TASK-3487: a revision is unread again but stays in its folder.
-    assert view["status"] == "unopened" and view["folder"] == "archive"
+    # A revision is unread again (TASK-3487), in the Inbox (TASK-4547).
+    assert view["status"] == "unopened" and view["folder"] == "inbox"
     # The open viewer's token still reads, and now gets the new content.
     live = pg.store.viewable(row["id"], USER, token)
     assert pg.read(live, None) == "<p>2</p>"
@@ -679,13 +712,12 @@ def test_tool_revises_in_place_and_reports_the_new_version(tool, pg, monkeypatch
     revised = _run(bot_id="vex", title="Mock", content="<p>2</p>", format="html",
                    replaces=f" {sent['id']} ")
     assert revised["id"] == sent["id"] and revised["revision"] == 2
-    # TASK-3487: a revision is unread again, keeps its folder, carries its
+    # A revision is unread again, back in the Inbox (TASK-4547), carries its
     # modified time and sorts by it.
     assert revised["status"] == "unopened"
     row = public_view(pg.store.get(sent["id"], USER))
-    assert row["status"] == "unopened" and row["folder"] == "archive"
+    assert row["status"] == "unopened" and row["folder"] == "inbox"
     assert row["updated_at"] and row["updated_at"] > row["created_at"]
-    pg.store.set_state(sent["id"], USER, "unarchive")
     assert [r["id"] for r in pg.store.list(USER)] == [sent["id"], newer["id"]]
     # BawtHub gets the version, which adds no second bell (TASK-4144).
     assert tool == [sent["id"], newer["id"], (sent["id"], 2)]
