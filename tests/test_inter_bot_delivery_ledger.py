@@ -176,3 +176,18 @@ def test_receipt_and_live_event_share_one_audience(metadata, author):
     audience = delivery_audience(record, default_user="owner")
     assert (live["user_id"], live["bot_id"]) == (audience.user_id, audience.bot_id)
     assert bool(live.get("ordinary_chat")) == bool(audience.ordinary_chat_user)
+
+
+@pytest.mark.parametrize("status", ["QUEUED", "DISPATCHING", "DELIVERED", "FAILED"])
+@pytest.mark.parametrize(("sender", "author_type", "stream"), [
+    ("alpha", "bot", "alpha"),
+    ("system", "bot", "beta"),
+    ("scheduler:abc", "bot", "beta"),
+    ("watchdog", "user", "beta"),
+])
+def test_every_event_is_filed_under_a_bot_clients_follow(sender, author_type, stream, status):
+    """TASK-4542: a system message kept its queued label because its events were
+    published to a "system" stream no client reads."""
+    event = delivery_event(_record(sender_bot_id=sender, author_entity_id=sender, status=status,
+                                   author_entity_type=author_type), default_user="owner")
+    assert (event["bot_id"], event["sender_bot_id"]) == (stream, sender)

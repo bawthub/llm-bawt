@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.engine import Connection
 
+from ..bot_identities import RESERVED_JOB_BOT_IDS
 from ..bot_tags.facade import BotTags
 from ..bot_tags.vocabulary import BehaviorTag
 if TYPE_CHECKING:
@@ -100,7 +101,8 @@ def delivery_audience(record: DeliveryRecord, *, default_user: str | None) -> De
     their user author; a proven prompt-schedule row (:func:`proven_schedule`)
     to its owner; every other bot-to-bot relay to the
     user the delivery was admitted for (TASK-4018), or the configured default
-    user when the row names none. Precedence matches the live projection:
+    user when the row names none. A relay is filed under its sending bot, or
+    under its target when the sender isn't a bot. Precedence matches the live projection:
     maintenance user-queue, then ordinary chat, then prompt schedule.
     """
     if record.metadata.get("_request_identity_producer") == "setup":
@@ -124,7 +126,20 @@ def delivery_audience(record: DeliveryRecord, *, default_user: str | None) -> De
         # A bot-created wake-up is authored by that bot but owned by the user
         # it was scheduled for (TASK-1790); older rows carry only the author.
         return DeliveryAudience(schedule.owner_user_id, record.target_bot_id)
-    return DeliveryAudience(record.delivery_user_id or default_user, record.sender_bot_id)
+    return DeliveryAudience(
+        record.delivery_user_id or default_user,
+        record.sender_bot_id if _sent_by_a_bot(record) else record.target_bot_id)
+
+
+def _sent_by_a_bot(record: DeliveryRecord) -> bool:
+    """Whether the sender is a chat bot, whose event stream clients follow.
+
+    Clients subscribe per bot, so an event filed under the system, a scheduler
+    or an outside caller reaches nobody (TASK-4542).
+    """
+    return (record.author_entity_type != "user"
+            and record.sender_bot_id not in RESERVED_JOB_BOT_IDS
+            and not record.sender_bot_id.startswith(SCHEDULER_SENDER_PREFIX))
 
 
 def configured_default_user() -> str | None:
