@@ -98,10 +98,10 @@ async def _send_to_phone(bot_id: str | None, line: str, asset_id: str) -> str:
     name="generate_image",
     access=Access.NOT_HISTORY,
     description=(
-        "Generate or edit an image; omit provider (grok|openai) and model to use the user's default. "
+        "Generate or edit an image; omit provider (grok|openai) and model for the user's default. "
         "reference_asset_id reuses an image; use_my_portrait makes a selfie. "
-        "phone_text also sends it to the user's phone like a picture text, with that short line. "
-        "Returns the image and asset_id."
+        "phone_text also texts it to their phone with that short line. "
+        "Returns the image and asset_id. The user already sees it in chat: no Playground copy."
     ),
     structured_output=False,
 )
