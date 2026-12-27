@@ -367,6 +367,57 @@ def test_a_day_cut_in_parts_shares_one_limit(chat, monkeypatch):
     assert (result["retired"], result["refused"]) == (2, 1)
 
 
+def reworded(*numbers):
+    return [revise(n, f"Put better, number {n}", 1) for n in numbers]
+
+
+def dropped(*numbers):
+    return [{"memory": n, "why": "merged"} for n in numbers]
+
+
+@pytest.mark.parametrize("many, changed, let_go", [(4, range(1, 5), ()), (4, (1, 2), (3, 4)),
+                                                   (10, range(1, 11), ()), (10, range(1, 7), range(7, 11))])
+def test_a_new_bots_first_night_may_tidy_all_it_learned_that_day(chat, many, changed, let_go):
+    for n in range(many):
+        chat.keep(f"Fact {n} stands", when="10 15:00")
+    chat.tell("10 16:00")
+    result = chat.night("11 03:00", {"revise": reworded(*changed), "drop": dropped(*let_go),
+                                     "add": [add("Sam plants tulips.", 1)]})
+    assert (result["refused"], result["revised"], result["retired"], result["added"]) == (
+        0, len(changed), len(let_go), 1)
+
+
+@pytest.mark.parametrize("told", ["01 12:00", "10 15:00"])
+@pytest.mark.parametrize("many", [4, 10, 40])
+def test_forgetting_most_of_what_it_knows_is_held_however_new_it_is(chat, many, told):
+    for n in range(many):
+        chat.keep(f"Fact {n} stands", when=told)
+    chat.tell("10 16:00")
+    assert chat.night("11 03:00", {"drop": dropped(*range(1, many // 2 + 2))})["refused"] == 1
+    assert len(chat.texts()) == many
+
+
+@pytest.mark.parametrize("many, allowed", [(4, 3), (10, 3), (40, 10)])
+def test_established_memories_keep_the_quarter_limit_and_new_ones_do_not_use_it_up(chat, many, allowed):
+    for n in range(many):
+        chat.keep(f"Fact {n} stands")
+    new = [chat.keep(f"Heard today, number {n}", when="10 15:00") for n in range(2)]
+    chat.tell("10 16:00")
+    fresh = range(many + 1, many + 3)  # numbered oldest first
+    assert chat.night("11 03:00", {"revise": reworded(*range(1, allowed + 2), *fresh)})["refused"] == 1
+    assert chat.night("12 03:00", {"revise": reworded(*range(1, allowed + 1), *fresh)})["revised"] == allowed + 2
+    assert all(chat.rows()[i]["what"].startswith("Put better") for i in new)
+
+
+def test_rewording_an_old_memory_does_not_make_it_new(chat):
+    for n in range(4):
+        chat.keep(f"Fact {n} stands")
+    chat.tell("09 12:00")
+    assert chat.night("10 03:00", {"revise": reworded(1, 2, 3)})["revised"] == 3
+    chat.tell("10 12:00")
+    assert chat.night("11 03:00", {"revise": [revise(n, f"Again {n}", 1) for n in range(1, 5)]})["refused"] == 1
+
+
 # --------------------------------------------------------------------- failing
 
 def test_a_blank_reply_is_asked_again_and_then_waits(chat):

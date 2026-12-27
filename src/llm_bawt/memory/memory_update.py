@@ -8,7 +8,7 @@ so a night the computer was off, or one that failed, is simply still due.
 
 The model proposes; :func:`apply` decides. It never touches a memory the user
 edited or muted, or one newer than the messages being read. When one day would
-change too much (:func:`most_changes`) it applies nothing and keeps the changes
+change too much (:func:`too_much`) it applies nothing and keeps the changes
 on hold, for the user to apply exactly those or discard them (:func:`decide`).
 """
 from __future__ import annotations
@@ -51,6 +51,8 @@ MAX_MESSAGE_CHARS = 6_000
 MAX_SHOWN_CHARS = 40_000
 #: A day may always change this many, or a bot with few memories could never correct one.
 FREE_CHANGES = 3
+#: This long after it was first told, a memory may be reworded or merged without using that up.
+NEW_DAYS = 3
 #: Two texts of one reply that say the same thing, and when they also cite the same message.
 SAME = 0.6
 SAME_FROM_SAME_MESSAGE = 0.34
@@ -335,9 +337,14 @@ def _day(value: Any, stretch: Stretch) -> date | None:
     return when if when and when > stretch.day else None
 
 
-def most_changes(kept: int) -> int:
-    """How many memories one day may change or retire: a quarter, but always a few."""
-    return max(FREE_CHANGES, kept // 4)
+def too_much(revised: set[str], retired: set[str], new: set[str], of: int) -> bool:
+    """Whether one day would change too many of ``of`` memories.
+
+    A quarter of them, but always a few; ``new`` ones are still settling and
+    don't count. Never more than half may be retired, new or not.
+    """
+    settled = (revised | retired) - new
+    return len(settled) > max(FREE_CHANGES, of // 4) or len(retired) > max(1, of // 2)
 
 
 # ---------------------------------------------------------------------- apply
@@ -359,13 +366,14 @@ def apply(conn, held: Claim, reply: dict[str, list[dict[str, Any]]], known: list
     plan = _plan(stretch, reply, known, current)
 
     earlier = _changed_that_day(conn, held)
-    touched, of = len(plan["revise"]) + len(plan["drop"]), len(current) + len(earlier["retired"])
-    allowed, before = most_changes(of), len(earlier["revised"]) + len(earlier["retired"])
-    if touched and touched + before > allowed:
-        changes = Changes(refused=f"It would have changed or retired {touched + before} of {of} memories in one day,"
-                                  f" more than the {allowed} allowed, so nothing was applied.")
+    revised = earlier["revised"] | {c["id"] for c in plan["revise"]}
+    retired = earlier["retired"] | {c["id"] for c in plan["drop"]}
+    touched, of = len(revised | retired), len(current.keys() | earlier["retired"])
+    if (plan["revise"] or plan["drop"]) and too_much(revised, retired, _new(conn, held, revised | retired), of):
+        changes = Changes(refused=f"It would have changed or retired {touched} of {of} memories in one day,"
+                                  " too many at once, so nothing was applied.")
         _release(conn, held, "refused", changes.refused, now=now, retry_at=next_try,
-                 plan={**plan, "touched": touched + before, "of": of})
+                 plan={**plan, "touched": touched, "of": of})
         return changes
 
     changes = _carry_out(conn, held.id, held.bot_id, held.user_id, plan, current)
@@ -525,7 +533,19 @@ def _changed_that_day(conn, held: Claim) -> dict[str, set[str]]:
     return out
 
 
-def _taken_back(conn, bot_id: str, user_id: str) -> list[str]:
+def _new(conn, held: Claim, ids: set[str]) -> set[str]:
+    """Those of ``ids`` first kept within :data:`NEW_DAYS` of the day being read, however often reworded since."""
+    since = held.stretch.ends - timedelta(days=NEW_DAYS)
+    rows = conn.execute(text(f"SELECT id, told_at, old_versions -> 0 AS first FROM {memories.TABLE}"
+                             " WHERE bot_id = :b AND user_id = :u AND id = ANY(:ids)"),
+                        {"b": held.bot_id, "u": memories.person_key(held.user_id), "ids": list(ids)})
+    # Wordings kept before TASK-4090 have no date: those memories aren't new.
+    first_told = {r.id: r.told_at if r.first is None else r.first.get("told_at") for r in rows}
+    return {i for i, told in first_told.items()
+            if told and (datetime.fromisoformat(told) if isinstance(told, str) else told) >= since}
+
+
+def _taken_back(conn,bot_id: str, user_id: str) -> list[str]:
     """What the user had the bot forget or corrected, in every wording it had. It isn't written down again."""
     rows = conn.execute(text(
         f"SELECT what, old_versions FROM {memories.TABLE} WHERE bot_id = :b AND user_id = :u"
