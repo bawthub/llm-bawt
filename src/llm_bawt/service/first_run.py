@@ -125,7 +125,7 @@ def offer_in(message: str) -> str | None:
 
 
 def offered(conn, bot_id: str, *, besides: str = "") -> bool:
-    """Whether the bot ever made its offer or said its model is too small, not counting the message ``besides``."""
+    """Whether the bot ever made its offer or said how to change its small model, not counting the message ``besides``."""
     return conn.execute(text(
         "SELECT 1 FROM messages WHERE bot_id = :bot AND role = 'assistant' AND id <> :besides"
         " AND content LIKE ANY(:endings) LIMIT 1"),

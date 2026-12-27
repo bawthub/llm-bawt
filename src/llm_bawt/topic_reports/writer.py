@@ -153,8 +153,9 @@ MORE = (
     " want to buy, or a job they keep putting off. Mention anything like that and I'll write it down and get it done.")
 #: In place of an offer, from a bot whose model can't be relied on to do a job.
 TOO_SMALL = (
-    "The AI model I'm running on is too small to take on jobs, and it can get simple things wrong. For faster, better"
-    " answers, add an online model in [Settings › Models](/settings/models), then pick me there to switch me to it.")
+    "An online model may reply faster than my small local model, but your messages go to the provider and you may have"
+    " to pay. To switch, add an online model in [Settings › Models](/settings/models), then select my name under"
+    " “Who runs what” and choose the new model.")
 
 
 def greeting(name: str, first: str, *, offer: str | None, more: str = MORE) -> str:
