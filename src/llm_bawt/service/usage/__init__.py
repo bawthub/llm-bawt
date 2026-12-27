@@ -233,14 +233,14 @@ def _with_key(adapter: UsageAdapter, snap: ProviderUsage) -> ProviderUsage:
     return snap.model_copy(update={"key": UsageKey(**key)})
 
 
-def set_balance(provider: str, amount, credits=None) -> None:
+def set_balance(provider: str, amount, credits=None, expected=None) -> None:
     """Anchor a user-entered balance as of now (``balance_mode == "anchor"`` only)."""
-    _balance_store().set_anchor(provider, amount, credits)
+    _balance_store().set_anchor(provider, amount, credits, expected=expected)
 
 
-def set_expiries(provider: str, expiries) -> bool:
-    """Change only when each credit ends; False when the credits on record don't match."""
-    return _balance_store().set_expiries(provider, expiries) is not None
+def set_expiries(provider: str, expiries, expected) -> None:
+    """Change only when each credit ends."""
+    _balance_store().set_expiries(provider, expiries, expected)
 
 
 def clear_balance(provider: str) -> bool:

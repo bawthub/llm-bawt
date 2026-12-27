@@ -26,7 +26,7 @@ from ..dependencies import get_service
 from ..usage import (AllUsage, ProviderUsage, clear_balance, get_adapter, get_all, get_usage,
                      has_provider, list_providers, normalize_access_path, providers_with_keys, set_balance,
                      set_expiries, usage_adapter_for_access_path)
-from ..usage.balance import BALANCE_PROVIDER
+from ..usage.balance import BALANCE_PROVIDER, BalanceChanged, BalanceVersion
 from ..usage.canonical import STATUS_NOT_IMPLEMENTED
 from ..usage.credits import Credit
 from ..usage.routing import bot_access_path
@@ -167,6 +167,9 @@ class BalanceRequest(BaseModel):
 
     amount_usd: Any = None
     credits: Any = None  # [{amount_usd, expires_at}]; leave every amount out to change only the dates
+    # The balance this edit started from: {as_of, expires_at: [each credit's]}.
+    # Refused if it changed since. New dates alone always need it.
+    expected: Any = None
 
 
 def balance_amount(raw: Any) -> Decimal:
@@ -194,16 +197,37 @@ def balance_credits(raw: Any) -> tuple[list[Decimal] | None, list[int | None]]:
     return [balance_amount(amount) for amount in typed], ends
 
 
-async def save_balance(provider: str, amounts: list[Decimal] | None, ends: list[int | None]) -> None:
-    """Store checked credits: as of now, or only their dates when ``amounts`` is None."""
-    if amounts is None:
-        if not await asyncio.to_thread(set_expiries, provider, ends):
-            raise HTTPException(status_code=409, detail="The credits changed; enter the amounts again")
-        return
-    if sum(amounts) >= MAX_BALANCE_USD:
+def balance_total(amounts: list[Decimal]) -> Decimal:
+    total = sum(amounts, Decimal(0))
+    if total >= MAX_BALANCE_USD:
         raise HTTPException(status_code=400, detail="API balance must be a non-negative USD amount")
-    await asyncio.to_thread(set_balance, provider, sum(amounts),
-                            [Credit(a, e) for a, e in zip(amounts, ends, strict=True)])
+    return total
+
+
+def _expected(raw: Any) -> BalanceVersion | None:
+    if raw is None:
+        return None
+    ends = raw.get("expires_at") if isinstance(raw, dict) else None
+    if not isinstance(ends, list) or type(raw.get("as_of")) is not int:
+        raise HTTPException(status_code=400, detail="Send the balance this edit started from")
+    return BalanceVersion(raw["as_of"], tuple(ends))
+
+
+async def _save_credits(provider: str, request: BalanceRequest) -> None:
+    """Store credits: as of now, or only their dates when no amount was sent."""
+    amounts, ends = balance_credits(request.credits)
+    expected = _expected(request.expected)
+    try:
+        if amounts is None:
+            if expected is None:
+                raise HTTPException(status_code=400, detail="Send the balance this edit started from")
+            await asyncio.to_thread(set_expiries, provider, ends, expected)
+        else:
+            await asyncio.to_thread(set_balance, provider, balance_total(amounts),
+                                    [Credit(a, e) for a, e in zip(amounts, ends, strict=True)], expected)
+    except BalanceChanged:
+        raise HTTPException(status_code=409, detail="This balance was changed somewhere else. "
+                            "Close this and open it again to see the new one.") from None
 
 
 def _anchored_provider(provider: str) -> None:
@@ -221,7 +245,7 @@ async def set_balance_endpoint(provider: str, request: BalanceRequest) -> Provid
     """Set "$X left as of now" (server clock); later turns on this provider count down."""
     await asyncio.to_thread(_anchored_provider, provider)
     if request.credits is not None:
-        await save_balance(provider, *balance_credits(request.credits))
+        await _save_credits(provider, request)
     else:
         await asyncio.to_thread(set_balance, provider, balance_amount(request.amount_usd))
     return await _published_report(provider)

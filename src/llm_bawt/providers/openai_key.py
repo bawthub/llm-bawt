@@ -38,7 +38,7 @@ class OpenAIKeyAdapter(ApiKeyAdapter):
                 timeout=15.0,
             )
         except httpx.HTTPError as exc:
-            return None, f"OpenAI unreachable: {exc}"
+            return None, f"OpenAI unreachable: {type(exc).__name__}"
         if resp.status_code == 401:
             return None, "OpenAI rejected the API key"
         if resp.is_error:

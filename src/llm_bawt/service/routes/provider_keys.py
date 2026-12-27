@@ -8,6 +8,7 @@ and rows live in ``providers.key_accounts``.
 from __future__ import annotations
 
 import logging
+import os
 from decimal import Decimal
 from typing import Any
 
@@ -79,26 +80,55 @@ def _key_adapter_or_404(provider_id: str) -> ApiKeyAdapter:
 def _checked_credits(first: ApiKeyAdapter, raw: Any) -> tuple[list[Decimal], list[int | None]] | None:
     """The credits to save with a new key, checked before anything is stored."""
     from ..usage import _connection_adapters
-    from .usage import balance_credits
+    from .usage import balance_credits, balance_total
 
     if raw is None:
         return None
     amounts, ends = balance_credits(raw)
     if amounts is None:
         raise _refuse(400, "Enter the credit left with its expiry date")
+    balance_total(amounts)
     # A further key may count its balance where the first one's provider reports it.
     if not any(type(a)(2).capabilities()["manual_balance_supported"] for a in _connection_adapters(first.id)):
         raise _refuse(409, "This provider reports its own balance")
     return amounts, ends
 
 
-def _add(first: ApiKeyAdapter, name: str, key: str) -> tuple[ApiKeyAdapter, ConnectionRecord]:
-    """Check the key with its provider, then save it, its name and its paths together."""
+def _on_environment_key(conn, first: ApiKeyAdapter, key: str) -> bool:
+    """Whether the first account, with nothing stored, runs on another key from the environment.
+
+    A bridge can hold one this app can't see, so a bot already on the account counts too.
+    """
+    names = getattr(first, "env_vars", ())
+    held = next((value for var in names if (value := (os.getenv(var) or "").strip())), None)
+    return held != key if held else bool(names) and _in_use(conn, list(access_paths(first.id))) is not None
+
+
+def _save_credits(conn, provider_id: str, credits: tuple[list[Decimal], list[int | None]] | None) -> None:
+    """The new key's balance, replacing whatever its place held for an earlier key."""
+    from ..usage import _balance_store, _connection_adapters
+    from ..usage.credits import Credit
+
+    store = _balance_store()
+    for usage in _connection_adapters(provider_id):
+        if credits is None:
+            store.clear(usage.provider, connection=conn)
+        else:
+            amounts, ends = credits
+            store.set_anchor(usage.provider, sum(amounts),
+                             [Credit(a, e) for a, e in zip(amounts, ends, strict=True)], connection=conn)
+
+
+def _add(first: ApiKeyAdapter, name: str, key: str,
+         credits: tuple[list[Decimal], list[int | None]] | None) -> tuple[ApiKeyAdapter, ConnectionRecord]:
+    """Check the key with its provider, then save it, its name, paths and credit together."""
     engine, base, store = _catalog_engine(), first.id, first.store
 
     def target(conn) -> ApiKeyAdapter:
         held = store.load(base, connection=conn)
-        if held is None or held.status != STATUS_CONNECTED:
+        if held is None and _on_environment_key(conn, first, key.strip()):
+            pass  # its bots must not move to the new key
+        elif held is None or held.status != STATUS_CONNECTED:
             return first  # the provider's own slot is free
         number = key_accounts.next_number(conn, base)
         return numbered_key_adapter(type(first), number)(first.config)
@@ -123,14 +153,14 @@ def _add(first: ApiKeyAdapter, name: str, key: str) -> tuple[ApiKeyAdapter, Conn
         if adapter is not first:
             key_accounts.create_paths(conn, adapter.id)
         store.save_in(conn, record)
+        _save_credits(conn, adapter.id, credits)
     return adapter, record
 
 
 @router.post("/v1/providers/{provider_id}/keys", dependencies=_SERVICE)
 async def add_key(provider_id: str, request: Request, response: Response):
     """Add a named key. It gets its own endpoints; no bot moves to it."""
-    from ..usage import _connection_adapters, credential_saved
-    from .usage import _published_report, save_balance
+    from ..usage import credential_saved
 
     response.headers.update(_NO_STORE)
     first = _key_adapter_or_404(provider_id)
@@ -139,7 +169,7 @@ async def add_key(provider_id: str, request: Request, response: Response):
     body = await _body(request, AddKeyRequest)
     credits = await run_in_threadpool(_checked_credits, first, body.credits)
     try:
-        adapter, record = await run_in_threadpool(_add, first, body.name, body.api_key.get_secret_value())
+        adapter, record = await run_in_threadpool(_add, first, body.name, body.api_key.get_secret_value(), credits)
     except key_accounts.KeyNameError as error:
         raise _refuse(400, str(error)) from None
     except HTTPException:
@@ -150,11 +180,7 @@ async def add_key(provider_id: str, request: Request, response: Response):
     await run_in_threadpool(_reload_catalog_after_endpoint_change)
     publish(f"api key added: {adapter.id}")
     await run_in_threadpool(adapter.key_saved, record)
-    await credential_saved(adapter.id, key_changed=True)
-    if credits is not None:
-        for usage in _connection_adapters(adapter.id):
-            await save_balance(usage.provider, *credits)
-            await _published_report(usage.provider)
+    await credential_saved(adapter.id, key_changed=False)  # its balance was saved with it
     return {
         "provider_id": adapter.id,
         "key": key_accounts.described(adapter.id, record),

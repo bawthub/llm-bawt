@@ -45,18 +45,12 @@ ADAPTERS = (ZaiKeyAdapter, KimiCodingKeyAdapter, MoonshotKeyAdapter)
 class FakeStore:
     def __init__(self, record: ConnectionRecord | None = None) -> None:
         self.record = record
-        self.deleted = False
 
     def load(self, provider: str) -> ConnectionRecord | None:
         return self.record if self.record and self.record.provider == provider else None
 
     def save(self, record: ConnectionRecord) -> None:
         self.record = record
-
-    def delete(self, provider: str) -> bool:
-        self.deleted = True
-        self.record = None
-        return True
 
 
 def _adapter(cls, record: ConnectionRecord | None = None):
@@ -77,17 +71,17 @@ def test_each_provider_is_registered_and_owns_its_access_path():
 
 
 @pytest.mark.parametrize("cls", ADAPTERS)
-def test_disconnect_leaves_a_key_free_marker_record(cls):
-    adapter = _adapter(cls, ConnectionRecord(
-        provider=cls.id, status="connected", secret={"api_key": "stored-key"},
-    ))
+def test_disconnect_leaves_a_key_free_marker_record(monkeypatch, cls):
+    with real_credential_store(monkeypatch) as (store, _):
+        adapter = cls(SimpleNamespace())
+        assert adapter.disconnect() is False  # nothing stored
+        assert store.load(cls.id) is None
+        store.save(ConnectionRecord(provider=cls.id, status="connected", secret={"api_key": "stored-key"}))
 
-    assert adapter.disconnect() is True
-    assert adapter.store.deleted is False
-    assert adapter.store.record.status == "disconnected"
-    assert not adapter.store.record.secret
-    assert adapter.disconnect() is False  # already disconnected
-    assert _adapter(cls).disconnect() is False  # nothing stored
+        assert adapter.disconnect() is True
+        assert store.load(cls.id).status == "disconnected"
+        assert not store.load(cls.id).secret
+        assert adapter.disconnect() is False  # already disconnected
 
 
 def test_resolver_prefers_the_record_over_env(monkeypatch):

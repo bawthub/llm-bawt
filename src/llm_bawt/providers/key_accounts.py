@@ -13,8 +13,10 @@ cost stays attributable to the exact key after a rename or a removal.
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import json
+from collections.abc import Iterator
 from typing import Any
 
 from sqlalchemy import select, text
@@ -148,6 +150,18 @@ def lock_keys(conn: Any, base: str) -> None:
     """One writer at a time names, adds or removes a provider's keys, until commit."""
     if conn.dialect.name == "postgresql":
         conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"api-keys:{base}"})
+
+
+@contextlib.contextmanager
+def writing(store: CredentialStore, provider_id: str) -> Iterator[Any]:
+    """A transaction to read and rewrite one connection, holding :func:`lock_keys` for an API key."""
+    if not store.available:
+        raise RuntimeError("Runtime settings DB unavailable — cannot persist provider credential")
+    found = api_key_provider(provider_id)
+    with store._store.engine.begin() as conn:
+        if found is not None:
+            lock_keys(conn, found[0])
+        yield conn
 
 
 def next_number(conn: Any, base: str) -> int:

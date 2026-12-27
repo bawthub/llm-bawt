@@ -39,7 +39,7 @@ class OpenRouterAdapter(ApiKeyAdapter):
                 timeout=15.0,
             )
         except httpx.HTTPError as exc:
-            return None, f"OpenRouter unreachable: {exc}"
+            return None, f"OpenRouter unreachable: {type(exc).__name__}"
         if resp.status_code == 401:
             return None, "OpenRouter rejected the API key"
         if resp.is_error:

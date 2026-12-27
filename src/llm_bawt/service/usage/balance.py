@@ -195,6 +195,27 @@ class BalanceRow:
     spent_by: dict[int, Decimal] = field(default_factory=dict)
 
 
+class BalanceChanged(Exception):
+    """The balance is no longer the one an edit started from."""
+
+
+@dataclass(frozen=True)
+class BalanceVersion:
+    """What an edit started from. Counted spending isn't part of it: turns move that all the time."""
+
+    as_of: int
+    expiries: tuple[int | None, ...]
+
+    def check(self, row: BalanceRow | None) -> None:
+        if row is None or self != BalanceVersion(
+                int(row.anchor_at.timestamp()), tuple(c.expires_at for c in _parts(row))):
+            raise BalanceChanged
+
+
+def _parts(row: BalanceRow) -> tuple[dated.Credit, ...]:
+    return row.credits or (dated.Credit(row.anchor_usd, None),)
+
+
 class ApiBalanceStore:
     """Reads and writes the per-provider anchor/counter rows."""
 
@@ -233,24 +254,31 @@ class ApiBalanceStore:
         Every write stamps its time under this lock, so a balance set after this
         read always carries a later time, and a clear before it an earlier one.
         """
-        with contextlib.nullcontext(connection) if connection is not None else self.engine.begin() as conn:
+        with self._writing(connection) as conn:
             _lock_provider(conn, provider)
             row = self.load(conn, provider)
             if row is not None:
                 return row, row.updated_at.timestamp()
             return None, time.time()
 
-    def set_anchor(self, provider: str, amount: Decimal,
-                   credits: Sequence[dated.Credit] | None = None) -> BalanceRow:
+    def _writing(self, connection):
+        """The caller's transaction, or one of our own."""
+        return contextlib.nullcontext(connection) if connection is not None else self.engine.begin()
+
+    def set_anchor(self, provider: str, amount: Decimal, credits: Sequence[dated.Credit] | None = None,
+                   *, expected: BalanceVersion | None = None, connection=None) -> BalanceRow:
         """Anchor = amount as of now (app clock, like turn created_at); counter restarts.
 
-        ``credits`` are the dated parts ``amount`` is made of.
+        ``credits`` are the dated parts ``amount`` is made of. Raises
+        :class:`BalanceChanged` when ``expected`` is given and no longer holds.
 
         The recount charges any turn created after ``anchor_at`` that finished
         while this write waited for the provider lock.
         """
-        with self.engine.begin() as conn:
+        with self._writing(connection) as conn:
             _lock_provider(conn, provider)
+            if expected is not None:
+                expected.check(self.load(conn, provider))
             now = datetime.now(timezone.utc)
             conn.execute(text("""
                 INSERT INTO api_balances (provider, anchor_usd, anchor_at, spent_usd, unpriced_turns, updated_at, credits)
@@ -263,29 +291,28 @@ class ApiBalanceStore:
             _recount(conn, provider)
             return self.load(conn, provider)
 
-    def set_expiries(self, provider: str, expiries: Sequence[int | None]) -> BalanceRow | None:
+    def set_expiries(self, provider: str, expiries: Sequence[int | None],
+                     expected: BalanceVersion) -> BalanceRow:
         """Change only when each credit ends; amounts and counted spending stay.
 
-        ``expiries`` follow the stored order. None when they don't match the
-        credits on record, so the caller asks for the amounts again.
+        ``expiries`` follow the stored order. Raises :class:`BalanceChanged`
+        when ``expected`` no longer holds.
         """
         with self.engine.begin() as conn:
             _lock_provider(conn, provider)
             row = self.load(conn, provider)
-            if row is None:
-                return None
-            credits = row.credits or (dated.Credit(row.anchor_usd, None),)
-            if len(credits) != len(expiries):
-                return None
-            changed = [dated.Credit(c.amount_usd, end) for c, end in zip(credits, expiries, strict=True)]
+            expected.check(row)
+            if len(expiries) != len(expected.expiries):
+                raise BalanceChanged
+            changed = [dated.Credit(c.amount_usd, end) for c, end in zip(_parts(row), expiries, strict=True)]
             conn.execute(text("UPDATE api_balances SET credits = CAST(:credits AS JSONB), updated_at = :now"
                               " WHERE provider = :p"),
                          {"p": provider, "credits": json.dumps(dated.to_json(changed)),
                           "now": datetime.now(timezone.utc)})
             return self.load(conn, provider)
 
-    def clear(self, provider: str) -> bool:
-        with self.engine.begin() as conn:
+    def clear(self, provider: str, *, connection=None) -> bool:
+        with self._writing(connection) as conn:
             _lock_provider(conn, provider)
             return conn.execute(text("DELETE FROM api_balances WHERE provider=:p"),
                                 {"p": provider}).rowcount > 0

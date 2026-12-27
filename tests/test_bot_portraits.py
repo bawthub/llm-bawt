@@ -355,7 +355,7 @@ def test_a_key_change_lists_the_tools_again_at_once(monkeypatch):
 
     adapter = XaiAdapter.__new__(XaiAdapter)
     saved = []
-    adapter.store = SimpleNamespace(load=lambda _id: saved[-1] if saved else None, save=saved.append,
+    adapter.store = SimpleNamespace(available=False, load=lambda _id: saved[-1] if saved else None, save=saved.append,
                                     delete=lambda _id: bool(saved))
     monkeypatch.setattr(adapter, "_probe_with_metadata", lambda key: ("Sam", None, {}), raising=False)
     assert adapter.set_api_key("sample").ok

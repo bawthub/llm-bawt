@@ -38,7 +38,7 @@ class XaiAdapter(ApiKeyAdapter):
                 timeout=15.0,
             )
         except httpx.HTTPError as exc:
-            return None, f"xAI unreachable: {exc}"
+            return None, f"xAI unreachable: {type(exc).__name__}"
         if resp.status_code in (400, 401, 403):
             return None, "xAI rejected the API key"
         if resp.is_error:

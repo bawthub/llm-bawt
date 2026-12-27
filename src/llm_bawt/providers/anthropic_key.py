@@ -43,7 +43,7 @@ class AnthropicKeyAdapter(ApiKeyAdapter):
         try:
             resp = httpx.get(url, headers=headers, timeout=15.0)
         except httpx.HTTPError as exc:
-            return None, f"Anthropic unreachable: {exc}"
+            return None, f"Anthropic unreachable: {type(exc).__name__}"
         if resp.status_code == 401:
             return None, "Anthropic rejected the API key"
         if resp.is_error:

@@ -70,13 +70,14 @@ class ApiKeyAdapter(ProviderAdapter):
         if not self.keeps_disconnected_record:
             removed = super().disconnect()
         else:
-            record = self.store.load(self.id)
-            removed = record is not None and record.status != STATUS_DISCONNECTED
-            if removed:
-                self.store.save(ConnectionRecord(
-                    provider=self.id, status=STATUS_DISCONNECTED, auth_method=AUTH_API_KEY,
-                    meta=key_accounts.name_meta(record),
-                ))
+            with key_accounts.writing(self.store, self.id) as conn:
+                record = self.store.load(self.id, connection=conn)
+                removed = record is not None and record.status != STATUS_DISCONNECTED
+                if removed:
+                    self.store.save_in(conn, ConnectionRecord(
+                        provider=self.id, status=STATUS_DISCONNECTED, auth_method=AUTH_API_KEY,
+                        meta=key_accounts.name_meta(record),
+                    ))
         self._relist_tools()
         return removed
 
@@ -121,9 +122,45 @@ class ApiKeyAdapter(ProviderAdapter):
         record, detail = self.checked_record(api_key)
         if record is None:
             return ValidateResult(ok=False, detail=detail)
-        self.store.save(record)
+        problem = self._save_checked(record)
+        if problem:
+            return ValidateResult(ok=False, detail=problem)
         self.key_saved(record)
         return ValidateResult(ok=True, account=record.account)
+
+    def _save_checked(self, record: ConnectionRecord) -> str | None:
+        """Save a key the provider accepted, or say why its place is gone.
+
+        The check upstream can take seconds, so what it started from is read
+        again under the lock that adding, renaming and removing keys take.
+        """
+        found = api_key_provider(self.id)
+        if found is None or not self.store.available:
+            self._continue(record, self.store.load(self.id))
+            self.store.save(record)
+            return None
+        with key_accounts.writing(self.store, self.id) as conn:
+            current = self.store.load(self.id, connection=conn)
+            if found[1] > 1 and (current is None or key_accounts.is_removed(current)):
+                return "This key was removed. Add it again as a new key."
+            other = key_accounts.key_in_use(self.store, self.id, record.secret[_SECRET_FIELD], conn=conn)
+            if other:
+                return f"This key is already added as {other}."
+            self._continue(record, current)
+            self.store.save_in(conn, record)
+        return None
+
+    @staticmethod
+    def _continue(record: ConnectionRecord, prior: ConnectionRecord | None) -> None:
+        """Carry over the name, and the connection time when the key is the same.
+
+        Re-saving the same key is not a new connection: its connected_at floors
+        its spend and keeps its balance anchor valid.
+        """
+        record.meta = {**record.meta, **key_accounts.name_meta(prior)}
+        if (prior is not None and prior.status == STATUS_CONNECTED
+                and (prior.secret or {}).get(_SECRET_FIELD) == record.secret[_SECRET_FIELD]):
+            record.connected_at = prior.connected_at
 
     def key_saved(self, record: ConnectionRecord) -> None:
         """After a new key is committed: tools that need it can appear."""
@@ -135,25 +172,21 @@ class ApiKeyAdapter(ProviderAdapter):
         key = (api_key or "").strip()
         if not key:
             return None, "API key is empty"
+        if api_key_provider(self.id) is not None and not all("!" <= c <= "~" for c in key):
+            return None, "An API key has no spaces, line breaks or special characters. Copy it again."
         other = key_accounts.key_in_use(self.store, self.id, key)
         if other:
             return None, f"This key is already added as {other}."
         account, detail, meta = self._probe_with_metadata(key)
         if account is None:
             return None, detail
-        # Re-saving the same key is not a new connection: keep its connected_at,
-        # which floors its spend and keeps its balance anchor valid.
-        prior = self.store.load(self.id)
-        same_key = (prior is not None and prior.status == STATUS_CONNECTED
-                    and (prior.secret or {}).get(_SECRET_FIELD) == key)
         return ConnectionRecord(
             provider=self.id,
             status=STATUS_CONNECTED,
             auth_method=AUTH_API_KEY,
             account=account,
-            meta={**meta, **key_accounts.name_meta(prior)},
+            meta=meta,
             secret={_SECRET_FIELD: key},
-            connected_at=prior.connected_at if same_key else None,
         ), None
 
     def validate(self, record: ConnectionRecord) -> ValidateResult:

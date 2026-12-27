@@ -150,16 +150,114 @@ def test_refused_details_save_nothing_and_never_echo_the_key(rig):
     assert key_accounts.extra_key_ids(rig.config) == []
 
 
+@pytest.mark.parametrize("base", ["anthropic-api", "openai-api", "xai", "openrouter", "moonshot"])
+def test_a_failed_key_check_never_repeats_the_key(rig, base):
+    """httpx puts a header it refuses, the key included, in its error."""
+    adapter = get_adapter(rig.config, base)
+    secret = "sk-fixture-broken\nsecret"
+    account, said = adapter._probe(secret)
+    assert account is None and "secret" not in said and "broken" not in said
+    refused = _add(rig, base, "Broken", secret)
+    assert refused.status_code == 400 and "secret" not in refused.text and rig.probed == []
+
+
+def test_credit_too_large_in_total_adds_nothing(rig):
+    credits = [{"amount_usd": 600_000_000, "expires_at": None}, {"amount_usd": 600_000_000, "expires_at": _in(3)}]
+    assert _add(rig, "anthropic-api", "Large", FIRST, credits=credits).status_code == 400
+    assert get_adapter(rig.config, "anthropic-api").api_key() is None
+    credits[0]["amount_usd"] = 6
+    assert _add(rig, "anthropic-api", "Large", FIRST, credits=credits).status_code == 200
+
+
+def test_a_balance_that_cannot_be_stored_adds_no_key(rig, monkeypatch):
+    monkeypatch.setattr(ApiBalanceStore, "set_anchor", Mock(side_effect=RuntimeError("down")))
+    _add(rig, "anthropic-api", "Everyday", FIRST)
+    failed = _add(rig, "anthropic-api", "Trial", SECOND, credits=[{"amount_usd": 5, "expires_at": None}])
+    assert failed.status_code == 502
+    assert key_accounts.extra_key_ids(rig.config) == [] and "anthropic-api-2" not in _paths(rig)
+
+
+def test_a_replacement_checked_while_its_key_is_removed_is_refused(rig, monkeypatch):
+    base, second = "anthropic-api", "anthropic-api-2"
+    _add(rig, base, "Everyday", FIRST)
+    _add(rig, base, "Trial", SECOND)
+
+    def remove_meanwhile(self, key):
+        assert rig.api.delete(f"/v1/providers/{second}").json()["removed"]
+        return "account", None, {}
+
+    monkeypatch.setattr(type(get_adapter(rig.config, base)), "_probe_with_metadata", remove_meanwhile)
+    late = rig.api.post(f"/v1/providers/{second}/connect/api-key", json={"api_key": "sk-fixture-third-key-3333"})
+    assert (late.status_code, late.json()["detail"]) == (400, "This key was removed. Add it again as a new key.")
+    assert key_accounts.extra_key_ids(rig.config) == [] and second not in _paths(rig)
+
+
+def test_a_rename_during_a_replacement_is_kept(rig, monkeypatch):
+    base = "anthropic-api"
+    _add(rig, base, "Everyday", FIRST)
+
+    def rename_meanwhile(self, key):
+        assert rig.api.patch(f"/v1/providers/{base}/key", json={"name": "Renamed"}).status_code == 200
+        return "account", None, {}
+
+    monkeypatch.setattr(type(get_adapter(rig.config, base)), "_probe_with_metadata", rename_meanwhile)
+    assert rig.api.post(f"/v1/providers/{base}/connect/api-key", json={"api_key": SECOND}).status_code == 200
+    adapter = get_adapter(rig.config, base)
+    assert (adapter.api_key(), adapter.descriptor()["key"]["name"]) == (SECOND, "Renamed")
+
+
+@pytest.mark.parametrize("base, var", [("zai", "Z_AI_API_KEY"), ("kimi-coding", "KIMI_CODING_API_KEY"),
+                                       ("moonshot", "MOONSHOT_API_KEY")])
+def test_a_key_added_beside_an_environment_key_gets_its_own_place(rig, monkeypatch, base, var):
+    monkeypatch.setenv(var, FIRST)
+    assert _add(rig, base, "Other", SECOND).json()["provider_id"] == f"{base}-2"
+    assert get_adapter(rig.config, base).api_key() is None  # nothing stored: still the environment's
+    assert _add(rig, base, "Same", FIRST).json()["provider_id"] == base
+
+
+def test_a_bot_on_an_account_with_nothing_stored_is_not_moved(rig, monkeypatch):
+    monkeypatch.delenv("ZAI_API_KEY", raising=False)
+    monkeypatch.delenv("Z_AI_API_KEY", raising=False)
+    monkeypatch.setattr(provider_keys, "_in_use", lambda conn, paths: "bot 'x'")
+    assert _add(rig, "zai", "Other", SECOND).json()["provider_id"] == "zai-2"
+
+
+def _started_from(rig):
+    balance = rig.api.get("/v1/usage?provider=anthropic_api").json()["balance"]
+    return {"as_of": balance["as_of"], "expires_at": [c["expires_at"] for c in balance["credits"]] or [None]}
+
+
+def test_an_edit_from_an_old_view_is_refused(rig):
+    url, one, two, new = "/v1/usage/anthropic_api/balance", _in(5), _in(6), _in(9)
+    _add(rig, "anthropic-api", "Everyday", FIRST, credits=[
+        {"amount_usd": 10, "expires_at": one}, {"amount_usd": 20, "expires_at": two}])
+    seen = _started_from(rig)
+    first = rig.api.put(url, json={"credits": [{"expires_at": one}, {"expires_at": new}], "expected": seen})
+    assert first.status_code == 200, first.text
+    for stale in ([{"expires_at": new}, {"expires_at": two}],
+                  [{"amount_usd": 9, "expires_at": one}, {"amount_usd": 20, "expires_at": two}]):
+        assert rig.api.put(url, json={"credits": stale, "expected": seen}).status_code == 409
+    assert _started_from(rig)["expires_at"] == [one, new]
+    assert rig.api.put(url, json={"credits": [{"expires_at": one}, {"expires_at": two}]}).status_code == 400
+    # Spending counted meanwhile doesn't get in the way.
+    seen = _started_from(rig)
+    _charge(rig, "anthropic-api", "1")
+    assert rig.api.put(url, json={"credits": [{"expires_at": new}, {"expires_at": new}],
+                                  "expected": seen}).status_code == 200
+
+
 def test_only_a_date_changes_without_touching_what_was_counted(rig):
     _add(rig, "anthropic-api", "Everyday", FIRST, credits=[{"amount_usd": 50, "expires_at": None}])
     _charge(rig, "anthropic-api", "1.25")
     before = ApiBalanceStore(rig.engine).read("anthropic_api")
     end = _in(9)
-    saved = rig.api.put("/v1/usage/anthropic_api/balance", json={"credits": [{"expires_at": end}]}).json()["balance"]
+    saved = rig.api.put("/v1/usage/anthropic_api/balance", json={"credits": [{"expires_at": end}],
+        "expected": _started_from(rig)}).json()["balance"]
     after = ApiBalanceStore(rig.engine).read("anthropic_api")
     assert (after.anchor_at, after.spent_usd) == (before.anchor_at, before.spent_usd)
     assert saved["remaining_usd"] == 48.75 and saved["next_expiry"] == end
-    two = rig.api.put("/v1/usage/anthropic_api/balance", json={"credits": [{"expires_at": end}, {"expires_at": None}]})
+    two = rig.api.put("/v1/usage/anthropic_api/balance", json={"credits": [{"expires_at": end}, {"expires_at": None}],
+        "expected": _started_from(rig)})
     assert two.status_code == 409
 
 
@@ -167,7 +265,8 @@ def test_a_balance_set_before_dates_existed_takes_one(rig):
     _add(rig, "anthropic-api", "Everyday", FIRST)
     rig.api.put("/v1/usage/anthropic_api/balance", json={"amount_usd": 20})
     end = _in(1)
-    saved = rig.api.put("/v1/usage/anthropic_api/balance", json={"credits": [{"expires_at": end}]}).json()["balance"]
+    saved = rig.api.put("/v1/usage/anthropic_api/balance", json={"credits": [{"expires_at": end}],
+        "expected": _started_from(rig)}).json()["balance"]
     assert (saved["remaining_usd"], saved["next_expiry"]) == (20, end)
 
 
