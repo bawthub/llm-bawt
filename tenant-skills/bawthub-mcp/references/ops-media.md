@@ -421,3 +421,8 @@ for e in json.load(sys.stdin)["endpoints"]:
 bawt-testbot create <slug> --endpoint <id> --prompt 'Answer in one short sentence.'   # add --harness claude-code to match
 bawt-testbot delete <slug>    # removes the bot and all its data; only within 48 h of creating it
 ```
+
+A test bot talks to the real user. What a `bawt-testbot` bot saves to a profile is private to it
+and goes with it, if `bawt-testbot --help` says so; an older bridge's version, or a bot made with
+`<mcp>bots_create`, writes to the person's real profile. There, tell it no made-up facts, or list
+the profile before and after and delete only what the test added.
