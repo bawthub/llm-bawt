@@ -130,7 +130,7 @@ def _alert(provider: str, change: str) -> None:
         receipt = asyncio.run(push_system_notice(
             bot_id="system", user_id=None, title=f"{label} needs reconnecting",
             message=(f"The {label} sign-in {what}, so bots using it will fail until you "
-                     "reconnect it on the Usage page."),
+                     "reconnect it on the Limits page."),
             dedupe_key=f"{KIND}:{provider}:failing", link=RECONNECT_LINK))
         result = str(receipt.get("result", ""))
         logger.warning("%s credential %s: user alert %s", provider, change, result)
