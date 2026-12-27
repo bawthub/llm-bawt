@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -100,8 +102,11 @@ def stage(conn, *, slug: str, old_name: str, new_name: str, requested_by: str) -
     if conn.dialect.name != "postgresql":
         return
     if new_name != old_name and not slug_for_name(new_name):
+        if re.search("[a-z0-9]", unicodedata.normalize("NFKD", new_name).lower()):
+            raise BotSlugRefused("The name was not changed: it's too short to make the bot's ID from. "
+                                 "Try a longer name, like Garden Helper.", 422)
         raise BotSlugRefused("The name was not changed: a bot's ID is made from its name, so the name needs "
-                             "at least one letter from A to Z or a digit.", 422)
+                             "letters from A to Z or digits.", 422)
     new_slug = slug_after(slug, new_name)
     if new_slug is None:
         conn.execute(text("UPDATE bot_renames SET status='refused', error='another name was chosen', "

@@ -53,14 +53,23 @@ async def _bawthub(method: str, path: str, **kwargs) -> httpx.Response:
                                   timeout=20, auth=service_auth(), **kwargs)
 
 
+def _error_code(response: httpx.Response) -> object:
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    return body.get("code") if isinstance(body, dict) else None
+
+
 async def _voice(bot: str, action: str, **kwargs) -> httpx.Response | None:
-    """Ask the voice service about calls with ``bot``; None when none is running, so there is no call."""
+    """Ask the voice service about calls with ``bot``; None when this installation has none, so no call either."""
     path = f"/api/v1/internal/voice/bots/{quote(bot, safe='')}/{action}"
     try:
         response = await _bawthub("POST", path, **kwargs)
     except httpx.HTTPError as exc:
         raise NotYet(f"open calls can't be checked ({type(exc).__name__})") from exc
-    return None if response.status_code in (502, 503, 504) else response
+    # Any other failure may hide a voice service that still takes calls.
+    return None if response.status_code == 503 and _error_code(response) == "voice_not_configured" else response
 
 
 @dataclass

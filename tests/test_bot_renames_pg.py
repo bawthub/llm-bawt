@@ -156,8 +156,9 @@ def test_a_name_no_id_can_be_made_from_is_refused_and_changes_nothing(rig, fresh
     slug = rig.new_slug()
     _create(rig, slug)
     _rename(rig, slug, _name(fresh))
-    with pytest.raises(bot_renames.BotSlugRefused, match="at least one letter from A to Z or a digit"):
-        _rename(rig, slug, "\U0001f98a")
+    for name, why in (("\U0001f98a", "letters from A to Z or digits"), ("A", "too short"), ("7!", "too short")):
+        with pytest.raises(bot_renames.BotSlugRefused, match=why):
+            _rename(rig, slug, name)
     assert rig.store.get(slug).name == _name(fresh) and _queue(rig) == [(slug, fresh, "pending")]
 
 
@@ -228,11 +229,15 @@ class _BawtHub:
     def __init__(self, bots):
         self.bots, self.rows_under, self.on_call, self.up = bots, None, False, True
         self.told, self.held = [], []
+        self.voice_error = None
 
     async def __call__(self, method, path, json=None):
         request = httpx.Request(method, f"http://bawthub{path}")
         *_, slug, action = path.split("/")
         self.told.append((action, slug, json and [*json.values()][0]))
+        if self.voice_error and action.endswith("-calls"):
+            status, body = self.voice_error
+            return httpx.Response(status, json=body, request=request)
         if action == "hold-calls":
             if self.on_call:
                 return httpx.Response(409, json={}, request=request)
@@ -279,6 +284,27 @@ def test_the_loop_waits_for_a_call_then_moves_then_finishes(rig, fresh, looped):
     assert looped.run() is False and _queue(rig) == [(slug, fresh, "done")]
     assert looped.bawthub.told[-1] == ("renamed", slug, fresh)  # rows written meanwhile
     assert looped.run() is False
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+def test_a_voice_service_that_cannot_answer_holds_the_rename(rig, fresh, looped, status):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    looped.bawthub.voice_error = (status, {"error": "Voice backend unavailable"})
+    assert looped.run() is True and _queue(rig) == [(slug, fresh, "pending")]
+    assert "calls can't be checked" in _rows(rig, "SELECT error FROM bot_renames")[0][0]
+    assert not looped.events and looped.bawthub.rows_under is None
+    looped.bawthub.voice_error = None
+    assert looped.run() is True and _queue(rig) == [(slug, fresh, "moved")]
+
+
+def test_without_a_voice_service_there_are_no_calls_to_hold(rig, fresh, looped):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    looped.bawthub.voice_error = (503, {"error": "Voice backend not configured", "code": "voice_not_configured"})
+    assert looped.run() is True and _queue(rig) == [(slug, fresh, "moved")]
 
 
 def test_when_bawthub_cannot_move_its_rows_the_bot_stays_as_it_was(rig, fresh, looped):  # noqa: F811
@@ -432,3 +458,26 @@ def test_refusals_reach_the_person_as_plain_words(rig, fresh):  # noqa: F811
     assert refused.value.status_code == 409
     assert refused.value.detail == (f"The name was not changed: another bot already uses the ID '{fresh}'. "
                                     "Choose a different name.")
+
+
+def test_open_windows_are_told_the_name_and_the_coming_id(rig, fresh):  # noqa: F811
+    told = []
+
+    async def publish(event):
+        told.append(event)
+        return "1-0"
+
+    service = SimpleNamespace(config=rig.config, _redis_subscriber=SimpleNamespace(publish_global_config_event=publish))
+    slug = rig.new_slug()
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    asyncio.run(settings._publish_bot_profile_changed(service, slug))
+    _move(rig)
+    asyncio.run(settings._publish_bot_profile_changed(service, fresh, renamed_from=slug))
+    asyncio.run(settings._publish_bot_profile_changed(service, slug))  # that ID is no bot now
+    assert told == [
+        {"_type": "bot_profile_changed", "bot_id": slug, "identity": {"name": _name(fresh), "renaming_to": fresh}},
+        {"_type": "bot_profile_changed", "bot_id": fresh, "identity": {"name": _name(fresh), "renaming_to": None},
+         "renamed_from": slug},
+        {"_type": "bot_profile_changed", "bot_id": slug},
+    ]
