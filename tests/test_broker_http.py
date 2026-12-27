@@ -51,7 +51,7 @@ def test_turn_gets_its_credential_once_the_app_is_back(monkeypatch, route, key):
 
 
 @pytest.mark.parametrize("route,message", [
-    (AnthropicApiKeyRoute, "no Anthropic API key is connected"),
+    (AnthropicApiKeyRoute, "its Anthropic API key is not connected"),
     (AnthropicOAuthRoute, "is not connected"),
 ])
 def test_a_login_that_is_not_connected_fails_at_once(monkeypatch, route, message):
