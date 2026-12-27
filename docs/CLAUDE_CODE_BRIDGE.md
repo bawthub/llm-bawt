@@ -100,9 +100,11 @@ Bots on a local model (Ollama or llama.cpp) also go without the tools in
 prompt token at local speed. By default that is `Agent`, `AskUserQuestion`,
 `ListAgents`, `ReportFindings`, `ScheduleWakeup`, `SendMessage` and `Workflow`.
 They ask in plain text, and use `bots_send_message` and `schedule_wakeup`
-instead. The same turns load no BawtHub tool definitions up front (the
-`local_model` list in `mcp_always_loaded_tools`); the names are listed and
-`ToolSearch` loads any of them.
+instead. The same turns load only `web_search` up front (the `local_model` list
+in `mcp_always_loaded_tools`); the other names are listed and `ToolSearch` loads
+any of them. Small models don't think to look a tool up, and made up scores and
+links without it. Don't add a "search first" note to their messages: with one,
+granite4.1:3b searched less and claimed searches it hadn't done (TASK-4572).
 
 ## Tools always ready
 

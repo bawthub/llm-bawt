@@ -45,13 +45,15 @@ def env(rig, monkeypatch):  # noqa: F811
         insert_bot(conn, "chatty", harness="chat", uses_tools=True, include_in_global_search=True)
         insert_bot(conn, "mute", harness="chat", uses_tools=False, include_in_global_search=True)
         for slug, model in (("nova", "cloud"), ("ada", "cloud"), ("homebody", "home")):
-            insert_bot(conn, slug, default_model=model, include_in_global_search=True, **claude)
+            insert_bot(conn, slug, default_model=model, include_in_global_search=True,
+                       **claude | ({"harness": "claude-proxy"} if model == "home" else {}))
         insert_bot(conn, "dex", harness="codex", agent_backend="codex", bot_type="agent",
                    include_in_global_search=True)
         tag(conn, "nova", "coder")
         tag(conn, "homebody", "coder")
         tag(conn, "ada", "lead")
-    config = SimpleNamespace(defined_models={"models": {"home": {"access_path_provider": "local"}}})
+    config = SimpleNamespace(resolve_model=lambda ref, harness=None, default=None: (
+        {"access_path_provider": "local"} if (ref, harness) == ("home", "claude-proxy") else default))
     state = SimpleNamespace(settings=settings, tags=tags, engine=rig.engine, published=[], hub_down=False,
                             docs_down=False, docs_signed_out=False)
     monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(config=config))
@@ -99,7 +101,7 @@ def test_an_unedited_bot_shows_its_default(env):
     assert (body["kind"], body["supported"], body["changed"], body["max"]) == ("chat", True, False, MAX_READY)
     assert env.on("chatty") == {name: ["default"] for name in CHAT_DEFAULT}
     assert list(env.on("nova")) == CLAUDE_DEFAULT
-    assert env.on("homebody") == {}  # a local model
+    assert env.on("homebody") == {"web_search": ["default"]}  # a local model
     assert env.http.get("/v1/bots/nobody/ready-tools").status_code == 404
 
 

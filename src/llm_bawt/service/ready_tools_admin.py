@@ -26,6 +26,7 @@ from ..bot_types import durable_agent_backend, is_chat_bot
 from ..integrations.bawthub_mcp.client import BawtHubMcpClient, BawtHubMcpToolError, parse_allowlist
 from ..integrations.mcp_servers.service import McpServers, failure_reason
 from ..integrations.mcp_servers.tools import RemoteMcpTools, split_tool_name
+from ..model_catalog import ModelResolutionError
 from ..ready_tools.titles import TOOL_TITLES
 from ..runtime_setting_resolution import resolve_bot_runtime_setting
 from ..runtime_settings import RuntimeSettingsResolver
@@ -139,9 +140,13 @@ class ReadyToolsAdmin:
         return CODEX_REASON if harness == "codex" else OTHER_REASON
 
     def _local_model(self, profile: Any) -> bool:
-        models = (self.config.defined_models or {}).get("models", {})
-        return (self.harness(profile) == CLAUDE_HARNESS
-                and (models.get(profile.default_model) or {}).get("access_path_provider") == "local")
+        if self.harness(profile) != CLAUDE_HARNESS or not profile.default_model:
+            return False
+        try:  # by its own harness: Ollama serves one model two ways, so its bare name isn't one entry
+            model = self.config.resolve_model(profile.default_model, harness=profile.harness, default={})
+        except ModelResolutionError:
+            return False
+        return (model or {}).get("access_path_provider") == "local"
 
     # --- reading -------------------------------------------------------------
 

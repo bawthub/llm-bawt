@@ -45,7 +45,7 @@ def test_tag_lists_and_picks_add_to_the_default(chat):
 
 def test_a_local_model_gets_only_its_own_list_and_the_bots_picks():
     shared = {"default": ["base"], "coder": ["b"]}
-    assert combine(shared, {"add": ["mine"]}, {"coder"}, local_model=True).tools == ("mine",)
+    assert combine(shared, {"add": ["mine"]}, {"coder"}, local_model=True).tools == ("mine", "web_search")
     assert combine({**shared, "local_model": ["small"]}, None, {"coder"}, local_model=True).tools == ("small",)
 
 

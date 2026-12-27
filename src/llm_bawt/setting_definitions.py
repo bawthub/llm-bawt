@@ -417,7 +417,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         ], "chat": [
             "call_settings", "call_switch", "companion_memory_search", "companion_remember", "context_recall",
             "working_memory_create", "working_memory_list", "working_memory_update",
-        ], "local_model": []},
+        ], "local_model": ["web_search"]},
         applies_to=(),  # GLOBAL-ONLY: a bot's own picks are own_ready_tools.
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_AGENTS,

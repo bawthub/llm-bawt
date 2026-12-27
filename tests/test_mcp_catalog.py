@@ -191,7 +191,7 @@ async def test_preload_never_raises_and_keeps_last_good(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_local_model_header_leaves_tools_to_be_searched(monkeypatch):
+async def test_local_model_header_loads_only_web_search(monkeypatch):
     import llm_bawt.runtime_setting_resolution as rsr
     from llm_bawt.mcp_server.bot_access_identity import BotAccessMiddleware
 
@@ -206,7 +206,7 @@ async def test_local_model_header_leaves_tools_to_be_searched(monkeypatch):
     for headers in ([(b"x-llm-bawt-local-model", b"1")], []):
         await BotAccessMiddleware(app)({"type": "http", "headers": headers}, None, None)
     preload._last_resolved.clear()
-    assert seen == [frozenset(), {"x"}]
+    assert seen == [{"web_search"}, {"x"}]
 
 
 def test_published_schema_drops_null_filler_but_validation_accepts_null():
