@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import io
 import json
 from types import SimpleNamespace
@@ -355,8 +356,12 @@ def test_a_key_change_lists_the_tools_again_at_once(monkeypatch):
 
     adapter = XaiAdapter.__new__(XaiAdapter)
     saved = []
-    adapter.store = SimpleNamespace(available=False, load=lambda _id: saved[-1] if saved else None, save=saved.append,
-                                    delete=lambda _id: bool(saved))
+    adapter.store = SimpleNamespace(
+        available=True, load=lambda _id, connection=None: saved[-1] if saved else None,
+        save_in=lambda _conn, record: saved.append(record),
+    )
+    monkeypatch.setattr("llm_bawt.providers.key_accounts.writing", lambda *_: contextlib.nullcontext())
+    monkeypatch.setattr("llm_bawt.providers.key_accounts.key_in_use", lambda *_, **__: None)
     monkeypatch.setattr(adapter, "_probe_with_metadata", lambda key: ("Sam", None, {}), raising=False)
     assert adapter.set_api_key("sample").ok
     assert "generate_image" in names()
