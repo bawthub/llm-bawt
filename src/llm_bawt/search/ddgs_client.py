@@ -8,8 +8,10 @@ consider Tavily or another official API.
 """
 
 import logging
+import random
 import threading
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from .base import SearchClient, SearchError, SearchResult, SearchProvider
 
@@ -25,6 +27,10 @@ _NO_RESULTS = "No results found."
 # Left to itself ddgs also asks Bing, whose news rows are old and off topic with made-up dates.
 _NEWS_BACKENDS = "duckduckgo,yahoo"
 
+# Brave's result page links through its own "/go/v1/…" redirects, so ddgs gets no page
+# addresses from it, and one such engine is enough to fill the requested count (TASK-4582).
+_SKIPPED_TEXT_BACKENDS = {"brave"}
+
 # ddgs isn't safe to call concurrently: overlapping text()/news() calls from
 # parallel tool calls can deadlock its engine pool and wedge the whole server
 # (TASK-3530). Serialize every call process-wide.
@@ -33,6 +39,24 @@ _DDGS_CALL_LOCK = threading.Lock()
 
 def _is_no_results(exc: Exception) -> bool:
     return type(exc).__name__ == "DDGSException" and str(exc) == _NO_RESULTS
+
+
+def _text_backends() -> str:
+    """The web engines to ask, shuffled because ddgs only rotates them itself in "auto"."""
+    from ddgs.engines import ENGINES
+
+    names = [name for name in ENGINES["text"] if name not in _SKIPPED_TEXT_BACKENDS]
+    random.shuffle(names)
+    return ",".join(names)
+
+
+def _is_web_address(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.netloc)
+
 
 # Suppress noisy ddgs internal logging (backend errors for Wikipedia, etc.)
 logging.getLogger("ddgs").setLevel(logging.WARNING)
@@ -106,6 +130,8 @@ class DuckDuckGoClient(SearchClient):
 
         try:
             client = self._get_client()
+            if method == "text":
+                options["backend"] = _text_backends()
             with _DDGS_CALL_LOCK:
                 raw_results = getattr(client, method)(
                     query, max_results=max_results or self.max_results, **options)
@@ -113,18 +139,16 @@ class DuckDuckGoClient(SearchClient):
             results = [
                 SearchResult(
                     title=raw.get("title", ""),
-                    # ddgs has used both keys
-                    url=raw.get("href") or raw.get("url", ""),
+                    url=url,
                     snippet=raw.get("body", ""),
                     score=None,  # DuckDuckGo doesn't provide relevance scores
                     source=self.PROVIDER,
                     raw=raw,
                 )
                 for raw in raw_results
+                # ddgs has used both keys
+                if _is_web_address(url := raw.get("href") or raw.get("url") or "")
             ]
-            logger.debug("DuckDuckGo %s '%s' returned %d results", what, query, len(results))
-            return results
-
         except Exception as e:
             if _is_no_results(e):
                 return []
@@ -135,6 +159,16 @@ class DuckDuckGoClient(SearchClient):
                                   status_code=429) from None
             logger.error("DuckDuckGo %s failed (%s)", what, type(e).__name__)
             raise SearchError(self.PROVIDER, f"DuckDuckGo {what} failed ({type(e).__name__}).") from None
+
+        dropped = len(raw_results) - len(results)
+        if dropped:
+            logger.warning("DuckDuckGo %s: dropped %d of %d results without a web address",
+                           what, dropped, len(raw_results))
+            if not results:
+                raise SearchError(self.PROVIDER, f"DuckDuckGo {what} failed: "
+                                  "the results came back without web addresses. Try again.")
+        logger.debug("DuckDuckGo %s '%s' returned %d results", what, query, len(results))
+        return results
 
     def search_news(
         self,

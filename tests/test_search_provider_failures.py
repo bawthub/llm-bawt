@@ -144,6 +144,27 @@ def test_ddg_news_rate_limit_retains_status(ddg, caplog):
     assert PRIVATE not in str(caught.value) + caplog.text
 
 
+@pytest.mark.parametrize("method, stub, key", [("search", "text", "href"), ("search_news", "news", "url")])
+def test_ddg_results_always_have_a_full_web_address(ddg, method, stub, key):
+    bad = [{"title": "t", key: url} for url in ("/go/v1/abc", "", None, "//example.com/x", "http://[bad")]
+    good = {"title": "ok", key: "https://example.com/page"}
+    getattr(ddg._client, stub).return_value = [*bad, good]
+    assert [r.url for r in getattr(ddg, method)("query")] == ["https://example.com/page"]
+    # Nothing usable left is a failure, not "no results".
+    getattr(ddg._client, stub).return_value = bad
+    with pytest.raises(SearchError, match="without web addresses"):
+        getattr(ddg, method)("query")
+
+
+def test_ddg_web_search_skips_the_engine_without_page_addresses(ddg):
+    from ddgs.engines import ENGINES
+
+    ddg._client.text.return_value = []
+    assert ddg.search("query") == []
+    asked = ddg._client.text.call_args.kwargs["backend"].split(",")
+    assert sorted(asked) == sorted(set(ENGINES["text"]) - {"brave"})
+
+
 def test_ddg_news_genuine_empty_and_no_results_exception_stay_empty(ddg):
     from ddgs.exceptions import DDGSException
 
