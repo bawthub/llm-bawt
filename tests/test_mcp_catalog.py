@@ -435,6 +435,49 @@ async def test_unknown_tools_remain_discoverable_and_callables_unchanged():
 
 
 @pytest.mark.anyio
+async def test_a_signed_call_with_a_renamed_bots_old_id_reaches_the_bot(monkeypatch):
+    from uuid import uuid4
+
+    from cryptography.fernet import Fernet
+
+    from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY, mint_mcp_call_context
+    from llm_bawt import task_turn_context as turn_codec
+    from llm_bawt.mcp_server import task_association
+    from llm_bawt.renaming import renamed_bots
+
+    signer = Fernet(Fernet.generate_key())
+    monkeypatch.setattr(turn_codec, "_get_fernet", lambda: signer)
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
+    monkeypatch.setattr(renamed_bots, "_renamed", {"old-name": "new-name"})
+    capability = turn_codec.mint_task_turn_context(
+        session_id=str(uuid4()), turn_id="turn-" + uuid4().hex,
+        trigger_message_id=str(uuid4()), bot_id="fixture_bot", user_id="fixture_user")
+    reached = []
+    server = CatalogFastMCP("test-renamed")
+
+    @server.tool(name="fixture_send", access=Access.NOT_HISTORY)
+    async def send(target_bot_id: str, message: str):
+        reached.append((target_bot_id, message))
+        return {"ok": True}
+
+    await server.list_tools()
+    sent = {"target_bot_id": "old-name", "message": "ask old-name"}
+    stamp = mint_mcp_call_context(
+        capability=capability, tool_name="fixture_send", tool_input=sent,
+        tool_use_id="fixture-tool-use", agent_request_id="fixture-request",
+        session_key="fixture-session", backend="claude-code")
+    binding = task_association.set_current_task_turn_capability(capability)
+    try:
+        await server.call_tool("fixture_send", {**sent, MCP_CALL_CONTEXT_KEY: stamp})
+        forged = await server.call_tool(
+            "fixture_send", {**sent, "message": "changed", MCP_CALL_CONTEXT_KEY: stamp})
+    finally:
+        task_association.reset_current_task_turn_capability(binding)
+    assert reached == [("new-name", "ask old-name")]
+    assert forged.structured_content["status"] == "approval_context_invalid"
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("trusted", [False, True])
 async def test_real_mutation_still_passes_through_catalog_admission(monkeypatch, trusted):
     from uuid import uuid4

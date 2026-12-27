@@ -33,6 +33,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ..bot_identities import RESERVED_JOB_BOT_IDS
+from ..entity_presentation import stable_entity_color
+from ..message_authorship import normalize_entity_id
 from ..utils.bot_partition import (
     BotSlugRefused,
     lock_bot_storage,
@@ -343,8 +345,10 @@ def _move_in_snapshot(raw, rename: Rename, last_step: Callable[[], None]) -> dic
         # First: portraits and earlier aliases follow the profile by foreign key.
         conn.execute(text("DELETE FROM bot_slug_aliases WHERE old_slug=:s AND bot_slug=:bot"),
                      {"s": params["new_storage"], "bot": old})
-        conn.execute(text("UPDATE bot_profiles SET slug=:new_slug, updated_at=clock_timestamp() WHERE slug=:slug"),
-                     {"slug": old, "new_slug": new})
+        # A bot with no color of its own shows one worked out from its ID, so that one is kept.
+        conn.execute(text("UPDATE bot_profiles SET slug=:new_slug, color=COALESCE(NULLIF(color, ''), :color), "
+                          "updated_at=clock_timestamp() WHERE slug=:slug"),
+                     {"slug": old, "new_slug": new, "color": stable_entity_color("bot", normalize_entity_id(old))})
         moved: dict[str, int] = {}
         for target in rename_targets(conn):
             if n := _update(conn, target, params):

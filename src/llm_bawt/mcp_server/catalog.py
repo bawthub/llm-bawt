@@ -278,8 +278,10 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
 
     async def call_tool(self, name, arguments, context=None):
         # TASK-4564: a renamed bot's old name reaches it, before any access check.
-        arguments = renamed_bots.rewrite(arguments or {})
-        public = dict(arguments)
+        # The call itself goes on as sent: its signature covers those arguments,
+        # and the names are replaced once that is checked.
+        arguments = arguments or {}
+        public = dict(renamed_bots.rewrite(arguments))
         public.pop(MCP_CALL_CONTEXT_KEY, None)
         # Avoid doomed ASK cards. The registered callable checks again at
         # execution, including approved execution's bypass of call_tool.

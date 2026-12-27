@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from llm_bawt.bot_identities import SYSTEM_BOT_ID
+from llm_bawt.entity_presentation import stable_entity_color
 from llm_bawt.renaming import bot_renames, renamed_bots
 from llm_bawt.service.renaming import loop
 from llm_bawt.service.renaming.requests import RenamedBotMiddleware
@@ -91,6 +92,7 @@ def test_a_new_name_is_saved_at_once_and_the_id_follows_when_idle(rig, fresh):  
 
     rename = _move(rig)
     assert rig.store.get(slug) is None and rig.store.get(fresh).name == _name(fresh)
+    assert rig.store.get(fresh).color == stable_entity_color("bot", slug), "it looks the same as before"
     assert _rows(rig, "SELECT bot_id, content FROM messages") == [(sanitize_table_name(fresh), "hello")]
     assert _rows(rig, "SELECT bot_id FROM turn_logs WHERE id='rename-turn'") == [(fresh,)]
     assert _rows(rig, "SELECT bot_slug, renamed_from FROM bot_slug_aliases") == [(fresh, slug)]

@@ -41,6 +41,7 @@ from .task_association import (
     current_task_turn_capability,
 )
 from ..redis_clients import publish_ui_event
+from ..renaming import renamed_bots
 
 logger = logging.getLogger(__name__)
 
@@ -327,7 +328,7 @@ class ApprovalAwareFastMCP(MCPServer):
 
         if name != "ops_run" and name not in GATED_TOOLS:
             # Ordinary tools are neither policy-evaluated nor recorded.
-            return await super().call_tool(name, received, context)
+            return await super().call_tool(name, renamed_bots.rewrite(received), context)
 
         if call_context is None or turn_context is None:
             return _approval_context_error(
