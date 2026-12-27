@@ -628,10 +628,9 @@ async def update_task(
     don't make them re-capture with Playwright. Linking the current turn
     attaches that message's own images automatically.
 
-    Moving a task to REVIEW requires it to have an owner. You don't need to set
-    one by hand: when status="REVIEW", the task has no owner, and you pass
-    bot_id (your bot), it becomes the owner. bot_id never reassigns an owned
-    task; pass agent_bot_id only to deliberately hand it to a different bot.
+    Started work has an owner: moving an unowned task to PLANNING, IN_PROGRESS,
+    WAITING or REVIEW makes you its owner. An owned task never changes hands
+    that way; pass agent_bot_id only to deliberately hand it to a different bot.
 
     IMPORTANT: REVIEW is only for UI/UX the user can visually inspect, and
     needs check_links. For backend, infra, tooling
@@ -684,12 +683,11 @@ async def update_task(
         agent_bot_id: Assign task to a specific bot; "" explicitly unassigns,
                       while None leaves ownership unchanged. Assigning hands
                       the card to that bot (see handoff in the result); don't
-                      also message it. Defaults to bot_id
-                      when moving an UNOWNED task to REVIEW. Explicitly
-                      unassigning while entering REVIEW is rejected.
+                      also message it. Defaults to you when you start an unowned
+                      task. Explicitly unassigning while entering REVIEW is
+                      rejected.
         bot_id: YOUR bot ID (the actor) for activity attribution. Never pass
-                another bot's id. Fills the owner only for an unowned task
-                moving to REVIEW.
+                another bot's id.
         associate_current_turn: Also link this trusted current chat turn to the
                 task. Use when claiming/starting ordinary-chat work. The server
                 supplies all correlation IDs; unsupported harnesses fail closed.
@@ -753,10 +751,6 @@ async def update_task(
     focus_body, focus_error = _focus_patch(focus, focus_position, focus_anchor)
     if focus_error:
         return {"error": focus_error}
-    if status is not None:
-        # The backend accepts any casing; normalize here too so the REVIEW
-        # owner fallback below sees the same status the backend will apply.
-        status = status.strip().upper()
     bot_id, other = settle_bot_id(bot_id)
     if other and agent_bot_id is None:
         set_identity_note(f"bot_id is always you ({bot_id}); recorded under you and not assigned "
@@ -770,10 +764,9 @@ async def update_task(
         specArtifactsAdd=add_spec_artifacts or None, specArtifactsRemove=remove_spec_artifacts or None,
         replaceResults=replace_current_results or None,
         hold=True if hold and agent_bot_id else None,
-        # TASK-2244: ownership is decided under the backend row lock, not from
-        # a racy GET. Keep a conditional fallback distinct from explicit reassignment.
-        fallbackAgentBotId=(bot_id or None) if status == "REVIEW" and agent_bot_id is None else None,
     )
+    # Unnamed, BawtHub decides the owner under its row lock: a bot starting an
+    # unowned card gets it (TASK-2244, TASK-4591).
     if agent_bot_id is not None:
         body["agentBotId"] = agent_bot_id or None  # "" unassigns
 
@@ -1220,8 +1213,9 @@ async def create_task(
                DELETE_FILE, RUN_COMMAND, SEARCH, ASK_USER, or REVIEW.
         bot_id: Your bot ID for activity attribution. Another bot's id here,
                 without agent_bot_id, assigns the card to that bot.
-        agent_bot_id: Assign the new task to this bot. Omit to leave it
-                      unassigned (your own bot_id does not assign it).
+        agent_bot_id: Assign the new task to this bot. Omitted, a task
+                      created PLANNING, IN_PROGRESS, WAITING or REVIEW is
+                      yours; any other is left unassigned.
                       Assigning hands the card to that bot (see handoff in
                       the result); don't also message it.
         associate_current_turn: Link the newly created task to this trusted

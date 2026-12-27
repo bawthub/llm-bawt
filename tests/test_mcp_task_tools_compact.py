@@ -195,16 +195,16 @@ def test_tasks_update_returns_compact_task(monkeypatch: pytest.MonkeyPatch) -> N
         )
     )
 
-    # The backend applies the REVIEW owner fallback under its row lock.
+    # BawtHub fills a missing owner under its row lock.
     assert calls == [
         {
             "path": "/tasks/TASK-266",
-            "json": {"status": "REVIEW", "response": GIANT_TEXT, "fallbackAgentBotId": "snark"},
+            "json": {"status": "REVIEW", "response": GIANT_TEXT},
             "headers": {"X-Agent-Bot-Id": "snark"},
         }
     ]
     assert result["ok"] is True
-    assert result["updated"] == ["fallbackAgentBotId", "response", "status"]
+    assert result["updated"] == ["response", "status"]
     assert result["task"]["shortId"] == "TASK-266"
     assert result["task"]["descriptionChars"] == 20_000
     assert "description" not in result["task"]
@@ -304,68 +304,19 @@ def test_review_explicit_unassignment_does_not_autofill_actor(
     assert calls[0]["json"] == {"status": "REVIEW", "agentBotId": None}
 
 
-def test_review_autofills_owner_from_bot_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = _capture_patch(monkeypatch)
-
-    result = _run(task_tools.update_task("TASK-1", status="REVIEW", bot_id="byte"))
-
-    # The guard requires an owner; bot_id supplies it without the caller knowing.
-    assert calls[0]["json"] == {"status": "REVIEW", "fallbackAgentBotId": "byte"}
-    assert result["updated"] == ["fallbackAgentBotId", "status"]
-
-
-def test_review_actor_bot_id_never_reassigns_owned_task(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """TASK-1015: TASK-1013 became Al's because Caid passed bot_id="al"."""
-    calls = _capture_patch(monkeypatch, current_owner="caid")
-
-    result = _run(task_tools.update_task("TASK-1013", status="REVIEW", bot_id="al"))
-
-    assert calls[0]["json"] == {"status": "REVIEW", "fallbackAgentBotId": "al"}
-    assert calls[0]["headers"] == {"X-Agent-Bot-Id": "al"}  # still attributed
-    assert result["updated"] == ["fallbackAgentBotId", "status"]
-
-
-def test_review_needs_no_client_owner_lookup(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("status", ["IN_PROGRESS", "REVIEW"])
+def test_starting_a_task_names_the_caller_and_leaves_the_owner_to_bawthub(
+    monkeypatch: pytest.MonkeyPatch, status: str,
 ) -> None:
     calls = _capture_patch(monkeypatch)
+    _signed_as(monkeypatch, "byte")
 
-    async def broken_get(_path: str, params: dict | None = None) -> dict[str, Any]:
-        pytest.fail("REVIEW fallback must not read ownership before PATCH")
+    # Weaker models leave bot_id out; the signed caller is still named (TASK-4591).
+    result = _run(task_tools.update_task("TASK-1", status=status))
 
-    monkeypatch.setattr(task_tools, "_api_get", broken_get)
-    _run(task_tools.update_task("TASK-1", status="REVIEW", bot_id="byte"))
-    assert calls[0]["json"] == {"status": "REVIEW", "fallbackAgentBotId": "byte"}
-
-
-def test_review_fallback_preserves_assignment_between_read_and_patch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    owner = None
-
-    async def read_then_assign(_path: str, params: dict | None = None) -> dict[str, Any]:
-        nonlocal owner
-        observed = owner
-        owner = "bot-b"
-        return {"agentBotId": observed}
-
-    async def patch_after_assignment(path: str, json: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-        nonlocal owner
-        # A competing assignment wins before this PATCH takes the row lock.
-        owner = "bot-b"
-        if "agentBotId" in json:
-            owner = json["agentBotId"]
-        elif not owner:
-            owner = json.get("fallbackAgentBotId")
-        return {**_full_task(), "agentBotId": owner}
-
-    monkeypatch.setattr(task_tools, "_api_get", read_then_assign)
-    monkeypatch.setattr(task_tools, "_api_patch", patch_after_assignment)
-    result = _run(task_tools.update_task("TASK-1", status="REVIEW", bot_id="bot-a"))
-    assert result["ok"] is True
-    assert owner == "bot-b"
+    assert calls[0]["json"] == {"status": status}
+    assert calls[0]["headers"] == {"X-Agent-Bot-Id": "byte"}
+    assert result["updated"] == ["status"]
 
 
 def test_review_explicit_agent_bot_id_wins(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -379,29 +330,6 @@ def test_review_explicit_agent_bot_id_wins(monkeypatch: pytest.MonkeyPatch) -> N
 
     # An explicit assignment is never overridden by the bot_id default.
     assert calls[0]["json"] == {"status": "REVIEW", "agentBotId": "vex"}
-
-
-def test_non_review_status_does_not_autofill_owner(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = _capture_patch(monkeypatch)
-
-    _run(task_tools.update_task("TASK-1", status="IN_PROGRESS", bot_id="byte"))
-
-    # Only REVIEW is guarded; other transitions must not silently reassign.
-    assert calls[0]["json"] == {"status": "IN_PROGRESS"}
-
-
-def test_review_without_bot_id_does_not_autofill(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = _capture_patch(monkeypatch)
-
-    _run(task_tools.update_task("TASK-1", status="REVIEW"))
-
-    # Nothing to fill from; the server guard will then return its own 400,
-    # which _http_error surfaces verbatim (see error-body tests below).
-    assert calls[0]["json"] == {"status": "REVIEW"}
 
 
 # --- Issue 1: HTTP errors surface the server's JSON message, not str(e) ---
@@ -705,7 +633,7 @@ def test_update_naming_another_bot_applies_as_the_caller_and_does_not_reassign(
     result = _run(with_identity_note(task_tools.update_task)("TASK-1", status="REVIEW", bot_id="byte"))
 
     assert calls[0]["headers"] == {"X-Agent-Bot-Id": "snark"}
-    assert calls[0]["json"] == {"status": "REVIEW", "fallbackAgentBotId": "snark"}
+    assert calls[0]["json"] == {"status": "REVIEW"}
     assert "not assigned to byte. Use agent_bot_id" in result["identity_note"]
 
 

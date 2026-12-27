@@ -156,25 +156,6 @@ def test_create_task_forwards_step_file_path(monkeypatch: pytest.MonkeyPatch) ->
     assert posts[0]["steps"] == [{"title": "Inspect", "filePath": "src/example.py"}]
 
 
-# Item 12: lowercase review gets the same owner fallback as REVIEW.
-def test_lowercase_review_sends_owner_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    _no_images(monkeypatch)
-    patches: list[dict[str, Any]] = []
-
-    async def patch(path: str, json: dict[str, Any], headers: Any = None) -> dict[str, Any]:
-        patches.append(json)
-        return _created(status="REVIEW")
-
-    monkeypatch.setattr(task_tools, "_api_patch", patch)
-    tool = getattr(task_tools.update_task, "fn", task_tools.update_task)
-    links = [{"label": "Board", "path": "/tasks", "steps": ["Open it"]}]
-
-    asyncio.run(tool(task_id="TASK-9", status="review", bot_id="nova", check_links=links))
-
-    assert patches[0]["status"] == "REVIEW"
-    assert patches[0]["fallbackAgentBotId"] == "nova"
-
-
 # Item 13: tasks_create can send the check links a REVIEW create requires.
 def test_create_review_task_forwards_check_links(monkeypatch: pytest.MonkeyPatch) -> None:
     _no_images(monkeypatch)
