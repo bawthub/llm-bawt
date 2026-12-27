@@ -65,10 +65,10 @@ class _Profiles:
             for e in ("fixture-user", "Alice", "bob")
         ]
 
-    def get_all_attributes(self, _t, _e):
+    def get_all_attributes(self, _t, _e, _viewer):
         return []
 
-    def get_live_attributes_by_entity(self, _t, entity_ids):
+    def get_live_attributes_by_entity(self, _t, entity_ids, _viewer):
         # The list route batches attribute reads; record which rows it read.
         self.detail_calls.extend(entity_ids)
         return {str(e).strip().lower(): [] for e in entity_ids}

@@ -39,7 +39,7 @@ class _ProfileManager:
             created_at=None,
         )
 
-    def get_all_attributes(self, _entity_type, _entity_id):
+    def get_all_attributes(self, _entity_type, _entity_id, _viewer):
         return []
 
 

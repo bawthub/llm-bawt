@@ -1,6 +1,7 @@
 """Unified profile routes."""
 
 from datetime import timezone
+from typing import Annotated, Any
 
 from sqlalchemy import func, or_
 from sqlmodel import Session, select
@@ -11,7 +12,7 @@ from pydantic import BaseModel
 from ..dependencies import attribute_to_response, get_profile_manager, get_service
 from ..logging import get_service_logger
 from ..http_errors import internal_error
-from ...profiles import EntityType
+from ...profiles import ALL_ROWS, EntityType, visible_to
 from ...sessions.private_attachments import bot_is_private
 from ..profile_summary import regenerate_summary
 from .bot_visibility import current_view
@@ -34,6 +35,15 @@ router = APIRouter()
 log = get_service_logger(__name__)
 
 
+def _viewer(request: Request) -> Any:
+    """Whose private entries this caller may see: a bot only its own, anyone else every bot's (TASK-4603)."""
+    return signed_bot(request) or ALL_ROWS
+
+
+#: As a route parameter: ``viewer: Viewer = ALL_ROWS``. Every route that returns or changes entries takes it.
+Viewer = Annotated[Any, Depends(_viewer)]
+
+
 @router.post(
     "/v1/internal/profile-summary/regenerate",
     response_model=ProfileSummaryRegenerated,
@@ -51,7 +61,7 @@ def _hidden(limited: str | None, entity_id) -> bool:
     return limited is not None and str(entity_id).strip().lower() != limited.strip().lower()
 
 
-def _get_profile_detail(manager, entity_type_enum, entity_type: str, entity_id: str) -> ProfileDetail:
+def _get_profile_detail(manager, entity_type_enum, entity_type: str, entity_id: str, viewer: Any) -> ProfileDetail:
     missing = f"{entity_type.capitalize()} '{entity_id}' not found"
     profile = manager.get_profile(entity_type_enum, entity_id)
     if not profile:
@@ -59,7 +69,7 @@ def _get_profile_detail(manager, entity_type_enum, entity_type: str, entity_id: 
     if entity_type == "bot":
         current_view().require(entity_id, missing)
 
-    attributes = manager.get_all_attributes(entity_type_enum, entity_id)
+    attributes = manager.get_all_attributes(entity_type_enum, entity_id, viewer)
     return _profile_detail_from(profile, attributes, entity_type, entity_id)
 
 
@@ -96,7 +106,8 @@ def _normalize_entity_type(entity_type: str | None) -> str | None:
 
 
 @router.get("/v1/profiles", response_model=ProfileListResponse, tags=["Profiles"])
-def list_profiles(entity_type: str | None = None, entity_id: str | None = None, limited: LimitedTo = None):
+def list_profiles(entity_type: str | None = None, entity_id: str | None = None, limited: LimitedTo = None,
+                  viewer: Viewer = ALL_ROWS):
     """List profiles: every bot, and the users the caller may see (their own, or all for an admin).
 
     - /v1/profiles: list all user + bot profiles
@@ -128,7 +139,7 @@ def list_profiles(entity_type: str | None = None, entity_id: str | None = None, 
             else:
                 profiles = current_view().keep(profiles, lambda p: p.entity_id)
             attributes = manager.get_live_attributes_by_entity(
-                target_type, [profile.entity_id for profile in profiles]
+                target_type, [profile.entity_id for profile in profiles], viewer
             )
             return [
                 _profile_detail_from(
@@ -165,6 +176,7 @@ def list_profile_attributes(
     limit: int = Query(100, ge=1, le=500, description="Max rows to return"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
     limited: LimitedTo = None,
+    viewer: Viewer = ALL_ROWS,
 ):
     """List profile attributes with filters and pagination."""
     service = get_service()
@@ -196,8 +208,8 @@ def list_profile_attributes(
         if min_confidence is not None:
             conditions.append(ProfileAttribute.confidence >= min_confidence)
 
-        statement = select(ProfileAttribute)
-        count_statement = select(func.count()).select_from(ProfileAttribute)
+        statement = visible_to(select(ProfileAttribute), viewer)
+        count_statement = visible_to(select(func.count()).select_from(ProfileAttribute), viewer)
         if conditions:
             statement = statement.where(*conditions)
             count_statement = count_statement.where(*conditions)
@@ -253,7 +265,7 @@ def lookup_profile_by_email(
 
 
 @router.get("/v1/profiles/{entity_id}", response_model=ProfileDetail, tags=["Profiles"])
-def get_profile(entity_id: str, limited: LimitedTo = None):
+def get_profile(entity_id: str, limited: LimitedTo = None, viewer: Viewer = ALL_ROWS):
     """Get one profile by ID (auto-detect user vs bot)."""
     service = get_service()
 
@@ -263,11 +275,11 @@ def get_profile(entity_id: str, limited: LimitedTo = None):
 
         user_profile = manager.get_profile(EntityType.USER, entity_id)
         if user_profile and not _hidden(limited, entity_id):
-            return _get_profile_detail(manager, EntityType.USER, "user", entity_id)
+            return _get_profile_detail(manager, EntityType.USER, "user", entity_id, viewer)
 
         bot_profile = manager.get_profile(EntityType.BOT, entity_id)
         if bot_profile and current_view().sees(entity_id):
-            return _get_profile_detail(manager, EntityType.BOT, "bot", entity_id)
+            return _get_profile_detail(manager, EntityType.BOT, "bot", entity_id, viewer)
 
         raise HTTPException(status_code=404, detail=f"No profile found for entity '{entity_id}'")
     except HTTPException:
@@ -277,7 +289,7 @@ def get_profile(entity_id: str, limited: LimitedTo = None):
 
 
 @router.get("/v1/profiles/{entity_type}/{entity_id}", response_model=ProfileDetail, tags=["Profiles"])
-def get_typed_profile(entity_type: str, entity_id: str, limited: LimitedTo = None):
+def get_typed_profile(entity_type: str, entity_id: str, limited: LimitedTo = None, viewer: Viewer = ALL_ROWS):
     """Get one profile by explicit entity type and ID."""
     service = get_service()
 
@@ -291,7 +303,7 @@ def get_typed_profile(entity_type: str, entity_id: str, limited: LimitedTo = Non
         target_type = EntityType.USER if normalized_entity_type == "user" else EntityType.BOT
         if target_type == EntityType.USER and _hidden(limited, entity_id):
             raise HTTPException(status_code=404, detail=f"User '{entity_id}' not found")
-        return _get_profile_detail(manager, target_type, normalized_entity_type, entity_id)
+        return _get_profile_detail(manager, target_type, normalized_entity_type, entity_id, viewer)
     except HTTPException:
         raise
     except Exception as e:
@@ -353,7 +365,7 @@ def delete_bot_portrait(slug: str, request: Request):
 
 
 @router.patch("/v1/profiles/attribute/{attribute_id}", response_model=UserProfileAttribute, tags=["Profiles"])
-def update_profile_attribute(attribute_id: int, request: ProfileAttributeUpdateRequest):
+def update_profile_attribute(attribute_id: int, request: ProfileAttributeUpdateRequest, viewer: Viewer = ALL_ROWS):
     """Update a profile attribute by its ID."""
     service = get_service()
 
@@ -368,6 +380,7 @@ def update_profile_attribute(attribute_id: int, request: ProfileAttributeUpdateR
             value=request.value,
             confidence=request.confidence,
             source=request.source,
+            viewer_bot_id=viewer,
         )
         if not updated:
             raise HTTPException(status_code=404, detail=f"Attribute with ID {attribute_id} not found")
@@ -380,7 +393,8 @@ def update_profile_attribute(attribute_id: int, request: ProfileAttributeUpdateR
 
 
 @router.patch("/v1/profiles/{entity_type}/{entity_id}", response_model=ProfileDetail, tags=["Profiles"])
-def update_typed_profile(entity_type: str, entity_id: str, request: ProfileUpdateRequest):
+def update_typed_profile(entity_type: str, entity_id: str, request: ProfileUpdateRequest,
+                         viewer: Viewer = ALL_ROWS):
     """Update core profile fields by explicit entity type and ID."""
     service = get_service()
 
@@ -429,7 +443,7 @@ def update_typed_profile(entity_type: str, entity_id: str, request: ProfileUpdat
         if not profile:
             raise HTTPException(status_code=500, detail="Failed to update profile")
 
-        return _get_profile_detail(manager, target_type, normalized_entity_type, entity_id)
+        return _get_profile_detail(manager, target_type, normalized_entity_type, entity_id, viewer)
     except HTTPException:
         raise
     except Exception as e:
@@ -460,7 +474,7 @@ def upsert_profile_attribute(request: ProfileAttributeUpsertRequest):
 
 
 @router.delete("/v1/profiles/attribute/{attribute_id}", tags=["Profiles"])
-def delete_profile_attribute(attribute_id: int):
+def delete_profile_attribute(attribute_id: int, viewer: Viewer = ALL_ROWS):
     """Delete a profile attribute by its ID."""
     service = get_service()
 
@@ -468,7 +482,7 @@ def delete_profile_attribute(attribute_id: int):
         
         manager = get_profile_manager(service.config)
 
-        attr = manager.get_attribute_by_id(attribute_id)
+        attr = manager.get_attribute_by_id(attribute_id, viewer)
         if not attr:
             raise HTTPException(status_code=404, detail=f"Attribute with ID {attribute_id} not found")
 

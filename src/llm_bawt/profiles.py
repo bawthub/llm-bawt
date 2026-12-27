@@ -482,6 +482,7 @@ class ProfileManager:
         self,
         entity_type: EntityType,
         entity_ids: list[str],
+        viewer_bot_id: Any = ALL_ROWS,
     ) -> dict[str, list[ProfileAttribute]]:
         """Get live attributes for many entities in one query, keyed by entity ID."""
         ids = sorted({entity_id.lower().strip() for entity_id in entity_ids})
@@ -495,7 +496,7 @@ class ProfileManager:
                 ProfileAttribute.entity_id.in_(ids),
                 ProfileAttribute.status == STATUS_LIVE,
             ).order_by(ProfileAttribute.entity_id, ProfileAttribute.category, ProfileAttribute.key)
-            for attribute in session.exec(statement).all():
+            for attribute in session.exec(visible_to(statement, viewer_bot_id)).all():
                 grouped.setdefault(attribute.entity_id, []).append(attribute)
         return grouped
 
@@ -577,11 +578,13 @@ class ProfileManager:
         source: str | None = None,
         entity_type: EntityType | None = None,
         entity_id: str | None = None,
+        viewer_bot_id: Any = ALL_ROWS,
     ) -> ProfileAttribute | None:
         """Update a specific attribute by its database ID.
 
         When entity_type/entity_id are given, the attribute must belong to that
-        entity; otherwise it is treated as not found.
+        entity; otherwise it is treated as not found. So is one that
+        ``viewer_bot_id`` can't see.
 
         Returns updated attribute, or None if not found.
         """
@@ -591,7 +594,7 @@ class ProfileManager:
                 statement = statement.where(ProfileAttribute.entity_type == entity_type)
             if entity_id is not None:
                 statement = statement.where(ProfileAttribute.entity_id == entity_id)
-            attr = session.exec(statement).first()
+            attr = session.exec(visible_to(statement, viewer_bot_id)).first()
             if not attr:
                 return None
 
@@ -625,21 +628,14 @@ class ProfileManager:
             session.refresh(attr)
             return attr
     
-    def get_attribute_by_id(self, attribute_id: int) -> ProfileAttribute | None:
-        """Get a specific attribute by its database ID.
-        
-        Args:
-            attribute_id: The primary key ID of the attribute
-            
-        Returns:
-            The attribute if found, None otherwise
-        """
+    def get_attribute_by_id(self, attribute_id: int, viewer_bot_id: Any = ALL_ROWS) -> ProfileAttribute | None:
+        """Get a specific attribute by its database ID, or None if ``viewer_bot_id`` can't see it."""
         with Session(self.engine) as session:
             statement = select(ProfileAttribute).where(
                 ProfileAttribute.id == attribute_id,
             )
-            return session.exec(statement).first()
-    
+            return session.exec(visible_to(statement, viewer_bot_id)).first()
+
     # =========================================================================
     # Profile Summary (for system prompts)
     # =========================================================================
