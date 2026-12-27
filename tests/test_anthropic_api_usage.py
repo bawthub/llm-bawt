@@ -81,7 +81,7 @@ def test_anchored_balance_is_one_row_read_with_every_field_set():
         "amount_usd": 100.0, "remaining_usd": 97.5, "used_usd": 2.5,
         "as_of": int(NOW.timestamp()), "source": "bawt_recorded_estimate",
         "updated_at": (NOW + timedelta(minutes=5)).timestamp(), "unpriced_turns": 0,
-        "credits": [], "next_expiry": None,
+        "credits": [], "version": f"{NOW.isoformat()}/None",
     }
 
 

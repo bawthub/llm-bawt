@@ -53,7 +53,7 @@ def test_a_balance_reports_each_credit_and_the_next_date_with_money_left():
                      datetime.now(timezone.utc), (Credit(D(100), later), Credit(D(30), soon)))
     balance, _ = anchored_balance(row, None)
     assert [(c.remaining_usd, c.expires_at) for c in balance.credits] == [(100, later), (0, soon)]
-    assert balance.remaining_usd == 100 and balance.next_expiry == later  # the spent one's date is not next
+    assert balance.remaining_usd == 100
 
 
 def _soon(days: float) -> int:
@@ -63,7 +63,7 @@ def _soon(days: float) -> int:
 def test_a_balance_without_dates_is_one_amount():
     row = BalanceRow("p", D(10), NOW, D(12), 0, NOW)
     balance, _ = anchored_balance(row, None)
-    assert balance.remaining_usd == -2 and balance.credits == [] and balance.next_expiry is None
+    assert balance.remaining_usd == -2 and balance.credits == []
 
 
 def test_amounts_survive_storage_exactly():

@@ -113,7 +113,7 @@ def test_two_keys_keep_their_own_name_endpoints_and_balance(rig, base, reported)
     reports = {n: rig.api.get(f"/v1/usage?provider={n}").json() for n in (reported, f"{reported}-2")}
     assert reports[reported]["balance"] is None and reports[reported]["key"]["name"] == "Everyday"
     mine = reports[f"{reported}-2"]
-    assert mine["balance"]["remaining_usd"] == 40 and mine["balance"]["next_expiry"] == end
+    assert mine["balance"]["remaining_usd"] == 40 and mine["balance"]["credits"][0]["expires_at"] == end
     assert mine["key"]["name"] == "Second one"
 
     # Each request asks for its own key.
@@ -223,8 +223,29 @@ def test_a_bot_on_an_account_with_nothing_stored_is_not_moved(rig, monkeypatch):
 
 
 def _started_from(rig):
-    balance = rig.api.get("/v1/usage?provider=anthropic_api").json()["balance"]
-    return {"as_of": balance["as_of"], "expires_at": [c["expires_at"] for c in balance["credits"]] or [None]}
+    return rig.api.get("/v1/usage?provider=anthropic_api").json()["balance"]["version"]
+
+
+def test_two_amount_edits_in_one_second_do_not_overwrite_each_other(rig, monkeypatch):
+    class Clock(datetime):
+        micro = 0
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.micro += 1
+            return start.replace(microsecond=cls.micro)
+
+    start = datetime.now(timezone.utc) + timedelta(seconds=10)  # after the key connects
+    monkeypatch.setattr("llm_bawt.service.usage.balance.datetime", Clock)
+    url, end = "/v1/usage/anthropic_api/balance", _in(5)
+    _add(rig, "anthropic-api", "Everyday", FIRST, credits=[{"amount_usd": 10, "expires_at": end}])
+    seen = _started_from(rig)
+
+    def save(amount):
+        return rig.api.put(url, json={"credits": [{"amount_usd": amount, "expires_at": end}], "expected": seen}).status_code
+
+    assert (save(20), save(30)) == (200, 409)
+    assert rig.api.get("/v1/usage?provider=anthropic_api").json()["balance"]["amount_usd"] == 20
 
 
 def test_an_edit_from_an_old_view_is_refused(rig):
@@ -237,7 +258,8 @@ def test_an_edit_from_an_old_view_is_refused(rig):
     for stale in ([{"expires_at": new}, {"expires_at": two}],
                   [{"amount_usd": 9, "expires_at": one}, {"amount_usd": 20, "expires_at": two}]):
         assert rig.api.put(url, json={"credits": stale, "expected": seen}).status_code == 409
-    assert _started_from(rig)["expires_at"] == [one, new]
+    held = rig.api.get("/v1/usage?provider=anthropic_api").json()["balance"]
+    assert [c["expires_at"] for c in held["credits"]] == [one, new]
     assert rig.api.put(url, json={"credits": [{"expires_at": one}, {"expires_at": two}]}).status_code == 400
     # Spending counted meanwhile doesn't get in the way.
     seen = _started_from(rig)
@@ -255,7 +277,7 @@ def test_only_a_date_changes_without_touching_what_was_counted(rig):
         "expected": _started_from(rig)}).json()["balance"]
     after = ApiBalanceStore(rig.engine).read("anthropic_api")
     assert (after.anchor_at, after.spent_usd) == (before.anchor_at, before.spent_usd)
-    assert saved["remaining_usd"] == 48.75 and saved["next_expiry"] == end
+    assert saved["remaining_usd"] == 48.75 and saved["credits"][0]["expires_at"] == end
     two = rig.api.put("/v1/usage/anthropic_api/balance", json={"credits": [{"expires_at": end}, {"expires_at": None}],
         "expected": _started_from(rig)})
     assert two.status_code == 409
@@ -267,7 +289,7 @@ def test_a_balance_set_before_dates_existed_takes_one(rig):
     end = _in(1)
     saved = rig.api.put("/v1/usage/anthropic_api/balance", json={"credits": [{"expires_at": end}],
         "expected": _started_from(rig)}).json()["balance"]
-    assert (saved["remaining_usd"], saved["next_expiry"]) == (20, end)
+    assert (saved["remaining_usd"], saved["credits"][0]["expires_at"]) == (20, end)
 
 
 def test_what_an_expired_credit_left_no_longer_counts(rig):

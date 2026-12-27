@@ -26,7 +26,7 @@ from ..dependencies import get_service
 from ..usage import (AllUsage, ProviderUsage, clear_balance, get_adapter, get_all, get_usage,
                      has_provider, list_providers, normalize_access_path, providers_with_keys, set_balance,
                      set_expiries, usage_adapter_for_access_path)
-from ..usage.balance import BALANCE_PROVIDER, BalanceChanged, BalanceVersion
+from ..usage.balance import BALANCE_PROVIDER, BalanceChanged
 from ..usage.canonical import STATUS_NOT_IMPLEMENTED
 from ..usage.credits import Credit
 from ..usage.routing import bot_access_path
@@ -167,8 +167,8 @@ class BalanceRequest(BaseModel):
 
     amount_usd: Any = None
     credits: Any = None  # [{amount_usd, expires_at}]; leave every amount out to change only the dates
-    # The balance this edit started from: {as_of, expires_at: [each credit's]}.
-    # Refused if it changed since. New dates alone always need it.
+    # The ``version`` of the balance this edit started from. Refused if it
+    # changed since. New dates alone always need it.
     expected: Any = None
 
 
@@ -204,23 +204,14 @@ def balance_total(amounts: list[Decimal]) -> Decimal:
     return total
 
 
-def _expected(raw: Any) -> BalanceVersion | None:
-    if raw is None:
-        return None
-    ends = raw.get("expires_at") if isinstance(raw, dict) else None
-    if not isinstance(ends, list) or type(raw.get("as_of")) is not int:
-        raise HTTPException(status_code=400, detail="Send the balance this edit started from")
-    return BalanceVersion(raw["as_of"], tuple(ends))
-
-
 async def _save_credits(provider: str, request: BalanceRequest) -> None:
     """Store credits: as of now, or only their dates when no amount was sent."""
     amounts, ends = balance_credits(request.credits)
-    expected = _expected(request.expected)
+    expected = request.expected
+    if not isinstance(expected, str) and (expected is not None or amounts is None):
+        raise HTTPException(status_code=400, detail="Send the balance this edit started from")
     try:
         if amounts is None:
-            if expected is None:
-                raise HTTPException(status_code=400, detail="Send the balance this edit started from")
             await asyncio.to_thread(set_expiries, provider, ends, expected)
         else:
             await asyncio.to_thread(set_balance, provider, balance_total(amounts),

@@ -194,26 +194,28 @@ class BalanceRow:
     # Spending before each credit that already expired, by its ``expires_at``.
     spent_by: dict[int, Decimal] = field(default_factory=dict)
 
+    @property
+    def version(self) -> str:
+        """Names this balance until someone changes it.
+
+        Counted spending isn't part of it: turns move that all the time.
+        """
+        ends = ",".join(str(credit.expires_at) for credit in _parts(self))
+        return f"{self.anchor_at.astimezone(timezone.utc).isoformat()}/{ends}"
+
 
 class BalanceChanged(Exception):
     """The balance is no longer the one an edit started from."""
 
 
-@dataclass(frozen=True)
-class BalanceVersion:
-    """What an edit started from. Counted spending isn't part of it: turns move that all the time."""
-
-    as_of: int
-    expiries: tuple[int | None, ...]
-
-    def check(self, row: BalanceRow | None) -> None:
-        if row is None or self != BalanceVersion(
-                int(row.anchor_at.timestamp()), tuple(c.expires_at for c in _parts(row))):
-            raise BalanceChanged
-
-
 def _parts(row: BalanceRow) -> tuple[dated.Credit, ...]:
     return row.credits or (dated.Credit(row.anchor_usd, None),)
+
+
+def _still(row: BalanceRow | None, expected: str) -> BalanceRow:
+    if row is None or row.version != expected:
+        raise BalanceChanged
+    return row
 
 
 class ApiBalanceStore:
@@ -266,11 +268,11 @@ class ApiBalanceStore:
         return contextlib.nullcontext(connection) if connection is not None else self.engine.begin()
 
     def set_anchor(self, provider: str, amount: Decimal, credits: Sequence[dated.Credit] | None = None,
-                   *, expected: BalanceVersion | None = None, connection=None) -> BalanceRow:
+                   *, expected: str | None = None, connection=None) -> BalanceRow:
         """Anchor = amount as of now (app clock, like turn created_at); counter restarts.
 
         ``credits`` are the dated parts ``amount`` is made of. Raises
-        :class:`BalanceChanged` when ``expected`` is given and no longer holds.
+        :class:`BalanceChanged` when ``expected`` is given and isn't its version now.
 
         The recount charges any turn created after ``anchor_at`` that finished
         while this write waited for the provider lock.
@@ -278,7 +280,7 @@ class ApiBalanceStore:
         with self._writing(connection) as conn:
             _lock_provider(conn, provider)
             if expected is not None:
-                expected.check(self.load(conn, provider))
+                _still(self.load(conn, provider), expected)
             now = datetime.now(timezone.utc)
             conn.execute(text("""
                 INSERT INTO api_balances (provider, anchor_usd, anchor_at, spent_usd, unpriced_turns, updated_at, credits)
@@ -292,17 +294,16 @@ class ApiBalanceStore:
             return self.load(conn, provider)
 
     def set_expiries(self, provider: str, expiries: Sequence[int | None],
-                     expected: BalanceVersion) -> BalanceRow:
+                     expected: str) -> BalanceRow:
         """Change only when each credit ends; amounts and counted spending stay.
 
         ``expiries`` follow the stored order. Raises :class:`BalanceChanged`
-        when ``expected`` no longer holds.
+        when ``expected`` isn't its version now.
         """
         with self.engine.begin() as conn:
             _lock_provider(conn, provider)
-            row = self.load(conn, provider)
-            expected.check(row)
-            if len(expiries) != len(expected.expiries):
+            row = _still(self.load(conn, provider), expected)
+            if len(expiries) != len(_parts(row)):
                 raise BalanceChanged
             changed = [dated.Credit(c.amount_usd, end) for c, end in zip(_parts(row), expiries, strict=True)]
             conn.execute(text("UPDATE api_balances SET credits = CAST(:credits AS JSONB), updated_at = :now"
@@ -372,8 +373,7 @@ def anchored_balance(row: BalanceRow | None, connected_at: datetime | None) -> t
         amount_usd=float(row.anchor_usd), remaining_usd=float(total),
         credits=[UsageCredit(amount_usd=float(c.amount_usd), remaining_usd=float(rest), expires_at=c.expires_at)
                  for c, rest in zip(credits, left, strict=True)],
-        next_expiry=min((c.expires_at for c, rest in zip(credits, left, strict=True)
-                         if rest > 0 and c.expires_at is not None), default=None),
+        version=row.version,
         used_usd=float(row.spent_usd), as_of=int(row.anchor_at.timestamp()),
         source="bawt_recorded_estimate", updated_at=row.updated_at.timestamp(),
         unpriced_turns=int(row.unpriced_turns or 0),

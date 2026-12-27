@@ -95,7 +95,7 @@ class UsageBalance(BaseModel):
     # bawt_recorded_estimate only, in the order entered. The credit that ends
     # first is spent first, and one that expired no longer counts.
     credits: list[UsageCredit] = Field(default_factory=list)
-    next_expiry: int | None = None  # when the next credit with money left ends
+    version: str | None = None  # bawt_recorded_estimate only: send it back to change this balance
 
 
 class UsageKey(BaseModel):
