@@ -1,6 +1,9 @@
 """One source-only run stages prompts and the eligible Setup roster independently."""
 import json
 import stat
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -34,6 +37,16 @@ def run(paths, read_snapshot=roster, *, keys=(), terms=()):
     shipped, stage = paths
     return sync.sync_product(api="https://example.test", keys=keys, shipped=shipped,
                              stage=stage, install_terms=terms, read_snapshot=read_snapshot)
+
+
+def test_export_imports_without_sqlmodel():
+    """The scheduled export runs on a plain python3 that has no sqlmodel."""
+    source = str(Path(sync.__file__).parents[2])  # the tree under test, not an installed copy
+    probe = ("import sys; sys.path.insert(0, sys.argv[1]); sys.modules['sqlmodel'] = None; "
+             "import llm_bawt.seeding.product_sync as sync; print(sync.__file__)")
+    result = subprocess.run([sys.executable, "-c", probe, source], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == sync.__file__
 
 
 def test_explicit_new_prompt_and_catalog_are_staged_together(paths, monkeypatch):
