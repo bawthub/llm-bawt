@@ -209,7 +209,7 @@ def test_an_edit_that_keeps_a_dead_route_is_admitted(rig):
 
 
 @pytest.mark.parametrize(("name", "state", "message"), [
-    ("dead", None, "Test Provider is not connected. Connect it in Integrations"),
+    ("dead", None, "Test Provider is not connected. Connect it in Settings › Models"),
     ("kimi", "broken", "Test Provider needs reconnecting (token revoked)."),
     ("kimi", "unknown", "Test Provider status couldn't be checked (token revoked)."),
     ("untracked", None, "BawtHub doesn't manage the credential for openai-compatible"),

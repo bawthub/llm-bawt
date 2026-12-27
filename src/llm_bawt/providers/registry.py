@@ -236,7 +236,7 @@ def route_eligibility(
     detail = connection.get("detail")
     suffix = f" ({detail})" if detail else ""
     if state == HEALTH_UNCONFIGURED:
-        reason = f"{label} is not connected. Connect it in Integrations or pick a connected route."
+        reason = f"{label} is not connected. Connect it in Settings › Models or pick a connected route."
     elif state == HEALTH_BROKEN:
         reason = f"{label} needs reconnecting{suffix}."
     else:

@@ -32,7 +32,7 @@ def _connection(state, detail=None):
     ("api-key", _connection("ok"), True, "ok", None),
     ("oauth", _connection("warning", "expires soon"), True, "warning", None),
     ("api-key", _connection("unconfigured"), False, "unconfigured",
-     "Provider is not connected. Connect it in Integrations or pick a connected route."),
+     "Provider is not connected. Connect it in Settings › Models or pick a connected route."),
     ("oauth", _connection("broken", "refresh failed"), False, "broken",
      "Provider needs reconnecting (refresh failed)."),
     ("oauth", _connection("broken"), False, "broken", "Provider needs reconnecting."),
@@ -151,7 +151,7 @@ def test_v1_models_labels_each_alias_with_its_route_and_eligibility(monkeypatch)
     assert (api_row["endpoint_id"], api_row["access_path"]) == (100, "anthropic-api")
     assert api_row["eligibility"] == {
         "eligible": False, "state": "unconfigured",
-        "reason": "Provider is not connected. Connect it in Integrations or pick a connected route.",
+        "reason": "Provider is not connected. Connect it in Settings › Models or pick a connected route.",
     }
     assert (oauth_row["endpoint_id"], oauth_row["access_path"]) == (101, "anthropic-oauth")
     assert oauth_row["eligibility"] == {"eligible": True, "state": "ok", "reason": None}
