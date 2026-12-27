@@ -87,7 +87,8 @@ def test_memory_guidance_names_its_tools_only_when_offered():
     without, having = _Bot(companion=False), _Bot(companion=False, tools=("companion_remember",))
     without.config_resolver.bodies = having.config_resolver.bodies = bodies
     text = _sections(without, "_sec_memory_guidance")["memory_guidance"].content
-    assert text and "companion_" not in text
+    # TASK-4601: told of a tool it lacks, a bot says it can't remember, yet its nightly update does.
+    assert "Each night" in text and "companion_" not in text and "tool" not in text
     text = _sections(having, "_sec_memory_guidance")["memory_guidance"].content
     assert "companion_remember" in text and "companion_memory_search" in text
     assert _sections(_Bot(memory=False), "_sec_memory_guidance") == {}
