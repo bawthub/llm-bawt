@@ -277,7 +277,7 @@ def test_a_bad_turn_capability_is_refused_and_writes_nothing(api, signed):  # no
 
 def test_put_records_the_proxy_bound_user(api):  # noqa: F811
     response = api.client.put(f"/v1/bots/{BOT}/profile?user_id=fixture-user",
-                              json={"name": "Fixture", "system_prompt": "changed by put"})
+                              json={"name": "Fixture Bot", "system_prompt": "changed by put"})
     assert response.status_code == 200, response.text
     assert _changes(api)[-1]["changed_by"] == "fixture-user"
 
