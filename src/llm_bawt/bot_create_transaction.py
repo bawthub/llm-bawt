@@ -16,6 +16,42 @@ from .setting_definitions import SETTING_DEFINITIONS, STORAGE_RUNTIME_SETTING
 from .utils.bot_partition import lock_bot_storage, require_usable_new_slug, sanitize_table_name, storage_id_sql
 
 
+def retained_identity(conn, slug: str, storage_id: str, *, ignore: tuple[str, ...] = ()) -> str | None:
+    """Why a new ID would inherit a deleted bot's audit, settings or stored turns, or None.
+
+    Partition rows use a lossy sanitized ID; tag, setting and audit slugs can
+    also identify a *different* bot that maps to that same ID (live bots are
+    :func:`require_usable_new_slug`'s job). Checks both forms; call under the
+    storage lock before any write (a purge holds the same lock). ``ignore``
+    names inventory entries the caller judges itself.
+    """
+    tables = set(inspect(conn).get_table_names())
+    identities = (
+        ("bot_profile_tags", "bot_slug", None),
+        ("bot_profile_changes", "bot_slug", None),
+        ("runtime_settings", "scope_id", "scope_type='bot'"),
+        ("prompt_templates", "scope_id", "scope_type='bot'"),
+        ("prompt_template_versions", "scope_id", "scope_type='bot'"),
+        ("entity_profiles", "entity_id", "entity_type::text IN ('BOT','bot')"),
+        ("entity_profile_attributes", "entity_id", "entity_type::text IN ('BOT','bot')"),
+    )
+    for table, column, qualifier in identities:
+        if table not in tables:
+            continue
+        where = (f"{qualifier} AND " if qualifier else "")
+        if conn.execute(text(
+            f"SELECT EXISTS (SELECT 1 FROM {table} WHERE {where}{storage_id_sql(column)}=:storage)"
+        ), {"storage": storage_id}).scalar_one():
+            return "Bot slug has an existing or retained storage identity"
+    params = {"slug": slug, "storage": storage_id}
+    for spec in BLOCKS_REUSE:
+        if spec.key not in ignore and spec.present(tables) and conn.execute(text(
+            f"SELECT EXISTS (SELECT 1 FROM {spec.table} WHERE {spec.predicate})"
+        ), params).scalar_one():
+            return "Bot slug has retained data; choose a fresh slug"
+    return None
+
+
 class BotCreateTransaction:
     """Persist a complete create under the profile's existing admission/tag lock.
 
@@ -32,43 +68,12 @@ class BotCreateTransaction:
 
     @staticmethod
     def _refuse_retained_identity(conn, slug: str, storage_id: str) -> None:
-        """A create may not inherit a deleted bot's audit, settings or stored turns.
-
-        Partition rows use a lossy sanitized ID; tag, setting and audit slugs
-        can also identify a *different* bot that maps to that same ID (live
-        bots are :func:`require_usable_new_slug`'s job). Check both forms under
-        the create storage lock before any write (a purge holds the same lock).
-        """
-        tables = set(inspect(conn).get_table_names())
+        """A create may not take a retired name, or inherit a deleted bot's data."""
         from . import bot_slug_aliases
         if bot_slug_aliases.storage_id_reserved(conn, storage_id):
             raise HTTPException(status_code=409, detail="Bot slug is reserved as a retired name of another bot")
-        identities = (
-            ("bot_profile_tags", "bot_slug", None),
-            ("bot_profile_changes", "bot_slug", None),
-            ("runtime_settings", "scope_id", "scope_type='bot'"),
-            ("prompt_templates", "scope_id", "scope_type='bot'"),
-            ("prompt_template_versions", "scope_id", "scope_type='bot'"),
-            ("entity_profiles", "entity_id", "entity_type::text IN ('BOT','bot')"),
-            ("entity_profile_attributes", "entity_id", "entity_type::text IN ('BOT','bot')"),
-        )
-        for table, column, qualifier in identities:
-            if table not in tables:
-                continue
-            where = (f"{qualifier} AND " if qualifier else "")
-            collision = conn.execute(text(
-                f"SELECT EXISTS (SELECT 1 FROM {table} WHERE {where}"
-                f"{storage_id_sql(column)}=:storage)"
-            ), {"storage": storage_id}).scalar_one()
-            if collision:
-                raise HTTPException(status_code=409, detail="Bot slug has an existing or retained storage identity")
-
-        params = {"slug": slug, "storage": storage_id}
-        for spec in BLOCKS_REUSE:
-            if spec.present(tables) and conn.execute(text(
-                f"SELECT EXISTS (SELECT 1 FROM {spec.table} WHERE {spec.predicate})"
-            ), params).scalar_one():
-                raise HTTPException(status_code=409, detail="Bot slug has retained data; choose a fresh slug")
+        if reason := retained_identity(conn, slug, storage_id):
+            raise HTTPException(status_code=409, detail=reason)
 
     def create(
         self,

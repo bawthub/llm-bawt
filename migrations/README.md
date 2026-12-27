@@ -81,6 +81,7 @@ It also gives every scope that had `companion_memory` on the new `companion_styl
 `0058_going_back` puts right a database that ran 0053 and 0054 before they shipped.
 `0059_one_claude_size` moves bots off the "1M" twin of a plain Claude model and keeps their compact size.
 `0061_api_balance_credits` adds `api_balances.credits`, the grants behind one API balance and when each ends.
+`0062_bot_renames` owns `bot_renames`, the queue of bot ID changes, and adds `bot_slug_aliases.renamed_from`.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.

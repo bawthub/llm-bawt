@@ -46,8 +46,11 @@ class BotSlugRefused(ValueError):
         super().__init__(message)
 
 
-def require_usable_new_slug(conn, slug: str) -> None:
+def require_usable_new_slug(conn, slug: str, *, renaming: str | None = None) -> None:
     """Refuse a new bot the access policy would deny. Call under the storage lock.
+
+    An ID another bot is about to be renamed to counts as used; ``renaming`` is
+    the bot asking for ``slug`` as its own new ID.
 
     The message never names the other bot, which may be private.
     """
@@ -56,8 +59,14 @@ def require_usable_new_slug(conn, slug: str) -> None:
     if len(slug) > MAX_BOT_SLUG:
         raise BotSlugRefused(f"Bot ID is too long ({len(slug)} characters). "
                              f"Use at most {MAX_BOT_SLUG}.", 422)
-    saved = conn.execute(text("SELECT slug FROM bot_profiles")).scalars().all()
-    if slug in unusable_bot_slugs([*saved, slug]):
+    saved = list(conn.execute(text("SELECT slug FROM bot_profiles")).scalars())
+    # Create answers for an exact match itself, as the bot already existing.
+    others = [] if renaming is None else [bot for bot in saved if bot != renaming]
+    if conn.dialect.name == "postgresql":
+        others += conn.execute(text(
+            "SELECT new_slug FROM bot_renames WHERE status = 'pending' AND old_slug IS DISTINCT FROM :bot"),
+            {"bot": renaming}).scalars()
+    if slug in others or slug in unusable_bot_slugs([*saved, *others, slug]):
         raise BotSlugRefused(
             f"Bot ID '{slug}' is too close to another bot's: IDs must differ by more than "
             "hyphens and other punctuation. Choose a different ID.", 409)

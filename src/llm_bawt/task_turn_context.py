@@ -11,12 +11,13 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from uuid import UUID
 
 from cryptography.fernet import InvalidToken
 
 from .providers.crypto import _get_fernet
+from .renaming.renamed_bots import current
 
 TASK_TURN_CONTEXT_HEADER = "X-LLM-Bawt-Task-Turn-Context"
 # TASK-1249: the same signed capability, forwarded by bots_send_message only to
@@ -285,4 +286,6 @@ def open_task_turn_context(
         context = TaskTurnContext(**body)
     except (json.JSONDecodeError, TypeError, UnicodeDecodeError) as error:
         raise TaskTurnContextError("Current-turn context payload is malformed") from error
-    return _validate_context(context)
+    context = _validate_context(context)
+    # TASK-4564: a turn that began before its bot was renamed is that bot's.
+    return replace(context, bot_id=current(context.bot_id))

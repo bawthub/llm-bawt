@@ -19,18 +19,15 @@ from typing import Annotated, Any
 from fastapi import Depends, Request
 from starlette.concurrency import run_in_threadpool
 
-from ..viewer.bots import BOT_KEY, EVERY_BOT, BotView, current_view, set_current_view
+from ...renaming.renamed_bots import BOT_KEY, BOT_LISTS
+from ..viewer.bots import (
+    BOT_SLUG_PATHS, EVERY_BOT, RAW_BODY_PATHS, BotView, current_view, set_current_view,
+)
 from .service_auth import limited_to
 
-#: A message sent to several bots may list them bare.
-BOT_LISTS = frozenset({"targets"})
-#: ``{slug}`` is a bot only on these paths; elsewhere it is a tag, server or operation.
-BOT_SLUG_PATHS = ("/v1/bots/", "/v1/skills/bots/", "/v1/profiles/bot/")
 #: These take a list of bots and leave out the hidden ones: one bot made
 #: private mustn't cut off a person's whole live stream.
 FILTERED_LISTS = frozenset({"/v1/ws", "/v1/turn-tasks", "/v1/turn-logs/recent-by-bot"})
-#: File bytes, never a bot's name.
-RAW_BODY_PATHS = ("/v1/uploads",)
 
 
 def bot_view(request: Request) -> BotView:

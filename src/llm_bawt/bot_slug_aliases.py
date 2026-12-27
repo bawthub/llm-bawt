@@ -9,7 +9,11 @@ to refuse retained identities, so cleaned-name clashes are reserved too.
 ON UPDATE CASCADE: a later rename of the target carries its aliases, and a
 delete of a bot that still has aliases is refused instead of orphaning them.
 
-Rows are operator data; product code only reads them. The insert trigger
+A rename (``bot_renames``) adds a row itself, with ``renamed_from`` set to the
+old slug exactly as it was. It means the same bot, so links and messages to
+that slug still reach it, and deleting the bot releases it.
+
+Every other row is operator data; product code only reads it. The insert trigger
 takes the same advisory lock as bot create and refuses an alias whose key a
 live profile already occupies, so a create and an alias insert serialize.
 
@@ -61,10 +65,20 @@ def aliases_by_bot(conn) -> dict[str, list[str]]:
 
 
 def aliases_for(conn, bot_slug: str) -> list[str]:
+    """The aliases that keep a bot from being deleted: the ones a rename didn't make."""
     if not _exists(conn):
         return []
     return list(conn.execute(text(
-        f"SELECT old_slug FROM {ALIAS_TABLE} WHERE bot_slug=:bot ORDER BY old_slug"
+        f"SELECT old_slug FROM {ALIAS_TABLE} WHERE bot_slug=:bot AND renamed_from IS NULL ORDER BY old_slug"
+    ), {"bot": bot_slug}).scalars())
+
+
+def release_renamed(conn, bot_slug: str) -> list[str]:
+    """Free a deleted bot's earlier slugs, on the delete's transaction."""
+    if not _exists(conn):
+        return []
+    return list(conn.execute(text(
+        f"DELETE FROM {ALIAS_TABLE} WHERE bot_slug=:bot AND renamed_from IS NOT NULL RETURNING renamed_from"
     ), {"bot": bot_slug}).scalars())
 
 

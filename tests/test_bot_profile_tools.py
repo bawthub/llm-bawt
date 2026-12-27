@@ -125,6 +125,18 @@ def test_a_private_bot_and_an_unknown_bot_get_the_same_refusal(rig):
     assert rig.app.calls == []
 
 
+def test_a_private_bot_can_rename_itself_and_is_told_its_new_id(rig):
+    rig.access.private_bots = frozenset({HIDDEN, CALLER})
+    rig.app.profile = _profile(slug=CALLER, tags=["private"], renaming_to="lantern")
+
+    renamed = _call(bot_id=CALLER, changes={"name": "Lantern"})
+
+    assert renamed["changed"]["name"]["after"] == "Lantern" and renamed["new_bot_id"] == "lantern"
+    assert _call(bot_id=CALLER, changes={"name": "X", "description": "y"})["error"] == "access_denied"
+    assert _call(bot_id=HIDDEN, changes={"name": "X"})["error"] == "access_denied"
+    assert len(rig.app.writes) == 1
+
+
 def test_a_bot_that_reads_back_private_is_refused(rig):
     rig.app.profile = _profile(tags=["private"])
 

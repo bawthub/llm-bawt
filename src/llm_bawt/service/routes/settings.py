@@ -233,8 +233,21 @@ def _profile_tags(engine, slugs: list[str] | None = None) -> dict[str, list[str]
         return None
 
 
+def _coming_ids(engine) -> dict[str, str]:
+    """The ID each bot waiting for its rename will get (TASK-4564)."""
+    from ...renaming import bot_renames
+
+    try:
+        with engine.connect() as conn:
+            return bot_renames.pending_slugs(conn)
+    except Exception as exc:
+        logger.warning("Waiting renames unavailable for the profile response: %s", type(exc).__name__)
+        return {}
+
+
 def _to_profile_response(profile, settings: dict[str, object] | None = None,
-                         tags: dict[str, list[str]] | None = None) -> BotProfileResponse:
+                         tags: dict[str, list[str]] | None = None,
+                         coming_ids: dict[str, str] | None = None) -> BotProfileResponse:
     return BotProfileResponse(
         slug=profile.slug,
         name=profile.name,
@@ -271,6 +284,7 @@ def _to_profile_response(profile, settings: dict[str, object] | None = None,
         settings=settings or {},
         created_at=profile.created_at,
         updated_at=profile.updated_at,
+        renaming_to=(coming_ids or {}).get(profile.slug),
     )
 
 
@@ -318,11 +332,13 @@ def _runtime_for_event(engine, profile) -> dict[str, object] | None:
         return None
 
 
-async def _publish_bot_profile_changed(service, slug: str, runtime: dict[str, object] | None = None) -> None:
+async def _publish_bot_profile_changed(service, slug: str, runtime: dict[str, object] | None = None,
+                                       *, renamed_from: str | None = None) -> None:
     """Notify open UI windows after the database write and cache reload succeed.
 
     ``runtime`` is how the bot now runs (:func:`runtime_snapshot`), sent by a
     profile save so an open bot editor follows it without a refetch.
+    ``renamed_from`` is the ID the bot had until now (TASK-4564).
     """
     subscriber = service._redis_subscriber
     if subscriber is None:
@@ -332,6 +348,7 @@ async def _publish_bot_profile_changed(service, slug: str, runtime: dict[str, ob
         stream_id = await subscriber.publish_global_config_event({
             "_type": "bot_profile_changed", "bot_id": slug,
             **({"runtime": runtime} if runtime is not None else {}),
+            **({"renamed_from": renamed_from} if renamed_from else {}),
         })
         if stream_id is None:
             logger.warning("Bot profile changed for %s but the event was not published", slug)
@@ -688,7 +705,8 @@ async def _persist_bot_profile(
         # Unreadable tags count as private, as everywhere else.
         private = previous is not None and "private" in (tags or {}).get(profile.slug, ["private"])
         return rotated, runtime, private, _to_profile_response(
-            profile, settings=_effective_bot_settings(service, profile.slug), tags=tags)
+            profile, settings=_effective_bot_settings(service, profile.slug), tags=tags,
+            coming_ids=_coming_ids(store.engine))
 
     rotated_threads, runtime, private, response = await asyncio.to_thread(_finish)
     await _publish_bot_profile_changed(service, profile.slug, runtime)
@@ -1023,10 +1041,11 @@ def list_bot_profiles(
     tags = _profile_tags(store.engine)
     shared = RuntimeSettingsResolver(service.config)
 
+    coming_ids = _coming_ids(store.engine)
     return BotProfileListResponse(
         profiles=[
             _to_profile_response(profile, settings=_effective_bot_settings(service, profile.slug, shared),
-                                 tags=tags)
+                                 tags=tags, coming_ids=coming_ids)
             for profile in page
         ],
         total_count=total_count,
@@ -1129,7 +1148,8 @@ def get_bot_profile(slug: str):
     if profile is None:
         raise HTTPException(status_code=404, detail="Bot profile not found")
     response = _to_profile_response(profile, settings=_effective_bot_settings(service, profile.slug),
-                                    tags=_profile_tags(store.engine, [profile.slug]))
+                                    tags=_profile_tags(store.engine, [profile.slug]),
+                                    coming_ids=_coming_ids(store.engine))
     response.last_choice_by_runtime = last_choice_by_runtime(store.engine, profile)
     return response
 

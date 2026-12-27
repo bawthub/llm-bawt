@@ -49,7 +49,7 @@ def rig(private_app_pg, monkeypatch):
     monkeypatch.setattr(settings, "_invalidate_bot_instance_cache", lambda *_args: None)
     monkeypatch.setattr(settings, "_clear_session_model_overrides", lambda *_a, **_k: None)
     monkeypatch.setattr(settings, "_effective_bot_settings", lambda *_args: {})
-    monkeypatch.setattr(settings, "_to_profile_response", lambda profile, settings, tags=None: profile)
+    monkeypatch.setattr(settings, "_to_profile_response", lambda profile, settings, tags=None, coming_ids=None: profile)
     monkeypatch.setattr(settings, "rotate_active_threads", lambda engine, slug: [])
 
     def bot(backend=None):

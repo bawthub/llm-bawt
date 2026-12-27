@@ -24,7 +24,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .bots import BOT_KEY, BotView
+from ...renaming.renamed_bots import BOT_KEY
+from .bots import BotView
 
 #: Keys that name a bot, a person or neither; a private bot's name there still counts.
 PARTY_KEYS = frozenset({

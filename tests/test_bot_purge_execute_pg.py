@@ -35,6 +35,7 @@ def db(request):
                     "ADD COLUMN agent_backend TEXT", "ADD COLUMN agent_steer_caps TEXT",
                     "ADD COLUMN user_id TEXT", "ADD COLUMN lane TEXT NOT NULL DEFAULT 'main'"):
             conn.exec_driver_sql(f"ALTER TABLE turn_logs {ddl}")
+        conn.exec_driver_sql("CREATE TABLE bot_renames (old_slug TEXT, new_slug TEXT, status TEXT)")
     return engine
 
 

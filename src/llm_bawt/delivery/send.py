@@ -26,6 +26,7 @@ from ..agent_context import (
 from ..bot_types import NATIVE_TURN, accepts_delivery, durable_agent_backend
 from ..bot_identities import SYSTEM_BOT_ID
 from ..bots import BotManager
+from ..renaming import renamed_bots
 from .store import CANCELLED, submission_result
 from .user import resolve_delivery_user
 from .fanout_batch import FanoutBatch
@@ -535,8 +536,8 @@ class DeliverySender:
         That stops tool-level injection, not a direct call by a client that holds an
         API key.
         """
-        target = body.target_bot_id.strip().lower()
-        sender = body.sender_bot_id.strip().lower() or "unknown"
+        target = renamed_bots.current(body.target_bot_id.strip().lower())
+        sender = renamed_bots.current(body.sender_bot_id.strip().lower()) or "unknown"
         privileged = _privileged_fields(body)
         _refuse_bot_privileged(request, privileged)
         on_gate = _gate_disposition(request, body, sender, target)

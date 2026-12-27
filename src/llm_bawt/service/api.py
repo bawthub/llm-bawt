@@ -378,6 +378,11 @@ async def lifespan(app):
     # TASK-2700: every ended turn's chain check of its bot's open cards.
     from .task_chain_outbox import run_task_chain_outbox
     start_loop("task-chain", run_task_chain_outbox(service))
+    # TASK-4564: a renamed bot's new ID, once the bot is idle.
+    from .renaming.loop import LiveBots, run_bot_renames
+    from .routes import settings as profile_routes
+    start_loop("bot-renames", run_bot_renames(service, LiveBots(
+        profile_routes._apply_bot_change, profile_routes._publish_bot_profile_changed)))
     # TASK-1233 B1 (b)/(c): run.status exit evidence for held quiesce members;
     # needs the shared Redis transport started above.
     from .quiesce_exit_sweep import run_quiesce_exit_sweep
@@ -520,6 +525,7 @@ try:
 
     from .http_errors import install_error_handlers
     from .metrics import install as install_metrics
+    from .renaming.requests import RenamedBotMiddleware
     from .routes import all_routers
     from .routes.bot_visibility import bot_view, refuse_hidden_bot
     from .viewer.projection import ViewerProjectionMiddleware
@@ -533,6 +539,8 @@ try:
 
     for router in all_routers:
         app.include_router(router, dependencies=[Depends(refuse_hidden_bot)])
+    # Added first so it runs last: who is asking is known by then.
+    app.add_middleware(RenamedBotMiddleware, view=bot_view)
     app.add_middleware(ViewerProjectionMiddleware, view=bot_view)
     install_error_handlers(app)
     prometheus_metrics = install_metrics(app)

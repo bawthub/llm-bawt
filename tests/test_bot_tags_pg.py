@@ -19,7 +19,7 @@ from llm_bawt.bot_tags.catalog import STARTER_ROLES
 from llm_bawt.bot_tags.vocabulary import BEHAVIOR_TAGS, LEGACY_FLAG_ASSIGNER, MIGRATION_ASSIGNER
 from llm_bawt.orphan_partitions import protected_storage_ids, read_protected_slugs
 from llm_bawt.runtime_settings import BotProfileStore, RuntimeSetting
-from tests.bot_tag_fixtures import PRIVATE_MODES, bots_revision, insert_bot, make_private, tag
+from tests.bot_tag_fixtures import PRIVATE_MODES, bots_revision, create_bot_tables, insert_bot, make_private, tag
 from tests.message_schema_fixture import create_ownership_activations
 from tests.private_postgres import private_url
 
@@ -46,7 +46,7 @@ class Rig:
         """A real store on a NEW engine: each call is an app start."""
         store = BotProfileStore.on_engine(engine or self.connect())
         with store.engine.begin() as conn:
-            bots_revision().create_tables(conn)
+            create_bot_tables(conn)
             # An install's first bot is told apart by an empty history (TASK-4073).
             conn.exec_driver_sql("CREATE TABLE IF NOT EXISTS messages (id TEXT, bot_id TEXT, session_id TEXT, role TEXT)")
             conn.exec_driver_sql(

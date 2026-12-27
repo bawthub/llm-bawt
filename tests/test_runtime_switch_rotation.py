@@ -173,7 +173,7 @@ def _persist(monkeypatch, previous, profile, *, rotate=None, tags=None):
     monkeypatch.setattr(settings, "_clear_session_model_overrides", lambda *_a, **_k: None)
     monkeypatch.setattr(settings, "_effective_bot_settings", lambda *_args: {})
     monkeypatch.setattr(settings, "_profile_tags", lambda *_args: {"nova": tags or []})
-    monkeypatch.setattr(settings, "_to_profile_response", lambda profile, settings, tags=None: profile)
+    monkeypatch.setattr(settings, "_to_profile_response", lambda profile, settings, tags=None, coming_ids=None: profile)
     monkeypatch.setattr(settings, "rotate_active_threads", rotate or (
         lambda engine, slug: (calls.append(slug), [("operator", "fresh-thread")])[1]
     ))

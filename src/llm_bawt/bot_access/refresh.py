@@ -21,6 +21,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from llm_bawt.bot_policy_events import POLICY_CHANNEL, policy_changed
 from llm_bawt.bot_tags import read_snapshot_rows
+from llm_bawt.renaming import renamed_bots
 from .policy import BotAccessError, BotPolicyResolver
 from .snapshot import SnapshotUnavailable, elapsed_clock, policy_snapshot
 
@@ -49,8 +50,9 @@ def failure_reason(exc: Exception) -> str:
 
 
 class PolicyRefresher:
-    def __init__(self, engine, *, clock=elapsed_clock):
+    def __init__(self, engine, *, clock=elapsed_clock, load_names=None):
         self.engine = engine
+        self.load_names = load_names
         self.snapshot = policy_snapshot(engine)
         self.clock = clock
         self._stop = threading.Event()
@@ -107,6 +109,15 @@ class PolicyRefresher:
                 return {"status": "failed", "reason": "snapshot_revoked"}
             return result
 
+    def _load_renamed(self) -> None:
+        """A renamed bot's old name must work by the time its new policy does."""
+        if self.load_names is None:
+            return
+        try:
+            self.load_names(self.engine)
+        except Exception as exc:  # an old name not working mustn't deny every bot
+            logger.warning("Old names of renamed bots not loaded: %s", type(exc).__name__)
+
     def refresh(self, raw=None, schema: str | None = None) -> bool:
         """Called only by the background owner (or isolated test harness)."""
         self._load_failure = None
@@ -115,6 +126,7 @@ class PolicyRefresher:
         generation = self.snapshot.generation()
         try:
             policy = BotPolicyResolver._compile(read_snapshot_rows(self.engine), None)
+            self._load_renamed()
             # A notification racing the read may describe a commit newer than
             # that SELECT. Discard, invalidate and reread, never extend old data.
             if raw is not None and self._drain(raw, schema):
@@ -235,7 +247,7 @@ def policy_refresh_lifecycle(engine):
     with _owners_lock:
         owner, refs = _owners.get(engine, (None, 0))
         if owner is None:
-            owner = PolicyRefresher(engine)
+            owner = PolicyRefresher(engine, load_names=renamed_bots.load)
             owner.start()
         _owners[engine] = (owner, refs + 1)
     try:

@@ -101,7 +101,7 @@ def test_get_profile_route_returns_filtered_settings(service, monkeypatch):
     monkeypatch.setattr(settings, "_profile_tags", lambda *_args: {})
     monkeypatch.setattr(settings, "last_choice_by_runtime", lambda _engine, _profile: {"chat": {"endpoint_id": 42}})
     monkeypatch.setattr(settings, "_to_profile_response",
-                        lambda _profile, settings, tags=None: captured.setdefault(
+                        lambda _profile, settings, tags=None, coming_ids=None: captured.setdefault(
                             "response", SimpleNamespace(settings=settings)))
 
     response = settings.get_bot_profile("probe")
@@ -128,7 +128,7 @@ def test_profile_write_response_returns_filtered_settings(service, monkeypatch):
     monkeypatch.setattr(settings, "_clear_session_model_overrides", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(settings, "_profile_tags", lambda *_args: {})
     monkeypatch.setattr(settings, "_to_profile_response",
-                        lambda _profile, settings, tags=None: captured.setdefault("settings", settings))
+                        lambda _profile, settings, tags=None, coming_ids=None: captured.setdefault("settings", settings))
 
     asyncio.run(settings._persist_bot_profile({"slug": "probe", "endpoint_id": 42}, create_only=False))
 

@@ -346,9 +346,10 @@ def _validate(changes: Any, reason: Any, expected: Any) -> str | None:
     # Resolves the policy itself; refuses private and unknown targets alike, for every caller.
     access=Access.ACTS_ON_BOT,
     description=(
-        "Edit a bot's profile/tags (full set)/model/backend/house with a reason; "
-        "compare-and-set, 409 writes nothing. Private bots and own tags refused. Returns "
-        "diff + rollback. Omit changes to read profile, switchable endpoints and tag catalog."
+        "Edit a bot's profile/tags (full set)/model/backend/house; "
+        "compare-and-set, 409 writes nothing. Name sets ID, yours too. "
+        "Private bots and own tags refused. Returns rollback. "
+        "Omit changes to read profile, endpoints, tag catalog."
     ),
 )
 async def bots_profile_patch(
@@ -360,11 +361,12 @@ async def bots_profile_patch(
     """Edit another bot's profile fields or tags as a compare-and-set.
 
     Args:
-        bot_id: The bot to edit. Private bots are refused.
+        bot_id: The bot to edit. A private bot is refused, except for its own ``name``.
         changes: Omit to read instead: the profile, the endpoints its runtime
             can switch to (id, model, access; ``unusable`` with a reason) and
             the tag catalog with descriptions (TASK-2910).
-            Field -> new value. ``tags`` is a full-set replace; the
+            Field -> new value. ``name`` also changes the bot's ID to match
+            (``new_bot_id`` in the reply), once it is idle. ``tags`` is a full-set replace; the
             private tag and protected roles can't be added or removed.
             ``endpoint_id`` (with optional ``default_model`` it must serve)
             switches the model.
@@ -419,7 +421,9 @@ async def bots_profile_patch(
         access = await _resolve_access()
     except BotAccessError as error:
         return _error(error.code, "bot policy unavailable")
-    if slug not in access.partitions or slug in access.private_bots:
+    # A private bot can still take a new name its user gives it.
+    renames_itself = slug == turn.bot_id.strip().lower() and set(changes) == {"name"}
+    if slug not in access.partitions or (slug in access.private_bots and not renames_itself):
         return _denied()
 
     try:
@@ -433,7 +437,7 @@ async def bots_profile_patch(
         return _error("unavailable", f"profile read failed ({read.status_code})")
     profile = read.json()
     current_tags = sorted(profile.get(TAGS) or [])
-    if BehaviorTag.PRIVATE in current_tags:
+    if BehaviorTag.PRIVATE in current_tags and not renames_itself:
         return _denied()
     if TAGS in changes and BehaviorTag.PRIVATE in changes[TAGS]:
         return _error("private_tag_locked", "the private tag can't be changed with this tool")
@@ -501,6 +505,9 @@ async def bots_profile_patch(
         "updated_by": body["updated_by"],
         "reason": body["change_note"],
         "changed": diff,
+        **({"new_bot_id": after["renaming_to"], "new_bot_id_note": (
+            "The bot's ID changes to this, with everything it has, once it finishes what it is doing. "
+            "The old ID keeps working.")} if after.get("renaming_to") else {}),
         "rollback": _rollback(diff, profile, after),
     })
 

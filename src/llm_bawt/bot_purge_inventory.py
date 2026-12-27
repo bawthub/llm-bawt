@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SCOPE_VERSION = "bot-purge/12"
+SCOPE_VERSION = "bot-purge/13"
 
 
 @dataclass(frozen=True)
@@ -127,7 +127,9 @@ RETAINED = (
         "tool_approval_decisions", "utility_usage",
     )),
     owned("approval_approver_fanout", "approver_bot_id", disposition="retained", reason=_RETAINED_REASON),
-    owned("bot_slug_aliases", "bot_slug", disposition="retained", reason="A purge is refused while retired aliases still point at the bot."),
+    owned("bot_slug_aliases", "bot_slug", disposition="retained", reason="An operator's alias refuses the purge; IDs from earlier renames are released with the profile."),
+    InventorySpec("bot_renames", "bot_renames", ("old_slug", "new_slug"), "old_slug=:slug OR new_slug=:slug",
+                  "retained", "The record of its renames goes only with the profile."),
     owned("playground_artifacts", "sender_bot_id", disposition="retained", reason="Items the bot sent stay in the user's Playground."),
     InventorySpec("playground_revised_items", "playground_artifacts", ("revised_by_bot_id",), "revised_by_bot_id=:slug",
                   "retained", "Items the bot last revised stay in the user's Playground."),
@@ -163,6 +165,8 @@ BLOCKS_REUSE = (*DELETED, *(spec for spec in RETAINED if spec.key in {
 PROFILE_DELETED = {
     "bot_profiles": "The profile itself is deleted in the same transaction as its data.",
     "bot_portraits": "The portrait is deleted with the profile.",
+    "bot_slug_aliases": "IDs the bot had before a rename are released.",
+    "bot_renames": "The record of its renames is deleted with the profile.",
     "bot_profile_tags": "All tag assignments, including private/no-global-search, are deleted with the data they protected.",
 }
 

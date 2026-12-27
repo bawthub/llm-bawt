@@ -8,7 +8,6 @@ such bots out of what comes back.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from functools import cached_property
@@ -20,9 +19,10 @@ from ...bot_tags import BotTags, TagSnapshot
 
 BOTS_UNAVAILABLE = "Bot registry unavailable; retrying"
 
-#: A path, query or JSON name that carries a bot, on every route: bot, bot_id,
-#: target_bot_id, bot_ids, candidate_bot_ids... BawtHub's live events spell it agentBotId.
-BOT_KEY = re.compile(r"(?:^|_)bots?(?:_ids?|_slug)?$|(?:^bot|[a-z]Bot)(?:Ids?|Slug)?$")
+#: ``{slug}`` is a bot only on these paths; elsewhere it is a tag, server or operation.
+BOT_SLUG_PATHS = ("/v1/bots/", "/v1/skills/bots/", "/v1/profiles/bot/")
+#: File bytes, never a bot's name.
+RAW_BODY_PATHS = ("/v1/uploads",)
 
 Row = TypeVar("Row")
 

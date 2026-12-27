@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .bot_types import normalize_bot_type
+from .renaming.renamed_bots import current
 from .utils.bot_identity import MissingBotIdentity, configured_default_bot_id
 
 logger = logging.getLogger(__name__)
@@ -364,7 +365,8 @@ class BotManager:
         Returns:
             The Bot instance, or None if not found
         """
-        return self._bots.get(slug.lower().strip())
+        slug = slug.lower().strip()
+        return self._bots.get(slug) or self._bots.get(current(slug))
 
     def get_default_bot(self, local_mode: bool = False) -> Bot:
         """Get the default bot based on mode.
@@ -378,7 +380,7 @@ class BotManager:
         # TASK-1373: the configured DEFAULT_BOT is the only default; a missing
         # or unknown one fails loudly instead of picking some other bot.
         default_slug = configured_default_bot_id(self.config)
-        bot = self._bots.get(default_slug)
+        bot = self.get_bot(default_slug)
         if not bot:
             raise MissingBotIdentity(f"configured DEFAULT_BOT {default_slug!r} is not a known bot")
         return bot
@@ -459,4 +461,5 @@ def get_bot(slug: str) -> Bot | None:
         The Bot instance, or None if not found
     """
     _check_reload()
-    return BUILTIN_BOTS.get(slug.lower().strip())
+    slug = slug.lower().strip()
+    return BUILTIN_BOTS.get(slug) or BUILTIN_BOTS.get(current(slug))

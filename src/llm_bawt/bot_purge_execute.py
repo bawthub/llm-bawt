@@ -288,7 +288,7 @@ def _is_older_than_throwaway(conn, slug: str) -> bool:
 
 
 def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profile: bool,
-                       tables: set[str]) -> tuple[dict[str, Any], dict[str, int], list[str]]:
+                       tables: set[str]) -> tuple[dict[str, Any], dict[str, int], list[str], list[str]]:
     """The confirmed purge in one REPEATABLE READ transaction (the bot's fences already held).
 
     ``manifest_digest=None`` is the throwaway delete (TASK-3321): no preview
@@ -332,7 +332,10 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profi
                               "first.", code="protected")
         blobs = tool_blob_keys(conn, slug)
         deleted = delete_scoped_rows(conn, slug, prompt_purge.tables)
+        freed: list[str] = []
         if delete_profile:
+            from .renaming import bot_renames
+            freed = bot_renames.forget(conn, slug)
             if "bot_portraits" in prompt_purge.tables:  # would cascade; counted for the receipt
                 deleted["bot_portraits"] = conn.execute(
                     text("DELETE FROM bot_portraits WHERE bot_id=:s"), {"s": slug}).rowcount
@@ -352,7 +355,7 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profi
                 raise PurgeRefused(str(exc), code="dependent") from exc
             for key, n in swept.items():
                 deleted[f"swept:{key}"] = n
-    return current, deleted, blobs
+    return current, deleted, blobs, freed
 
 
 def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_profile: bool,
@@ -388,7 +391,7 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
                 _acquire_fences(raw, slug)
                 for attempt in range(1, SNAPSHOT_ATTEMPTS + 1):
                     try:
-                        current, deleted, blobs = _purge_in_snapshot(
+                        current, deleted, blobs, freed = _purge_in_snapshot(
                             raw, slug, manifest_digest, delete_profile, tables)
                         break
                     except DBAPIError as exc:
@@ -411,7 +414,7 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
     from .sessions.tool_call_store import delete_unreferenced_blobs
     deleted["tool_result_files"] = delete_unreferenced_blobs(engine, blobs)
     evict_partition_caches(slug)
-    dropped = drop_empty_partitions(engine, slug)
+    dropped = [name for old in (slug, *freed) for name in drop_empty_partitions(engine, old)]
     cleared = clear_redis_streams(slug, run_ids=run_ids)
     if cleared:
         deleted["redis:streams"] = cleared

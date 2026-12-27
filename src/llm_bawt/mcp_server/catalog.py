@@ -21,6 +21,7 @@ from mcp.types import CallToolResult, TextContent, Tool
 
 from .approval_interceptor import ApprovalAwareFastMCP, PolicyResult, policy_result
 from .. import computer_access
+from ..renaming import renamed_bots
 from .bot_access import ToolBotAccess
 from .bot_access_identity import trusted_caller
 from .content_provenance import ToolContentProvenance
@@ -276,7 +277,9 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         return register
 
     async def call_tool(self, name, arguments, context=None):
-        public = dict(arguments or {})
+        # TASK-4564: a renamed bot's old name reaches it, before any access check.
+        arguments = renamed_bots.rewrite(arguments or {})
+        public = dict(arguments)
         public.pop(MCP_CALL_CONTEXT_KEY, None)
         # Avoid doomed ASK cards. The registered callable checks again at
         # execution, including approved execution's bypass of call_tool.

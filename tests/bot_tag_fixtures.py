@@ -22,6 +22,17 @@ def bots_revision():
     return alembic_state._script().get_revision("0027_bots").module
 
 
+def create_bot_tables(conn) -> None:
+    """Today's bot tables in the current schema: the bots revision plus the renames one (TASK-4564)."""
+    script = alembic_state._script()
+    script.get_revision("0027_bots").module.create_tables(conn)
+    renames = script.get_revision("0062_bot_renames").module
+    if not owned(conn, "bot_renames"):
+        for statement in (*renames.TABLES.values(), *renames.INDEXES.values()):
+            conn.execute(text(statement))
+        conn.execute(text("ALTER TABLE bot_slug_aliases ADD COLUMN renamed_from VARCHAR(128)"))
+
+
 def owned(conn, rel: str) -> bool:
     """Whether ``current_schema()`` itself holds relation ``rel``; to_regclass would search the whole path."""
     return conn.execute(text(

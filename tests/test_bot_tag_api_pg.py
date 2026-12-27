@@ -25,7 +25,7 @@ from llm_bawt.bot_tags.vocabulary import API_ASSIGNER, MIGRATION_ASSIGNER
 from llm_bawt.service.routes import bot_tags as bot_tag_routes
 from llm_bawt.service.routes import models as model_routes
 from llm_bawt.service.routes import settings
-from tests.bot_tag_fixtures import bots_revision, tag
+from tests.bot_tag_fixtures import create_bot_tables, tag
 from tests.pg_lock_wait import wait_blocked_by
 from tests.service_stub import ServiceStub
 from tests.test_bot_tags_pg import LEGACY, legacy_profiles, rig, upsert  # noqa: F401
@@ -306,7 +306,7 @@ def test_the_migration_adds_the_color_column_to_an_older_catalog(api):
     with api.rig.engine.begin() as conn:
         conn.execute(text("ALTER TABLE bot_tag_catalog DROP COLUMN color"))
     with api.rig.engine.begin() as conn:
-        bots_revision().create_tables(conn)
+        create_bot_tables(conn)
     created = api.client.post("/v1/bot-tags", json={
         "slug": "fixture_after", "name": "After", "color": "lime"})
     assert created.status_code == 201 and created.json()["color"] == "lime"

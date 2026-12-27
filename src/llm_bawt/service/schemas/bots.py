@@ -123,6 +123,8 @@ class BotProfileResponse(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    renaming_to: str | None = Field(default=None, description=(
+        "Read-only: the ID this bot gets, to match its new name, once it is idle."))
 
 
 class BotProfileUpsertRequest(BaseModel):

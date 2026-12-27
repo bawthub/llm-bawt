@@ -391,7 +391,13 @@ class BotProfileStore(DatabaseStore):
                     updated_at=now,
                 )
             else:
-                row.name = str(payload.get("name", row.name) or row.name)
+                name = str(payload.get("name", row.name) or row.name)
+                if name != row.name:
+                    # TASK-4564: the ID follows the name; one that is taken refuses the save.
+                    from .renaming import bot_renames
+                    bot_renames.stage(session.connection(), slug=slug, old_name=row.name, new_name=name,
+                                      requested_by=str(payload.get(profile_changes.CHANGED_BY) or API_ASSIGNER))
+                row.name = name
                 row.description = str(payload.get("description", row.description) or "")
                 row.system_prompt = str(payload.get("system_prompt", row.system_prompt) or row.system_prompt)
                 if "prompt_override_id" in payload:
@@ -540,6 +546,8 @@ class BotProfileStore(DatabaseStore):
             retired = bot_slug_aliases.aliases_for(session.connection(), row.slug)
             if retired:
                 raise bot_slug_aliases.BotHasAliases(row.slug, retired)
+            from .renaming import bot_renames
+            bot_renames.forget(conn, row.slug)
             keep = [] if drop_privacy_tags else [str(t) for t in LEGACY_PRIVATE_TAGS]
             tags_before = sorted(conn.execute(text(
                 "SELECT tag_slug FROM bot_profile_tags WHERE bot_slug = :bot"
