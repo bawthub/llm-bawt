@@ -155,3 +155,17 @@ def display_name(model_id: str, row: Mapping[str, Any] | None = None, *, local: 
     named = [_BRANDS.get(w.lower(), w if any(c.isdigit() for c in w[1:]) and w[0].isupper() else w[:1].upper() + w[1:])
              for w in joined]
     return " ".join(named) or model_id
+
+
+#: What a model got wrong when we measured it, for setup to say before someone picks it.
+#: Only measured models belong here; others stay unmentioned rather than guessed at.
+_MEASURED_LIMITS: tuple[tuple[str, str], ...] = (
+    # 18 tries with web search ready: 13 searched, 6 answers held up (scores 0 of 6, weather 1 of 6).
+    (r"granite-?4\.1[:-]3b(?![a-z0-9])",
+     "It can also get scores, weather and news wrong, even when it searches the web."),
+)
+
+
+def measured_limit(model_id: str) -> str | None:
+    """The known weak spot of this model, in any of its sizes or file formats."""
+    return next((said for pattern, said in _MEASURED_LIMITS if re.search(pattern, model_id.lower())), None)

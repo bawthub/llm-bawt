@@ -117,6 +117,17 @@ def test_a_very_small_model_that_is_also_slow_gets_one_warning(ollama):
     assert (error.value.status, error.value.more["small"], error.value.more["minutes"]) == ("too_slow", True, 6)
 
 
+@pytest.mark.parametrize("speed", [2000.0, 75.0])
+@pytest.mark.parametrize(("model", "known"), [
+    ("granite4.1:3b", True), ("granite4.1:3b-32k", True), ("granite-4.1-3b-Q4_K_M.gguf", True),
+    ("granite4.1:30b", False), ("granite4.1:8b", False), ("other:3b", False)])
+def test_only_a_measured_model_is_said_to_get_current_facts_wrong(ollama, model, known, speed):
+    ollama.trials[32 * K] = {"read_speed": speed, "cpu": True}
+    with pytest.raises(sf.Unfit) as error:
+        fit({**ROW, "id": model, "parameters": sf.SMALL_PARAMETERS - 1})
+    assert ("scores, weather and news" in (error.value.detail or "")) is known
+
+
 @pytest.mark.parametrize("size", [{"parameters": sf.SMALL_PARAMETERS}, {"parameters": None}])
 def test_a_large_enough_or_unknown_size_is_not_called_small(ollama, size):
     assert fit({**ROW, **size})[1] == 64 * K

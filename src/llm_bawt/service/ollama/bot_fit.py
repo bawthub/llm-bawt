@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 
 from .context import set_size, sized_name, try_size, window_of
-from ..setup_models import GB, Connection
+from ..setup_models import GB, Connection, measured_limit
 
 #: The coordinator's instructions, tools and first message, as Ollama counted them (13-15k).
 FIRST_PROMPT_TOKENS = 15_000
@@ -67,15 +67,15 @@ def is_small(row: Mapping[str, Any]) -> bool:
 def _require_size(row: Mapping[str, Any], accepted: bool) -> None:
     """Asked last, so a model that is also slow gets one warning that says both."""
     if is_small(row) and not accepted:
-        raise Unfit("very_small", row["id"], small=True, can_continue=True)
+        raise Unfit("very_small", row["id"], measured_limit(row["id"]), small=True, can_continue=True)
 
 
 def _require_speed(row: Mapping[str, Any], tokens_per_second: float | None, accepted: bool) -> None:
     """Unknown speed passes: the test message still has to be answered."""
     seconds = FIRST_PROMPT_TOKENS * _SLOWDOWN / tokens_per_second if tokens_per_second else 0
     if seconds > (HOPELESS_SECONDS if accepted else SLOW_SECONDS):
-        raise Unfit("too_slow", row["id"], minutes=math.ceil(seconds / 60), small=is_small(row),
-                    can_continue=seconds <= HOPELESS_SECONDS)
+        raise Unfit("too_slow", row["id"], measured_limit(row["id"]), minutes=math.ceil(seconds / 60),
+                    small=is_small(row), can_continue=seconds <= HOPELESS_SECONDS)
 
 
 def sizes_of(model: str) -> set[str]:
