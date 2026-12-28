@@ -127,3 +127,32 @@ def test_the_route_takes_a_claim_or_an_answer_never_both_or_too_much(monkeypatch
     assert post({}) == post({"claimed": True, "answer": ANSWER}) == 422
     assert post({"answer": {"x": "y" * settings.MAX_ANSWER_CHARS}}) == 413
     assert post({"claimed": True}, "0" * 32) == post({"claimed": True}, "nope") == 404
+
+
+# --- call_action (TASK-4660) ---
+
+@pytest.fixture
+def act(tool, monkeypatch):
+    tool.wrote = True
+    monkeypatch.setattr(call_tools, "_user_wrote", lambda bot, user: tool.wrote and (bot, user) == ("ada", USER))
+    tool.act = lambda *args, **kw: asyncio.run(call_tools.call_action(*args, **kw))
+    return tool
+
+
+@pytest.mark.parametrize("wrote", [True, False])
+def test_an_action_goes_to_the_calls_window_with_who_asked(act, wrote):
+    act.wrote = wrote
+    assert act.act("hang_up") == ANSWER
+    event, = act.sent
+    assert {k: event[k] for k in ("_type", "bot_id", "user_id", "action", "text", "user_wrote")} == {
+        "_type": "call_action", "bot_id": "ada", "user_id": USER, "action": "hang_up", "text": None, "user_wrote": wrote}
+
+
+def test_no_action_without_a_call_its_words_or_a_signed_caller(act):
+    assert "needs text" in act.act("write_message", " ")["error"]
+    assert "at most" in act.act("write_message", "x" * 5000)["error"]
+    act.live = False
+    assert "No live call" in act.act("hang_up")["error"]
+    act.caller = BotAccessError("caller_unverified")
+    assert act.act("hang_up") == {"error": "caller_unverified"}
+    assert act.sent == []

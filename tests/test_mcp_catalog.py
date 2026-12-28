@@ -21,7 +21,7 @@ from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 from llm_bawt.mcp_server.server import mcp
 from llm_bawt.mcp_server.tool_access import Access
 
-PRELOAD_TOKEN_CEILING = 4870  # TASK-4657: measured 4,634 with web_browse, +5%
+PRELOAD_TOKEN_CEILING = 4870  # TASK-4657/4660: web_browse and call_action
 
 
 def _description(name):
@@ -262,7 +262,8 @@ async def test_catalog_token_budgets():
     assert sum(descriptions) <= 6800, f"Descriptions grew to {sum(descriptions)} tokens"
     definitions = [{"name": f"mcp__bawthub__{t.name}", "description": t.description or "", "input_schema": t.input_schema} for t in tools]
     total = len(encoder.encode(json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))))
-    assert total <= 18300, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"
+    # TASK-4660: `call_action` lets a bot hang up and work the app when asked on a call (measured 18,467).
+    assert total <= 19300, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"
     assert all("Args:" not in (tool.description or "") for tool in tools)
 
 

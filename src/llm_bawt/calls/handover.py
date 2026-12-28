@@ -168,6 +168,37 @@ def names_bot(said: str, slug: str, names: Mapping[str, str | None]) -> bool:
     return any(not name.isascii() and name in _spoken(said) for name in wanted)
 
 
+def _users_words(conn: Any, bot_id: str, trigger: str) -> list[str]:
+    """What the user themselves said in this turn."""
+    from sqlalchemy import text
+
+    from ..utils.bot_partition import sanitize_table_name
+
+    return list(conn.execute(text(
+        "SELECT content FROM messages WHERE bot_id=:bot "
+        "AND (id=:trigger OR interrupt_source_message_id=:trigger) "
+        "AND role='user' AND author_entity_type='user'"),
+        {"bot": sanitize_table_name(bot_id), "trigger": trigger}).scalars())
+
+
+_NOT_UP = re.compile(r"\b(?:don't|dont|do not|never|not|without)\s+(?:\w+\s+){0,2}?(?:hang\w*|end\w*|disconnect\w*)\b")
+_HANG_UP = re.compile(
+    r"\bhang(?:ing)?\b(?:\s+\w+){0,3}?\s+up\b|\b(?:end|close|cut|finish|stop|drop)\s+(?:the|this|our|my)\s+(?:phone\s+)?call\b"
+    r"|\bend call\b|\bdisconnect\b|\b(?:good\s?-?)?bye\b|\bgood\s?night\b|\b(?:talk|speak|see)\s+(?:to\s+)?you\s+(?:later|soon|tomorrow)\b"
+    r"|\bget off the (?:phone|call|line)\b|\b(?:got to|gotta|have to|let you|let me|need to) go\b")
+
+
+def says_hang_up(said: str) -> bool:
+    """Whether these words ask for the call to end, or say goodbye."""
+    words = said.casefold().replace("\u2019", "'")
+    return bool(_HANG_UP.search(_NOT_UP.sub(" ", words)))
+
+
+def user_asked_to_hang_up(engine: Any, bot_id: str, trigger: str) -> bool:
+    with engine.connect() as conn:
+        return any(says_hang_up(words) for words in _users_words(conn, bot_id, trigger))
+
+
 def user_asked_for(engine: Any, bot_id: str, trigger: str, to_bot: str) -> bool:
     """Whether the user's own words in this turn name the bot a call would move to.
 
@@ -175,15 +206,9 @@ def user_asked_for(engine: Any, bot_id: str, trigger: str, to_bot: str) -> bool:
     """
     from sqlalchemy import text
 
-    from ..utils.bot_partition import sanitize_table_name
-
     with engine.connect() as conn:
         names = {slug: name for slug, name in conn.execute(text("SELECT slug, name FROM bot_profiles"))}
-        said = conn.execute(text(
-            "SELECT content FROM messages WHERE bot_id=:bot "
-            "AND (id=:trigger OR interrupt_source_message_id=:trigger) "
-            "AND role='user' AND author_entity_type='user'"),
-            {"bot": sanitize_table_name(bot_id), "trigger": trigger}).scalars().all()
+        said = _users_words(conn, bot_id, trigger)
     targets = match_bot(to_bot, names)
     return not targets or any(names_bot(words, slug, names) for words in said for slug in targets)
 

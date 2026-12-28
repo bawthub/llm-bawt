@@ -1,10 +1,11 @@
-"""A bot reads or changes a setting of its live call (TASK-4515).
+"""A bot reads or changes a setting of its live call (TASK-4515), or acts in its app (TASK-4660).
 
 ``call_settings`` publishes one ``call_setting`` event on the bot/user stream.
 The window running the call claims it, applies it to the live call and answers
 with the value it reads back. The window's list (``callSettingList.ts``) decides
 what exists and what each setting takes, so names and values only pass through
-here. The request's Redis keys are those of :mod:`llm_bawt.ui_navigation`.
+here. ``call_action`` sends its ``call_action`` event the same way; the window
+carries it out (``callActionList.ts``). The request's Redis keys are those of :mod:`llm_bawt.ui_navigation`.
 """
 from __future__ import annotations
 
@@ -16,7 +17,9 @@ import uuid
 from llm_bawt import ui_navigation as nav
 
 EVENT_TYPE = "call_setting"
+ACTION_EVENT_TYPE = "call_action"
 MAX_TEXT = 200
+MAX_ACTION_TEXT = 4000
 #: The answer is JSON from the user's own app; this only bounds a bot's turn.
 MAX_ANSWER_CHARS = 20_000
 CLAIM_SECONDS = 4.0
@@ -28,13 +31,22 @@ UNCONFIRMED = {"error": "The device took the request but did not confirm it. Rea
 
 
 def new_event(*, bot_id: str, user_id: str, setting: str | None, value: str | None) -> dict:
+    return _event(EVENT_TYPE, bot_id, user_id, setting=setting, value=value)
+
+
+def action_event(*, bot_id: str, user_id: str, action: str, text: str | None, user_wrote: bool) -> dict:
+    """``user_wrote``: the turn has a message of the user's own. A private conversation's is never
+    saved, so there the window decides."""
+    return _event(ACTION_EVENT_TYPE, bot_id, user_id, action=action, text=text, user_wrote=user_wrote)
+
+
+def _event(kind: str, bot_id: str, user_id: str, **asked: object) -> dict:
     return {
-        "_type": EVENT_TYPE,
+        "_type": kind,
         "request_id": uuid.uuid4().hex,
         "bot_id": bot_id,
         "user_id": user_id,
-        "setting": setting,
-        "value": value,
+        **asked,
         "ts": time.time(),
         "expires_in": nav.EVENT_TTL_SECONDS,
     }

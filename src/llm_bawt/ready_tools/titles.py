@@ -22,6 +22,7 @@ TOOL_TITLES: dict[str, tuple[str, str]] = {
     "bots_role_create": ("Create a role", "Make a new tag that gives bots a job"),
     "bots_send_message": ("Message another bot", "Send a bot something to read or do"),
     "browser_check_session": ("Sign in for a check", "A short sign-in for testing the app"),
+    "call_action": ("Hang up and work the app", "End the call, open or close things, when you ask on a call"),
     "call_settings": ("Change call settings", "Volume, voice, speed and more, when you ask on a call"),
     "call_switch": ("Pass your call to another bot", "When you ask for them by name"),
     "companion_memory_search": ("Search its memories of you", "Moments and weekly notes it kept"),

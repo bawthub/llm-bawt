@@ -1,4 +1,9 @@
-"""What a bot can do to its live call: hand it over, or read and change its settings.
+"""What a bot can do to its live call: hand it over, end it, work the app it runs in, or change its settings.
+
+``call_action`` (TASK-4660) does what the user could tap: hang up, open or close
+things. Only in a turn the user themselves wrote in, and in the window running
+the signed caller's own call. Sign-in, approvals, credentials and deleting data
+don't belong in it.
 
 ``call_settings`` (TASK-4515) reaches only the window running the signed caller's
 own call; see :mod:`llm_bawt.calls.settings`.
@@ -13,12 +18,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Literal
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.calls import settings as call_setting
 from llm_bawt.calls.handover import HandoverTicket, clean_note, display_names, match_bot, turn_messages
 
-from .bot_access_identity import current_turn_trigger_message_id, signed_caller
+from .bot_access_identity import current_turn_id, current_turn_trigger_message_id, signed_caller
 from .registry import mcp
 from .task_api import BASE_URL
 from .tool_access import Access
@@ -176,3 +182,48 @@ async def call_settings(setting: str | None = None, value: str | float | None = 
     except Exception:
         log.warning("call_settings: the call's window could not be asked", exc_info=True)
         return {"error": "The app could not be reached. Read the setting again before saying it changed."}
+
+
+def _user_wrote(bot_id: str, user_id: str) -> bool:
+    from llm_bawt.delivery.user_request import user_request_id
+    from llm_bawt.utils.config import Config
+    from llm_bawt.utils.db import get_shared_engine
+
+    turn_id = current_turn_id(bot_id, user_id)
+    return bool(turn_id and user_request_id(get_shared_engine(Config()), turn_id, user_id))
+
+
+@mcp.tool(
+    access=Access.NOT_HISTORY,
+    description=(
+        "On a live call, act in the user's app when they ask. hang_up: ends the call after your goodbye. "
+        "text: write_message's words (left unsent), or a bot's name for pin_chat, add_pane, remove_pane. "
+        "Pages: ui_navigate. Claim only what it confirms."
+    ),
+)
+async def call_action(
+    action: Literal[
+        "hang_up", "stop_playback", "back", "close_popup", "open_conversations", "open_events", "open_search",
+        "write_message", "next_bot", "previous_bot", "pin_chat", "unpin_chat", "add_pane", "remove_pane",
+    ],
+    text: str | None = None,
+) -> dict:
+    """Hang up, or open, close or fill something in the app the call runs in."""
+    words = _words(text)
+    if len(words or "") > call_setting.MAX_ACTION_TEXT:
+        return {"error": f"text takes at most {call_setting.MAX_ACTION_TEXT} characters"}
+    if action in ("write_message", "pin_chat", "add_pane", "remove_pane") and not words:
+        return {"error": f"{action} needs text."}
+    try:
+        caller = signed_caller()
+    except BotAccessError as error:
+        return {"error": error.code}
+    if not caller.user_id or not await on_call(caller.user_id, caller.bot_id):
+        return {"error": "No live call between you and the user was found, so nothing was done."}
+    try:
+        return await _ask_window(call_setting.action_event(
+            bot_id=caller.bot_id, user_id=caller.user_id, action=action, text=words,
+            user_wrote=await asyncio.to_thread(_user_wrote, caller.bot_id, caller.user_id)))
+    except Exception:
+        log.warning("call_action: the call's window could not be asked", exc_info=True)
+        return {"error": "The app could not be reached. Don't say it was done."}

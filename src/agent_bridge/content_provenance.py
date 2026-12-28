@@ -72,6 +72,8 @@ def write_kind(tool_name: str, arguments: Mapping[str, Any]) -> str | None:
     if tool_name == "call_switch":
         # TASK-4241: only the caller's own request moves a call, never a page's.
         return "call"
+    if tool_name == "call_action" and action == "hang_up":
+        return "call"  # TASK-4660: nor ends one
     return None
 
 
