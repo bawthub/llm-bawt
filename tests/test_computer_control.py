@@ -159,7 +159,7 @@ def _tool(monkeypatch, reply, caller=SimpleNamespace(bot_id="vex", user_id=USER)
 
 def test_the_tool_returns_the_screenshot_for_the_signed_user(monkeypatch):
     asked = _tool(monkeypatch, {"status": "done", "computer": "desk", "changed": True, "image": JPEG})
-    async def keep(jpeg, bot, user):
+    async def keep(jpeg, bot, user, _session):
         return {"asset_id": "ma_1"}
 
     monkeypatch.setattr(computer_tools, "keep_picture", keep)

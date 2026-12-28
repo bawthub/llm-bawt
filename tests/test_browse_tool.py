@@ -13,9 +13,10 @@ import pytest
 
 from agent_bridge.computer_lock import HELD_MCP_TOOLS
 from agent_bridge.content_provenance import external_source, label_mcp_output, provenance_envelope
-from llm_bawt import browsing
-from llm_bawt.browsing import BrowseError, HiddenBrowser, SignedInBrowser, human_check
-from llm_bawt.mcp_server import browse_tools, step_pictures
+from llm_bawt.integrations import web_browse as browsing
+from llm_bawt.integrations.web_browse import BrowseError, HiddenBrowser, SignedInBrowser, human_check
+from llm_bawt.mcp_server import browse_tools
+from llm_bawt.media import step_pictures
 from llm_bawt.mcp_server.browse_tools import build_step, key_name, page_part
 
 ASSET = "ma_01ABCDEFGHJKMNPQRSTVWXYZ01"
@@ -43,7 +44,7 @@ def web(monkeypatch):
     """Use the tool with these pages: ``web(page, ...)(action=..., ...)``."""
     kept = []
 
-    async def keep(jpeg, bot, user):
+    async def keep(jpeg, bot, user, _session):
         kept.append((jpeg, bot, user))
         return {"asset_id": ASSET}
 

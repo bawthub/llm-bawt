@@ -44,13 +44,13 @@ from llm_bawt.media.bot_portraits import portrait_store
 from llm_bawt.media.clients import provider_reason
 from llm_bawt.media.db import MediaGenerationStore
 from llm_bawt.media.generation_service import MediaGenerationService
+from llm_bawt.media.step_pictures import store_picture
 from llm_bawt.utils import usage_call
 from llm_bawt.utils.config import Config
 
 from .bot_access_identity import current_turn_id, trusted_caller
 from .notify_tools import push_picture
 from .registry import mcp
-from .step_pictures import store_picture
 from .tool_access import Access
 
 logger = logging.getLogger(__name__)

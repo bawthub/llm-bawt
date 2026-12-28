@@ -11,13 +11,12 @@ import io
 import json
 import logging
 import re
+from collections.abc import Callable
 
 from llm_bawt.media import get_media_store
 from llm_bawt.media.assets import MediaAsset, shown_to
 from llm_bawt.media.store import MediaStore
 from llm_bawt.sessions.private_attachments import bot_is_private
-
-from .turn_user import current_private_session
 
 log = logging.getLogger(__name__)
 
@@ -45,11 +44,12 @@ async def store_picture(store: MediaStore, raw: bytes, mime: str, *, source: str
         private_bot_id=bot_id if private else None, private_session=private_session)
 
 
-async def keep_picture(jpeg: bytes, bot_id: str, user_id: str) -> dict[str, str]:
+async def keep_picture(jpeg: bytes, bot_id: str, user_id: str,
+                       private_session: Callable[[], str | None]) -> dict[str, str]:
     """Store a step's picture; ``{"asset_id": ...}`` to start the tool's answer with.
     A failure costs the chat its picture, never the bot its step."""
     try:
-        session = await asyncio.to_thread(current_private_session)
+        session = await asyncio.to_thread(private_session)
         store = await asyncio.to_thread(get_media_store)
         asset = await store_picture(store, jpeg, "image/jpeg", source="agent_attachment", owner=user_id,
                                     bot_id=bot_id, private_session=session)

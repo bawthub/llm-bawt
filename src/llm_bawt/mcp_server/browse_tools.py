@@ -2,7 +2,7 @@
 
 Every step's picture goes to the user's chat and only its id comes back, so a
 step costs the model a little text. ``look`` alone returns the picture itself.
-The browsers are in :mod:`llm_bawt.browsing`.
+The browsers are in :mod:`llm_bawt.integrations.web_browse`.
 """
 from __future__ import annotations
 
@@ -15,12 +15,13 @@ from mcp.server.mcpserver import Image
 from pydantic import Field
 
 from llm_bawt.bot_access import BotAccessError
-from llm_bawt.browsing import BrowseError, HiddenBrowser, SignedInBrowser, human_check
+from llm_bawt.integrations.web_browse import BrowseError, HiddenBrowser, SignedInBrowser, human_check
+from llm_bawt.media.step_pictures import as_jpeg, keep_picture
 
 from .bot_access_identity import signed_caller
 from .registry import mcp
-from .step_pictures import as_jpeg, keep_picture
 from .tool_access import Access
+from .turn_user import current_private_session
 
 log = logging.getLogger(__name__)
 
@@ -151,7 +152,7 @@ async def web_browse(
     picture = found.pop("picture", None)
     if picture:
         picture = await asyncio.to_thread(as_jpeg, picture)
-        info |= await keep_picture(picture, bot_id, caller.user_id)  # first: the chat finds its id there
+        info |= await keep_picture(picture, bot_id, caller.user_id, current_private_session)  # first: the chat finds its id there
     page = found.pop("text", None)
     new = found.pop("new_text", None)
     info |= {k: v for k, v in found.items() if v}

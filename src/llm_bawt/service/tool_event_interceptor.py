@@ -639,7 +639,7 @@ class ToolEventInterceptor:
         # envelope (the SAME shape /v1/history emits) so the live tool card
         # renders the thumbnail inline. Worker thread, so the sync SELECT is
         # fine. Failure degrades to no inline image.
-        from ..mcp_server.step_pictures import may_show, shown_pictures
+        from ..media.step_pictures import may_show, shown_pictures
 
         refs = item.get("attachments")
         # ``result`` may be a preview, cut in the middle of its JSON.

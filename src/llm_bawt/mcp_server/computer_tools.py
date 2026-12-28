@@ -23,13 +23,14 @@ from llm_bawt import computer_access
 from llm_bawt import computer_control as control
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.utils.config import Config
+from llm_bawt.media.step_pictures import keep_picture
 from llm_bawt.utils.db import get_shared_engine
 
 from .bot_access_identity import current_turn_id, signed_caller, trusted_caller
 from .bot_grant_tools import _forward
 from .registry import mcp
-from .step_pictures import keep_picture
 from .tool_access import Access
+from .turn_user import current_private_session
 from ..redis_clients import connect_async, redis_url
 
 log = logging.getLogger(__name__)
@@ -132,7 +133,7 @@ async def computer_use(
     image = control.decode_image(reply.get("image"))
     if not image:
         return [info]
-    return [await keep_picture(image, bot_id, caller.user_id) | info, Image(data=image, format="jpeg")]
+    return [await keep_picture(image, bot_id, caller.user_id, current_private_session) | info, Image(data=image, format="jpeg")]
 
 
 _ALREADY_ON = ("Computer access is already on, and any notice that it is off is out of date. Do the job now with "

@@ -21,7 +21,8 @@ from sqlmodel import Session
 
 from llm_bawt.core.base import BaseLLMBawt
 from llm_bawt.media import bot_portraits
-from llm_bawt.mcp_server import attachment_tools, media_generation_tools as tools, step_pictures
+from llm_bawt.mcp_server import attachment_tools, media_generation_tools as tools
+from llm_bawt.media import step_pictures
 from llm_bawt.mcp_server.task_images import ImageRefError
 from llm_bawt.models.message import Message
 from llm_bawt.prompts.synced_defaults import synced_body
