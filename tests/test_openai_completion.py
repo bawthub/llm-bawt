@@ -43,13 +43,10 @@ def test_measured_usage_is_returned_instead_of_the_estimate():
     assert (done.usage.prompt_tokens, done.usage.completion_tokens, done.usage.total_tokens) == (1000, 40, 1040)
 
 
-@pytest.mark.parametrize("whole_turn", [
-    {"turn_request_totals": {"input_tokens": 2200}},
-    {"turn_input_tokens": 2200},
-])
-def test_a_turn_with_several_model_calls_counts_all_their_input(whole_turn):
+def test_a_turn_with_several_model_calls_counts_all_their_input():
     done = _complete(_turn(text="Done", token_usage={
-        "input_tokens": 200, "cache_read_tokens": 1000, "output_tokens": 40, **whole_turn}))
+        "input_tokens": 200, "cache_read_tokens": 1000, "output_tokens": 40,
+        "turn_request_totals": {"input_tokens": 2200}}))
     assert (done.usage.prompt_tokens, done.usage.total_tokens) == (2200, 2240)
 
 

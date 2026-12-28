@@ -10,11 +10,19 @@ from claude_code_bridge.proxy.stream import TranslatorState, responses_to_anthro
 from claude_code_bridge.send_usage import LiveUsagePublisher
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.service.turn_usage import catalog_turn_cost, encode_token_usage
+from llm_bawt.shared import openrouter_models
 
 BASE_RATES = {"input": 2, "output": 10, "cache_read": 0.1}
 RATES = {**BASE_RATES, "cache_write": 2.5}
 REF = "gpt-6.2-sol@openai-oauth"
 THRESHOLD = 272_000
+
+
+@pytest.fixture(autouse=True)
+def published(monkeypatch):
+    """No list is fetched here; a test that needs published prices sets them."""
+    monkeypatch.setattr(openrouter_models, "_models", {})
+    monkeypatch.setattr(openrouter_models, "_refresh_at", float("inf"))
 
 
 def _catalog(pricing, threshold=THRESHOLD, *, access="openai-oauth") -> ModelCatalog:
@@ -70,6 +78,18 @@ def test_missing_rates_stay_unpriced_not_zero() -> None:
         assert out["total_cost_usd"] is None
         assert out["cost_kind"] == "none"
         assert "cost_source" not in out
+
+
+def test_subscription_model_without_catalog_rates_uses_the_published_price(monkeypatch) -> None:
+    rates = {"input": 8.0, "output": 40.0, "cache_read": 0.4, "cache_write": 10.0,
+             "tiers": [{"above": THRESHOLD, "input": 16.0, "output": 60.0, "cache_read": 0.8, "cache_write": 20.0}]}
+    monkeypatch.setattr(openrouter_models, "_models",
+                        {"openai/gpt-6.2-sol": openrouter_models.PublishedModel(rates=rates)})
+    out = _encode(_usage(), None, None)
+    assert out["total_cost_usd"] == pytest.approx(0.8 + 0.4 + 0.04)
+    assert out["cost_kind"] == "notional"
+    # The turn's sums can't say which of its requests were long.
+    assert _encode(_usage(peak=THRESHOLD + 1), None, None)["total_cost_usd"] is None
 
 
 @pytest.mark.parametrize("missing", [None, "output_tokens", "max_request_input_tokens", "unmeasured_requests"])

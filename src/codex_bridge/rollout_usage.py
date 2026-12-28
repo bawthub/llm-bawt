@@ -125,6 +125,7 @@ class RolloutTurnUsage:
     last_call: TokenCounts
     model_calls: int
     context_window: int | None = None
+    peak_input: int = 0  # the largest call's inclusive input
 
     def matches_sdk(self, sdk: TokenCounts) -> bool:
         return self.thread_total.matches_sdk(sdk) or self.turn_total.matches_sdk(sdk)
@@ -144,10 +145,18 @@ class RolloutTurnUsage:
             "total_cost_usd": None,
             "resident_tokens": last.input,
             "resident_source": RESIDENT_SOURCE,
-            # Audit only; never summed into the context gauge.
-            "turn_input_tokens": self.turn_total.input,
-            "turn_cached_input_tokens": self.turn_total.cached,
-            "turn_model_calls": self.model_calls,
+            # The whole turn, as the Claude bridge reports it: what the app prices
+            # and the Usage page counts. Never summed into the context gauge.
+            "turn_request_totals": {
+                "requests": self.model_calls,
+                "unmeasured_requests": 0,
+                "input_tokens": self.turn_total.input,
+                "cache_read_tokens": self.turn_total.cached,
+                "cache_creation_tokens": self.turn_total.cache_write,
+                "unpriced_cache_write_requests": 0,
+                "output_tokens": self.turn_total.output,
+                "max_request_input_tokens": self.peak_input,
+            },
         }
 
 
@@ -166,7 +175,7 @@ def parse_latest_turn(lines: Iterable[str]) -> RolloutTurnUsage | None:
     running: TokenCounts | None = None
     turn_end: TokenCounts | None = None
     last_call: TokenCounts | None = None
-    calls = 0
+    calls = peak = 0
     consistent = True
     context_window: int | None = None
     for line in lines:
@@ -185,7 +194,7 @@ def parse_latest_turn(lines: Iterable[str]) -> RolloutTurnUsage | None:
         if kind == "task_started":
             before_turn = running or TokenCounts()
             turn_end = last_call = None
-            calls = 0
+            calls = peak = 0
             consistent = True
             context_window = None
         elif kind == "token_count":
@@ -199,6 +208,7 @@ def parse_latest_turn(lines: Iterable[str]) -> RolloutTurnUsage | None:
                 continue
             if total != running:  # the CLI can repeat a count unchanged
                 calls += 1
+                peak = max(peak, last.input)
                 if not last.is_call() or total - (running or TokenCounts()) != last:
                     consistent = False
             running = turn_end = total
@@ -216,6 +226,7 @@ def parse_latest_turn(lines: Iterable[str]) -> RolloutTurnUsage | None:
         last_call=last_call,
         model_calls=calls,
         context_window=context_window,
+        peak_input=peak,
     )
 
 

@@ -90,7 +90,8 @@ def access_path_snapshot(catalog: Any, model_ref: str | None) -> dict[str, Any] 
 def catalog_turn_cost(usage: dict[str, Any], catalog: Any, model_ref: str | None) -> float | None:
     """API-equivalent turn cost from the serving endpoint's catalog rates, or None.
 
-    A metered endpoint without rates uses its provider's published list price.
+    An endpoint without rates uses its provider's published list price; on a
+    subscription that is what the same work would have cost on the API.
 
     Prices only the bridge's per-request sums in ``turn_request_totals``
     (``input_tokens`` includes cached tokens; ``output_tokens`` is measured
@@ -105,8 +106,12 @@ def catalog_turn_cost(usage: dict[str, Any], catalog: Any, model_ref: str | None
     endpoint = endpoint_by_ref(model_ref) if callable(endpoint_by_ref) else None
     if not isinstance(totals, dict) or endpoint is None:
         return None
-    pricing = dict(getattr(endpoint, "pricing", None) or list_rates(
-        endpoint.access_path.vendor, endpoint.access_path.auth_mechanism, endpoint.upstream_model_id) or {})
+    from ..providers.registry import access_path_billing_mode
+
+    access = endpoint.access_path
+    auth = "api-key" if access_path_billing_mode(access.key) == "subscription" else access.auth_mechanism
+    pricing = dict(getattr(endpoint, "pricing", None)
+                   or list_rates(access.vendor, auth, endpoint.upstream_model_id) or {})
     if not pricing:
         return None
     if "output_tokens" not in totals or "max_request_input_tokens" not in totals:

@@ -74,7 +74,7 @@ def _usage(measured: dict | None, request: ChatCompletionRequest, text: str) -> 
     """
     measured = measured or {}
     totals = measured.get("turn_request_totals") or {}
-    prompt = int(totals.get("input_tokens") or measured.get("turn_input_tokens") or 0) or sum(
+    prompt = int(totals.get("input_tokens") or 0) or sum(
         int(measured.get(key) or 0) for key in ("input_tokens", "cache_read_tokens", "cache_creation_tokens"))
     completion = int(measured.get("output_tokens") or 0)
     if not prompt and not completion:

@@ -103,9 +103,11 @@ def test_parse_latest_turn_tool_turn_reports_last_call_and_turn_output():
     assert usage["output_tokens"] == 2500
     assert usage["resident_tokens"] == 129116
     assert usage["resident_source"] == RESIDENT_SOURCE
-    assert usage["turn_input_tokens"] == 284116
-    assert usage["turn_cached_input_tokens"] == 268128
-    assert usage["turn_model_calls"] == 3
+    assert usage["turn_request_totals"] == {
+        "requests": 3, "unmeasured_requests": 0, "input_tokens": 284116, "cache_read_tokens": 268128,
+        "cache_creation_tokens": 0, "unpriced_cache_write_requests": 0, "output_tokens": 2500,
+        "max_request_input_tokens": 129116,
+    }
 
 
 def test_parse_latest_turn_second_turn_is_a_delta_not_the_thread_total():
