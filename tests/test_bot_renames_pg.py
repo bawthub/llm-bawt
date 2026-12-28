@@ -652,8 +652,8 @@ def test_open_windows_are_told_the_name_and_the_coming_id(rig, fresh):  # noqa: 
     asyncio.run(settings._publish_bot_profile_changed(service, fresh, renamed_from=slug))
     asyncio.run(settings._publish_bot_profile_changed(service, slug))  # that ID is no bot now
     assert told == [
-        {"_type": "bot_profile_changed", "bot_id": slug, "identity": {"name": _name(fresh), "renaming_to": fresh}},
-        {"_type": "bot_profile_changed", "bot_id": fresh, "identity": {"name": _name(fresh), "renaming_to": None},
+        {"_type": "bot_profile_changed", "bot_id": slug, "identity": {"name": _name(fresh), "default_voice": None, "renaming_to": fresh}},
+        {"_type": "bot_profile_changed", "bot_id": fresh, "identity": {"name": _name(fresh), "default_voice": None, "renaming_to": None},
          "renamed_from": slug},
         {"_type": "bot_profile_changed", "bot_id": slug},
     ]

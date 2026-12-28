@@ -333,11 +333,12 @@ def _runtime_for_event(engine, profile) -> dict[str, object] | None:
 
 
 def _identity_for_event(service, slug: str) -> dict[str, object] | None:
-    """The bot's name and the ID it is about to get, as its profile shows them; None when it is gone."""
+    """The bot's name, voice and the ID it is about to get, as its profile shows them; None when it is gone."""
     try:
         store = get_bot_profile_store(service.config)
         profile = store.get(slug)
-        return profile and {"name": profile.name, "renaming_to": _coming_ids(store.engine).get(slug)}
+        return profile and {"name": profile.name, "default_voice": profile.default_voice,
+                            "renaming_to": _coming_ids(store.engine).get(slug)}
     except Exception:
         logger.exception("Could not read the name of %s for its change event", slug)
         return None
@@ -350,7 +351,7 @@ async def _publish_bot_profile_changed(service, slug: str, runtime: dict[str, ob
     ``runtime`` is how the bot now runs (:func:`runtime_snapshot`), sent by a
     profile save so an open bot editor follows it without a refetch.
     ``renamed_from`` is the ID the bot had until now (TASK-4564); ``identity`` is
-    its name and coming ID, for an open profile editor. A person who can't see
+    its name, voice and coming ID, for an open editor. A person who can't see
     the bot gets none of this event (``viewer/projection.py``).
     """
     subscriber = service._redis_subscriber

@@ -23,7 +23,8 @@ class Voice:
 
 
 VOICES: tuple[Voice, ...] = (
-    Voice(DEFAULT_VOICE, "Marin"),
+    # The guide doesn't describe Marin; her sample's pitch is clearly a woman's.
+    Voice(DEFAULT_VOICE, "Marin", presentation="feminine"),
     Voice("pearl", "Pearl", "English", "Australian", "feminine"),
     Voice("quartz", "Quartz", "English", "Australian", "feminine"),
     Voice("ripple", "Ripple", "English", "Australian", "masculine"),
