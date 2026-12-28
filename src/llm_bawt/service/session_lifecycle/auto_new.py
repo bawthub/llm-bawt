@@ -16,6 +16,8 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 AUTO_NEW_BACKENDS = frozenset({"claude-code", "codex"})
+#: The chat outgrew its model and started over in the same thread (context_fit).
+MODEL_WINDOW = "model_window"
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,7 @@ class AutoNewDecision:
     # TASK-3394: "compact" (the previous turn ended near the threshold),
     # "idle_gap" (the session went quiet for conversation_gap_hours) or
     # "cache_expired" (TASK-3918: a person wrote after the prompt cache expired).
+    # MODEL_WINDOW keeps the thread: compact_threshold is then the model's window.
     reason: str = "compact"
     idle_seconds: float | None = None
 

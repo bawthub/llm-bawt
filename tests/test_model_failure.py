@@ -68,6 +68,15 @@ def test_a_server_that_is_up_but_silent_is_too_slow(server):
     assert mf.classify(None, OLLAMA, "Rook", "some tool broke") is None
 
 
+def test_a_chat_too_long_to_shorten_does_not_blame_speed(server):
+    """TASK-4641: the model was still summarizing the old chat, not answering."""
+    failure = mf.classify(None, OLLAMA, "Rook", SILENT, compacting=True)
+    assert failure.title == mf.NO_ROOM and "too long for it. Start a new chat" in failure.message
+    assert "slow" not in failure.message and "faster" not in failure.message
+    server["up"] = False
+    assert mf.classify(None, OLLAMA, "Rook", SILENT, compacting=True).title == mf.OFFLINE
+
+
 def test_a_turn_stopped_while_its_tool_ran_does_not_blame_the_model(server):
     """TASK-4458: the bot's time limit ended a long command; the model had answered."""
     silent = "bridge run req_1 produced no event for 20s [bridge abort: tombstoned]"

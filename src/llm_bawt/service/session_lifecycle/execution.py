@@ -360,6 +360,17 @@ class NewSessionExecution:
                     bot_id, decision.reason, decision.percent_used,
                     decision.compact_threshold, int(decision.idle_seconds or 0),
                 )
+        # Every source, commands and reopened threads included: a transcript the
+        # model can't hold can't be resumed or compacted by anyone.
+        refit = None
+        if plan is None and is_agent and not prompt_record:
+            from .context_fit import refit_to_model
+
+            thread_binding, refit = refit_to_model(
+                service, llm_bawt, thread_binding, bot_id=bot_id,
+                user_id=getattr(llm_bawt, "user_id", None) or getattr(request, "user", None) or "",
+                backend_name=backend_name, message=user_prompt,
+            )
         typed_task = (
             NewSessionExecution.typed_follow_up(user_prompt)
             if delivery_id and getattr(request, "inter_bot_typed_follow_up", False)
@@ -497,7 +508,7 @@ class NewSessionExecution:
                                   reset_scope,
                                   report_empty_seed=not (prompt_record or (
                                       plan and plan.continuity is Continuity.CLEAN)),
-                                  auto_new=plan.auto if plan else None,
+                                  auto_new=plan.auto if plan else refit,
                                   seed_size=seed_size)
 
     @staticmethod

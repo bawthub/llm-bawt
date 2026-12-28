@@ -398,6 +398,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         session_resumption = None
         if is_agent_backend:
             from .agent_new_rotation import prepare_delivery_new_binding
+            from .session_lifecycle.auto_new import MODEL_WINDOW
             from .session_lifecycle.execution import NewSessionExecution
 
             def _prepare_agent_reset(binding):
@@ -434,7 +435,8 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
             # archives, advance the bot-wide pointer before inference.
             # Reset commands need a first-transition stamp at the rotation
             # boundary; never advance this pointer on a keyed replay.
-            reset_turn = is_new_command(user_prompt) or prepared_reset.auto_new is not None
+            reset_turn = is_new_command(user_prompt) or (
+                auto_new is not None and auto_new.reason != MODEL_WINDOW)
             if (
                 session_id and not getattr(request, "inter_bot_session_policy", None)
                 and ((thread_binding or {}).get("explicit_thread") or not reset_turn)

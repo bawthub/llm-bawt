@@ -128,6 +128,10 @@ class TurnCompactions:
         last["outcome"] = item.get("compaction_outcome")
         return True
 
+    @property
+    def running(self) -> bool:
+        return bool(self.entries) and self.entries[-1]["ended_at"] is None
+
     def snapshot(self) -> list[dict[str, Any]]:
         return [dict(e) for e in self.entries]
 

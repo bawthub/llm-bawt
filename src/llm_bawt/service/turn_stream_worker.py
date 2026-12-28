@@ -492,7 +492,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 # Before the stream sees the error: both show the same message.
                 # Also when a newer message replaced this turn: its error is saved.
                 progress.model_failure = explain_model_failure(
-                    ctx.llm_bawt, str(e), tool_running=_oc_tool_calls.running)
+                    ctx.llm_bawt, str(e), tool_running=_oc_tool_calls.running,
+                    compacting=progress.compacting)
             if externally_aborted:
                 progress.cancelled = True
             elif not cancel_event.is_set():

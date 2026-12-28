@@ -41,17 +41,16 @@ otherwise the CLI's unknown-model fallback compacts large-context models early.
 
 from __future__ import annotations
 
+from agent_bridge.context_limits import (
+    compact_point,
+    largest_prompt,
+    output_reserve_for_window,
+    usable_tokens,
+)
 from agent_bridge.prompt_cache import normalize_prompt_cache_ttl
 
-#: Output reserve = window / OUTPUT_RESERVE_DIVISOR, clamped to the bounds.
-OUTPUT_RESERVE_DIVISOR = 8
-MIN_OUTPUT_TOKENS = 4_096
-MAX_OUTPUT_TOKENS = 16_384
-
-#: The CLI's own margins: it compacts at min(80%, usable - 13000) and refuses to
-#: send a prompt within 3000 of the usable space.
+#: The CLI's own margin: it compacts at min(80%, usable - 13000).
 CLI_COMPACT_MARGIN = 13_000
-CLI_BLOCKING_MARGIN = 3_000
 #: Low on purpose, so a character cap stays inside its token room.
 BASH_CHARS_PER_TOKEN = 3
 
@@ -64,15 +63,9 @@ BASH_OUTPUT_ENV = "BASH_MAX_OUTPUT_LENGTH"
 AUTO_COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
 
-def output_reserve_for_window(context_window: int) -> int:
-    """Output-token reserve that leaves a usable auto-compact threshold."""
-    return max(MIN_OUTPUT_TOKENS, min(MAX_OUTPUT_TOKENS, context_window // OUTPUT_RESERVE_DIVISOR))
-
-
 def _room_after_compact_point(context_window: int) -> int:
     """Usable tokens left past the compact point, which sits at 80% of them."""
-    usable = max(0, context_window - output_reserve_for_window(context_window))
-    return usable - usable * 4 // 5
+    return usable_tokens(context_window) - compact_point(context_window)
 
 
 def small_window_padding(context_window: int | None) -> int:
@@ -101,7 +94,7 @@ def proxy_context_window_env(context_window: int | None) -> dict[str, str]:
     if padding:
         room = _room_after_compact_point(context_window)
         env |= {
-            BLOCKING_LIMIT_ENV: str(max(1, context_window - reserve - CLI_BLOCKING_MARGIN)),
+            BLOCKING_LIMIT_ENV: str(largest_prompt(context_window)),
             # One tool result must fit in the room left past the compact point.
             MCP_OUTPUT_ENV: str(room),
             FILE_READ_OUTPUT_ENV: str(room),

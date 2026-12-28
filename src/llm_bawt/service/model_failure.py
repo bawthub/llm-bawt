@@ -137,7 +137,7 @@ def _waited(silent: re.Match[str]) -> str:
 
 
 def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str, *,
-             tool_running: bool = False) -> ModelFailure | None:
+             tool_running: bool = False, compacting: bool = False) -> ModelFailure | None:
     if tool_running and _SILENT.search(error_text):
         return None  # The turn was waiting for its tool, not for the model.
     model = route.get("upstream_model_id") or route.get("model_key")
@@ -163,6 +163,10 @@ def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str,
         return ModelFailure(OFFLINE, (
             f"{bot_name}'s model ({where}) isn't answering. Start {app or 'the model server'}, "
             f"{PICK_ANOTHER_MODEL}, {RESEND}"))
+    if silent and compacting:
+        return ModelFailure(NO_ROOM, (
+            f"{bot_name}'s model{name} couldn't shorten this chat to make room for a reply. "
+            f"The chat is too long for it. Start a new chat, {PICK_ANOTHER_MODEL}, {RESEND}"))
     if silent:
         return ModelFailure(TOO_SLOW, (
             f"{bot_name}'s model ({model}) didn't answer{waited}. It may be too slow for the computer "
@@ -170,7 +174,8 @@ def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str,
     return None
 
 
-def explain(llm_bawt: Any, error_text: str, *, tool_running: bool = False) -> ModelFailure | None:
+def explain(llm_bawt: Any, error_text: str, *, tool_running: bool = False,
+            compacting: bool = False) -> ModelFailure | None:
     """The plain message for a failed turn, or None when the model isn't the cause.
 
     May spend a few seconds asking the user's model server whether it is there,
@@ -179,7 +184,8 @@ def explain(llm_bawt: Any, error_text: str, *, tool_running: bool = False) -> Mo
     try:
         bot = getattr(llm_bawt, "bot", None)
         name = getattr(bot, "name", None) or getattr(bot, "slug", None) or "This bot"
-        return classify(llm_bawt.config, turn_route(llm_bawt), name, error_text, tool_running=tool_running)
+        return classify(llm_bawt.config, turn_route(llm_bawt), name, error_text,
+                        tool_running=tool_running, compacting=compacting)
     except Exception:  # noqa: BLE001 - the raw error is still shown
         log.warning("Could not explain a failed turn", exc_info=True)
         return None

@@ -312,7 +312,9 @@ class ToolEventInterceptor:
                         )
                     continue
                 if evt == "upstream_status":
-                    if self.compactions.observe(item, st.text_chars):
+                    changed = self.compactions.observe(item, st.text_chars)
+                    ctx.progress.compacting = self.compactions.running
+                    if changed:
                         # Text written before it must be on screen above it.
                         self.flush_text()
                         # A turn cut off before its next usage keeps the marker.

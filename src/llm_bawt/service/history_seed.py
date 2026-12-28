@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from agent_bridge.context_limits import largest_agent_seed
+
 from ..runtime_settings import configured_default
 from ..utils.token_estimate import estimate_message_tokens
 from .logging import get_service_logger
@@ -67,12 +69,16 @@ def _seed_window(llm_bawt, budget: int, seed_size=None) -> tuple[int, int] | Non
     return cap, summary_read_limit(summaries, cap)
 
 
-def _seed_budget(llm_bawt, budget: int, reserve: int) -> int:
+def _seed_budget(llm_bawt, budget: int, reserve: int, context_window: int = 0) -> int:
     """The prompt budget a seed may use (TASK-4133).
 
     An agent session compacts at its compact threshold however large the model's
-    window is, so a seed sized to a 1M window would be compacted on its first turn.
+    window is, so a seed sized to a 1M window would be compacted on its first turn. On a small
+    window its own instructions fill most of that room (TASK-4641).
     """
+    backend = getattr(getattr(llm_bawt, "bot", None), "agent_backend", "") or ""
+    if budget > 0 and context_window > 0 and backend in SEEDED_AGENT_BACKENDS:
+        budget = min(budget, largest_agent_seed(context_window))
     bot_config = getattr(getattr(llm_bawt, "client", None), "_bot_config", None) or {}
     threshold = int(bot_config.get("compact_threshold") or 0)
     if budget <= 0 or threshold <= 0:
@@ -174,7 +180,7 @@ def build_context_seed(
     context_window, effective_reserve, budget = service.config.resolve_context_budget(
         model_alias
     )
-    seed_budget = _seed_budget(llm_bawt, budget, effective_reserve)
+    seed_budget = _seed_budget(llm_bawt, budget, effective_reserve, context_window)
     if fork_from:
         llm_bawt.history_manager.load_history(session_id=session_id, fork_from=fork_from)
     elif session_id:
