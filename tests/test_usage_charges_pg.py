@@ -27,6 +27,12 @@ def conn():
         for table in ("api_balance_ledger", "utility_usage", "turn_logs"):
             connection.execute(text(f"DELETE FROM {table}"))
         connection.execute(text("DELETE FROM runtime_settings WHERE key LIKE 'provider_connection:%'"))
+        connection.execute(text("DELETE FROM access_paths"))
+        for key, vendor, auth in (("openrouter-chat", "openrouter", "api-key"), ("ollama", "local", "none"),
+                                  ("anthropic-oauth", "anthropic", "oauth")):
+            connection.execute(text("INSERT INTO access_paths (key, vendor, protocol, auth_mechanism)"
+                                    " VALUES (:key, :vendor, 'chat-completions', :auth)"),
+                               {"key": key, "vendor": vendor, "auth": auth})
         yield connection
         connection.rollback()
 

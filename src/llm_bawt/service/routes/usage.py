@@ -4,6 +4,7 @@ GET /v1/usage             all registered reports
 GET /v1/usage?provider=…  one explicit report
 GET /v1/usage?access_path=…  report for a frozen turn's route
 GET /v1/usage/spending    what this install spent over a period
+GET /v1/usage/charges    background and deleted-chat charges, by key and bot
 GET /v1/usage?bot_id=…  report for the bot's bound catalog endpoint
 PUT/DELETE /v1/usage/{provider}/balance  set/clear a user-entered API balance
 

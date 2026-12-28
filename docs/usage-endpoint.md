@@ -18,6 +18,7 @@ and the adapter registry is in
 | `PUT /v1/usage/{provider}/balance` `{"amount_usd": 157}` | Set "$X left as of now" (anchor providers only) |
 | `DELETE /v1/usage/{provider}/balance` | Clear the anchor |
 | `GET /v1/usage/spending?days=1` | Dollars this install spent: chat and background, by model and job, with provider balances. `since`/`until` take local dates or date-times; days are the user's own (`user_id`). Read by the `usage_utility_rollup` tool |
+| `GET /v1/usage/charges?start=…&end=…` | What the usage page adds to its chat turns: background and deleted-chat charges by access path, model and bot, with each path's kind and key name. At most 92 days; work by private bots is left out |
 | `GET /v1/usage/utility?days=1` | Utility-model calls per UTC day and caller |
 | `GET /v1/usage/tool-waste?days=7` | Tool-result totals per bot, protected bots left out |
 
