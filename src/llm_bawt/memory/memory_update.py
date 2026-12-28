@@ -30,6 +30,7 @@ from . import companion_memories as memories
 from . import memory_pauses
 from .cut_off_text import as_model_reads
 from .dreams import SAID_BY_USER
+from .speaker_attribution import live_voice_label
 from .read_scope import not_private_session, owner_sql
 from .summarization import _extract_json_object
 
@@ -287,7 +288,8 @@ def build_prompt(bot_id: str, user_name: str, stretch: Stretch, known: list[dict
         f"{n}. ({memories.day_told(m, stretch.zone)}) {m['what']}" + (" [leave as it is]" if is_locked(m, stretch) else "")
         for n, m in enumerate(known, 1)) or "(none yet)"
     names = {"user": user_name, "assistant": "you"}
-    said = "\n".join(f"[{n}] {names[who]}: {what}" for n, (_, who, what) in enumerate(stretch.lines, 1))
+    said = "\n".join(f"[{n}] {live_voice_label(mid, who, user=user_name) or names[who]}: {what}"
+                     for n, (mid, who, what) in enumerate(stretch.lines, 1))
     return prompt_text(PROMPT_KEY, bot_id, {
         "user": user_name, "today": f"{stretch.day:%A, %B} {stretch.day.day}, {stretch.day.year}",
         "known": listed, "conversation": said})

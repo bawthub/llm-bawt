@@ -17,6 +17,7 @@ from .bot_profile_api import http_error, read_profile, write_profile
 from .history_owner import history_caller_user
 from .registry import mcp
 from .tool_access import Access
+from ..memory.speaker_attribution import live_voice_label, live_voice_speaker
 from ..memory.storage import get_storage
 
 logger = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ def _format_bubbles(messages: list[dict]) -> tuple[str, int, bool]:
     """
     lines: list[str] = []
     for msg in messages:
-        role = (msg.get("role") or "?").upper()
+        role = live_voice_label(msg.get("id"), msg.get("role")) or (msg.get("role") or "?").upper()
         content = msg.get("content") or ""
         ts = msg.get("timestamp")
         when = ""
@@ -136,6 +137,7 @@ async def self_tail(
                 "role": m.get("role"),
                 "content": m.get("content"),
                 "timestamp": m.get("timestamp"),
+                **({"speaker": voice} if (voice := live_voice_speaker(m.get("id"), m.get("role"))) else {}),
             }
             for m in kept
         ],

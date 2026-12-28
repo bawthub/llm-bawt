@@ -29,6 +29,7 @@ from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
 from ..memory.context_selection import TOOL_RESULT_PREFIXES, is_tool_result_system
 from ..memory.dreams import without_told
 from ..memory.history import HistoryManager, Message, scope_flags
+from ..memory.speaker_attribution import live_voice_label
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
 from .initialization import OrchestratorInitializationMixin
@@ -69,13 +70,19 @@ def _mark_history_gaps(bot: Any, messages: list, *, stop: int | None) -> list:
     return messages
 
 
-def _mark_cut_off_replies(messages: list) -> list:
-    """Say after each reply that was cut off or failed partway that it was (TASK-4339).
+def _mark_past_messages(messages: list) -> list:
+    """Say which past messages aren't what their role makes them look like.
 
-    After every one, not only the last, so the cached prompt prefix keeps matching.
+    After each reply that was cut off or failed partway, that it was (TASK-4339):
+    after every one, not only the last, so the cached prompt prefix keeps matching.
+    A live voice's line on a call names it, as a user-role note: in the bot's own
+    role it would read as something the bot said (TASK-4670).
     """
     out = []
     for message in messages:
+        if label := live_voice_label(getattr(message, "db_id", None), message.role):
+            out.append(Message(role="user", content=f"[{label}] {message.content}", timestamp=message.timestamp))
+            continue
         out.append(message)
         if getattr(message, "cut_off", False):
             out.append(Message(role="user", content=prompt_text("chat.cut_off_marker")))
@@ -676,7 +683,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                     (i for i in range(len(history) - 1, -1, -1) if is_operator_turn(history[i])),
                     len(history),
                 )
-                messages.extend(_mark_cut_off_replies(history[:current]))
+                messages.extend(_mark_past_messages(history[:current]))
             messages.append(Message(role="user", content=user_content))
             return messages
 
@@ -742,7 +749,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         for before, note in selfie_notes:
             at = next(i for i, message in enumerate(messages) if message is before)
             messages.insert(at, Message(role="user", content=note))
-        return _mark_cut_off_replies(messages)
+        return _mark_past_messages(messages)
 
     def _history_messages(self) -> list[Message]:
         """The conversation so far as outbound messages, ending with this turn's."""

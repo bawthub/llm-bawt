@@ -34,6 +34,7 @@ from sqlalchemy.exc import OperationalError
 from llm_bawt.bot_access import BotAccess, BotAccessError, PartitionScope
 from llm_bawt.memory.dreams import CONTEXT_MARK
 from llm_bawt.memory.read_scope import FIND_FROM
+from llm_bawt.memory.speaker_attribution import live_voice_speaker
 from llm_bawt.recall.contracts import COULD_NOT_CHECK
 
 from .query import LEXEME, InvalidQuery, Rung, ladder, literal_param, literal_sql, parse
@@ -236,10 +237,16 @@ def _collapse(rows: Iterable[dict] | None, n: int,
             "ref": "", "id": str(row["id"]), "bot": str(row["bot"]),
             "session": row["session_id"],
             "ts": datetime.fromtimestamp(row["timestamp"], timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
-            "speaker": row["speaker"], "hits": int(row["hits"]),
+            "speaker": shown_speaker(row), "hits": int(row["hits"]),
             "also": [str(i) for i in (row["also"] or [])], "snippet": "", "matched": [],
         })
     return cards, {(card["bot"], card["session"]) for card in cards}
+
+
+def shown_speaker(row: Any) -> str:
+    """A row's speaker as a reader sees it: a live voice's line is not the bot's own (TASK-4670)."""
+    role = "assistant" if row["speaker"] == "bot" else row["speaker"]
+    return live_voice_speaker(row["id"], role) or row["speaker"]
 
 
 def _probe(term: str) -> str:

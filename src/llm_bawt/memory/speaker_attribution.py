@@ -9,6 +9,10 @@ claims to come from a bot.
 Rows with NULL authorship keep their role-based meaning: the audited backfill
 already resolved every legacy row it could prove, so NULL on a user row is the
 pre-existing (role-trusting) behaviour, not new inference.
+
+A live voice that answers calls for a bot saves what it said, and what only it
+heard, as ordinary assistant and user rows. Their ids start ``lv-``; nothing
+else tells them from the bot's own words (TASK-4670).
 """
 from __future__ import annotations
 
@@ -22,6 +26,29 @@ ASSISTANT = "assistant"
 BOT = "bot"
 TOOL = "tool"
 SYSTEM_AUTHOR_TYPE = "system"
+LIVE_VOICE_ID_PREFIX = "lv-"
+#: Who spoke a live voice's row, by its role, as the message tools and recall name it.
+_LIVE_VOICE_SPEAKERS = {ASSISTANT: "live_voice", USER: "user_to_live_voice"}
+
+
+def live_voice_speaker(message_id: Any, role: str | None) -> str | None:
+    """Who spoke a live voice's row, or None for any other row."""
+    if not str(message_id or "").startswith(LIVE_VOICE_ID_PREFIX):
+        return None
+    return _LIVE_VOICE_SPEAKERS.get(role or "")
+
+
+def live_voice_label(message_id: Any, role: str | None, *, bot: str = "you", user: str = "User") -> str | None:
+    """The same as a transcript label. ``bot`` and ``user`` are how the reader knows them."""
+    if live_voice_speaker(message_id, role) is None:
+        return None
+    return f"Live voice (speaking for {bot} on a call)" if role == ASSISTANT else f"{user} (to the live voice on a call)"
+
+
+def live_voice_sql(alias: str) -> str:
+    """:func:`live_voice_speaker` for a ``messages`` row; NULL for any other row."""
+    names = " ".join(f"WHEN '{role}' THEN '{name}'" for role, name in _LIVE_VOICE_SPEAKERS.items())
+    return f"CASE WHEN {alias}.id LIKE '{LIVE_VOICE_ID_PREFIX}%' THEN CASE {alias}.role {names} END END"
 
 
 @dataclass(frozen=True)
@@ -65,8 +92,11 @@ def speaker_of(msg: Any) -> Speaker:
     return Speaker(USER)
 
 
-def summary_label(speaker: Speaker) -> str:
+def summary_label(msg: Any) -> str:
     """Transcript label for summarization input."""
+    speaker = speaker_of(msg)
+    if voice := live_voice_label(_field(msg, "id"), _field(msg, "role"), bot="the assistant"):
+        return voice
     if speaker.kind == USER:
         return "User"
     if speaker.kind == ASSISTANT:

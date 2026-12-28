@@ -178,6 +178,6 @@ def add_call_lines(messages, engine, *, bot_id: str, session_id: str | None, use
         return messages
     if not rows:
         return messages
-    lines = "\n".join(f"{'User' if role == 'user' else 'You'}: {_clip(content, HISTORY_LINE_CHARS)}"
+    lines = "\n".join(f"{'User' if role == 'user' else 'Live voice'}: {_clip(content, HISTORY_LINE_CHARS)}"
                       for role, content in rows)
     return append_to_last_user(messages, prompt_text(NOTICE_KEY, bot_id, {"lines": lines}))

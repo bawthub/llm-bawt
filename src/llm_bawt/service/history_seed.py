@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from agent_bridge.context_limits import largest_agent_seed
 
+from ..memory.speaker_attribution import live_voice_label
 from ..runtime_settings import configured_default
 from ..utils.token_estimate import estimate_message_tokens
 from .logging import get_service_logger
@@ -255,6 +256,7 @@ def build_context_seed(
     seed_contents, trimmed_count = cap_seed_contents(
         [(m.role, m.content or "") for m in seed_msgs], seed_cap
     )
+    side_ids: set[str] = set()
     if not session_id:
         # TASK-3887: a side chat is part of the same history, as its own block.
         from .side_chat import read_side_ids, side_blocks
@@ -337,6 +339,9 @@ def build_context_seed(
                 "role": m.role,
                 "content": content,
                 "timestamp": float(getattr(m, "timestamp", 0.0) or 0.0),
+                # A side chat's block names its speakers inside.
+                **({"speaker": voice} if str(getattr(m, "session_id", None) or "") not in side_ids
+                   and (voice := live_voice_label(getattr(m, "db_id", None), m.role)) else {}),
                 "source_id": str(m.db_id) if getattr(m, "db_id", None) else None,
                 "shortened": content != (m.content or ""),
             }

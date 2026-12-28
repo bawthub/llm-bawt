@@ -85,6 +85,8 @@ def render_seed_briefing(messages: list[dict], briefing: str) -> str:
             continue
         if role == "summary":
             lines.append(content)
+        elif m.get("speaker"):  # neither the user talking to the bot nor the bot itself (TASK-4670)
+            lines.append(f"{m['speaker']}: {content}")
         elif role == "user":
             lines.append(f"User: {content}")
         elif role == "assistant":

@@ -180,7 +180,7 @@ def test_an_agent_hears_the_call_lines_since_its_last_reply(env):
     thread = env.memory.get_short_term_manager().get_or_create_active_session()
     said = notice()
     assert said.startswith("do that one\n\n")
-    assert "User: Which is faster?\nYou: The nine o'clock." in said
+    assert "User: Which is faster?\nLive voice: The nine o'clock." in said
     env.memory.add_message("assistant", "Booked.", author_entity_type="bot", author_entity_id=BOT)
     assert notice() == "do that one"
 

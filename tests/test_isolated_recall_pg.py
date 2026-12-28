@@ -67,10 +67,10 @@ class Rig:
         return session_id
 
     def add(self, content, *, at, role="assistant", author=None, author_type=None,
-            session=None, partition=None):
+            session=None, partition=None, message_id=None):
         if author is None:
             author, author_type = (USER, "user") if role == "user" else (self.bot, "bot")
-        message_id = str(uuid.uuid4())
+        message_id = message_id or str(uuid.uuid4())
         partition = partition or self.bot
         with self.engine.begin() as conn:
             ensure_bot_partitions(conn, partition)
@@ -595,3 +595,11 @@ def test_a_private_sessions_leftover_message_is_never_recalled(rig):
     with rig.engine.begin() as conn:
         conn.execute(text("UPDATE sessions SET is_private = TRUE WHERE id = :id"), {"id": session})
     assert hidden not in {row.id for row in rig.recall("zebracorn migration plan")}
+
+
+def test_a_live_voices_lines_are_quoted_as_the_live_voice(rig):
+    heard, said = (f"lv-{uuid.uuid4().hex}" for _ in range(2))
+    rig.add("When does the zanzibar ferry leave?", at=rig.now - 60, role="user", message_id=heard)
+    rig.add("The zanzibar ferry leaves at nine.", at=rig.now - 50, message_id=said)
+    speakers = {row.id: row.speaker for row in rig.recall("zanzibar ferry")}
+    assert speakers == {heard: "user_to_live_voice", said: "live_voice"}

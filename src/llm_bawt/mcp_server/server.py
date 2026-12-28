@@ -131,8 +131,8 @@ async def get_recent_context(
         max_age_seconds=3600,
         authority=authority,
     )
-    return {"messages": await storage.admin.with_dreams(
-        [m.to_dict() for m in messages], bot_id, authority.user_id)}
+    return {"messages": for_agent(await storage.admin.with_dreams(
+        [m.to_dict() for m in messages], bot_id, authority.user_id))}
 
 
 @mcp.tool(

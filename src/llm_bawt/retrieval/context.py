@@ -127,7 +127,7 @@ def _neighbor(row: dict, focus: tuple[str, ...], width: int) -> dict:
         body, truncated = _SPACE.sub(" ", content).strip(), False
     else:
         body, truncated = snippet(content, focus, width)[0], True
-    return {"id": str(row["id"]), "speaker": row["speaker"], "ts": _stamp(row["timestamp"]),
+    return {"id": str(row["id"]), "speaker": shown_speaker(row), "ts": _stamp(row["timestamp"]),
             "snippet": body, "truncated": truncated}
 
 
@@ -327,7 +327,7 @@ class MessageContext:
         resp: dict[str, Any] = {
             "status": "ok",
             "anchor": {"bot": anchor["bot"], "id": str(anchor["id"]),
-                       "session": anchor["session_id"], "speaker": anchor["speaker"],
+                       "session": anchor["session_id"], "speaker": shown_speaker(anchor),
                        "ts": _stamp(anchor["timestamp"]), "content": piece,
                        "truncated": next_offset is not None, "next_offset": next_offset},
             "neighbors": {"before": [], "after": []},

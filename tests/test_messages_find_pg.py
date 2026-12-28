@@ -435,3 +435,10 @@ def test_a_private_sessions_leftover_message_is_never_found(world):
     with world.engine.begin() as conn:
         conn.execute(text("UPDATE sessions SET is_private = TRUE WHERE id = 's_hidden'"))
     assert world.find(query="zebracorn")["status"] == "no_match"
+
+
+def test_a_live_voices_lines_are_not_the_bots_own(world):
+    said = f"lv-{uuid.uuid4().hex}"
+    world.message("pub", "s_pub", "zanzibar departs at nine", role="assistant", author=("bot", "pub"), mid=said)
+    [card] = world.find(query="zanzibar")["best"]
+    assert (card["id"], card["speaker"]) == (said, "live_voice")

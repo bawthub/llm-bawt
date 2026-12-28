@@ -162,7 +162,8 @@ class Evidence:
     truncated: bool = False
     window_kind: str = "matched"
     # Server-owned provenance so the model can order and supersede statements.
-    # `at` is UTC ISO-8601 (`...Z`); `speaker` is the stored role, never model text.
+    # `at` is UTC ISO-8601 (`...Z`); `speaker` is the stored
+    # role or author (`live_voice` for a call's live voice), never model text.
     at: str | None = None
     speaker: str | None = None
     # Id of the direct hit this record continues; None for a direct hit.
