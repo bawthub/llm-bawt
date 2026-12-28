@@ -38,6 +38,9 @@ _GROWTH = 1.3
 #: model tried from 1.2B to 3.4B failed simple requests, such as listing three fruits, that
 #: the 4.0B and 8.8B ones got right each time.
 SMALL_PARAMETERS = 3_500_000_000
+#: What a model takes once loaded at :data:`MIN_WINDOW`, at the least, to be of use to a bot.
+#: Measured on a 3.4B one, just under the line above.
+_USEFUL_BYTES = 5_000_000_000
 _PROBE_LINE = "The quick brown fox jumps over the lazy dog while the band plays on. "
 _PROBE_LINES = 64  # about a thousand tokens
 
@@ -62,6 +65,22 @@ def _probe() -> str:
 def is_small(row: Mapping[str, Any]) -> bool:
     """An unknown size is not a small one."""
     return 0 < (row.get("parameters") or 0) < SMALL_PARAMETERS
+
+
+def processor_room(memory_gb: float) -> float:
+    """The most bytes a loaded model may take without a graphics card: BawtHub and the system need the other half."""
+    return memory_gb / 2 * GB / _GROWTH
+
+
+def room_for_a_model(facts: Mapping[str, Any]) -> str | None:
+    """Where a model big enough to be useful would run here: "graphics", "computer" or nowhere.
+
+    A size the installer couldn't read is not a small one.
+    """
+    card, memory = facts.get("graphics_memory_gb"), facts.get("memory_gb")
+    if facts.get("graphics_usable") and (not card or card * GB >= _USEFUL_BYTES):
+        return "graphics"
+    return "computer" if not memory or processor_room(memory) >= _USEFUL_BYTES else None
 
 
 def _require_size(row: Mapping[str, Any], accepted: bool) -> None:
@@ -103,7 +122,7 @@ def _fit_ollama(root: str, headers: dict[str, str], row: dict, memory_gb: float 
     for size in sizes:
         got = try_size(root, headers, model, size, prompt=_probe())
         too_big = not got["loaded"] or bool(
-            got["cpu"] and memory_gb and got["bytes"] and got["bytes"] * _GROWTH > memory_gb / 2 * GB)
+            got["cpu"] and memory_gb and got["bytes"] and got["bytes"] > processor_room(memory_gb))
         # Spilling out of the graphics card is only worth it for the smallest size, which was fast enough.
         if too_big or (best is not None and got["spilled"] and not got["cpu"]):
             break

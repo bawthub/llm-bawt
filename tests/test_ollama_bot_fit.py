@@ -87,6 +87,21 @@ def test_a_model_on_the_processor_must_leave_memory_to_grow(ollama):
     assert fit(memory_gb=None, accepted=True)[1] == 64 * K  # another computer's memory is unknown
 
 
+@pytest.mark.parametrize(("facts", "place"), [
+    ({"memory_gb": 8}, None),
+    ({"memory_gb": 12}, None),  # where the smallest useful one was killed
+    ({"memory_gb": 15}, "computer"),  # sold as 16
+    ({"memory_gb": 8, "graphics_usable": True, "graphics_memory_gb": 8}, "graphics"),
+    ({"memory_gb": 8, "graphics_usable": True, "graphics_memory_gb": 4}, None),
+    ({"memory_gb": 32, "graphics_usable": True, "graphics_memory_gb": 4}, "computer"),
+    ({"memory_gb": 8, "graphics_usable": False, "graphics_memory_gb": 24}, None),
+    ({"graphics_usable": True}, "graphics"),
+    ({}, "computer"),
+])
+def test_a_computer_has_room_only_for_a_model_setup_would_accept(facts, place):
+    assert sf.room_for_a_model(facts) == place
+
+
 def test_the_list_shows_the_sized_version_instead_of_its_original():
     names = ("a:3b", "a:3b-32k", "a:3b-64k", "b:latest")
     assert list(sf.without_sized_bases({n: {} for n in names})) == ["a:3b-32k", "a:3b-64k", "b:latest"]

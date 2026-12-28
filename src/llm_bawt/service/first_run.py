@@ -106,17 +106,20 @@ def offer(config, bot_id: str, user_id: str) -> str | None:
     """The job the coordinator's hello ends by offering. Nothing starts until the person says yes.
 
     A bot on a very small model can't do that job, so its hello says how to change the model instead.
-    Null for any other bot or person than the two setup introduced, and after their first week.
+    Null for any other bot or person than the two setup introduced, after their first week, and on a
+    computer without the memory for a useful model.
     """
     from ..utils.db import get_shared_engine
+    from .ollama.bot_fit import room_for_a_model
 
     if not in_first_week(get_runtime_settings_store(config), bot_id, user_id):
         return None
     with get_shared_engine(config).connect() as conn:
         local = local_model(conn, bot_id)
-    if local:
-        return TOO_SMALL if runs_small(config, *local) else OFFERS["faster"]
-    return OFFERS["graphics" if install_facts(config).get("graphics_usable") else "computer"]
+    if local and runs_small(config, *local):
+        return TOO_SMALL
+    place = room_for_a_model(install_facts(config))
+    return OFFERS["faster" if local else place] if place else None
 
 
 def offer_in(message: str) -> str | None:
@@ -200,12 +203,21 @@ def install_facts(config) -> dict[str, Any]:
 
 
 def _facts_lines(facts: dict[str, Any]) -> str:
+    from .ollama.bot_fit import processor_room, room_for_a_model
+    from .setup_models import GB
+
     names = {"system": "System", "processor": "Processor", "memory_gb": "Memory (GB)",
              "disk_free_gb": "Free disk (GB)", "graphics": "Graphics card",
              "graphics_memory_gb": "Graphics memory (GB)"}
     lines = [f"- {label}: {facts[key]}" for key, label in names.items() if facts.get(key) is not None]
     if facts and not facts.get("graphics_usable"):
         lines.append("- No graphics card BawtHub can use")
+    place = room_for_a_model(facts)
+    if place is None:
+        lines.append("- Room for a free AI model: none. One big enough to be useful needs more memory than this computer has")
+    elif place == "computer" and facts.get("memory_gb"):
+        lines.append("- Room for a free AI model (GB, loaded with 32K of context):"
+                     f" {processor_room(facts['memory_gb']) / GB:.1f} at most")
     return "\n".join(lines) or "- Nothing was recorded"
 
 

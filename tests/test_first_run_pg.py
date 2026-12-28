@@ -17,7 +17,7 @@ from llm_bawt.service import first_run
 from llm_bawt.service.jobs.topic_reports import post_message
 from llm_bawt.service.topic_report_notice import add_app_messages
 from llm_bawt.topic_reports import store
-from llm_bawt.topic_reports.writer import TOO_SMALL
+from llm_bawt.topic_reports.writer import MORE, TOO_SMALL
 from llm_bawt.user_time_zone import user_time_zone
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
@@ -104,6 +104,19 @@ def test_nothing_yet_still_gets_a_hello_that_ends_with_an_offer(env, monkeypatch
     assert first_run.view(env.config)["started"]["topic"] is None
 
 
+@pytest.mark.parametrize("local", [False, True])
+def test_a_computer_without_the_memory_gets_a_hello_without_an_offer(env, monkeypatch, local):
+    env.settings.set_value("global", "*", first_run.FACTS_KEY, {"memory_gb": 8, "graphics_usable": False})
+    monkeypatch.setattr(first_run, "local_model", lambda conn, bot: ("ollama-anthropic", "m") if local else None)
+    monkeypatch.setattr(first_run, "runs_small", lambda config, *model: False)
+    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
+    (hello,) = chat(env)
+    assert hello.endswith(MORE) and first_run.offer_in(hello) is None
+    assert env.told(env.session()) is None
+    # Someone who asks anyway is told the same.
+    assert "- Room for a free AI model: none" in first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
+
+
 @pytest.fixture
 def on_small_model(env, monkeypatch):
     """The bot really runs on a local 3.4B model; the server's list is what says so."""
@@ -173,6 +186,7 @@ def test_guidance_lasts_a_week_for_that_bot_and_person_and_repeats_only_known_fa
         first_run.record(conn, BOT, user_id=USER, job=first_run.FirstJob(), now=datetime.now(UTC))
     said = first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
     assert "- System: Linux" in said and "- Memory (GB): 16" in said and "Voice is off here" in said
+    assert "32K of context): 6.2 at most" in said
     assert first_run.week_prompt(env.config, bot_id="other", user_id=USER) is None
     assert first_run.week_prompt(env.config, bot_id=BOT, user_id="alex") is None
     env.age(timedelta(days=8))
