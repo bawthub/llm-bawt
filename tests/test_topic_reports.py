@@ -139,7 +139,24 @@ def test_a_line_the_story_does_not_support_becomes_its_headline(text):
 ])
 def test_a_name_the_story_never_gave_becomes_its_headline(line, kept):
     told = story("Pope prays for peace", summary="A truce between Russia and Ukraine held, the US and France said.")
-    assert writer._line(line, told) == (line if kept else told.title)
+    assert writer._line(line, told, [told]) == (line if kept else told.title)
+
+
+@pytest.mark.parametrize("line,kept", [
+    ("T.J. Watt made Steelers history in Week 16 loss to Panthers.", False),
+    ("T.J. Watt made Steelers history in the loss.", False),
+    ("T.J. Watt made Steelers history in Week 16 loss to Panthers, a proud night for Pittsburgh.", False),
+    ("Watt criticized McCarthy after the Steelers lost to the Panthers in Week 16.", True),
+    ("T.J. Watt Takes Shot at Mike McCarthy After Steelers Week 16 Loss to Panthers", True),
+])
+def test_a_line_that_is_another_storys_headline_becomes_its_own(line, kept):
+    shot = story("T.J. Watt Takes Shot at Mike McCarthy After Steelers Week 16 Loss", source="HEAVY",
+                 summary="The Pittsburgh linebacker criticized his coach after the loss to the Panthers.")
+    history = story("T.J. Watt made Steelers history in Week 16 loss to Panthers", url="https://news.example/b")
+    for stories in ([shot, history], [history, shot]):
+        reply = json.dumps({"items": [{"id": stories.index(shot) + 1, "text": line}]})
+        items, *_ = writer.write(lambda _: reply, topic=SPACE, stories=stories, reported=[])
+        assert (items[0]["text"], items[0]["url"]) == (line if kept else shot.title, shot.url)
 
 
 def test_numbers_from_the_story_are_kept():

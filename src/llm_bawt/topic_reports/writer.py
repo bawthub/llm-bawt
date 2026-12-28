@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .packet import render, same_story
+from .packet import render, same_story, words
 from .sources import Story, Topic, plain
 from .titles import is_cut
 
@@ -57,7 +57,14 @@ def _names_added(line: str, told: str) -> bool:
     return False
 
 
-def _line(text: Any, story: Story) -> str:
+def _tells_another(line: str, story: Story, stories: list[Story]) -> bool:
+    """Whether ``line`` is another story's headline, which a small model puts under the wrong number."""
+    said = words(line)
+    own = len(said & words(story.title))
+    return any(same_story(line, other.title) and len(said & words(other.title)) > own for other in stories)
+
+
+def _line(text: Any, story: Story, stories: list[Story]) -> str:
     """The model's line, or the story's own headline when the line can't be trusted."""
     text = text.strip() if isinstance(text, str) else ""
     line = plain(text, MAX_LINE)
@@ -65,6 +72,8 @@ def _line(text: Any, story: Story) -> str:
         return story.title
     told = f"{story.title} {story.summary}"
     if not _numbers(line) <= _numbers(told) or _names_added(line, f"{told} {story.source}"):
+        return story.title
+    if _tells_another(line, story, stories):
         return story.title
     return line
 
@@ -129,7 +138,7 @@ def write(ask:Callable[[str], str], *, topic: Topic, stories: list[Story],
     for row in rows:
         if (story := named(row.get("id") if isinstance(row, dict) else None)) is None:
             continue
-        items.append({**headline(story), "text": _line(row.get("text"), story),
+        items.append({**headline(story), "text": _line(row.get("text"), story, stories),
                       "update": bool(reported) and row.get("update") is True, "story": story})
     if rows and not items:
         raise ReportFailed("the model named no story it was given")
