@@ -84,7 +84,7 @@ def complete_utility(
     outcome: BaseException | None = None
     response: RawCompletionResponse | None = None
     model: str | None = None
-    with utility_usage.capture() as box:
+    with utility_usage.capture(bot_id) as box:
         try:
             response = _complete_utility(request, timeout_seconds, box, caller, use_backup,
                                          response_schema)

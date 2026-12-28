@@ -238,6 +238,8 @@ class BackgroundSpendRecorder:
         if adapter is None:
             return  # no provider balance to move
         entry = {**usage, "model": self.model, "cost_source": cost_source}
+        if bot_id := utility_usage.calling_bot():
+            entry["bot_id"] = bot_id  # so a private bot's charge is never shown as nobody's (TASK-4556)
         engine = self._engine_getter()
         if engine is None or engine.dialect.name != "postgresql":
             return

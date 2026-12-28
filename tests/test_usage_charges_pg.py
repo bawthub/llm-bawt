@@ -37,17 +37,18 @@ def conn():
         connection.rollback()
 
 
-def _charge(conn, entry, cost, *, model=None, at=NOW):
+def _charge(conn, entry, cost, *, model=None, at=NOW, bot=None):
     charge_ledger_entry(
         conn, entry_id=entry, adapter=get_adapter("openrouter"), path="openrouter-chat", created_at=at,
         cost=None if cost is None else Decimal(cost), source=SOURCE_MAINTENANCE if model else SOURCE_CHAT,
-        usage_json=json.dumps({"model": model}) if model else None)
+        usage_json=json.dumps({"model": model, **({"bot_id": bot} if bot else {})}) if model else None)
 
 
-def _call(conn, bot, cost, *, model="m@openrouter-chat", at=NOW):
+def _call(conn, bot, cost, *, model="m@openrouter-chat", at=NOW, outcome="ok"):
     conn.execute(text("INSERT INTO utility_usage (created_at, caller, bot_id, model, estimated, elapsed_ms, outcome,"
-                      " cost_usd) VALUES (:at, 'title', :bot, :model, false, 1, 'ok', :cost)"),
-                 {"at": at, "bot": bot, "model": model, "cost": cost})
+                      " cost_usd) VALUES (:at, 'title', :bot, :model, :failed, 1, :outcome, :cost)"),
+                 {"at": at, "bot": bot, "model": model, "cost": cost, "outcome": outcome,
+                  "failed": outcome != "ok"})
 
 
 def _key(conn, provider, **value):
@@ -63,18 +64,30 @@ def _read(conn, bots=("robin",)):
 
 
 def test_a_call_in_both_records_counts_once_and_a_hidden_bots_calls_count_nowhere(conn):
-    for entry, bot, cost in (("a", "robin", "0.02"), ("b", None, "0.01"), ("c", "hidden", "0.5")):
-        _charge(conn, entry, cost, model="m")
+    for entry, bot, cost in (("a", "robin", "0.02"), ("b", None, "0.01")):
+        _charge(conn, entry, cost, model="m", bot=bot)
         _call(conn, bot, cost)
-    _charge(conn, "picture", "0.07", model="painter")  # pictures reach only the ledger
-    _call(conn, None, None)  # stopped before the price came: only the call record has it
-    _call(conn, "robin", 0, model="mine@ollama")
+    _charge(conn, "hidden", "0.5", model="m", bot="hidden", at=END - timedelta(seconds=1))
+    _call(conn, "hidden", "0.5", at=END + timedelta(seconds=1))  # its two records fall either side of the end
+    _charge(conn, "picture", "0.07", model="painter")
+    _charge(conn, "unmeasured", None, model="m")
     _charge(conn, "outside", "9", model="m", at=START - timedelta(seconds=1))
 
     found, rows = _read(conn)
 
-    assert rows == {("m", "robin"): (1, 0, 0.02), ("m", None): (2, 1, 0.01), ("painter", None): (1, 0, 0.07),
-                    ("mine", "robin"): (1, 0, 0.0)}
+    assert rows == {("m", "robin"): (1, 0, 0.02), ("m", None): (2, 1, 0.01), ("painter", None): (1, 0, 0.07)}
+    assert "hidden" not in str(found)
+
+
+def test_a_path_without_a_ledger_is_read_from_the_call_records(conn):
+    _call(conn, "robin", 0, model="mine@ollama")
+    _call(conn, "hidden", 0, model="mine@ollama")
+    _call(conn, None, None, model="s@anthropic-oauth")
+    _call(conn, None, None, model="s@anthropic-oauth", outcome="error")  # nothing came back: nothing to price
+
+    found, rows = _read(conn)
+
+    assert rows == {("mine", "robin"): (1, 0, 0.0), ("s", None): (1, 1, None)}
     assert "hidden" not in str(found)
 
 

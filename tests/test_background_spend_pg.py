@@ -254,3 +254,16 @@ def test_a_picture_made_outside_the_app_process_pushes_the_new_balance(rig, no_s
     assert pushed == ["openai-api"]
     asyncio.run(watcher.check())
     assert pushed == ["openai-api"]  # once per charge
+
+
+def test_a_charge_keeps_the_bot_its_call_was_made_for(rig):
+    """TASK-4556: the Usage page hides a private bot's charge by this name."""
+    from llm_bawt.service.usage import utility_usage
+
+    with utility_usage.capture("robin"):
+        _recorder(rig)(_response(ticks=1, rid="for-robin"))
+    _recorder(rig)(_response(ticks=1, rid="for-nobody"))
+
+    with rig[0].engine.connect() as conn:
+        rows = conn.execute(text("SELECT usage_json::jsonb ->> 'bot_id' FROM api_balance_ledger")).scalars().all()
+    assert sorted(rows, key=str) == [None, "robin"]

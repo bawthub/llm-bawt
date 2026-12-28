@@ -40,9 +40,9 @@ _CALL: ContextVar[dict | None] = ContextVar("utility_usage_call", default=None)
 
 
 @contextmanager
-def capture() -> Iterator[dict]:
-    """Collect provider usage reported during one utility call."""
-    box: dict = {}
+def capture(bot_id: str | None = None) -> Iterator[dict]:
+    """Collect provider usage reported during one utility call, made for ``bot_id`` if any."""
+    box: dict = {"bot_id": bot_id}
     token = _CALL.set(box)
     try:
         yield box
@@ -77,6 +77,11 @@ def note_cost(cost: Decimal | None) -> None:
     box = _CALL.get()
     if box is not None:
         box.setdefault("costs", []).append(cost)
+
+
+def calling_bot() -> str | None:
+    """The bot the open call serves, if any."""
+    return (_CALL.get() or {}).get("bot_id")
 
 
 def _text_chars(messages: Any) -> int:
