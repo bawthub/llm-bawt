@@ -44,8 +44,8 @@ from llm_bawt.media.bot_portraits import portrait_store
 from llm_bawt.media.clients import provider_reason
 from llm_bawt.media.db import MediaGenerationStore
 from llm_bawt.media.generation_service import MediaGenerationService
-from llm_bawt.service.usage import utility_usage
 from llm_bawt.sessions.private_attachments import bot_is_private
+from llm_bawt.utils import usage_call
 from llm_bawt.utils.config import Config
 
 from .bot_access_identity import current_turn_id, trusted_caller
@@ -215,7 +215,7 @@ async def generate_image(
     # 2) Generate and download through the same provider service as Studio.
     started_at = datetime.now(timezone.utc)
     try:
-        with utility_usage.capture(bot_id):  # its charge names the bot
+        with usage_call.capture(bot_id):  # its charge names the bot
             generated = await _generation_service.generate_image(
                 prompt=prompt,
                 provider=chosen.provider,

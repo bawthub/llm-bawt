@@ -80,6 +80,7 @@ def task_retro_read(body: RetroRead) -> JSONResponse:
                     whole = body.start is not None and body.task_refs is None
                     quota = read_quota_fleet(
                         conn, user=body.user_id, bots=bots, **week,
+                        access_path=snapshot["access_path"],
                         window=(body.start, body.end, result) if whole else None,
                     )
                 else:

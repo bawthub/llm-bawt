@@ -300,14 +300,19 @@ def test_quota_fleet_totals_match_whether_or_not_the_window_was_already_read(rig
             (3, None),
             (5, {"total_cost_usd": 4, "access_path": path}),
             (6, {"total_cost_usd": 1000, "access_path": path})]
-    for day, usage in rows:
+    # A second subscription's work has its own weekly limit; an unnamed account can't be told.
+    others = [("m@anthropic-oauth-2", 300), (None, 200)]
+    for day, usage, model in [*((day, usage, "m@anthropic-oauth") for day, usage in rows),
+                              *((2, {"total_cost_usd": cost, "access_path": path}, model)
+                                for model, cost in others)]:
         turn = _turn(rig.engine, bot, ended=True)
         with rig.engine.begin() as conn:
-            conn.execute(sa_text("UPDATE turn_logs SET created_at=:at, token_usage_json=:usage WHERE id=:id"),
-                         {"at": week + timedelta(days=day), "id": turn,
+            conn.execute(sa_text("UPDATE turn_logs SET created_at=:at, model=:model, token_usage_json=:usage "
+                                 "WHERE id=:id"),
+                         {"at": week + timedelta(days=day), "id": turn, "model": model,
                           "usage": json.dumps(usage) if usage else "not json"})
     scope = {"user": "fixture-user", "bots": [bot]}
-    quota = {**scope, "start": week, "end": week + timedelta(days=6)}
+    quota = {**scope, "start": week, "end": week + timedelta(days=6), "access_path": "anthropic-oauth"}
     expected = {"fleet": {"turns": 4, "priced_turns": 3, "cost_usd": "7.5"}, "truncated": False}
     with rig.engine.connect() as conn:
         assert read_quota_fleet(conn, **quota) == expected

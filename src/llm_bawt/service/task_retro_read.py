@@ -98,8 +98,11 @@ def read_retro_turns(conn, *, user, bots, links, refs=None, start=None, end=None
     return {"turns": turns, "truncated": truncated, "limit": MAX_RETRO_TURNS}
 
 
-def read_quota_fleet(conn, *, user, bots, start, end, window=None):
-    """Whole-fleet Anthropic subscription spend in [start, end), as totals.
+def read_quota_fleet(conn, *, user, bots, start, end, access_path, window=None):
+    """Whole-fleet spend on one Claude subscription in [start, end), as totals.
+
+    Each subscription has its own weekly limit, so only turns on ``access_path``,
+    the one the snapshot describes, count towards it.
 
     ``window`` is an unfiltered (start, end, read_retro_turns result) already in
     hand; only the parts of the quota week it doesn't cover are read again.
@@ -115,8 +118,8 @@ def read_quota_fleet(conn, *, user, bots, start, end, window=None):
             read = read_retro_turns(conn, user=user, bots=bots, links=[], start=gap_start, end=gap_end)
             turns += read["turns"]
             truncated = truncated or read["truncated"]
-    totals = usage_totals([t for t in turns
-                           if t["vendor"] == "anthropic" and t["billing_mode"] == "subscription"])
+    totals = usage_totals([t for t in turns if t["billing_mode"] == "subscription"
+                           and (t["model"] or "").endswith(f"@{access_path}")])
     return {"fleet": {"turns": totals["turns"], "priced_turns": totals["measured_turns"]["cost_usd"],
                       "cost_usd": totals["cost_usd"]},
             "truncated": truncated or len(turns) > MAX_RETRO_TURNS}
@@ -146,9 +149,10 @@ def read_retro_messages(conn, *, user, bots, refs=None, start=None, end=None):
 
 def cached_claude_quota():
     """Only an existing snapshot; this read never refreshes provider usage."""
+    from ..claude_accounts import DEFAULT_ACCESS_PATH, DEFAULT_PROVIDER_ID
     from .usage import get_cached
 
-    snapshot = get_cached("claude")
+    snapshot = get_cached(DEFAULT_PROVIDER_ID)
     if snapshot is None or snapshot.status != "ok" or not snapshot.fetched_at:
         return None
     for window in snapshot.limits:
@@ -156,7 +160,8 @@ def cached_claude_quota():
                 and window.used_pct is not None
                 and window.resets_at - 604800 <= snapshot.fetched_at < window.resets_at):
             return {"start": window.resets_at - 604800, "end": window.resets_at,
-                    "fetched_at": snapshot.fetched_at, "utilization_pct": window.used_pct}
+                    "fetched_at": snapshot.fetched_at, "utilization_pct": window.used_pct,
+                    "access_path": DEFAULT_ACCESS_PATH}
     return None
 
 

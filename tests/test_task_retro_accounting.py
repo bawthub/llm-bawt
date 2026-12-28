@@ -119,7 +119,8 @@ def test_read_route_skips_the_quota_week_when_asked(monkeypatch, include):
         fleet_reads.append(kwargs) or {"fleet": {}, "truncated": False}))
     monkeypatch.setattr(route, "read_retro_messages", lambda *_a, **_k: {"messages": [], "messages_truncated": False})
     monkeypatch.setattr(route, "cached_claude_quota", lambda: {
-        "start": 495200, "end": 1100000, "fetched_at": 1000000, "utilization_pct": 65})
+        "start": 495200, "end": 1100000, "fetched_at": 1000000, "utilization_pct": 65,
+        "access_path": "anthropic-oauth"})
     body = route.RetroRead(user_id="fixture-user", start="2026-11-01T00:00:00Z",
                            end="2026-11-08T00:00:00Z", include_quota=include)
     result = json.loads(route.task_retro_read(body).body)
@@ -129,6 +130,7 @@ def test_read_route_skips_the_quota_week_when_asked(monkeypatch, include):
     if include == "totals":
         assert "turns" not in quota
         assert fleet_reads[0]["window"][2]["turns"] == []
+        assert fleet_reads[0]["access_path"] == quota["access_path"] == "anthropic-oauth"
 
 
 def test_quota_uses_only_existing_snapshot_in_its_actual_reset_window(monkeypatch):
@@ -149,6 +151,7 @@ def test_quota_uses_only_existing_snapshot_in_its_actual_reset_window(monkeypatc
     monkeypatch.setattr(usage, "get_cached", cached)
     assert cached_claude_quota() == {
         "start": 495200, "end": 1100000, "fetched_at": 1000000, "utilization_pct": 65,
+        "access_path": "anthropic-oauth",
     }
     snapshot.fetched_at = 1_100_000
     assert cached_claude_quota() is None

@@ -11,8 +11,8 @@ balance still comes only from ``api_balance_ledger`` (TASK-1733); both take the
 cost of a call from the same place, the client's spend recorder.
 
 Token counts come from the provider response that the client hands to
-``report_usage``: :func:`capture` opens a per-call box and :func:`note_response`
-fills it. A call whose provider reported nothing is stored with an estimate and
+``report_usage``: ``capture`` (utils/usage_call.py) opens a per-call box and
+:func:`note_response` fills it. A call whose provider reported nothing is stored with an estimate and
 ``estimated=true``. ``cost_usd`` is NULL when the cost is unknown, never 0; 0
 means a local model. No prompt, query, evidence or completion text is stored.
 """
@@ -22,7 +22,6 @@ from __future__ import annotations
 import logging
 import time
 from contextlib import contextmanager
-from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Iterator
@@ -30,24 +29,12 @@ from typing import Any, Iterator
 from sqlalchemy import text
 
 from ...utils.provider_errors import is_timeout
+from ...utils.usage_call import CALL, capture
 
 logger = logging.getLogger(__name__)
 
 TOKEN_KEYS = ("input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens")
 MAX_ROLLUP_DAYS = 90
-
-_CALL: ContextVar[dict | None] = ContextVar("utility_usage_call", default=None)
-
-
-@contextmanager
-def capture(bot_id: str | None = None) -> Iterator[dict]:
-    """Collect provider usage reported during one utility call, made for ``bot_id`` if any."""
-    box: dict = {"bot_id": bot_id}
-    token = _CALL.set(box)
-    try:
-        yield box
-    finally:
-        _CALL.reset(token)
 
 
 def note_response(response: Any) -> None:
@@ -56,7 +43,7 @@ def note_response(response: Any) -> None:
     Summed, so a client that makes more than one request for a call counts all
     of them. Never raises.
     """
-    box = _CALL.get()
+    box = CALL.get()
     if box is None or response is None:
         return
     try:
@@ -74,14 +61,14 @@ def note_response(response: Any) -> None:
 
 def note_cost(cost: Decimal | None) -> None:
     """Add one response's cost to the open call, if any; None is an unknown cost."""
-    box = _CALL.get()
+    box = CALL.get()
     if box is not None:
         box.setdefault("costs", []).append(cost)
 
 
 def calling_bot() -> str | None:
     """The bot the open call serves, if any."""
-    return (_CALL.get() or {}).get("bot_id")
+    return (CALL.get() or {}).get("bot_id")
 
 
 def _text_chars(messages: Any) -> int:
@@ -96,7 +83,7 @@ def job_call(job: str, model: str | None, messages: Any, bot_id: str | None = No
     names the caller and writes its own row) this records nothing, so no call
     is counted twice.
     """
-    if _CALL.get() is not None:
+    if CALL.get() is not None:
         yield {}
         return
     start = time.perf_counter()
