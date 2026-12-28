@@ -148,9 +148,11 @@ def _normalize(models: Iterable[object]) -> list[dict[str, Any]]:
             size = item.get(fact)
             if isinstance(size, int) and not isinstance(size, bool) and size > 0:
                 row[fact] = size
-        for fact in ("tools", "remote"):
-            if item.get(fact) is True:
-                row[fact] = True
+        if item.get("tools") is True:
+            row["tools"] = True
+        # False is an answer too: it runs on the connected server (TASK-4640).
+        if isinstance(item.get("remote"), bool):
+            row["remote"] = item["remote"]
         normalized.append(row)
     return normalized
 

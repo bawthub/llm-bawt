@@ -482,12 +482,15 @@ def test_discovery_lists_chat_models_with_context(monkeypatch, path_url):
          "capabilities": ["completion", "tools"]},
         {"name": "nomic-embed", "details": {}, "capabilities": ["embedding"]},
         {"name": "old:7b", "details": {"parameter_size": "7B"}},
+        # A copy of a cloud model: only remote_host says it runs elsewhere (TASK-4640).
+        {"name": "my-copy", "remote_host": "https://ollama.example:443", "details": {}},
     ]}
     seen = []
     monkeypatch.setattr(model_discovery.httpx, "get", lambda url, **_k: seen.append(url) or _Response(payload=tags))
     shows = {
         "qwen:27b": {"parameters": "temperature 1\nnum_ctx                        65536", "model_info": {"q.context_length": 262144}},
         "old:7b": {"model_info": {"llama.context_length": 8192}},
+        "my-copy": {"model_info": {"llama.context_length": 8192}},
     }
     monkeypatch.setattr(
         model_discovery.httpx, "post",
@@ -497,9 +500,10 @@ def test_discovery_lists_chat_models_with_context(monkeypatch, path_url):
     assert seen == ["http://box:11434/api/tags", "http://box:11434/api/ps"]
     assert rows == [
         {"id": "qwen:27b", "description": "27B · Q4_K_M", "context_length": 65536, "context_max": 262144,
-         "parameters": 27_000_000_000, "tools": True},
+         "parameters": 27_000_000_000, "tools": True, "remote": False},
         {"id": "old:7b", "description": "7B", "context_length": 8192, "context_estimated": True, "context_max": 8192,
-         "parameters": 7_000_000_000},
+         "parameters": 7_000_000_000, "remote": False},
+        {"id": "my-copy", "description": "", "context_length": 8192, "context_estimated": True, "remote": True},
     ]
 
 
@@ -516,7 +520,7 @@ def test_discovery_estimates_when_show_fails(monkeypatch, path_url):
     monkeypatch.setattr(model_discovery.httpx, "get", lambda *_a, **_k: _Response(payload=tags))
     monkeypatch.setattr(model_discovery.httpx, "post", lambda *_a, **_k: _Response(status=500))
     rows = OllamaDiscoveryProvider(SimpleNamespace(OLLAMA_URL="x")).fetch()
-    assert rows == [{"id": "m", "description": "", "context_length": 4096, "context_estimated": True}]
+    assert rows == [{"id": "m", "description": "", "context_length": 4096, "context_estimated": True, "remote": False}]
 
 
 def test_discovery_never_offers_the_models_maximum(monkeypatch, path_url):
@@ -531,8 +535,8 @@ def test_discovery_never_offers_the_models_maximum(monkeypatch, path_url):
                         lambda *_a, **_k: _Response(payload={"model_info": {"q.context_length": 1048576}}))
     rows = OllamaDiscoveryProvider(SimpleNamespace(OLLAMA_URL="x")).fetch()
     assert rows == [
-        {"id": "ns/Big:IQ3", "description": "", "context_length": 65536, "context_max": 1048576},
-        {"id": "idle", "description": "", "context_length": 32768, "context_estimated": True, "context_max": 1048576},
+        {"id": "ns/Big:IQ3", "description": "", "context_length": 65536, "context_max": 1048576, "remote": False},
+        {"id": "idle", "description": "", "context_length": 32768, "context_estimated": True, "context_max": 1048576, "remote": False},
     ]
 
 
