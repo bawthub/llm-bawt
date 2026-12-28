@@ -37,7 +37,7 @@ APPLY_PATCH_HEADER = "x-llm-bawt-apply-patch"
 APPLY_PATCH_TOOL = "apply_patch"
 REPLACED_TOOLS = frozenset({"Edit", "Write", "MultiEdit"})
 
-_ID_RE = re.compile(r"^(?P<call>.+)__ap(?:(?P<i>\d+)of(?P<n>\d+)|err)$")
+PATCH_MEMBER_ID = re.compile(r"^(?P<call>.+)__ap(?:(?P<i>\d+)of(?P<n>\d+)|err)$")
 
 APPLY_PATCH_GRAMMAR = r"""start: begin_patch hunk+ end_patch
 begin_patch: "*** Begin Patch" LF
@@ -430,7 +430,7 @@ def patch_from_function_arguments(raw: str) -> str:
 # ── history: native blocks → one apply_patch call/output ─────────────────────
 
 def group_call_id(tool_use_id: str) -> str | None:
-    m = _ID_RE.match(tool_use_id or "")
+    m = PATCH_MEMBER_ID.match(tool_use_id or "")
     return m.group("call") if m else None
 
 

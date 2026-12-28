@@ -20,6 +20,7 @@ import uuid
 from typing import Any
 
 from . import sse_frames as frames
+from .apply_patch import PATCH_MEMBER_ID
 
 _TAIL = re.compile(r"^(?P<upstream>.*)__u(?P<nonce>[0-9a-f]{16})$", re.DOTALL)
 
@@ -37,7 +38,37 @@ def with_upstream_ids(body: dict[str, Any]) -> dict[str, Any]:
     """The request with the host's own ids back; ``body`` is left untouched."""
     used: set[str] = set()
     upstream: dict[str, str] = {}
+    patches: dict[str, tuple[str, int, str]] = {}  # host id → (id sent, last member, member count)
     messages: list[Any] = []
+
+    def unused(original: str, nonce: str) -> str:
+        return f"call_{nonce}" if original in used else original
+
+    def host_id(call_id: str) -> str:
+        tail = _TAIL.match(call_id)
+        original = tail["upstream"] if tail else call_id
+        patch = PATCH_MEMBER_ID.match(original)
+        call = patch["call"] if patch else original
+        if not tail:
+            used.add(call)
+            patches.pop(call, None)
+            return call_id
+        if not patch or patch["i"] is None:
+            sent = unused(call, tail["nonce"])
+            patches.pop(call, None)
+        else:
+            # One patch is one call to the host, so its files share an id. They
+            # arrive in order: a file number that doesn't go up is a new patch.
+            index, count = int(patch["i"]), patch["n"]
+            current = patches.get(call)
+            if current and current[1] < index and current[2] == count:
+                sent = current[0]
+            else:
+                sent = unused(call, tail["nonce"])
+            patches[call] = (sent, index, count)
+        used.add(sent)
+        return sent + original[len(call):]
+
     for message in body.get("messages") or []:
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, list):
@@ -48,11 +79,10 @@ def with_upstream_ids(body: dict[str, Any]) -> dict[str, Any]:
             kind = block.get("type") if isinstance(block, dict) else None
             if kind == "tool_use" and isinstance(block.get("id"), str):
                 call_id = block["id"]
-                if tail := _TAIL.match(call_id):
-                    original = tail["upstream"]
-                    upstream[call_id] = f"call_{tail['nonce']}" if original in used else original
-                    block = {**block, "id": upstream[call_id]}
-                used.add(block["id"])
+                sent_id = host_id(call_id)
+                if sent_id != call_id:
+                    upstream[call_id] = sent_id
+                    block = {**block, "id": sent_id}
             elif kind == "tool_result" and block.get("tool_use_id") in upstream:
                 block = {**block, "tool_use_id": upstream[block["tool_use_id"]]}
             blocks.append(block)

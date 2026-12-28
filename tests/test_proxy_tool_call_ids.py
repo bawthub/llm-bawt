@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 
 from claude_code_bridge.proxy import routes
+from claude_code_bridge.proxy.apply_patch import rewrite_history
 from claude_code_bridge.proxy.tool_call_ids import with_upstream_ids
 from tests.test_proxy_truncated_tools import adapter_source
 
@@ -80,3 +81,42 @@ def test_an_old_id_is_not_given_to_a_later_call():
     assert messages[:2] == before["messages"][:2]
     assert messages[2]["content"][0]["id"] == messages[3]["content"][0]["tool_use_id"] == "call_" + "a" * 16
     assert body == before
+
+
+def _patch(call, files, nonce):
+    """One patch as the transcript holds it: a block per file, each with its own tail."""
+    ids = [f"{call}__ap{i}of{files}__u{nonce}{i:015x}" for i in range(files)]
+    return [
+        dict(role="assistant", content=[
+            dict(type="tool_use", id=tool_id, name="Write", input=dict(file_path=f"/w/{nonce}{i}", content="x\n"))
+            for i, tool_id in enumerate(ids)]),
+        dict(role="user", content=[
+            dict(type="tool_result", tool_use_id=tool_id, content=f"wrote {nonce}{i}")
+            for i, tool_id in enumerate(ids)]),
+    ]
+
+
+@pytest.mark.parametrize("files", [(2, 2), (2, 3), (1, 1), (3, 1)])
+def test_a_repeated_patch_id_stays_one_call_per_patch(files):
+    history = [*_patch("same", files[0], "a"), *_patch("same", files[1], "b")]
+    messages, patches = rewrite_history(with_upstream_ids(dict(messages=history))["messages"])
+    assert [len(m["content"]) for m in messages] == [1, 1, 1, 1]
+    first, first_result, second, second_result = [m["content"][0] for m in messages]
+    assert first["id"] == first_result["tool_use_id"] == "same"
+    assert second["id"] == second_result["tool_use_id"] == "call_b" + "0" * 15
+    assert patches == {first["id"], second["id"]}
+    for block, mine, other, count in ((first, "a", "b", files[0]), (second, "b", "a", files[1])):
+        text = json.dumps(block["input"])
+        assert all(f"/w/{mine}{i}" in text for i in range(count))
+        assert f"/w/{other}" not in text
+
+
+def test_a_patch_id_already_used_by_another_tool_or_a_failed_patch_is_not_reused():
+    def call(tool_id):
+        return dict(role="assistant", content=[dict(type="tool_use", id=tool_id, name="Bash", input={})])
+
+    history = [call("same__u" + "a" * 16), call("same__aperr__u" + "b" * 16), *_patch("same", 2, "c")]
+    messages = with_upstream_ids(dict(messages=history))["messages"]
+    sent = [block["id"] for message in messages[:3] for block in message["content"]]
+    group = "call_c" + "0" * 15
+    assert sent == ["same", "call_" + "b" * 16 + "__aperr", f"{group}__ap0of2", f"{group}__ap1of2"]
