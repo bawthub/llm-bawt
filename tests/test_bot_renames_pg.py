@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 import uuid
 from types import SimpleNamespace
@@ -102,6 +103,26 @@ def test_a_new_name_is_saved_at_once_and_the_id_follows_when_idle(rig, fresh):  
     _message(rig, slug)
     assert bot_renames.settle(rig.engine, rename) == 1
     assert _rows(rig, "SELECT DISTINCT bot_id FROM messages") == [(sanitize_table_name(fresh),)]
+
+
+def test_an_open_conversation_goes_on_in_a_session_that_knows_the_new_id(rig, fresh):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    keys = {"agent_session_keys": {"claude_code": "sdk-1"}, "agent_session_key_models": {"claude_code": "m"}}
+    before = {"open": ("active", keys | {"title": "Plans"}), "old": ("archived", keys),
+              "side": ("active", keys | {"side_of": "open"}), "unused": ("active", {})}
+    with rig.engine.begin() as conn:
+        for name, (status, meta) in before.items():
+            conn.execute(text("INSERT INTO sessions (id, bot_id, user_id, status, session_metadata) "
+                              "VALUES (:id, :b, :u, :s, CAST(:m AS jsonb))"),
+                         {"id": f"{fresh}-{name}", "b": slug, "u": name, "s": status, "m": json.dumps(meta)})
+    _rename(rig, slug, _name(fresh))
+    _move(rig)
+    after = dict(_rows(rig, "SELECT user_id, session_metadata FROM sessions WHERE bot_id=:b", b=fresh))
+    assert after["open"].pop("agent_session_released"), "its own messages are loaded into the new session"
+    assert after["open"] == {"title": "Plans"}
+    assert {name: after[name] for name in ("old", "side", "unused")} == {
+        name: before[name][1] for name in ("old", "side", "unused")}
 
 
 @pytest.mark.parametrize("taken", ["other", "spelled differently", "earlier", "a job's", "coming"])

@@ -269,6 +269,22 @@ def _update_values(conn, params: dict[str, str]) -> None:
                  {"old": json.dumps(params["slug"]), "new": json.dumps(params["new_slug"])})
 
 
+def _start_sessions_fresh(conn, new_slug: str) -> None:
+    """The bot's open conversations go on from their own messages, in a new provider session.
+
+    An agent keeps the instructions its provider session started with, and those
+    name the bot's old ID. Side chats go with their short life. The marker is the
+    one a deleted transcript leaves (``release_agent_sessions``).
+    """
+    conn.execute(text("""
+        UPDATE sessions
+        SET session_metadata = (session_metadata - 'agent_session_keys' - 'agent_session_key_models')
+            || jsonb_build_object('agent_session_released', jsonb_build_object('at', CURRENT_TIMESTAMP))
+        WHERE bot_id = :new_slug AND status = 'active'
+          AND session_metadata ? 'agent_session_keys' AND session_metadata->>'side_of' IS NULL
+    """), {"new_slug": new_slug})
+
+
 def move(engine, rename: Rename, last_step: Callable[[], None] = lambda: None) -> dict[str, int]:
     """Give the bot its new ID, with everything it has, in one transaction.
 
@@ -355,6 +371,7 @@ def _move_in_snapshot(raw, rename: Rename, last_step: Callable[[], None]) -> dic
                 key = f"{target[0]}.{target[1]}"
                 moved[key] = moved.get(key, 0) + n
         _update_values(conn, params)
+        _start_sessions_fresh(conn, new)
         conn.execute(text("INSERT INTO bot_slug_aliases (old_slug, bot_slug, reason, renamed_from) "
                           "VALUES (:storage, :new_slug, :reason, :slug)"),
                      {k: params[k] for k in ("storage", "new_slug", "slug")} | {"reason": ALIAS_REASON})
