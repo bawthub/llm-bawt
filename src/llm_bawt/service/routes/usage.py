@@ -15,12 +15,13 @@ path/bot query echoes the resolved ``access_path_key``.
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel
 
 from ..dependencies import get_service
 from ..usage import (AllUsage, ProviderUsage, clear_balance, get_adapter, get_all, get_usage,
@@ -35,6 +36,7 @@ router = APIRouter()
 # NUMERIC(18, 8) holds under 10**10; a larger "balance" is a typo, not credit.
 MAX_BALANCE_USD = Decimal(10) ** 9
 MAX_CREDITS = 20
+MAX_CHARGES_DAYS = 92
 MAX_EXPIRY = 4102444800  # the year 2100
 
 
@@ -100,6 +102,25 @@ async def get_spending(
 
     report, paid = await asyncio.to_thread(read)
     return {**report, "balances": await spending.balances(paid), "notes": list(spending.NOTES)}
+
+
+@router.get("/v1/usage/charges", tags=["Usage"])
+def get_charges(start: AwareDatetime, end: AwareDatetime) -> dict[str, Any]:
+    """Who pays for each access path, and background and deleted-chat charges, for the Usage page (TASK-4556)."""
+    from ...bot_tags import BehaviorTag, BotTags
+    from ..usage.charges import charges
+
+    if not timedelta(0) < end - start <= timedelta(days=MAX_CHARGES_DAYS):
+        raise HTTPException(status_code=400, detail=f"The period must be positive and at most {MAX_CHARGES_DAYS} days")
+    tags = BotTags().snapshot()
+    if not tags.available:
+        raise HTTPException(status_code=503, detail="Bot visibility unavailable")
+    engine = get_service()._turn_log_store.engine
+    if engine is None or engine.dialect.name != "postgresql":
+        raise HTTPException(status_code=503, detail="Charges need the PostgreSQL store")
+    bots = [bot for bot in tags.known_bots if not tags.has(bot, BehaviorTag.PRIVATE)]
+    with engine.connect() as conn:
+        return charges(conn, start=start, end=end, bots=bots)
 
 
 def tool_waste_report(conn, days: int) -> dict[str, Any]:

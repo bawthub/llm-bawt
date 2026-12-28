@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import hmac
 import json
+from collections import Counter
 from collections.abc import Iterator
 from typing import Any
 
@@ -76,6 +77,22 @@ def described(provider_id: str, record: ConnectionRecord | None) -> dict[str, An
 def names(conn: Any) -> dict[str, str]:
     """Every key's name by its permanent id, removed ones too: their past cost still has a name."""
     return {provider: name_of(provider, record) for provider, record in _rows(conn).items()}
+
+
+def path_keys(conn: Any) -> dict[str, dict[str, str | None]]:
+    """Access path -> the key that pays it: its name, and since when it has been connected.
+
+    The name is None for a provider's only, unnamed key. A charge from before
+    ``connected_at`` was paid by a key this one replaced.
+    """
+    rows = _rows(conn)
+    several = Counter(api_key_provider(provider)[0] for provider in rows)
+    out = {}
+    for provider, record in rows.items():
+        named = several[api_key_provider(provider)[0]] > 1 or name_meta(record)
+        key = {"name": name_of(provider, record) if named else None, "connected_at": record.connected_at}
+        out.update(dict.fromkeys(access_paths(provider), key))
+    return out
 
 
 def _rows(conn: Any) -> dict[str, ConnectionRecord]:
