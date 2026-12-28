@@ -252,14 +252,12 @@ def test_retro_read_exact_turn_union_deduplicates_and_never_returns_content(rig)
                                         "cache_creation_tokens": 10, "requests": 2}})})
     link = {"bot_id": bot, "trigger_message_id": "retro-trigger", "task_ref": "cm-retro"}
     with rig.engine.connect() as conn:
-        result = read_retro_turns(conn, user="fixture-user", bots=[bot],
+        result = read_retro_turns(conn, bots=[bot],
                                   links=[link, link], refs=["TASK-2019", "cm-retro"])
-        invisible = read_retro_turns(conn, user="other-user", bots=[bot], links=[link], refs=["cm-retro"])
     assert result["truncated"] is False and len(result["turns"]) == 1
     row = result["turns"][0]
     assert row["task_ref"] == "cm-retro" and row["attribution_source"] == "task_turn_link"
     assert row["fresh_input_tokens"] == 20 and row["cost_usd"] == "1.23"
-    assert invisible["turns"] == []
     assert not (set(row) & {"user_prompt", "request_json", "response_text", "tool_calls_json"})
 
 
@@ -268,18 +266,22 @@ def test_retro_read_half_open_week_and_ambiguous_links(rig):
 
     bot = rig.bot()
     turn = _turn(rig.engine, bot, ended=True)
+    theirs = _turn(rig.engine, bot, ended=True)
     start = datetime(2026, 11, 1, tzinfo=timezone.utc)
     end = start + timedelta(days=7)
     with rig.engine.begin() as conn:
         conn.execute(sa_text("UPDATE turn_logs SET created_at=:at, trigger_message_id='multi' WHERE id=:id"),
                      {"at": start, "id": turn})
+        # Usage covers every user of the installation.
+        conn.execute(sa_text("UPDATE turn_logs SET created_at=:at, user_id='other-user' WHERE id=:id"),
+                     {"at": start + timedelta(days=1), "id": theirs})
     links = [{"bot_id": bot, "trigger_message_id": "multi", "task_ref": ref}
              for ref in ("cm-first", "cm-second")]
     with rig.engine.connect() as conn:
-        result = read_retro_turns(conn, user="fixture-user", bots=[bot], links=links, start=start, end=end)
-        excluded = read_retro_turns(conn, user="fixture-user", bots=[bot], links=links,
+        result = read_retro_turns(conn, bots=[bot], links=links, start=start, end=end)
+        excluded = read_retro_turns(conn, bots=[bot], links=links,
                                     start=start - timedelta(days=7), end=start)
-    assert len(result["turns"]) == 1
+    assert [row["id"] for row in result["turns"]] == [turn, theirs]
     assert result["turns"][0]["task_ref"] is None
     assert result["turns"][0]["attribution_source"] == "ambiguous"
     assert excluded["turns"] == []
@@ -311,7 +313,7 @@ def test_quota_fleet_totals_match_whether_or_not_the_window_was_already_read(rig
                                  "WHERE id=:id"),
                          {"at": week + timedelta(days=day), "id": turn, "model": model,
                           "usage": json.dumps(usage) if usage else "not json"})
-    scope = {"user": "fixture-user", "bots": [bot]}
+    scope = {"bots": [bot]}
     quota = {**scope, "start": week, "end": week + timedelta(days=6), "access_path": "anthropic-oauth"}
     expected = {"fleet": {"turns": 4, "priced_turns": 3, "cost_usd": "7.5"}, "truncated": False}
     with rig.engine.connect() as conn:
@@ -323,7 +325,7 @@ def test_quota_fleet_totals_match_whether_or_not_the_window_was_already_read(rig
             assert read_quota_fleet(conn, **quota, window=(start, end, read)) == expected
 
 
-def test_retro_messages_include_structured_steers_but_not_other_users(rig):
+def test_retro_messages_include_structured_steers_from_every_user(rig):
     from llm_bawt.service.task_retro_read import read_retro_messages
 
     sender, target = rig.bot(), rig.bot()
@@ -332,10 +334,12 @@ def test_retro_messages_include_structured_steers_but_not_other_users(rig):
     with rig.engine.begin() as conn:
         conn.execute(sa_text("UPDATE inter_bot_deliveries SET target_turn_id=:t WHERE id=:d"),
                      {"t": start.turn_id, "d": steer.id})
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET payload_json="
+                             "jsonb_set(CAST(payload_json AS jsonb), '{user}', '\"other-user\"') WHERE id=:d"),
+                     {"d": steer.id})
     with rig.engine.connect() as conn:
-        found = read_retro_messages(conn, user="fixture-user", bots=[sender, target], refs=["TASK-2019"])
-        invisible = read_retro_messages(conn, user="wrong", bots=[sender, target], refs=["TASK-2019"])
-        private_target = read_retro_messages(conn, user="fixture-user", bots=[sender], refs=["TASK-2019"])
+        found = read_retro_messages(conn, bots=[sender, target], refs=["TASK-2019"])
+        private_target = read_retro_messages(conn, bots=[sender], refs=["TASK-2019"])
     assert {row["id"] for row in found["messages"]} == {start.id, steer.id}
     assert found["messages_truncated"] is False
-    assert invisible["messages"] == private_target["messages"] == []
+    assert private_target["messages"] == []

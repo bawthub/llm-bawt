@@ -27,7 +27,8 @@ class RetroLink(BaseModel):
 
 class RetroRead(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    user_id: str = Field(min_length=1, max_length=128)
+    # Released BawtHub builds still send this. Usage covers every user, so it is ignored.
+    user_id: str | None = None
     links: list[RetroLink] = Field(default_factory=list, max_length=MAX_RETRO_LINKS)
     task_refs: list[str] | None = Field(default=None, min_length=1, max_length=2)
     start: AwareDatetime | None = None
@@ -44,8 +45,6 @@ class RetroRead(BaseModel):
             raise ValueError("window must be positive and at most seven days")
         if self.start is None and self.task_refs is None:
             raise ValueError("a task or bounded week is required")
-        if not self.user_id.strip():
-            raise ValueError("user_id must not be blank")
         return self
 
 
@@ -64,11 +63,11 @@ def task_retro_read(body: RetroRead) -> JSONResponse:
             from sqlalchemy import text
             conn.execute(text("SET LOCAL statement_timeout = '15000ms'"))
             result = read_retro_turns(
-                conn, user=body.user_id, bots=bots, links=links, refs=body.task_refs,
+                conn, bots=bots, links=links, refs=body.task_refs,
                 start=body.start, end=body.end,
             )
             result.update(read_retro_messages(
-                conn, user=body.user_id, bots=bots, refs=body.task_refs,
+                conn, bots=bots, refs=body.task_refs,
                 start=body.start, end=body.end,
             ))
             snapshot = cached_claude_quota() if body.include_quota else None
@@ -79,13 +78,13 @@ def task_retro_read(body: RetroRead) -> JSONResponse:
                 if body.include_quota == "totals":
                     whole = body.start is not None and body.task_refs is None
                     quota = read_quota_fleet(
-                        conn, user=body.user_id, bots=bots, **week,
+                        conn, bots=bots, **week,
                         access_path=snapshot["access_path"],
                         window=(body.start, body.end, result) if whole else None,
                     )
                 else:
-                    quota = read_retro_turns(conn, user=body.user_id, bots=bots, links=links, **week)
-                result["claude_quota"] = {**snapshot, **quota, "basis": "recorded_visible_user_fleet"}
+                    quota = read_retro_turns(conn, bots=bots, links=links, **week)
+                result["claude_quota"] = {**snapshot, **quota, "basis": "recorded_fleet"}
     except SQLAlchemyError as exc:
         raise HTTPException(503, "Task usage temporarily unavailable") from exc
     # The payload is large: render it here, in the threadpool this sync handler

@@ -43,7 +43,7 @@ _READ = text("""
         CASE WHEN t.token_usage_json IS JSON OBJECT THEN CAST(t.token_usage_json AS json) END
     ) AS u(access_path json, turn_request_totals json, total_cost_usd json,
            output_tokens json, cost_source json, usage_status json) ON true
-    WHERE t.user_id=:user AND t.bot_id=ANY(CAST(:bots AS text[]))
+    WHERE t.bot_id=ANY(CAST(:bots AS text[]))
       AND t.status <> 'reserved'
       AND (CAST(:start AS timestamptz) IS NULL OR t.created_at>=CAST(:start AS timestamptz))
       AND (CAST(:end AS timestamptz) IS NULL OR t.created_at<CAST(:end AS timestamptz))
@@ -71,10 +71,11 @@ def attribution(row):
     return ref, source or "unattributed"
 
 
-def read_retro_turns(conn, *, user, bots, links, refs=None, start=None, end=None):
+def read_retro_turns(conn, *, bots, links, refs=None, start=None, end=None):
+    """Every user's turns: usage is the installation's, not the viewer's."""
     conn.execute(_PARALLEL)
     rows = conn.execute(_READ, {
-        "user": user, "bots": bots, "links": json.dumps(links),
+        "bots": bots, "links": json.dumps(links),
         "refs": refs, "start": start, "end": end, "limit": MAX_RETRO_TURNS + 1,
     }).mappings().all()
     truncated = len(rows) > MAX_RETRO_TURNS
@@ -98,7 +99,7 @@ def read_retro_turns(conn, *, user, bots, links, refs=None, start=None, end=None
     return {"turns": turns, "truncated": truncated, "limit": MAX_RETRO_TURNS}
 
 
-def read_quota_fleet(conn, *, user, bots, start, end, access_path, window=None):
+def read_quota_fleet(conn, *, bots, start, end, access_path, window=None):
     """Whole-fleet spend on one Claude subscription in [start, end), as totals.
 
     Each subscription has its own weekly limit, so only turns on ``access_path``,
@@ -115,7 +116,7 @@ def read_quota_fleet(conn, *, user, bots, start, end, access_path, window=None):
         gaps = [(start, covered_from), (covered_to, end)]
     for gap_start, gap_end in gaps:
         if gap_start < gap_end:
-            read = read_retro_turns(conn, user=user, bots=bots, links=[], start=gap_start, end=gap_end)
+            read = read_retro_turns(conn, bots=bots, links=[], start=gap_start, end=gap_end)
             turns += read["turns"]
             truncated = truncated or read["truncated"]
     totals = usage_totals([t for t in turns if t["billing_mode"] == "subscription"
@@ -125,19 +126,19 @@ def read_quota_fleet(conn, *, user, bots, start, end, access_path, window=None):
             "truncated": truncated or len(turns) > MAX_RETRO_TURNS}
 
 
-def read_retro_messages(conn, *, user, bots, refs=None, start=None, end=None):
+def read_retro_messages(conn, *, bots, refs=None, start=None, end=None):
     """Structured, task-indexed deliveries only; includes steering and queued rows."""
     rows = conn.execute(text("""
         SELECT id, task_id, sender_bot_id, target_bot_id, created_at
         FROM inter_bot_deliveries
-        WHERE payload_json->>'user'=:user AND task_id IS NOT NULL
+        WHERE task_id IS NOT NULL
           AND sender_bot_id=ANY(CAST(:bots AS text[]))
           AND target_bot_id=ANY(CAST(:bots AS text[]))
           AND (CAST(:refs AS text[]) IS NULL OR task_id=ANY(CAST(:refs AS text[])))
           AND (CAST(:start AS timestamptz) IS NULL OR created_at>=CAST(:start AS timestamptz))
           AND (CAST(:end AS timestamptz) IS NULL OR created_at<CAST(:end AS timestamptz))
         ORDER BY created_at, id LIMIT :limit
-    """), {"user": user, "bots": bots, "refs": refs, "start": start,
+    """), {"bots": bots, "refs": refs, "start": start,
            "end": end, "limit": MAX_RETRO_TURNS + 1}).mappings().all()
     return {
         "messages": [{"id": row["id"], "task_ref": row["task_id"],
