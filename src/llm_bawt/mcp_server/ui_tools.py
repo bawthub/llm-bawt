@@ -27,13 +27,14 @@ _RESULTS = {
                    "The link stays in your chat.",
     nav.UNCONFIRMED: "An app window accepted the request but did not confirm the move; "
                      "don't assume the user now sees {path}. The link stays in your chat.",
-    nav.NO_PAGE: "The app has no page at {path}; the user was not moved.",
+    nav.NO_PAGE: "The app has no page at {path}, so nothing opened and the user was not moved. "
+                 "Use the page's real address.",
 }
 #: Bare, these mean the calling bot's own page (TASK-4510).
 _OWN_PAGES = ("/avatar", "/chat")
 
 
-async def _publish(event: dict) -> str:
+async def _publish(event: dict) -> tuple[str, str | None]:
     url = redis_url()
     if not url:
         raise RuntimeError("live events unavailable")
@@ -49,7 +50,7 @@ async def _publish(event: dict) -> str:
     description=(
         "Move the user's app view to an in-app path beside your chat; /avatar shows your avatar, "
         "/chat your chat. task=TASK-N (no path) opens that card's popup over their page. "
-        "Phones move only in a live call with you, else get a link. outcome says if it happened."
+        "Phones move only in a live call with you, else get a link. outcome says if it happened, path where they ended up."
     ),
 )
 async def ui_navigate(bot_id: str, path: str | None = None, reason: str | None = None,
@@ -82,10 +83,12 @@ async def ui_navigate(bot_id: str, path: str | None = None, reason: str | None =
     event = nav.new_event(bot_id=bot_id, user_id=caller.user_id, path=clean, reason=reason, task=ref,
                           on_call=bool(caller.user_id) and await on_call(caller.user_id, bot_id))
     try:
-        outcome = await _publish(event)
+        outcome, page = await _publish(event)
     except Exception:
         log.warning("ui_navigate: live publish failed", exc_info=True)
         return {"error": "live events unavailable; the user was not moved"}
+    if not ref:
+        clean = page or clean  # the page the window ended on, after any redirect
     target = f"the {ref} popup" if ref else clean
     result = {"outcome": outcome, "path": clean or None, "reason": reason,
               "message": _RESULTS[outcome].format(path=target)}

@@ -70,7 +70,7 @@ async def _wait_with(acks, monkeypatch, *, first=0.5, upgrade=0.2, confirm=0.2):
     for outcome in acks:
         assert await nav.record_ack(client, request_id=published["request_id"], bot_id="vex",
                                     user_id=USER, outcome=outcome)
-    return await waiter, published, client
+    return (await waiter)[0], published, client
 
 
 def test_publishes_one_user_scoped_event_and_returns_navigated(monkeypatch):
@@ -119,7 +119,7 @@ def test_a_pending_claim_extends_the_wait_until_it_confirms(monkeypatch):
         assert await nav.record_ack(client, request_id=rid, bot_id="vex", user_id=USER, outcome="claimed")
         await asyncio.sleep(0.3)  # past FIRST_ACK_SECONDS; the claim keeps it open
         assert await nav.record_ack(client, request_id=rid, bot_id="vex", user_id=USER, outcome="navigated")
-        assert await waiter == "navigated"
+        assert await waiter == ("navigated", None)
     asyncio.run(run())
 
 
@@ -164,7 +164,7 @@ def test_ack_landing_just_before_close_is_counted(monkeypatch):
             return await real_delete(*keys)
 
         client.delete = delete
-        assert await nav.publish_and_wait(client, event) == "navigated"
+        assert await nav.publish_and_wait(client, event) == ("navigated", None)
     asyncio.run(run())
 
 
@@ -195,7 +195,7 @@ def _caller(monkeypatch, caller=None, error=False):
     monkeypatch.setattr(bot_access_identity, "trusted_caller", trusted)
 
 
-def _tool(monkeypatch, outcome="navigated", on_call=False):
+def _tool(monkeypatch, outcome="navigated", on_call=False, page=None):
     sent = []
 
     async def lookup(user_id, bot_id):
@@ -203,7 +203,7 @@ def _tool(monkeypatch, outcome="navigated", on_call=False):
 
     async def publish(event):
         sent.append(event)
-        return outcome
+        return outcome, page
 
     monkeypatch.setattr(ui_tools, "_publish", publish)
     monkeypatch.setattr(ui_tools, "on_call", lookup)
@@ -291,3 +291,29 @@ def test_the_event_says_whether_the_user_is_on_a_call_with_the_bot(monkeypatch, 
     sent = _tool(monkeypatch, on_call=live)
     asyncio.run(ui_tools.ui_navigate(bot_id="vex", path="/tasks"))
     assert sent[0]["on_call"] is live
+
+
+def test_the_page_a_tab_ended_on_reaches_the_tool(monkeypatch):
+    async def run():
+        monkeypatch.setattr(nav, "UPGRADE_ACK_SECONDS", 0.1)
+        client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+        waiter = asyncio.create_task(nav.publish_and_wait(client, _event()))
+        rid = (await _requested(client))["request_id"]
+        for ack in (nav.ack_text("offered", "/tasks"), nav.ack_text("claimed", None),
+                    nav.ack_text("navigated", "/tasks/relay?q=a b")):
+            assert await nav.record_ack(client, request_id=rid, bot_id="vex", user_id=USER, outcome=ack)
+        assert await waiter == ("navigated", "/tasks/relay?q=a b")
+    asyncio.run(run())
+
+
+def test_an_ack_keeps_only_an_in_app_page():
+    assert nav.ack_text("navigated", "https://example.com/") == "navigated"
+    assert nav.ack_text("no_page", None) == "no_page"
+
+
+def test_tool_reports_the_page_the_user_ended_on_after_a_redirect(monkeypatch):
+    _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
+    _tool(monkeypatch, page="/settings/phone-app")
+    result = asyncio.run(ui_tools.ui_navigate(bot_id="vex", path="/tools/settings/phone-app"))
+    assert result["path"] == "/settings/phone-app"
+    assert result["message"] == "The user's app view now shows /settings/phone-app."

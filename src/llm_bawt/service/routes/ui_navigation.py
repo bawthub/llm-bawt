@@ -25,9 +25,10 @@ async def ack_navigation(
     user: str | None = Query(None),
     bot_id: str = Body(..., embed=True, max_length=64),
     outcome: Literal["claimed", "navigated", "released", "offered", "no_page"] = Body(..., embed=True),
+    path: str | None = Body(None, embed=True, max_length=4096),
 ):
-    """Accept one tab's outcome. Unknown, expired or another user's request: 404."""
-    return await _record(request_id, user, bot_id, outcome)
+    """Accept one tab's outcome and the page it ended on. Unknown, expired or another user's request: 404."""
+    return await _record(request_id, user, bot_id, nav.ack_text(outcome, path))
 
 
 @router.post("/call-setting/{request_id}/answer")

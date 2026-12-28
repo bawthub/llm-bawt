@@ -10,7 +10,8 @@ Outcomes: ``navigated`` (a wide tab with that bot's chat open moved its app
 pane, observed after the move), ``offered`` (a tab showing the chat left the
 user in place; the tool card in chat is the link), ``unconfirmed`` (a tab
 claimed the move but never confirmed it), ``no_page`` (the app has no such
-page) and ``no_client``.
+page) and ``no_client``. A tab also names the page it ended on, since old
+addresses redirect (TASK-4663).
 
 While the user is on a live call with the bot (``on_call``), the window running
 that call moves whatever it shows, on a phone too, and windows on other devices
@@ -123,8 +124,8 @@ def owner_value(bot_id: str, user_id: str) -> str:
     return json.dumps([bot_id, user_id])
 
 
-async def publish_and_wait(client, event: dict) -> str:
-    """Publish ``event`` and return the best outcome a tab reported."""
+async def publish_and_wait(client, event: dict) -> tuple[str, str | None]:
+    """Publish ``event``; return the best outcome a tab reported and the page it named."""
     from agent_bridge.user_events import publish_user_event
 
     request_id = event["request_id"]
@@ -134,6 +135,15 @@ async def publish_and_wait(client, event: dict) -> str:
                              json.dumps(event, ensure_ascii=False))
     loop = asyncio.get_running_loop()
     outcomes: list[str] = []
+    pages: dict[str, str] = {}
+
+    def note(ack: str) -> str:
+        outcome, _, page = ack.partition(" ")
+        outcomes.append(outcome)
+        if page:
+            pages.setdefault(outcome, page)
+        return outcome
+
     base_deadline = loop.time() + FIRST_ACK_SECONDS
     claim_deadline = 0.0
     while NAVIGATED not in outcomes:
@@ -144,8 +154,7 @@ async def publish_and_wait(client, event: dict) -> str:
         got = await client.blpop([ack_key(request_id)], timeout=remaining)
         if not got:
             break
-        outcomes.append(got[1])
-        if got[1] == CLAIMED:
+        if note(got[1]) == CLAIMED:
             claim_deadline = loop.time() + CONFIRM_SECONDS
         else:
             base_deadline = min(base_deadline, loop.time() + UPGRADE_ACK_SECONDS)
@@ -153,9 +162,17 @@ async def publish_and_wait(client, event: dict) -> str:
     # tab that wakes later can't even claim it. Acks accepted before the close
     # are drained here and counted.
     await client.delete(request_key(request_id))
-    outcomes.extend(await client.lrange(ack_key(request_id), 0, -1))
+    for ack in await client.lrange(ack_key(request_id), 0, -1):
+        note(ack)
     await client.delete(ack_key(request_id))
-    return _summarize(outcomes)
+    best = _summarize(outcomes)
+    return best, pages.get(best)
+
+
+def ack_text(outcome: str, path: str | None) -> str:
+    """One tab's ack as stored: the outcome, then the page it is about when that is an app path."""
+    page = clean_path(path or "")
+    return f"{outcome} {page}" if page else outcome
 
 
 def _pending_claims(outcomes: list[str]) -> int:
