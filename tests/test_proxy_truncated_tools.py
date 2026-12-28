@@ -2,7 +2,7 @@
 import asyncio
 import json
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import httpx
 import pytest
@@ -139,7 +139,9 @@ def test_routes_block_truncation_and_preserve_valid_calls(monkeypatch, mode, rea
                     assert "truncated" in events[-1]["error"]["message"]
             elif reason == "tool_use":
                 assert result.status_code == 200
-                assert result.json()["content"] == [dict(type="tool_use", id="call-0", name="work", input={"value": "café"})]
+                call = result.json()["content"][0]
+                assert call.pop("id").startswith("call-0__u")
+                assert result.json()["content"] == [dict(type="tool_use", id=ANY, name="work", input={"value": "café"})]
                 assert result.json()["stop_reason"] == "tool_use"
             else:
                 assert result.status_code == 500

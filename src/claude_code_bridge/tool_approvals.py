@@ -13,6 +13,7 @@ import math
 import os
 import shlex
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
@@ -500,12 +501,22 @@ class ToolApprovals:
             )
             return hook_deny(bridge_prompt("bridge.approval_pending"))
 
+        # The request is saved under this id. A repeat of a call id gated earlier
+        # must not land on that request, which may be decided already: only a
+        # duplicate hook in the same turn, still undecided, is the same request.
+        approval_id = tool_use_id
+        earlier = self._live_requests().get((session_key, tool_use_id))
+        if earlier is not None and not (
+                earlier.state == "pending" and earlier.origin_request_id == request_id):
+            approval_id = f"approval_{uuid.uuid4().hex}"
+            logger.warning("Tool call id %s was gated before; new approval request %s",
+                           tool_use_id, approval_id)
         self._emit_required(
-            decision, tool_name, tool_input, tool_use_id,
+            decision, tool_name, tool_input, approval_id,
             request_id, session_key, seq_holder, cwd=cwd,
         )
         return hook_deny(f"{bridge_prompt('bridge.approval_pending')} "
-                         f"{bridge_prompt('bridge.approval_withdraw', request_id=tool_use_id)}")
+                         f"{bridge_prompt('bridge.approval_withdraw', request_id=approval_id)}")
 
     async def _listen_for_reloads(self, redis_url: str) -> None:
         """Drop the cached bundle on an approval:policies:reload broadcast.

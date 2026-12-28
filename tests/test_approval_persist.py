@@ -92,6 +92,20 @@ def test_idempotent_on_request_id():
     assert count == 1
 
 
+def test_a_decided_request_is_not_reused_by_another_turn():
+    store = _store()
+    store.requests.record_request(**_req())
+    store.requests.resolve_request("tuid-1", status="approved", resolved_by="operator")
+    # The same turn's event delivered twice is still the same request.
+    assert store.requests.record_request(**_req()).status == "approved"
+    try:
+        store.requests.record_request(**_req(turn_id="turn-2"))
+    except ApprovalPersistError as exc:
+        assert "already decided" in str(exc)
+    else:
+        raise AssertionError("a decided request must not stand in for a new one")
+
+
 def test_none_engine_raises():
     store = _store(engine_none=True)
     raised = False

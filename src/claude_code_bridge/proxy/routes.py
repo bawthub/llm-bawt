@@ -58,6 +58,7 @@ from .strict_tools import STRICT_TOOLS_HEADER, parse_strict_tools
 from .apply_patch import APPLY_PATCH_HEADER, parse_mode as parse_apply_patch_mode
 from agent_bridge.transport_policy import normalize_responses_transport
 from .repetition_breaker import RepetitionBreaker, RepetitionLoopError
+from .tool_call_ids import with_unique_id, with_upstream_ids
 from .tool_guard import ToolCallGuard, UnsafeToolCallError
 
 # Seconds of upstream silence before the proxy injects a keepalive ping.
@@ -312,6 +313,8 @@ async def _proxy_iter(
                         # Retain the conservative no-replay tombstone even
                         # while validation withholds the executable block.
                         lease.mark_tool_committed()
+                if tool_start:
+                    frame = with_unique_id(frame)
                 event_lines = frame.splitlines()
                 if b"event: error" in event_lines:
                     saw_error = True
@@ -727,7 +730,7 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
     # on the first turn. Our adapters are stream-native, so emulate
     # non-streaming by forcing the upstream to stream and buffering the SSE back
     # into one Messages API JSON response.
-    body_for_adapter = dict(body)
+    body_for_adapter = dict(with_upstream_ids(body))
     body_for_adapter["stream"] = True
     budgets = getattr(
         getattr(getattr(request, "app", None), "state", None),

@@ -435,6 +435,35 @@ def test_duplicate_deliveries_never_extend_or_resurrect_grants():
     assert b.approvals.consume("g", session_key="s", request_id=_continuation("second"))
 
 
+def test_a_repeated_call_id_opens_a_new_request_after_a_decision():
+    """TASK-4648: some hosts send the same id for the same command."""
+    b = _bridge()
+    events = []
+    _publish_with(b, lambda *a, **kw: events.append(kw))
+
+    def gate(request):
+        out = asyncio.run(b.approvals.evaluate(
+            "Bash", {"command": "rm -rf /home/x"}, "tuid-1", request, "s", [0]))
+        return hook_denies(out), json.dumps(out)
+
+    def asked():
+        return [e["tool_use_id"] for e in events if e["kind"] is AgentEventKind.APPROVAL_REQUIRED]
+
+    assert gate("origin")[0] and gate("origin")[0]
+    assert asked() == ["tuid-1", "tuid-1"]  # still undecided: one request
+    gk = b.approvals.decide("Bash", {"command": "rm -rf /home/x"}).grant_key
+    assert b.approvals.grant(gk, 600, session_key="s", request_id="tuid-1")
+    assert not gate(_continuation())[0]  # the approved run, once
+
+    denied, reply = gate(_continuation())
+    second = asked()[-1]
+    assert denied and second != "tuid-1" and second in reply
+    assert not b.approvals.grant(gk, 600, session_key="s", request_id="tuid-1")
+    assert b.approvals.grant(gk, 600, session_key="s", request_id=second)
+    assert not gate(_continuation(second))[0]
+    assert gate(_continuation(second))[0]
+
+
 def test_invalid_ttl_and_expired_pending_authority_fail_closed():
     b = _bridge()
     b.approvals.remember("g", "s", "a", "origin")

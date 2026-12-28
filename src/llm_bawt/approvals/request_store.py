@@ -82,6 +82,12 @@ class ApprovalRequests(StorePart):
             with Session(self.engine) as session:
                 existing = session.get(ToolApprovalRequest, request_id)
                 if existing is not None:
+                    # A decided request from another turn is a reused id, not a
+                    # redelivery: nobody would be asked, so say it failed.
+                    if existing.status != REQ_PENDING and existing.turn_id != turn_id:
+                        raise ApprovalPersistError(
+                            f"approval request {request_id} was already decided in another turn"
+                        )
                     return existing
                 row = ToolApprovalRequest(
                     id=request_id,
