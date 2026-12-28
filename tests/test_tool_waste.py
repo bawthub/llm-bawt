@@ -168,7 +168,7 @@ def engine():
     now = datetime.now(timezone.utc)
     with Session(eng) as s:
         for bot in ("alpha", "guarded"):
-            s.add(TurnLog(id=f"{bot}-t", bot_id=bot, created_at=now, agent_session_key="k"))
+            s.add(TurnLog(id=f"{bot}-t", bot_id=bot, created_at=now, agent_session_key=f"{bot}-k"))
             s.add(LlmResponseRecord(turn_id=f"{bot}-t", response_id="a", first_seen_seq=1,
                                     created_at=now, updated_at=now))
             s.add(LlmResponseRecord(turn_id=f"{bot}-t", response_id="b", first_seen_seq=2,
