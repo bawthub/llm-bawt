@@ -37,8 +37,7 @@ BRIDGE_COMMAND_KEY = "bridge_command"
 # TASK-3826: ``{"state"}`` of a leased turn's generation inside the app: "unstarted"
 # is written at admission and "started" just before generating. Such a turn never
 # gets a bridge request ID, so only "unstarted" proves that a turn without one
-# did nothing; turns admitted before this record existed have none. "ended" is
-# written once generation returns, so a turn lost at "started" was cut off.
+# did nothing; turns admitted before this record existed have none.
 IN_PROCESS_RUN_KEY = "in_process_run"
 ATTEMPT_KEYS = (
     "abort_cause", EXECUTION_EXIT_KEY, "inter_bot_delivery_id", "inter_bot_delivery_ids", BRIDGE_COMMAND_KEY,

@@ -52,10 +52,7 @@ def load_recovery_evidence(protocol, lease) -> RecoveryEvidence:
             boot = session.execute(text(
                 "SELECT boot_id FROM bridge_run_accepts WHERE backend=:backend AND request_id=:request"
             ), {"backend": row.agent_backend, "request": row.agent_request_id}).scalar()
-        # Detached scalar models cannot lazy-read after the fenced snapshot. Only a
-        # turn with no bridge run is judged by its payload, which can be large.
-        if not row.agent_request_id:
-            _ = row.request_json
+        # Detached scalar models cannot lazy-read after the fenced snapshot.
         session.expunge_all()
         partial = protocol.sink(row).load_partial(
             row.id, {"response_text": row.response_text, "reasoning": row.reasoning})

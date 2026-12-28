@@ -109,10 +109,6 @@ class TerminalFollower:
         self._checkpoint(
             self.protocol.record_progress, request_payload=request_payload, token_usage=token_usage)
 
-    def record_generated(self) -> None:
-        """Record that this app's own generation has returned, before the turn ends."""
-        self._checkpoint(self.protocol.record_progress, generated=True)
-
     def _checkpoint(self, write, **fields) -> None:
         self.check()
         try:

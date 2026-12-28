@@ -330,11 +330,10 @@ def test_a_turn_waiting_on_the_person_gets_no_note(harness, waiting):
     assert candidate["response_text"] == "durable partial"
 
 
-@pytest.mark.parametrize(("state", "text"), [
-    ("started", NOTED), ("ended", "durable partial"), ("unstarted", "durable partial"), (None, "durable partial"),
-])
-def test_a_turn_this_app_generated_itself(harness, state, text):
+@pytest.mark.parametrize("state", ["started", "unstarted"])
+def test_a_turn_this_app_generated_itself_gets_no_note(harness, state):
+    # Its whole reply can be saved before its ending is, so a crash proves nothing.
     h = harness
     h.turn = insert_turn(h.engine, response_text="durable partial", request_json=json.dumps(
-        {} if state is None else {"in_process_run": {"state": state}}))
-    assert run(h).snapshot["response_text"] == text
+        {"in_process_run": {"state": state}}))
+    assert run(h).snapshot["response_text"] == "durable partial"

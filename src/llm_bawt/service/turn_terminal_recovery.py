@@ -20,7 +20,6 @@ from .turn_terminal_fold import IncompleteReplay, fold_retained_run, stopped_mid
 from .turn_terminal_follower import TerminalFollower
 from .turn_terminal_observe import observe_bound_run
 from .turn_terminal_projection import project_committed_terminal
-from .turn_termination import IN_PROCESS_RUN_KEY, turn_payload
 from ..sessions.tool_call_store import reconcile_finished_tool_safely
 
 log = logging.getLogger(__name__)
@@ -53,15 +52,9 @@ async def reply_cut_off(redis, row, boot_id, *, stop_state) -> bool:
     """Whether the saved partial provably stops short of the reply (TASK-4646).
 
     Read after the stop, so an answer finished during it is seen. A run that may
-    still be going, or whose events can't all be read, proves nothing.
+    still be going, or whose events can't all be read, proves nothing. Nor does a
+    turn this app generated itself: its full text can be out before its ending is.
     """
-    if row.terminal_protocol_state != "open":
-        return False  # not tied to its chat yet, so nothing may be saved for it
-    if not row.agent_request_id:
-        # Only a turn this app generated itself records these states.
-        return turn_payload(row.request_json).get(IN_PROCESS_RUN_KEY) == {"state": "started"}
-    if redis is None or not row.agent_session_key or not row.agent_backend:
-        return False
     try:
         async with asyncio.timeout(TERMINAL_READ_SECONDS):
             replay = await read_retained_run(
@@ -193,9 +186,9 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
         # Re-read canonical partial/interaction/tool state after the bounded
         # waits. A competing Stop/commit causes fence loss instead of overwrite.
         evidence = await asyncio.to_thread(load_recovery_evidence, protocol, follower.lease)
-        # Only these three reasons leave a readable run, or none to read.
+        # Only these two reasons leave a run whose events can be read.
         cut_off = may_defer and incomplete in {
-            "recovery_no_resumable_run", "recovery_run_not_terminal", "recovery_aggregate_unavailable",
+            "recovery_run_not_terminal", "recovery_aggregate_unavailable",
         } and await reply_cut_off(redis, evidence.row, evidence.boot_id, stop_state=stop_state)
         candidate = recovery_candidate(evidence, content, incomplete_reason=incomplete, cut_off=cut_off)
         candidate["audit"].update(
