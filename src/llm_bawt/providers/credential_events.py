@@ -26,7 +26,7 @@ REFRESHED = "refreshed"
 REFRESH_FAILED = "refresh_failed"
 EXPIRED = "expired"
 FAILING = frozenset({REFRESH_FAILED, EXPIRED})
-RECONNECT_LINK = "/ops/usage"
+RECONNECT_LINK = "/ops/limits"
 
 _LABELS = {"claude": "Claude", "codex": "Codex (ChatGPT)", "openai_chatgpt": "Codex (ChatGPT)"}
 _SUMMARIES = {
