@@ -30,7 +30,7 @@ def test_report_queries_use_the_covering_and_partial_indexes(engine):
             ran.append((statement, parameters))
 
         event.listen(conn, "before_cursor_execute", record)
-        tool_waste.fetch(conn, days=7, protected=[])
+        tool_waste.fetch(conn, days=7)
         event.remove(conn, "before_cursor_execute", record)
 
         def plan(marker):
