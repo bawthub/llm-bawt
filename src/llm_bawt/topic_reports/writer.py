@@ -8,14 +8,14 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .packet import render
+from .packet import render, same_story
 from .sources import Story, Topic, plain
 
 PROMPT_KEY = "reports.topic"
 MAX_ITEMS = 5
 #: Earlier stories shown on a day with nothing new.
 MAX_EARLIER = 3
-#: A report this short says that is all there was.
+#: A report this short gets more headlines, or says that is all there was.
 FEW = 2
 MAX_LINE = 260
 MAX_TOKENS = 1200
@@ -80,13 +80,24 @@ def is_earlier(items: list[dict[str, Any]]) -> bool:
     return any(item.get("earlier") for item in items)
 
 
-def write(ask: Callable[[str], str], *, topic: Topic, stories: list[Story],
+def _more(told: list[Story], left: list[Story]) -> list[Story]:
+    """Stories from ``left`` to fill a short report with, none about an event that is already in it."""
+    more: list[Story] = []
+    for story in left if len(told) <= FEW else ():
+        if len(told) + len(more) < MAX_ITEMS and not any(
+                same_story(story.title, other.title, shared=0.5) for other in [*told, *more]):
+            more.append(story)
+    return more
+
+
+def write(ask:Callable[[str], str], *, topic: Topic, stories: list[Story],
           reported: list[str]) -> tuple[list[dict[str, Any]], list[Story], list[Story]]:
     """Report items from ``stories``, developments of earlier reports first, the stories left out, and the
     ones the model never mentioned, which a small model does with most of them.
 
     The ones left out had no room; a story that only repeats another isn't among
-    them. No items means the model found nothing worth telling. The link and
+    them. A small model also leaves out most of a full list, so a short report is
+    filled with their headlines, marked ``headline``. No items means the model found nothing worth telling. The link and
     source always come from the app's own record of the story.
     """
     from ..prompts.text import prompt_text
@@ -123,10 +134,13 @@ def write(ask: Callable[[str], str], *, topic: Topic, stories: list[Story],
     items.sort(key=lambda item: not item["update"])
     repeats, later = (value if isinstance(value, list) else [] for value in (report.get("repeats"), report.get("later")))
     repeated = [stories[number - 1] for number in repeats if type(number) is int and 1 <= number <= len(stories)]
-    left_out = [item.pop("story") for item in items][MAX_ITEMS:] + list(filter(None, map(named, later)))
+    told = [item.pop("story") for item in items]
+    left_out = told[MAX_ITEMS:] + list(filter(None, map(named, later)))
     left_out = [story for story in left_out if story not in repeated]
     unmentioned = [story for number, story in enumerate(stories, start=1) if number not in used and story not in repeated]
-    return items[:MAX_ITEMS], left_out, unmentioned
+    more = _more(told, left_out + unmentioned) if told else []
+    items = items[:MAX_ITEMS] + [{**headline(story), "headline": True} for story in more]
+    return items, *([story for story in left if story not in more] for left in (left_out, unmentioned))
 
 
 # ---- what the app says ---------------------------------------------------------
@@ -215,7 +229,11 @@ def message(*, topic: Topic, status: str, items: list[dict[str, Any]], missing: 
         if not told:
             return f"I found no {_escape(topic.news)} from {span}. I'll check again {next_at}."
         return f"Nothing new in {_escape(topic.noun)} since your last report. I'll check again {next_at}."
-    listed = "\n".join(f"- {_escape(item['text'])} [{_escape(item['source'])}]({item['url']})" for item in items)
+    def lines_of(rows: list[dict[str, Any]]) -> str:
+        return "\n".join(f"- {_escape(item['text'])} [{_escape(item['source'])}]({item['url']})" for item in rows)
+
+    more = [item for item in items if item.get("headline")]
+    listed = lines_of([item for item in items if not item.get("headline")])
     weekly_offer = "You haven't opened the last three. I can send these once a week instead if you like."
     if is_earlier(items):
         # Not "you haven't seen": the page may have shown the headline while the report was being written.
@@ -231,7 +249,9 @@ def message(*, topic: Topic, status: str, items: list[dict[str, Any]], missing: 
         lines.append("I found one headline and didn't pick it for a written report." if len(items) == 1
                      else "I didn't pick any of these for a written report. They're the headlines I found.")
     lines.append(listed)
-    if status == "written" and len(items) <= FEW:
+    if more:
+        lines += [f"{'One more headline' if len(more) == 1 else 'More headlines'}, not written up:", lines_of(more)]
+    elif status == "written" and len(items) <= FEW:
         # A ready-made topic's feeds reach further back than that.
         lines.append(f"That's all I found worth telling{'' if topic.sources else f' from {span}'}.")
     if gone := missing_line(missing, answered):

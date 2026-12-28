@@ -149,13 +149,16 @@ def test_a_reported_story_never_comes_back_and_a_quiet_day_costs_no_model_call(e
 
 SEVEN = ["Alpha rocket launches", "Bravo probe lands", "Charlie crew returns", "Delta engine tested",
          "Echo telescope opens", "Foxtrot budget passes", "Golf antenna repaired"]
+#: Written up beside the first of the seven, so the report is long enough to need no headlines.
+TOLD = ["India capsule recovered", "Juliet orbiter refuels"]
+THREE = '{"id": 1, "text": "Alpha rocket launches."}, {"id": 8, "text": ""}, {"id": 9, "text": ""}'
 
 
 def left_out(env, later):
-    """A report on the first of seven stories, with ``later`` the ones for a quiet day and the rest repeats."""
-    env.titles = SEVEN
+    """A report on the first of seven stories and two more, with ``later`` the ones for a quiet day and the rest repeats."""
+    env.titles = SEVEN + TOLD
     repeats = [n for n in range(2, 8) if n not in later]
-    env.answer = f'{{"items": [{{"id": 1, "text": "Alpha rocket launches."}}], "later": {later}, "repeats": {repeats}}}'
+    env.answer = f'{{"items": [{THREE}], "later": {later}, "repeats": {repeats}}}'
     assert run(env) == "written"
 
 
@@ -177,12 +180,22 @@ def test_quiet_days_show_the_stories_left_out_once_each_then_nothing(env):
 
 
 def test_stories_the_model_never_mentioned_come_after_the_ones_it_kept(env):
-    env.titles = SEVEN
-    env.answer = '{"items": [{"id": 1, "text": "Alpha rocket launches."}], "later": [6], "repeats": [7]}'
+    env.titles = SEVEN + TOLD
+    env.answer = f'{{"items": [{THREE}], "later": [6], "repeats": [7]}}'
     assert run(env) == "written"
     first = quiet(env)
     assert first[0] == SEVEN[5] and sorted(first + quiet(env)) == SEVEN[1:6]
     assert quiet(env) == [] and env.calls == 1
+
+
+def test_a_short_report_is_filled_with_headlines_that_then_count_as_told(env):
+    env.titles = SEVEN
+    env.answer = '{"items": [{"id": 1, "text": "The rocket flew."}], "later": [6], "repeats": [7]}'
+    assert run(env) == "written"
+    items = view(env)["report"]["items"]
+    assert [item["text"] for item in items] == ["The rocket flew.", SEVEN[5], *SEVEN[1:4]], "the ones it kept come first"
+    assert [bool(item.get("headline")) for item in items] == [False, True, True, True, True]
+    assert quiet(env) == [SEVEN[4]] and quiet(env) == []
 
 
 def test_stories_past_the_ones_the_model_saw_are_kept_too(env):

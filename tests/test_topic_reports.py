@@ -120,7 +120,7 @@ def test_links_and_sources_come_from_the_app_and_developments_lead():
     assert [i["text"] for i in items] == ["The booster was caught again.", "One loop failed."]
     assert items[0]["url"] == "https://news.example/b" and items[0]["update"]
     assert "- The booster was lost." in prompt and "[1] Example News, Jan 5: Loop fails" in prompt
-    assert '{"items": [{"id": 3' in prompt and "{{" not in prompt
+    assert '{"items": [{"id": <story number>' in prompt and "{{" not in prompt
 
 
 @pytest.mark.parametrize("text", [
@@ -171,6 +171,23 @@ def test_stories_left_out_are_the_ones_past_the_limit_and_those_the_model_lists(
     assert left_out() == left_out(later=None) == ["Story 6"], "an edited prompt may not ask for them"
 
 
+def test_a_short_report_is_filled_with_headlines_of_other_events():
+    titles = ["Hawks beat Lions in overtime", "Hawks trade star guard", "Lions lose to Hawks in overtime", "Owls sign new coach",
+              "Bears open stadium", "Wolves win cup"]
+    stories = [story(title, url=f"https://news.example/{n}") for n, title in enumerate(titles)]
+
+    def filled(count, **more):
+        rows = [{"id": n, "text": ""} for n in range(1, count + 1)]
+        items, *rest = writer.write(lambda _: json.dumps({"items": rows, **more}), topic=SPACE, stories=stories, reported=[])
+        return [titles.index(item["text"]) + 1 for item in items if item.get("headline")], [
+            [titles.index(one.title) + 1 for one in left] for left in rest]
+
+    assert filled(1, later=[5]) == ([5, 2, 4, 6], [[], [3]]), "3 is the match already told"
+    assert filled(2, repeats=[3, 4, 5, 6]) == ([], [[], []])
+    assert filled(3) == ([], [[], [4, 5, 6]]), "long enough as it is"
+    assert filled(0) == ([], [[], [1, 2, 3, 4, 5, 6]]), "the headlines page has its own words"
+
+
 def test_the_model_may_find_nothing_worth_telling():
     assert write(answer())[0] == []
 
@@ -203,6 +220,17 @@ def test_a_thin_report_says_that_is_all_there_was():
     assert said[2].endswith("That's all I found worth telling from the last 24 hours.")
     assert "That's all" not in said[3]
     assert message(SPACE, 2).endswith("That's all I found worth telling."), "its feeds reach back days"
+
+
+def test_headlines_in_a_short_report_are_labelled_in_the_chat():
+    def message(n):
+        items = [{"text": f"Story {i}", "source": "Example", "url": "https://news.example/a", **({"headline": True} if i else {})}
+                 for i in range(n + 1)]
+        return writer.message(topic=SPACE, status="written", items=items, missing=[], answered=1, slot=NOW, zone="UTC", next_at="tomorrow")
+
+    assert message(2).endswith("- Story 0 [Example](https://news.example/a)\n\nMore headlines, not written up:\n\n"
+                               "- Story 1 [Example](https://news.example/a)\n- Story 2 [Example](https://news.example/a)")
+    assert "One more headline, not written up:" in message(1) and "That's all" not in message(1)
 
 
 def test_a_message_without_news_only_says_what_is_known():
