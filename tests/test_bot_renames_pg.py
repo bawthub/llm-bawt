@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from types import SimpleNamespace
 
@@ -232,6 +233,7 @@ class _BawtHub:
         self.bots, self.rows_under, self.on_call, self.up = bots, None, False, True
         self.told, self.held = [], []
         self.voice_error = None
+        self.hold_seconds = 45
 
     async def __call__(self, method, path, json=None):
         request = httpx.Request(method, f"http://bawthub{path}")
@@ -243,8 +245,8 @@ class _BawtHub:
         if action == "hold-calls":
             if self.on_call:
                 return httpx.Response(409, json={}, request=request)
-            self.held.append(slug)
-            return httpx.Response(200, json={"seconds": 45}, request=request)
+            self.held = [slug]  # asking again replaces the earlier hold
+            return httpx.Response(200, json={"seconds": self.hold_seconds}, request=request)
         if action == "release-calls":
             self.held.remove(slug)
             return httpx.Response(200, json={}, request=request)
@@ -264,6 +266,7 @@ def looped(rig, monkeypatch):  # noqa: F811
         events.append((bot, renamed_from))
 
     monkeypatch.setattr(loop, "_bawthub", bawthub)
+    monkeypatch.setattr(loop, "_retry_at", {})  # rename IDs start over in a fresh test database
     monkeypatch.setattr("llm_bawt.bot_reference_sweep.app_redis", lambda _config: None)
     live = loop.LiveBots(lambda *_a, **_k: None, published)
     return SimpleNamespace(bawthub=bawthub, events=events,
@@ -307,6 +310,52 @@ def test_without_a_voice_service_there_are_no_calls_to_hold(rig, fresh, looped):
     _rename(rig, slug, _name(fresh))
     looped.bawthub.voice_error = (503, {"error": "Voice backend not configured", "code": "voice_not_configured"})
     assert looped.run() is True and _queue(rig) == [(slug, fresh, "moved")]
+
+
+def _slow_move(monkeypatch, seconds):
+    """A bot with so much history that moving it takes this long."""
+    real, runs = bot_renames._move_in_snapshot, []
+
+    def slow(raw, rename, last_step):
+        def after_the_work():
+            runs.append(rename.new_slug)
+            time.sleep(seconds)
+            last_step()
+        return real(raw, rename, after_the_work)
+
+    monkeypatch.setattr(bot_renames, "_move_in_snapshot", slow)
+    return runs
+
+
+def test_a_move_longer_than_one_hold_keeps_calls_waiting_and_finishes(rig, fresh, looped, monkeypatch):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    looped.bawthub.hold_seconds = 0.6
+    monkeypatch.setattr(loop, "RENEW_SECONDS", 0.1)
+    _slow_move(monkeypatch, 1.5)
+    looped.run()
+    assert _queue(rig) == [(slug, fresh, "moved")]
+    actions = [action for action, *_ in looped.bawthub.told]
+    assert actions.count("hold-calls") > 2 and actions[-1] == "release-calls" and not looped.bawthub.held
+
+
+def test_a_long_move_that_fails_leaves_bawthub_alone_and_is_not_repeated_at_once(
+        rig, fresh, looped, monkeypatch):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    looped.bawthub.hold_seconds = 0.2  # and never renewed in time
+    monkeypatch.setattr(loop, "WAITING_SECONDS", 0.1)
+    runs = _slow_move(monkeypatch, 0.5)
+    for _ in range(3):
+        assert looped.run() is True and _queue(rig) == [(slug, fresh, "pending")]
+    assert runs == [fresh] and looped.bawthub.rows_under is None
+    assert "kept waiting" in _rows(rig, "SELECT error FROM bot_renames")[0][0]
+    monkeypatch.setattr(loop, "_retry_at", {})  # its time has come
+    looped.bawthub.hold_seconds = 45
+    looped.run()
+    assert _queue(rig) == [(slug, fresh, "moved")]
 
 
 def test_when_bawthub_cannot_move_its_rows_the_bot_stays_as_it_was(rig, fresh, looped):  # noqa: F811

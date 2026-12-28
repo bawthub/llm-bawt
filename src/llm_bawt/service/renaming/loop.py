@@ -17,7 +17,7 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -32,6 +32,14 @@ log = logging.getLogger(__name__)
 WAITING_SECONDS = 5.0
 #: Every turn that ends wakes this loop; one pass serves all that arrive within this long.
 COMBINE_SECONDS = 1.0
+#: A bot with a long history takes minutes to move. Its calls are asked to wait again this
+#: often meanwhile, well within the time one asking lasts.
+RENEW_SECONDS = 15.0
+#: A move that worked longer than ``WAITING_SECONDS`` and failed is not repeated before
+#: this many times as long has passed.
+RETRY_FACTOR = 10
+#: When (``time.monotonic``) such a move may run again, by rename and new ID.
+_retry_at: dict[tuple[int, str], float] = {}
 
 
 @dataclass(frozen=True)
@@ -80,24 +88,50 @@ class _Hold:
     renamed_to: str | None = None
 
 
-@asynccontextmanager
-async def _calls_held(slug: str) -> AsyncIterator[_Hold]:
-    """No call with the bot is open, and none starts, inside this block."""
+async def _hold_calls(slug: str) -> float:
+    """Keep new calls to the bot waiting; returns until when.
+
+    Asking again replaces the earlier hold, and calls already waiting keep waiting.
+    """
     asked = time.monotonic()
     response = await _voice(slug, "hold-calls")
     if response is None:
-        yield _Hold(until=float("inf"))
-        return
+        return float("inf")
     if response.status_code == 409:
         raise NotYet(f"{slug} is on a call")
     try:
         response.raise_for_status()
-        hold = _Hold(until=asked + float(response.json()["seconds"]))
+        return asked + float(response.json()["seconds"])
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
         raise NotYet(f"open calls can't be checked ({type(exc).__name__})") from exc
+
+
+async def _keep_holding(slug: str, hold: _Hold, over: asyncio.Event) -> None:
+    while True:
+        with suppress(TimeoutError):
+            await asyncio.wait_for(over.wait(), RENEW_SECONDS)
+            return
+        try:
+            hold.until = await _hold_calls(slug)
+        except NotYet as why:  # the last hold still counts until it runs out
+            log.warning("Calls to %s could not be kept waiting longer: %s", slug, why)
+
+
+@asynccontextmanager
+async def _calls_held(slug: str) -> AsyncIterator[_Hold]:
+    """No call with the bot is open, and none starts, inside this block, however long it takes."""
+    hold = _Hold(until=await _hold_calls(slug))
+    if hold.until == float("inf"):
+        yield hold
+        return
+    over = asyncio.Event()
+    renewing = asyncio.create_task(_keep_holding(slug, hold, over))
     try:
         yield hold
     finally:
+        # Not cancelled: a request on its way could hold calls again after the release.
+        over.set()
+        await renewing
         try:
             await _voice(slug, "release-calls", json={"renamed_to": hold.renamed_to})
         except NotYet as why:
@@ -130,12 +164,16 @@ async def _move_everything(engine, rename: Rename, hold: _Hold) -> dict[str, int
     here = asyncio.get_running_loop()
     asked = False
 
+    def require_held() -> None:
+        if time.monotonic() >= hold.until:
+            raise NotYet("calls could not be kept waiting long enough")
+
     def last_step() -> None:
         nonlocal asked
+        require_held()  # before BawtHub's rows move, so they needn't be put back
         asked = True
         asyncio.run_coroutine_threadsafe(move_bawthub(rename.old_slug, rename.new_slug), here).result()
-        if time.monotonic() >= hold.until:
-            raise NotYet("it took too long to keep calls waiting")
+        require_held()
 
     def moved_anyway() -> bool:
         with engine.connect() as conn:
@@ -199,8 +237,17 @@ async def run_pass(service, engine, live: LiveBots) -> bool:
             if rename.bawthub_slug is not None:
                 await _put_bawthub_back(engine, rename, rename.bawthub_slug)
             if rename.status == bot_renames.PENDING:
-                await _move(service, engine, rename, live)
-                waiting = True  # the next pass finishes it
+                waiting = True  # the next pass finishes it, or tries again
+                attempt, started = (rename.id, rename.new_slug), time.monotonic()
+                if started < _retry_at.get(attempt, 0):
+                    continue
+                try:
+                    await _move(service, engine, rename, live)
+                except Exception:
+                    if (took := time.monotonic() - started) > WAITING_SECONDS:
+                        _retry_at[attempt] = time.monotonic() + took * RETRY_FACTOR
+                    raise
+                _retry_at.pop(attempt, None)
             elif rename.status == bot_renames.MOVED:
                 await _finish(service, engine, rename)
         except NotYet as why:
