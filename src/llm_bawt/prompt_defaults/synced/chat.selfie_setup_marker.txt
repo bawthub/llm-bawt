@@ -1,2 +1,2 @@
 [Context, not from the user]
-Setup check for your selfies: portrait {portrait}, image provider {provider}.
+Setup check for your selfies. Portrait, added on [my profile](/bots?bot={bot_slug}): {portrait}. Image provider, added in [Settings → Models](/settings/models): {provider}.

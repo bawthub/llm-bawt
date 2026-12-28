@@ -364,7 +364,9 @@ def ready(store, monkeypatch):
 
 
 def _setup(portrait, provider):
-    return synced_body("chat.selfie_setup_marker").format(portrait=portrait, provider=provider)
+    note = synced_body("chat.selfie_setup_marker").format(bot_slug="pixel", portrait=portrait, provider=provider)
+    assert PORTRAIT_LINK in note and KEY_LINK in note  # or it takes its links back as made up
+    return note
 
 
 def test_a_right_answer_keeps_what_it_was_based_on(ready, monkeypatch):
@@ -373,10 +375,10 @@ def test_a_right_answer_keeps_what_it_was_based_on(ready, monkeypatch):
              Message("user", "selfie?", timestamp=10), Message("assistant", first, timestamp=11),
              Message("user", "added the picture", timestamp=110), Message("assistant", second, timestamp=111)]
     half = ["hi", "hey", _setup("missing", "missing"), "selfie?", first,
-            _setup("added", "missing"), "added the picture"]
+            _setup("there", "missing"), "added the picture"]
     assert _sent(monkeypatch, asked[:5], tools_offered=("bots_list_available",)) == half
     asked.append(Message("user", "selfie now?", timestamp=210))
-    whole = [*half, second, _setup("added", "connected"), "selfie now?"]
+    whole = [*half, second, _setup("there", "connected"), "selfie now?"]
     assert _sent(monkeypatch, asked) == whole
     # They stay where they were on later turns, so the cached prompt keeps matching.
     later = [Message("assistant", "here!", timestamp=211), Message("user", "another?", timestamp=220)]
@@ -387,7 +389,7 @@ def test_two_pieces_added_between_messages_make_one_note(ready, monkeypatch):
     history = [Message("user", "selfie?", timestamp=10), Message("assistant", NO_PORTRAIT, timestamp=11),
                Message("user", "now?", timestamp=210)]
     assert _sent(monkeypatch, history) == [
-        _setup("missing", "missing"), "selfie?", NO_PORTRAIT, _setup("added", "connected"), "now?"]
+        _setup("missing", "missing"), "selfie?", NO_PORTRAIT, _setup("there", "connected"), "now?"]
 
 
 @pytest.mark.parametrize("history", [

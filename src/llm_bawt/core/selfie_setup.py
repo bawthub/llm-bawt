@@ -4,8 +4,9 @@
 a missing piece, a bot that had rightly said "I need a portrait and a provider"
 saw that answer with nothing behind it, took it for a guess and apologized for
 it. A note before that answer and one after each change give it back what it
-knew. A note at only one of the places, or the same facts in the system prompt,
-doesn't stop the apology.
+knew, links included: without them it takes back the link as made up. A note at
+only one of the places, or the same facts in the system prompt, doesn't stop
+the apology.
 """
 
 from __future__ import annotations
@@ -56,7 +57,8 @@ def selfie_setup_notes(bot: Any, messages: list) -> list[tuple[Any, str]]:
 
     def note(when: float) -> str:
         return prompt_text("chat.selfie_setup_marker", bot.bot_id, {
-            "portrait": "added" if portrait_at is not None and portrait_at <= when else "missing",
+            "bot_slug": bot.bot_id,
+            "portrait": "there" if portrait_at is not None and portrait_at <= when else "missing",
             "provider": "connected" if provider_at is not None and provider_at <= when else "missing",
         })
 
