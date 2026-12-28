@@ -1,10 +1,10 @@
 """Calls answered by a live speech model, with the bot doing the work (TASK-4246).
 
 A bot whose ``live_voice_model`` runtime setting names a model is answered on
-calls by that model: it talks, and hands anything it can't answer to the bot as
-an ordinary turn. The voice backend runs the call; this module gives it what to
-say it is and keeps the lines the live voice spoke itself. The time is charged in
-``service/usage/live_voice.py``.
+calls by that model, in the voice ``live_voice_name`` names: it talks, and hands
+anything it can't answer to the bot as an ordinary turn. The voice backend runs
+the call; this module gives it what to say it is and keeps the lines the live
+voice spoke itself. The time is charged in ``service/usage/live_voice.py``.
 
 Such a line is stored as an ordinary message with an id starting ``lv-``, which
 is how :func:`add_call_lines` finds what an agent's own transcript never saw.
@@ -24,6 +24,7 @@ from ..utils.bot_partition import sanitize_table_name
 log = logging.getLogger(__name__)
 
 SETTING_KEY = "live_voice_model"
+VOICE_KEY = "live_voice_name"
 INSTRUCTIONS_KEY = "chat.live_voice"
 CALL_STARTS_KEY = "chat.live_voice_call_starts"
 NOTICE_KEY = "agents.live_voice_notice"
@@ -86,7 +87,8 @@ def start_info(service, *, bot_id: str, user_id: str, session_id: str | None) ->
     from ..runtime_settings import RuntimeSettingsResolver
     from ..sessions.persistence import PRIVATE_HISTORY, bind_turn_for_session, is_private_session
 
-    model = RuntimeSettingsResolver(service.config, bot_id=bot_id).resolve(SETTING_KEY)
+    settings = RuntimeSettingsResolver(service.config, bot_id=bot_id)
+    model = settings.resolve(SETTING_KEY)
     bot = BotManager(service.config).get_bot(bot_id)
     if bot is None or not isinstance(model, str) or not model.strip():
         return None
@@ -107,6 +109,7 @@ def start_info(service, *, bot_id: str, user_id: str, session_id: str | None) ->
         history.append({"role": "developer", "content": prompt_text(CALL_STARTS_KEY, bot_id)})
     return {
         "model": model.strip(),
+        "voice": settings.resolve(VOICE_KEY),
         "instructions": prompt_text(INSTRUCTIONS_KEY, bot_id, {
             "bot_name": bot.name,
             "personality": _clip(bot.system_prompt or bot.description or "", PERSONALITY_CHARS),

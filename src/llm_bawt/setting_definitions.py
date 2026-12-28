@@ -14,6 +14,7 @@ every default from here, so no caller supplies its own.
 
 from dataclasses import dataclass, field
 
+from .calls.live_voices import DEFAULT_VOICE, VOICE_IDS
 
 # Storage backends a setting can live in.
 STORAGE_RUNTIME_SETTING = "runtime_setting"        # runtime_settings table (scoped)
@@ -90,10 +91,12 @@ class SettingDefinition:
     # Topic the Tuning page groups this setting under (TASK-3195): one of
     # SETTING_GROUPS. Blank keeps the setting off that page.
     group: str = ""
+    # The only values a setting takes. Empty takes any of its type.
+    choices: tuple[str, ...] = ()
 
     def accepts(self, value: object) -> bool:
         """Whether ``value`` may be stored. A bad one would fail every turn that reads it."""
-        return _FITS_TYPE[self.type](value) and (self.key != "history_scope" or value in HISTORY_SCOPES)
+        return _FITS_TYPE[self.type](value) and (not self.choices or value in self.choices)
 
 
 # Canonical typed settings. Keyed by setting key.
@@ -131,6 +134,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "What earlier conversation goes into the prompt: recent messages, summaries, both, or nothing."
         ),
         legacy_keys=("include_summaries",),
+        choices=HISTORY_SCOPES,
     ),
     # --- Tier-3 context-generation policy (TASK-602/611) ----------------------
     # Bot-aware sizing of the two independent history_scope buckets. Global +
@@ -1045,6 +1049,16 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         storage=STORAGE_RUNTIME_SETTING,
         label="Live voice model for calls",
         help="A live speech model that talks on this bot's calls and hands the work to the bot. Unset, the bot answers itself.",
+    ),
+    "live_voice_name": SettingDefinition(
+        key="live_voice_name",
+        type="str",
+        default=DEFAULT_VOICE,
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Live voice for calls",
+        help="The voice the live speech model speaks with on this bot's calls. Kept while live calls are off.",
+        choices=VOICE_IDS,
     ),
     # Which role capability allows an action; see bot_tags.capabilities.
     "bots_house_assign_capability": SettingDefinition(

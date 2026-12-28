@@ -1,25 +1,28 @@
-"""What the voice backend needs for a call a live speech model answers (TASK-4246).
+"""A call a live speech model answers (TASK-4246): what the voice backend needs, and what a bot's page offers.
+
+* ``GET /v1/live-voice/options``: the model, its voices and its price.
+
+The rest are for the voice backend, service bearer only:
 
 * ``POST /v1/internal/live-voice/start``: who to be and the recent chat; 404 when
   the bot isn't set up for it.
 * ``POST /v1/internal/live-voice/lines``: keep one line no turn saved.
 * ``POST /v1/internal/live-voice/usage``: the call's running time, charged.
-
-Service bearer only.
 """
 from __future__ import annotations
 
 import time
+from dataclasses import asdict
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from llm_bawt.calls import live_voice
+from llm_bawt.calls import live_voice, live_voices
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.service.dependencies import get_service, require_known_bot
-from llm_bawt.service.usage.live_voice import charge_call
+from llm_bawt.service.usage.live_voice import ACCESS_PATH, USD_PER_MINUTE, charge_call
 from llm_bawt.sessions.persistence import persistence_for_session
 from llm_bawt.sessions.private_streams import NotListed, writing_turn
 
@@ -27,6 +30,20 @@ from .service_auth import read_body, require_service_token
 
 router = APIRouter(prefix="/v1/internal/live-voice", dependencies=[Depends(require_service_token)],
                    tags=["Internal"])
+options_router = APIRouter(tags=["System"])
+
+
+@options_router.get("/v1/live-voice/options")
+async def options():
+    """What a bot's calls can be switched to. ``provider`` is the connection it needs."""
+    rate = USD_PER_MINUTE.get(live_voices.MODEL)
+    return {
+        "model": live_voices.MODEL,
+        "provider": ACCESS_PATH,
+        "usd_per_minute": None if rate is None else float(rate),
+        "default_voice": live_voices.DEFAULT_VOICE,
+        "voices": [asdict(voice) for voice in live_voices.VOICES],
+    }
 
 
 class CallScope(BaseModel):

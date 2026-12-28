@@ -18,6 +18,8 @@ from llm_bawt.memory.client import get_memory_client
 from llm_bawt.models.message import Message
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from llm_bawt.service.routes import live_voice as route
+from llm_bawt.service.usage.live_voice import USD_PER_MINUTE
+from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 
@@ -48,6 +50,7 @@ def env(private_app_pg, monkeypatch):  # noqa: F811
     monkeypatch.setattr(route, "require_known_bot", lambda *args: None)
     app = FastAPI()
     app.include_router(route.router)
+    app.include_router(route.options_router)
     with TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"}) as client:
         yield SimpleNamespace(client=client, engine=engine, memory=memory, config=private_app_pg, shown=shown)
 
@@ -83,6 +86,25 @@ def test_start_gives_the_bot_and_only_the_callers_own_chat(env):
     assert info["history"][0]["content"] == "When is my train?"
     assert len(info["history"][1]["content"]) <= live_voice.HISTORY_LINE_CHARS + 1
     assert "before this call" in info["history"][2]["content"]
+
+
+def test_the_bots_own_voice_is_used_and_marin_otherwise(env):
+    switch_on(env)
+    settings = RuntimeSettingsStore(env.config)
+    for saved, spoken in ((None, "marin"), ("vesper", "vesper"), ("not-a-voice", "marin")):
+        if saved:
+            settings.set_value("bot", BOT, live_voice.VOICE_KEY, saved)
+        assert env.client.post(f"{URL}/start", json=WHO).json()["voice"] == spoken
+
+
+def test_every_voice_a_page_is_offered_can_be_saved(env):
+    offered = env.client.get("/v1/live-voice/options").json()
+    ids = [voice["id"] for voice in offered["voices"]]
+    setting = SETTING_DEFINITIONS[live_voice.VOICE_KEY]
+    assert len(set(ids)) == len(ids) == 39
+    assert all(setting.accepts(voice) for voice in ids) and not setting.accepts("not-a-voice")
+    assert offered["default_voice"] == setting.default == "marin"
+    assert Decimal(str(offered["usd_per_minute"])) == USD_PER_MINUTE[offered["model"]]
 
 
 def test_an_unanswered_message_is_left_to_the_bot(env):
