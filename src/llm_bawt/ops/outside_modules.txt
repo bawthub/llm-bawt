@@ -22,6 +22,8 @@ llm_bawt.bot_tags
 llm_bawt.bot_tags.facade
 llm_bawt.bot_tags.vocabulary
 llm_bawt.bot_types
+llm_bawt.calls
+llm_bawt.calls.live_voices
 llm_bawt.default_user
 llm_bawt.delivery shared
 llm_bawt.delivery.dispatcher_leadership shared
