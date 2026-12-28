@@ -108,17 +108,10 @@ class VoiceStep:
             if kind == "turn_complete" and event.get("status") not in TURN_SUCCEEDED:
                 return True, None
             text = "".join(self.parts).strip()
-            if kind == "tool_event" and (not text or self.on_text is not None):
+            if kind == "tool_event" and not text:
                 # TASK-2428/3027: a tool start is never the step's end. The
-                # turn that absorbed this speech keeps working; text so far is
-                # released live and its final reply is spoken at turn end.
-                if text:
-                    self.parts.clear()
-                    self.on_text(("\n\n" if self.released else "") + text)
-                    self.released = True
+                # turn that absorbed this speech keeps working.
                 return False, None
-            if text and self.released:
-                text = "\n\n" + text
             return True, text or None
         if kind == "turn_complete":
             return True, None  # Finished without a consumption barrier.
@@ -138,8 +131,18 @@ class VoiceStep:
         self.units += end - self.offset
         if self.units > MAX_STEP_UNITS:
             return True, None
-        self.parts.append(tail)
         self.offset = end
+        if self.on_text is None:
+            self.parts.append(tail)
+            return False, None
+        # TASK-4659: speak it as it is written. The turn may stay open for
+        # minutes after its last words (a background helper) with no further
+        # tool start or end to release them.
+        if not self.released:
+            tail = tail.lstrip()
+        if tail:
+            self.on_text(tail)
+            self.released = True
         return False, None
 
 

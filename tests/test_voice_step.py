@@ -461,6 +461,11 @@ def _chunks(frames):
             if frame.startswith("data: ") and frame != DONE]
 
 
+def _spoken(frames):
+    return "".join((chunk.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
+                   for chunk in _chunks(frames))
+
+
 def _stream_service(receipt, reader=None):
     service = _service()
     service._redis_subscriber.ui_stream = Mock(return_value=reader)
@@ -678,13 +683,13 @@ def test_adapter_idle_snapshot_can_durably_become_steer_without_speaking_old_tur
         }
         reader = _Reader([
             _delta(old, 0), _started(), _delta("fresh step"), _tool(22),
-            _delta("later autonomous work", 22), _complete(43),
+            _delta("\n\nlater autonomous work", 22), _complete(45),
         ])
         service = _stream_service({**RECEIPT, "busy": busy}, reader)
         whole_turn = AsyncMock(side_effect=AssertionError("voice used snapshot whole turn"))
         monkeypatch.setattr(adapter, "observe_receipt", whole_turn)
         frames = await _collect(service, extensions=mode)
-        assert _chunks(frames)[0]["choices"][0]["delta"]["content"] == "fresh step"
+        assert _spoken(frames) == "fresh step\n\nlater autonomous work"
         assert old not in "".join(frames)
         assert "service.animation" not in "".join(frames)
         assert frames[-1] == DONE
@@ -795,7 +800,6 @@ def test_adapter_database_or_reader_failure_is_unavailable_not_failed_work(monke
                 reader.entered.set()
                 try:
                     yield _started()
-                    yield _delta("partial")
                     raise OSError("reader observation failed")
                 finally:
                     reader.closed.set()
@@ -976,14 +980,14 @@ def test_adapter_busy_voice_end_to_end_uses_only_post_barrier_step(monkeypatch, 
     async def scenario():
         reader = _Reader([
             _delta("whole old turn answer", 0), _started(), _delta("fresh step"), _tool(22),
-            _delta("later autonomous work", 22), _complete(43),
+            _delta("\n\nlater autonomous work", 22), _complete(45),
         ])
         service = _stream_service(dict(RECEIPT), reader)
         whole_turn = AsyncMock(side_effect=AssertionError("busy voice used whole turn"))
         monkeypatch.setattr(adapter, "observe_receipt", whole_turn)
         frames = await _collect(service, admission_comment=True, extensions="comment")
         assert frames[0] == f": llm-bawt-admission {json.dumps(RECEIPT)}\n\n"
-        assert _chunks(frames)[0]["choices"][0]["delta"]["content"] == "fresh step"
+        assert _spoken(frames) == "fresh step\n\nlater autonomous work"
         assert frames[-1] == DONE
         assert reader.claimed and reader.closed.is_set()
         assert len(service.admissions) == 1
@@ -1155,16 +1159,52 @@ def _steered_step(on_text):
                                 on_text=on_text)
 
 
-def test_steered_step_releases_text_at_tools_and_speaks_final_reply():
-    """TASK-3027: the turn that absorbed call speech is spoken to its end."""
+def test_steered_step_speaks_text_as_it_is_written():
+    """TASK-3027/4659: the turn that absorbed call speech is spoken to its end,
+    without waiting for the next tool or the end of the turn."""
     spoken = []
     step = _steered_step(spoken.append)
     assert step.accept(_started()) == (False, None)
-    assert step.accept(_delta("checking")) == (False, None)  # Frontier 20.
-    assert step.accept(_tool(20)) == (False, None)
-    assert spoken == ["checking"]
-    assert step.accept(_delta("done now", 20)) == (False, None)  # Frontier 28.
-    assert step.accept(_complete(28)) == (True, "\n\ndone now")
+    assert step.accept(_delta("\n\n")) == (False, None)  # Frontier 14.
+    assert spoken == []
+    assert step.accept(_delta("moving you", 14)) == (False, None)  # Frontier 24.
+    assert spoken == ["moving you"]
+    assert step.accept(_tool(24)) == (False, None)
+    assert step.accept(_event("tool_event", event="tool_end", is_error=True)) == (False, None)
+    assert step.accept(_delta("\n\nthat failed", 24)) == (False, None)  # Frontier 37.
+    assert spoken == ["moving you", "\n\nthat failed"]
+    # A background helper keeps the turn open; its tools release nothing.
+    assert step.accept(_tool(37, parent_tool_use_id="helper")) == (False, None)
+    assert step.accept(_complete(37)) == (True, None)
+    assert spoken == ["moving you", "\n\nthat failed"]
+
+
+def test_adapter_speaks_a_steered_reply_while_its_turn_stays_open(monkeypatch, resolver):
+    """TASK-4659: words after a failed tool reach the call before the turn ends."""
+    async def scenario():
+        held = asyncio.Event()
+
+        class OpenTurn(_Reader):
+            async def events(self, **kwargs):
+                async for event in super().events(**kwargs):
+                    if event["_type"] == "turn_complete":
+                        await held.wait()
+                    yield event
+
+        reader = OpenTurn([
+            _started(), _delta("One."), _tool(16),
+            _event("tool_event", event="tool_end", is_error=True),
+            _delta("\n\nIt failed.", 16), _complete(28),
+        ])
+        text = ""
+        async for frame in adapter.completion_stream(
+                _stream_service(dict(RECEIPT), reader), _request()):
+            text += _spoken([frame])
+            if text == "One.\n\nIt failed.":
+                held.set()  # Only now may the turn end.
+        assert held.is_set() and text == "One.\n\nIt failed."
+
+    asyncio.run(asyncio.wait_for(scenario(), 10))
 
 
 def test_steered_step_superseded_by_later_utterance_is_quiet():
@@ -1210,8 +1250,8 @@ def test_cancelling_queued_speech_keeps_speaking_the_running_reply():
     assert step.accept(_delta("said still", 7)) == (False, None)  # Overlaps by 5.
     assert step.accept(_tool(17)) == (False, None)
     assert step.accept(_delta("Paris.", 17)) == (False, None)
-    assert step.accept(_complete(23)) == (True, "\n\nParis.")
-    assert spoken == ["still"]
+    assert step.accept(_complete(23)) == (True, None)
+    assert spoken == ["still", "Paris."]
 
 
 def test_after_a_cancel_only_later_speech_takes_over_the_reply():
