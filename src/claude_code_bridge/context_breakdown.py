@@ -40,8 +40,11 @@ def _top(value: Any, *, key: str = "name") -> list[dict]:
     return sorted(candidates, key=lambda item: (-item["tokens"], item["name"]))[:TOP_ITEMS]
 
 
-def compact_context_breakdown(raw: dict, *, read_ms: float) -> dict | None:
+def compact_context_breakdown(raw: dict, *, read_ms: float, window_padding: int = 0) -> dict | None:
     """Project only stable counts and bounded top names from a native SDK read.
+
+    ``window_padding``: tokens the bridge added to a small window (``context_env``);
+    the CLI counts them in its auto-compact buffer.
 
     No paths, descriptions, grids, tool arguments, or whole-message content cross
     this boundary. A malformed/empty SDK response must not claim a breakdown.
@@ -59,6 +62,9 @@ def compact_context_breakdown(raw: dict, *, read_ms: float) -> dict | None:
     ]
     if not categories:
         return None
+    for item in categories:
+        if item["name"].lower() == "autocompact buffer":
+            item["tokens"] = max(0, item["tokens"] - window_padding)
     skills = raw.get("skills") if isinstance(raw.get("skills"), dict) else {}
     mcp_tools = _items(raw.get("mcpTools"))
     result = {

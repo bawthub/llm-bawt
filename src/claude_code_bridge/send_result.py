@@ -10,6 +10,7 @@ from agent_bridge.events import AgentEventKind
 
 from ._bridge_helpers import _fmt_tokens, _read_latest_compact_metadata
 from .context_breakdown import compact_context_breakdown
+from .context_env import small_window_padding
 from .local_command import result_fallback_text
 from .native_limits import TurnNativeLimits
 from .reasoning_ledger import record_thinking, resident_reasoning
@@ -210,7 +211,10 @@ class ClaudeResultMixin:
         if limits is not None:
             limits.record(native)
         breakdown = (
-            compact_context_breakdown(native, read_ms=(time.monotonic() - started) * 1000)
+            compact_context_breakdown(
+                native, read_ms=(time.monotonic() - started) * 1000,
+                window_padding=small_window_padding((final_usage or {}).get("context_window")) if use_proxy else 0,
+            )
             if native else None
         )
         if breakdown is None:

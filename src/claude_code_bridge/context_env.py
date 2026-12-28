@@ -21,6 +21,12 @@ bundled CLI source):
   ``eff = window - max_output``. Left at the 32k default on a 64k window the
   threshold lands at ~20k, i.e. compaction every turn; at 8k it lands at ~44k.
 
+The fixed 13000 is too much for a small window (TASK-4633): at 32k it put the
+threshold at 15.7k, which an empty chat's own instructions already fill. There
+the window we state is padded so the threshold lands on 80% of the usable space,
+and ``CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE`` keeps the CLI's hard stop at the real
+limit. Verified on CLI 2.1.357 (``tests/test_small_window_compact_sdk.py``).
+
 ``CLAUDE_CODE_AUTO_COMPACT_WINDOW`` is NOT usable for the window itself — the
 CLI floors it at 100k. It is used separately (``compact_window_env``) for the
 configurable compact threshold, where the CLI takes ``min(model window,
@@ -42,14 +48,38 @@ OUTPUT_RESERVE_DIVISOR = 8
 MIN_OUTPUT_TOKENS = 4_096
 MAX_OUTPUT_TOKENS = 16_384
 
+#: The CLI's own margins: it compacts at min(80%, usable - 13000) and refuses to
+#: send a prompt within 3000 of the usable space.
+CLI_COMPACT_MARGIN = 13_000
+CLI_BLOCKING_MARGIN = 3_000
+#: Low on purpose, so a character cap stays inside its token room.
+BASH_CHARS_PER_TOKEN = 3
+
 MAX_CONTEXT_TOKENS_ENV = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
 MAX_OUTPUT_TOKENS_ENV = "CLAUDE_CODE_MAX_OUTPUT_TOKENS"
+BLOCKING_LIMIT_ENV = "CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE"
+MCP_OUTPUT_ENV = "MAX_MCP_OUTPUT_TOKENS"
+FILE_READ_OUTPUT_ENV = "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"
+BASH_OUTPUT_ENV = "BASH_MAX_OUTPUT_LENGTH"
 AUTO_COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
 
 def output_reserve_for_window(context_window: int) -> int:
     """Output-token reserve that leaves a usable auto-compact threshold."""
     return max(MIN_OUTPUT_TOKENS, min(MAX_OUTPUT_TOKENS, context_window // OUTPUT_RESERVE_DIVISOR))
+
+
+def _room_after_compact_point(context_window: int) -> int:
+    """Usable tokens left past the compact point, which sits at 80% of them."""
+    usable = max(0, context_window - output_reserve_for_window(context_window))
+    return usable - usable * 4 // 5
+
+
+def small_window_padding(context_window: int | None) -> int:
+    """Tokens added to the window stated to the CLI; 0 once its margin fits in 20%."""
+    if context_window is None or context_window <= 0:
+        return 0
+    return max(0, CLI_COMPACT_MARGIN - _room_after_compact_point(context_window))
 
 
 def proxy_context_window_env(context_window: int | None) -> dict[str, str]:
@@ -62,10 +92,22 @@ def proxy_context_window_env(context_window: int | None) -> dict[str, str]:
     """
     if context_window is None or context_window <= 0:
         return {}
-    return {
-        MAX_CONTEXT_TOKENS_ENV: str(context_window),
-        MAX_OUTPUT_TOKENS_ENV: str(output_reserve_for_window(context_window)),
+    reserve = output_reserve_for_window(context_window)
+    padding = small_window_padding(context_window)
+    env = {
+        MAX_CONTEXT_TOKENS_ENV: str(context_window + padding),
+        MAX_OUTPUT_TOKENS_ENV: str(reserve),
     }
+    if padding:
+        room = _room_after_compact_point(context_window)
+        env |= {
+            BLOCKING_LIMIT_ENV: str(max(1, context_window - reserve - CLI_BLOCKING_MARGIN)),
+            # One tool result must fit in the room left past the compact point.
+            MCP_OUTPUT_ENV: str(room),
+            FILE_READ_OUTPUT_ENV: str(room),
+            BASH_OUTPUT_ENV: str(room * BASH_CHARS_PER_TOKEN),
+        }
+    return env
 
 
 def effective_context_window(

@@ -13,11 +13,16 @@ import pytest
 
 from claude_code_bridge.context_env import (
     AUTO_COMPACT_WINDOW_ENV,
+    BASH_OUTPUT_ENV,
+    BLOCKING_LIMIT_ENV,
+    FILE_READ_OUTPUT_ENV,
     MAX_CONTEXT_TOKENS_ENV,
     MAX_OUTPUT_TOKENS_ENV,
+    MCP_OUTPUT_ENV,
     compact_window_env,
     output_reserve_for_window,
     proxy_context_window_env,
+    small_window_padding,
 )
 from agent_bridge.chat_command import ChatSendCommand
 from claude_code_bridge.send_stream import ClaudeStreamMixin
@@ -47,12 +52,26 @@ def _env(
 
 # --- pure helper -----------------------------------------------------------
 
-def test_small_window_sets_both_hints() -> None:
-    env = proxy_context_window_env(65_536)
-    assert env == {
-        MAX_CONTEXT_TOKENS_ENV: "65536",
-        MAX_OUTPUT_TOKENS_ENV: "8192",
-    }
+@pytest.mark.parametrize("window", [32_768, 40_960, 65_536, 72_000])
+def test_small_window_compacts_at_80_percent_and_stops_at_the_real_limit(window) -> None:
+    """TASK-4633: the CLI's fixed 13000 margin made a 32k chat compact at 15.7k."""
+    env = proxy_context_window_env(window)
+    reserve = int(env[MAX_OUTPUT_TOKENS_ENV])
+    usable = window - reserve
+    stated = int(env[MAX_CONTEXT_TOKENS_ENV]) - reserve
+    threshold = min(int(stated * 0.8), stated - 13_000)  # the CLI's formula
+    assert threshold == usable * 4 // 5
+    blocking = int(env[BLOCKING_LIMIT_ENV])
+    assert threshold < blocking == usable - 3_000
+    # A tool result that arrives just below the threshold still fits.
+    for cap in (int(env[MCP_OUTPUT_ENV]), int(env[FILE_READ_OUTPUT_ENV]), int(env[BASH_OUTPUT_ENV]) // 3):
+        assert threshold + cap <= usable
+
+
+def test_padding_ends_where_the_cli_margin_fits() -> None:
+    assert small_window_padding(None) == small_window_padding(0) == 0
+    assert small_window_padding(32_768) == 7_265
+    assert small_window_padding(76_000) == 0
 
 
 @pytest.mark.parametrize("window", [None, 0, -1])
@@ -83,25 +102,13 @@ def test_output_reserve_is_proportional_and_clamped(window, reserve) -> None:
     assert output_reserve_for_window(window) == reserve
 
 
-def test_reserve_leaves_usable_compact_threshold() -> None:
-    """Mirror the CLI's formula: min(0.8*eff, eff-13000), eff = window-reserve.
-
-    With the CLI's own 32k default reserve a 64k window compacts at ~20k —
-    every turn. The proportional reserve must land the threshold well above
-    a typical 12-15k tool-prefix baseline and below the window.
-    """
-    window = 65_536
-    eff = window - output_reserve_for_window(window)
-    threshold = min(int(eff * 0.8), eff - 13_000)
-    assert 40_000 <= threshold < window
-
-
 # --- _build_sdk_env integration -------------------------------------------
 
 def test_proxy_turn_injects_hints_for_small_window() -> None:
     env = _env(use_proxy=True, context_window=65_536)
-    assert env[MAX_CONTEXT_TOKENS_ENV] == "65536"
+    assert env[MAX_CONTEXT_TOKENS_ENV] == "67067"
     assert env[MAX_OUTPUT_TOKENS_ENV] == "8192"
+    assert env[BLOCKING_LIMIT_ENV] == "54344"
     # Existing proxy env is untouched.
     assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:12345"
     assert env["CLAUDE_CODE_SUBAGENT_MODEL"] == "local/qwen3.8:27b-64k"

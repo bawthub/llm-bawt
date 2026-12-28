@@ -557,13 +557,10 @@ class ClaudeUsageMixin:
             # window for proxy providers only — the CLI never knows
             # xAI/OpenAI/z.ai windows. Direct-Anthropic models keep the
             # SDK's own contextWindow (the app value would agree, and
-            # the SDK is authoritative for its native models).
+            # the SDK is authoritative for its native models). On a small
+            # window the CLI reports the padded one it was told (TASK-4633).
             if bot_context_window and proxy_model:
-                if not ctx_window or int(ctx_window) in (200_000, 0):
-                    ctx_window = bot_context_window
-                elif int(ctx_window) < bot_context_window:
-                    # e.g. CLI said 200k for a 500k/1M model
-                    ctx_window = bot_context_window
+                ctx_window = bot_context_window
             ctx_window = effective_context_window(
                 int(ctx_window) if ctx_window else None, compact_threshold,
             )

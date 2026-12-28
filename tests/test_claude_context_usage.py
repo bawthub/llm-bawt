@@ -533,6 +533,38 @@ def test_proxy_post_done_breakdown_preserves_provider_headline():
     assert "context_breakdown" not in final
 
 
+def test_small_window_usage_shows_the_real_window_not_the_padded_one():
+    """TASK-4633: the CLI is told 40,033 for a 32,768 model; people see 32,768."""
+    harness = _Harness()
+    msg = SimpleNamespace(
+        usage={"input_tokens": 15_350, "output_tokens": 20},
+        model_usage={"local/m": {"contextWindow": 40_033, "maxOutputTokens": 4096}},
+        total_cost_usd=0.0,
+    )
+    final, _, _ = harness._compute_result_usage(
+        msg, actual_model="local/m", model="local/m", bot_context_window=32_768,
+        latest_assistant_usage=None,
+        latest_stream_usage={"input_tokens": 15_350, "output_tokens": 5}, cost_baseline_usd=0.0,
+    )
+    assert final["context_window"] == 32_768
+
+    async def read(_client):
+        return {"totalTokens": 15_350, "maxTokens": 40_033, "categories": [
+            {"name": "System prompt", "tokens": 15_350},
+            {"name": "Autocompact buffer", "tokens": 17_096},
+            {"name": "Free space", "tokens": 7_587},
+        ]}
+
+    harness._read_native_context_usage = read
+    asyncio.run(harness._publish_post_done_context(
+        object(), request_id="req", session_key="session", seq=1,
+        model="local/m", final_usage=final, use_proxy=True,
+    ))
+    categories = harness.events[-1][3]["token_usage"]["context_breakdown"]["categories"]
+    assert sum(item["tokens"] for item in categories) == 32_768
+    assert categories[2]["tokens"] == 7_587
+
+
 def test_post_done_failed_read_marks_reason_and_compact_skips_read():
     harness = _Harness()
     calls = []
