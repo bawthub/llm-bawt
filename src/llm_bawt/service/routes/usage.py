@@ -108,42 +108,29 @@ async def get_spending(
 @router.get("/v1/usage/charges", tags=["Usage"])
 def get_charges(start: AwareDatetime, end: AwareDatetime) -> dict[str, Any]:
     """Who pays for each access path, and background and deleted-chat charges, for the Usage page (TASK-4556)."""
-    from ...bot_tags import BehaviorTag, BotTags
     from ..usage.charges import charges
 
     if not timedelta(0) < end - start <= timedelta(days=MAX_CHARGES_DAYS):
         raise HTTPException(status_code=400, detail=f"The period must be positive and at most {MAX_CHARGES_DAYS} days")
-    tags = BotTags().snapshot()
-    if not tags.available:
-        raise HTTPException(status_code=503, detail="Bot visibility unavailable")
     engine = get_service()._turn_log_store.engine
     if engine is None or engine.dialect.name != "postgresql":
         raise HTTPException(status_code=503, detail="Charges need the PostgreSQL store")
-    bots = [bot for bot in tags.known_bots if not tags.has(bot, BehaviorTag.PRIVATE)]
     with engine.connect() as conn:
-        return charges(conn, start=start, end=end, bots=bots)
-
-
-def tool_waste_report(conn, days: int) -> dict[str, Any]:
-    """Protected bots are resolved first and excluded; an install may protect none."""
-    from llm_bawt.memory.guidance_run import resolve_protected
-
-    from ..usage import tool_waste
-
-    protected = resolve_protected(conn)
-    return {"days": days, **tool_waste.report(conn, days=days, protected=protected)}
+        return charges(conn, start=start, end=end)
 
 
 @router.get("/v1/usage/tool-waste", tags=["Usage"])
 def get_tool_waste(
     days: int = Query(7, ge=1, le=30, description="Days back from now."),
 ) -> dict[str, Any]:
-    """Per-bot tool-result totals and top 20 tool x bot exposure rows (TASK-1614). Aggregates only."""
+    """Per-bot tool-result totals and top 20 tool x bot exposure rows (TASK-1614). Every bot; aggregates only."""
+    from ..usage import tool_waste
+
     engine = get_service()._turn_log_store.engine
     if engine is None or engine.dialect.name != "postgresql":
         raise HTTPException(status_code=503, detail="Tool waste needs the PostgreSQL store")
     with engine.connect() as conn:
-        return tool_waste_report(conn, days)
+        return {"days": days, **tool_waste.report(conn, days=days)}
 
 
 @router.get("/v1/usage", tags=["Usage"])

@@ -8,8 +8,9 @@ Chat turns carry their own cost. This adds the rest of a period:
 
 A background call is read from one record only: ``api_balance_ledger`` for a path
 with a balance, whose rows name the bot they were made for, and
-``utility_usage`` for the paths no ledger covers. Calls of a bot outside
-``bots`` are left out.
+``utility_usage`` for the paths no ledger covers. Every charge is returned,
+private and deleted bots' included, so a period adds up; a call that names no
+bot has a null ``bot_id``.
 """
 from __future__ import annotations
 
@@ -40,8 +41,8 @@ def access_path_kinds(conn: Any) -> dict[str, dict[str, Any]]:
     } for path in sorted(vendors)}
 
 
-def charges(conn: Any, *, start: datetime, end: datetime, bots: list[str]) -> dict[str, Any]:
-    """Everything above for [start, end). ``bots`` are the ones the reader may see."""
+def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
+    """Everything above for [start, end)."""
     paths = access_path_kinds(conn)
     since = {path: facts["connected_at"] for path, facts in paths.items() if facts["connected_at"]}
     span = {"start": start, "end": end, "chat": SOURCE_CHAT, "maint": SOURCE_MAINTENANCE,
@@ -79,8 +80,6 @@ def charges(conn: Any, *, start: datetime, end: datetime, bots: list[str]) -> di
     rows = [*ledger, *(row for row in recorded if row["path"] and balance_adapter_for_path(row["path"]) is None)]
     found: dict[str, list] = {"background": [], "deleted": []}
     for row in rows:
-        if row["bot_id"] and row["bot_id"] not in bots:
-            continue
         found["background" if row["background"] else "deleted"].append({
             **{key: row[key] for key in ("path", "earlier_key", "model", "bot_id", "calls", "unpriced")},
             "cost_usd": None if row["cost"] is None else str(row["cost"])})

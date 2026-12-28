@@ -7,7 +7,6 @@ from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
-from ...bot_tags import BehaviorTag, BotTags
 from ...utils.db import get_shared_engine
 from ..dependencies import get_service
 from ..task_retro_read import (
@@ -50,11 +49,8 @@ class RetroRead(BaseModel):
 
 @router.post("/v1/task-retros/read", tags=["System"])
 def task_retro_read(body: RetroRead) -> JSONResponse:
-    tags = BotTags().snapshot()
-    if not tags.available:
-        raise HTTPException(503, "Bot visibility unavailable")
-    bots = sorted(bot for bot in tags.known_bots if not tags.has(bot, BehaviorTag.PRIVATE))
-    links = [link.model_dump() for link in body.links if link.bot_id in bots]
+    """Every user's and every bot's usage, private and deleted bots included: numbers only, never content."""
+    links = [link.model_dump() for link in body.links]
     try:
         with get_shared_engine(get_service().config).connect() as conn:
             # Bound query runtime as well as returned rows; no full-turn detail
@@ -63,12 +59,10 @@ def task_retro_read(body: RetroRead) -> JSONResponse:
             from sqlalchemy import text
             conn.execute(text("SET LOCAL statement_timeout = '15000ms'"))
             result = read_retro_turns(
-                conn, bots=bots, links=links, refs=body.task_refs,
-                start=body.start, end=body.end,
+                conn, links=links, refs=body.task_refs, start=body.start, end=body.end,
             )
             result.update(read_retro_messages(
-                conn, bots=bots, refs=body.task_refs,
-                start=body.start, end=body.end,
+                conn, refs=body.task_refs, start=body.start, end=body.end,
             ))
             snapshot = cached_claude_quota() if body.include_quota else None
             result["claude_quota"] = None
@@ -78,12 +72,12 @@ def task_retro_read(body: RetroRead) -> JSONResponse:
                 if body.include_quota == "totals":
                     whole = body.start is not None and body.task_refs is None
                     quota = read_quota_fleet(
-                        conn, bots=bots, **week,
+                        conn, **week,
                         access_path=snapshot["access_path"],
                         window=(body.start, body.end, result) if whole else None,
                     )
                 else:
-                    quota = read_retro_turns(conn, bots=bots, links=links, **week)
+                    quota = read_retro_turns(conn, links=links, **week)
                 result["claude_quota"] = {**snapshot, **quota, "basis": "recorded_fleet"}
     except SQLAlchemyError as exc:
         raise HTTPException(503, "Task usage temporarily unavailable") from exc

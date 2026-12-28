@@ -252,10 +252,9 @@ def test_retro_read_exact_turn_union_deduplicates_and_never_returns_content(rig)
                                         "cache_creation_tokens": 10, "requests": 2}})})
     link = {"bot_id": bot, "trigger_message_id": "retro-trigger", "task_ref": "cm-retro"}
     with rig.engine.connect() as conn:
-        result = read_retro_turns(conn, bots=[bot],
-                                  links=[link, link], refs=["TASK-2019", "cm-retro"])
-    assert result["truncated"] is False and len(result["turns"]) == 1
-    row = result["turns"][0]
+        result = read_retro_turns(conn, links=[link, link], refs=["TASK-2019", "cm-retro"])
+    [row] = [r for r in result["turns"] if r["bot_id"] == bot]
+    assert result["truncated"] is False
     assert row["task_ref"] == "cm-retro" and row["attribution_source"] == "task_turn_link"
     assert row["fresh_input_tokens"] == 20 and row["cost_usd"] == "1.23"
     assert not (set(row) & {"user_prompt", "request_json", "response_text", "tool_calls_json"})
@@ -278,13 +277,13 @@ def test_retro_read_half_open_week_and_ambiguous_links(rig):
     links = [{"bot_id": bot, "trigger_message_id": "multi", "task_ref": ref}
              for ref in ("cm-first", "cm-second")]
     with rig.engine.connect() as conn:
-        result = read_retro_turns(conn, bots=[bot], links=links, start=start, end=end)
-        excluded = read_retro_turns(conn, bots=[bot], links=links,
+        result = read_retro_turns(conn, links=links, start=start, end=end)
+        excluded = read_retro_turns(conn, links=links,
                                     start=start - timedelta(days=7), end=start)
-    assert [row["id"] for row in result["turns"]] == [turn, theirs]
-    assert result["turns"][0]["task_ref"] is None
-    assert result["turns"][0]["attribution_source"] == "ambiguous"
-    assert excluded["turns"] == []
+    mine = [row for row in result["turns"] if row["bot_id"] == bot]
+    assert [row["id"] for row in mine] == [turn, theirs]
+    assert mine[0]["task_ref"] is None and mine[0]["attribution_source"] == "ambiguous"
+    assert not [row for row in excluded["turns"] if row["bot_id"] == bot]
 
 
 def test_quota_fleet_totals_match_whether_or_not_the_window_was_already_read(rig):
@@ -313,15 +312,14 @@ def test_quota_fleet_totals_match_whether_or_not_the_window_was_already_read(rig
                                  "WHERE id=:id"),
                          {"at": week + timedelta(days=day), "id": turn, "model": model,
                           "usage": json.dumps(usage) if usage else "not json"})
-    scope = {"bots": [bot]}
-    quota = {**scope, "start": week, "end": week + timedelta(days=6), "access_path": "anthropic-oauth"}
+    quota = {"start": week, "end": week + timedelta(days=6), "access_path": "anthropic-oauth"}
     expected = {"fleet": {"turns": 4, "priced_turns": 3, "cost_usd": "7.5"}, "truncated": False}
     with rig.engine.connect() as conn:
         assert read_quota_fleet(conn, **quota) == expected
         # Overlapping the start, inside, overlapping the end, and not at all.
         for first, last in ((-3, 3), (2, 4), (3, 10), (-9, -2)):
             start, end = week + timedelta(days=first), week + timedelta(days=last)
-            read = read_retro_turns(conn, **scope, links=[], start=start, end=end)
+            read = read_retro_turns(conn, links=[], start=start, end=end)
             assert read_quota_fleet(conn, **quota, window=(start, end, read)) == expected
 
 
@@ -338,8 +336,6 @@ def test_retro_messages_include_structured_steers_from_every_user(rig):
                              "jsonb_set(CAST(payload_json AS jsonb), '{user}', '\"other-user\"') WHERE id=:d"),
                      {"d": steer.id})
     with rig.engine.connect() as conn:
-        found = read_retro_messages(conn, bots=[sender, target], refs=["TASK-2019"])
-        private_target = read_retro_messages(conn, bots=[sender], refs=["TASK-2019"])
-    assert {row["id"] for row in found["messages"]} == {start.id, steer.id}
+        found = read_retro_messages(conn, refs=["TASK-2019"])
+    assert {row["id"] for row in found["messages"]} >= {start.id, steer.id}
     assert found["messages_truncated"] is False
-    assert private_target["messages"] == []

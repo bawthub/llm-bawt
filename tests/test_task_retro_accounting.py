@@ -102,7 +102,6 @@ def test_read_route_skips_the_quota_week_when_asked(monkeypatch, include):
 
     from llm_bawt.service.routes import task_retros as route
 
-    tags = SimpleNamespace(available=True, known_bots=["worker"], has=lambda *_: False)
     conn = SimpleNamespace(execute=lambda *_: None)
     reads, fleet_reads = [], []
 
@@ -110,7 +109,6 @@ def test_read_route_skips_the_quota_week_when_asked(monkeypatch, include):
         reads.append(kwargs)
         return {"turns": [], "truncated": False, "limit": 1}
 
-    monkeypatch.setattr(route, "BotTags", lambda: SimpleNamespace(snapshot=lambda: tags))
     monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=None))
     monkeypatch.setattr(route, "get_shared_engine",
                         lambda _config: SimpleNamespace(connect=lambda: nullcontext(conn)))

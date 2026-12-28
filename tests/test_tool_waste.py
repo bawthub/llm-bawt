@@ -9,7 +9,6 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from agent_bridge.tool_results import TOOL_RESULT_ACCOUNTING_VERSION as V
 from llm_bawt.service.llm_response_store import LlmResponseRecord
-from llm_bawt.service.routes import usage as usage_routes
 from llm_bawt.sessions.tool_call_store import ToolCallRecord
 from llm_bawt.service.turn_logs import TurnLog
 from llm_bawt.service.usage import tool_waste as tw
@@ -158,15 +157,7 @@ def test_orphan_calls_add_no_session_diversity_for_static():
     assert row["calls"] == 54
 
 
-def test_protected_bot_is_excluded():
-    turns = [turn("t1", bot="alpha"), turn("p1", bot="Guarded")]
-    resps = [resp("t1", "a", 1), resp("p1", "a", 1)]
-    out = tw.compute([call("t1", "a"), call("p1", "a", bot="Guarded")], turns, resps,
-                     protected=["guarded"])
-    assert [b["bot_id"] for b in out["bots"]] == ["alpha"]
-
-
-# ── SQL fetch + route helper over a real (sqlite) schema ─────────────────
+# ── SQL fetch over a real (sqlite) schema ─────────────────
 
 
 @pytest.fixture
@@ -191,20 +182,12 @@ def engine():
     return eng
 
 
-def test_route_excludes_protected_and_returns_aggregates_only(engine, monkeypatch):
-    monkeypatch.setattr("llm_bawt.memory.guidance_run.resolve_protected", lambda conn: ["guarded"])
+def test_report_covers_every_bot_and_returns_aggregates_only(engine):
     with engine.connect() as conn:
-        out = usage_routes.tool_waste_report(conn, 7)
-    assert [b["bot_id"] for b in out["bots"]] == ["alpha"]
+        out = tw.report(conn, days=7)
+    assert [b["bot_id"] for b in out["bots"]] == ["alpha", "guarded"]
     assert out["bots"][0]["calls"] == 1 and out["bots"][0]["exposure_tokens"] == 40
     assert "SECRET" not in json.dumps(out, default=str) and '"h"' not in json.dumps(out)
-
-
-def test_route_reports_every_bot_when_none_is_protected(engine, monkeypatch):
-    monkeypatch.setattr("llm_bawt.memory.guidance_run.resolve_protected", lambda conn: [])
-    with engine.connect() as conn:
-        out = usage_routes.tool_waste_report(conn, 7)
-    assert "guarded" in [b["bot_id"] for b in out["bots"]]
 
 
 def test_fetch_still_sees_compaction_without_loading_every_usage_blob(engine):
@@ -219,8 +202,8 @@ def test_fetch_still_sees_compaction_without_loading_every_usage_blob(engine):
                                  result_total_tokens=40, result_accounting=V, result_sha256="h"))
         s.commit()
     with engine.connect() as conn:
-        _, turns, _ = tw.fetch(conn, days=7, protected=[])
-        out = tw.report(conn, days=7, protected=[])
+        _, turns, _ = tw.fetch(conn, days=7)
+        out = tw.report(conn, days=7)
     usage = {t["id"]: t["token_usage_json"] for t in turns}
     assert usage["c0"] is None and usage["c1"] == COMPACT
     # The compaction splits the session: nothing carries over and nothing repeats.

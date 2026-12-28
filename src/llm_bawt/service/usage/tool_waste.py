@@ -33,9 +33,9 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable, Iterator, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import text
 
 from agent_bridge.tool_results import TOOL_RESULT_ACCOUNTING_VERSION
 
@@ -85,43 +85,38 @@ def _rows(result) -> Iterator[dict]:
     result.close()
 
 
-def fetch(conn, *, days: int, protected: Sequence[str], now: datetime | None = None
+def fetch(conn, *, days: int, now: datetime | None = None
           ) -> tuple[Iterator[dict], Iterator[dict], Iterator[dict]]:
-    """Windowed rows for :func:`compute`, protected and bot-less rows excluded in SQL.
+    """Windowed rows for :func:`compute`, bot-less rows excluded in SQL.
 
     The queries have run when this returns; the rows can be read once, while
     ``conn`` is open.
     """
     days = max(1, min(int(days), MAX_DAYS))
     since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
-    # NOT IN needs a value; compute() drops blank bot ids anyway.
-    prot = sorted({p.lower() for p in protected}) or [""]
-    params = {"since": since, "prot": prot}
+    params = {"since": since}
     calls = _rows(conn.execute(text("""
         SELECT c.bot_id, c.turn_id, c.tool_name, c.response_id, c.result_total_tokens,
                c.result_accounting, c.result_sha256
         FROM tool_call_records c
         WHERE c.created_at >= :since AND c.bot_id IS NOT NULL
-          AND lower(c.bot_id) NOT IN :prot
-    """).bindparams(bindparam("prot", expanding=True)), params))
+    """), params))
     turns = _rows(conn.execute(text("""
         SELECT t.id, t.bot_id, t.created_at, t.agent_session_key
         FROM turn_logs t
         WHERE t.created_at >= :since AND t.bot_id IS NOT NULL
-          AND lower(t.bot_id) NOT IN :prot
-    """).bindparams(bindparam("prot", expanding=True)), params))
+    """), params))
     # Usage JSON is several KB per turn and only compaction is read from it, so
     # fetch it for the few turns that record a context action (partial index).
     usage = dict(conn.execute(text(f"""
         SELECT id, token_usage_json FROM turn_logs
         WHERE created_at >= :since AND {CONTEXT_ACTION_SQL}
-    """), {"since": since}).all())
+    """), params).all())
     responses = _rows(conn.execute(text("""
         SELECT r.turn_id, r.response_id, r.host_parent, r.first_seen_seq
         FROM llm_response_records r JOIN turn_logs t ON t.id = r.turn_id
         WHERE t.created_at >= :since AND t.bot_id IS NOT NULL
-          AND lower(t.bot_id) NOT IN :prot
-    """).bindparams(bindparam("prot", expanding=True)), params))
+    """), params))
     return calls, ({**t, "token_usage_json": usage.get(t["id"])} for t in turns), responses
 
 
@@ -154,13 +149,12 @@ class _Group:
     by_epoch: dict[int, list[int]] = field(default_factory=dict)
 
 
-def _epochs(turns: Iterable[Mapping[str, Any]], prot: set[str]
-            ) -> tuple[list[list[str]], dict[str, int], dict[str, str]]:
+def _epochs(turns: Iterable[Mapping[str, Any]]) -> tuple[list[list[str]], dict[str, int], dict[str, str]]:
     """Turn ids per epoch in order, each turn's epoch, and each turn's session."""
     session_of: dict[str, str] = {}
     by_session: dict[str, list[tuple]] = defaultdict(list)
     for t in turns:
-        if not t.get("bot_id") or t["bot_id"].lower() in prot:
+        if not t.get("bot_id"):
             continue
         key = t.get("agent_session_key")
         session = session_of[t["id"]] = f"s:{key}" if key else f"t:{t['id']}"
@@ -197,15 +191,14 @@ def _later_responses(responses: Iterable[Mapping[str, Any]], epochs: list[list[s
 
 
 def compute(calls: Iterable[Mapping[str, Any]], turns: Iterable[Mapping[str, Any]],
-            responses: Iterable[Mapping[str, Any]], *, protected: Sequence[str] = ()) -> dict:
+            responses: Iterable[Mapping[str, Any]]) -> dict:
     """Per-bot totals and ranked tool x bot rows. Pure; inputs are fetched rows.
 
     Reads each input once and keeps totals, not rows: hundreds of thousands of
     live row objects make single sorts, frees and garbage collections long
     enough to stall the app's event loop.
     """
-    prot = {p.lower() for p in protected}
-    epochs, epoch_of, session_of = _epochs(turns, prot)
+    epochs, epoch_of, session_of = _epochs(turns)
     later_of = _later_responses(responses, epochs, epoch_of)
 
     # An epoch is incomplete if any of its turns lacks response rows or a call is unlinked.
@@ -219,7 +212,7 @@ def compute(calls: Iterable[Mapping[str, Any]], turns: Iterable[Mapping[str, Any
     sessions: dict[str, set] = defaultdict(set)
     for c in calls:
         bot = c.get("bot_id")
-        if not bot or bot.lower() in prot:
+        if not bot:
             continue
         tool = c.get("tool_name") or "unknown"
         g = groups.get((tool, bot))
@@ -295,7 +288,7 @@ def compute(calls: Iterable[Mapping[str, Any]], turns: Iterable[Mapping[str, Any
         b["exposure_tokens"] += g.exposure
         b["exposure_unknown_calls"] += g.calls - g.known
 
-    # Static is a property of the tool across all (visible) bots. Calls without
+    # Static is a property of the tool across all bots. Calls without
     # a fetched turn add no session diversity.
     tool_calls: Counter = Counter()
     for g in groups.values():
@@ -332,6 +325,5 @@ def compute(calls: Iterable[Mapping[str, Any]], turns: Iterable[Mapping[str, Any
             "ranked": ranked[:TOP_N], "low_sample": low_sample[:TOP_N]}
 
 
-def report(conn, *, days: int, protected: Sequence[str], now: datetime | None = None) -> dict:
-    calls, turns, responses = fetch(conn, days=days, protected=protected, now=now)
-    return compute(calls, turns, responses, protected=protected)
+def report(conn, *, days: int, now: datetime | None = None) -> dict:
+    return compute(*fetch(conn, days=days, now=now))

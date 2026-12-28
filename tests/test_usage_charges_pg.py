@@ -57,38 +57,37 @@ def _key(conn, provider, **value):
                  {"key": f"provider_connection:{provider}", "value": json.dumps({"status": "connected", **value})})
 
 
-def _read(conn, bots=("robin",)):
-    found = charges(conn, start=START, end=END, bots=list(bots))
+def _read(conn):
+    found = charges(conn, start=START, end=END)
     return found, {(r["model"], r["bot_id"]): (r["calls"], r["unpriced"], r["cost_usd"] and float(r["cost_usd"]))
                    for r in found["background"]}
 
 
-def test_a_call_in_both_records_counts_once_and_a_hidden_bots_calls_count_nowhere(conn):
+def test_a_call_in_both_records_counts_once_whichever_bot_made_it(conn):
     for entry, bot, cost in (("a", "robin", "0.02"), ("b", None, "0.01")):
         _charge(conn, entry, cost, model="m", bot=bot)
         _call(conn, bot, cost)
-    _charge(conn, "hidden", "0.5", model="m", bot="hidden", at=END - timedelta(seconds=1))
-    _call(conn, "hidden", "0.5", at=END + timedelta(seconds=1))  # its two records fall either side of the end
+    _charge(conn, "private", "0.5", model="m", bot="private", at=END - timedelta(seconds=1))
+    _call(conn, "private", "0.5", at=END + timedelta(seconds=1))  # its two records fall either side of the end
     _charge(conn, "picture", "0.07", model="painter")
     _charge(conn, "unmeasured", None, model="m")
     _charge(conn, "outside", "9", model="m", at=START - timedelta(seconds=1))
 
     found, rows = _read(conn)
 
-    assert rows == {("m", "robin"): (1, 0, 0.02), ("m", None): (2, 1, 0.01), ("painter", None): (1, 0, 0.07)}
-    assert "hidden" not in str(found)
+    assert rows == {("m", "robin"): (1, 0, 0.02), ("m", None): (2, 1, 0.01), ("painter", None): (1, 0, 0.07),
+                    ("m", "private"): (1, 0, 0.5)}
 
 
 def test_a_path_without_a_ledger_is_read_from_the_call_records(conn):
     _call(conn, "robin", 0, model="mine@ollama")
-    _call(conn, "hidden", 0, model="mine@ollama")
+    _call(conn, "private", 0, model="mine@ollama")
     _call(conn, None, None, model="s@anthropic-oauth")
     _call(conn, None, None, model="s@anthropic-oauth", outcome="error")  # nothing came back: nothing to price
 
     found, rows = _read(conn)
 
-    assert rows == {("mine", "robin"): (1, 0, 0.0), ("s", None): (1, 1, None)}
-    assert "hidden" not in str(found)
+    assert rows == {("mine", "robin"): (1, 0, 0.0), ("s", None): (1, 1, None), ("mine", "private"): (1, 0, 0.0)}
 
 
 def test_only_deleted_chats_are_added_to_the_kept_ones(conn):
