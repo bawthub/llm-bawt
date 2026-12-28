@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from .packet import render, same_story
 from .sources import Story, Topic, plain
+from .titles import is_cut
 
 PROMPT_KEY = "reports.topic"
 MAX_ITEMS = 5
@@ -58,8 +59,9 @@ def _names_added(line: str, told: str) -> bool:
 
 def _line(text: Any, story: Story) -> str:
     """The model's line, or the story's own headline when the line can't be trusted."""
-    line = plain(text if isinstance(text, str) else "", MAX_LINE)
-    if not line or re.search(r"https?:|www\.|[\[\]`]", line):
+    text = text.strip() if isinstance(text, str) else ""
+    line = plain(text, MAX_LINE)
+    if not line or is_cut(text) or re.search(r"https?:|www\.|[\[\]`]", line):
         return story.title
     told = f"{story.title} {story.summary}"
     if not _numbers(line) <= _numbers(told) or _names_added(line, f"{told} {story.source}"):
@@ -83,7 +85,7 @@ def is_earlier(items: list[dict[str, Any]]) -> bool:
 def _more(told: list[Story], left: list[Story]) -> list[Story]:
     """Stories from ``left`` to fill a short report with, none about an event that is already in it."""
     more: list[Story] = []
-    for story in left if len(told) <= FEW else ():
+    for story in sorted(left, key=lambda story: is_cut(story.title)) if len(told) <= FEW else ():
         if len(told) + len(more) < MAX_ITEMS and not any(
                 same_story(story.title, other.title, shared=0.5) for other in [*told, *more]):
             more.append(story)

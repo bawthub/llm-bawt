@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 
-from llm_bawt.topic_reports import news, packet, sources, store, writer
+from llm_bawt.topic_reports import news, packet, sources, store, titles, writer
 from llm_bawt.topic_reports.sources import TOPICS, Source, Story
 
 NOW = datetime(2026, 1, 5, 12, tzinfo=UTC)
@@ -407,9 +408,54 @@ def test_a_story_found_twice_counts_once(look):
     ("AI call | World | Yahoo News UK", "https://uk.news.yahoo.com/1", "AI call"),
     ("AI in schools - what parents say", "https://times.example/1", "AI in schools - what parents say"),
     ("AI", "https://ai.example/1", "AI"),
+    ("Show,' 'The Spot' and More Arrive in January -...", "https://times.example/1", "'Show,' 'The Spot' and More Arrive in January"),
+    ("Leader urges a wake-up on AI - CBS N...", "https://www.cbsnews.com/1", "Leader urges a wake-up on AI"),
+    ("New Shows To Stream On Netflix, Hulu,...", "https://times.example/1", "New Shows To Stream On Netflix…"),
+    ("Western Surges Ahead of the N...", "https://times.example/1", "Western Surges Ahead of the…"),
+    ("... Fans Call Out Broadcast", "https://times.example/1", "… Fans Call Out Broadcast"),
+    ("Hawks’ Howard Speaks: ‘It’s over’", "https://times.example/1", "Hawks’ Howard Speaks: ‘It’s over’"),
+    ('A 65" TV for "less"', "https://times.example/1", 'A 65" TV for "less"'),
+    ("Don’t Look Up,’ ‘Show’ return", "https://times.example/1", "‘Don’t Look Up,’ ‘Show’ return"),
 ])
 def test_a_headline_leaves_out_the_site_it_came_from(title, url, kept):
     assert news._story(row(title, url=url)).title == kept
+
+
+def test_a_cut_headline_becomes_its_pages_own_and_goes_last_when_the_page_will_not_say(monkeypatch):
+    pages = {
+        "/shared": (200, "<head><title>Other words</title><meta content=\"Hawks’ star says &#x27;it's over&#x27; after loss\" "
+                         "property=\"og:title\"/></head>"),
+        "/title": (200, "<title data-x>Tennis fans call out a late stream - Paper</title>"),
+        "/refused": (403, "<title>Owls sign a new coach for the season</title>"),
+        "/signin": (200, "<title>Sign in to continue</title>"),
+        "/moved": (302, ""),
+    }
+    asked = []
+
+    def answer(request):
+        asked.append(request.url.path)
+        status, body = pages[request.url.path]
+        return httpx.Response(status, text=body, headers={"location": "http://app:8642/"} if status == 302 else {})
+
+    transport = httpx.MockTransport(answer)
+    monkeypatch.setattr(titles.httpx, "stream", lambda *a, **k: httpx.Client(transport=transport).stream(
+        *a, **{name: value for name, value in k.items() if name != "timeout"}))
+    given = [("Owls sign a new…", "/refused"), ("Hawks’ star says 'it's…", "/shared"), ("Wolves win…", "/signin"),
+             ("Whole already", "/whole"), ("… fans call out a…", "/title"), ("Bears open…", "/moved")]
+    found = titles.whole_first([story(title, url=f"https://paper.example{path}", source="Paper") for title, path in given])
+    assert [one.title for one in found] == [
+        "Hawks’ star says 'it's over' after loss", "Whole already", "Tennis fans call out a late stream",
+        "Owls sign a new…", "Wolves win…", "Bears open…"]
+    assert sorted(asked) == sorted(pages), "whole headlines cost nothing"
+
+
+def test_a_short_report_is_filled_with_whole_headlines_first_and_no_line_ends_cut():
+    stories = [story(title, url=f"https://news.example/{n}") for n, title in enumerate(
+        ["Hawks beat Lions", "Owls sign…", "Bears open stadium", "Wolves win cup", "Foxes lose final", "Cubs hire scout"])]
+    items, *_ = writer.write(lambda _: json.dumps({"items": [{"id": 1, "text": "Hawks beat the Li..."}], "later": [2]}),
+                             topic=SPACE, stories=stories, reported=[])
+    assert [item["text"] for item in items] == [
+        "Hawks beat Lions", "Bears open stadium", "Wolves win cup", "Foxes lose final", "Cubs hire scout"]
 
 
 def test_a_failed_search_passes_to_the_next(look):

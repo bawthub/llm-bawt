@@ -16,7 +16,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ...topic_reports import news, packet, sources, store, writer
+from ...topic_reports import news, packet, sources, store, titles, writer
 from ...utils.bot_partition import sanitize_table_name
 from .. import coming_up
 
@@ -97,7 +97,8 @@ def _post(conn, *, bot_id: str, session_id: str, report: dict, words) -> dict[st
 def _earlier(conn, watch, seen: list[tuple[str, str]], reported: list[str], now: datetime):
     """``(items, stories to remember)`` for a day with nothing new: a few that a report had no room for."""
     left = store.unshown(conn, watch, since=now - FEED_WINDOW[watch["cadence"]])
-    left.sort(key=lambda row: bool(row[2].get("unmentioned")))  # the ones the model chose to keep come first
+    # Whole headlines first, then the ones the model chose to keep.
+    left.sort(key=lambda row: (titles.is_cut(row[2]["text"]), bool(row[2].get("unmentioned"))))
     waiting = {key for key, _, _ in left}
     known = [*reported, *(title for key, title in seen if key not in waiting)]
     items, shown = [], []
@@ -142,6 +143,7 @@ def _look(config, engine, watch, ask) -> _Look:
         earlier, shown = _earlier(conn, watch, seen, reported, now)
     fresh = packet.fresh(found, seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen],
                          now=now, window=window)
+    fresh = titles.whole_first(fresh[:packet.MAX_OFFERED]) + fresh[packet.MAX_OFFERED:]
     return _Look(topic, len(found), missing, complete, fresh, earlier, shown, reported)
 
 

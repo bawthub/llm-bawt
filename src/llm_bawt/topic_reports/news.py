@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 from .packet import MAX_OFFERED, story_key, words
 from .sources import TOPICS, Source, Story, Topic, _web_link, _when, fetch, plain
+from .titles import headline
 
 logger = logging.getLogger(__name__)
 
@@ -179,20 +180,10 @@ def _outlet(raw: dict[str, Any], url: str) -> str:
     return name or (urlsplit(url).hostname or "").removeprefix("www.")
 
 
-def _headline(title: str, site: str) -> str:
-    """A page's title without the section or site name after it: "… | World News", "… - CBS News"."""
-    while tail := re.fullmatch(r"(.*\S)\s+([|–—-])\s+([^|]{1,40})", title):
-        name = [word for word in re.findall(r"[^\W_]+", tail[3].casefold()) if word != "the"]
-        if tail[2] != "|" and not (name and all(word in site.casefold() for word in name)):
-            break
-        title = tail[1]
-    return title
-
-
 def _story(result) -> Story | None:
     raw = result.raw or {}
     url = _web_link(result.url)
-    title = _headline(plain(result.title, 200), f"{urlsplit(url or '').hostname} {_outlet(raw, url or '')}")
+    title = headline(plain(result.title, 200), f"{urlsplit(url or '').hostname} {_outlet(raw, url or '')}")
     when = next((parsed for key in ("date", "published_date", "page_age")
                  if (parsed := _when(raw.get(key) if isinstance(raw.get(key), str) else None))), None)
     # Without a date nobody can say it is from the last day.
