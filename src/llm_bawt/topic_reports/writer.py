@@ -170,8 +170,9 @@ MORE = (
 #: In place of an offer, from a bot whose model can't be relied on to do a job.
 TOO_SMALL = (
     "An online model may reply faster than my small local model, but your messages go to the provider and you may have"
-    " to pay. To switch, open [Settings › Models](/settings/models), connect a provider under “Add or set up a provider”"
-    " and add one of its models. Then select my name under “Who runs what” and choose the new model.")
+    " to pay. To switch, open [Settings › Models](/settings/models) and press “Add model” next to “Chat models”. Choose a"
+    " provider, press “Connect or fix a connection” to connect it, then add one of its models. Last, select my name under"
+    " “Who runs what” and choose the new model.")
 
 
 def greeting(name: str, first: str, *, offer: str | None, more: str = MORE) -> str:
