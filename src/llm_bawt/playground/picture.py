@@ -17,13 +17,34 @@ from llm_bawt.service_urls import web_url
 
 DEFAULT_WIDTH = 1280
 
-_DRAW = r"""async (page) => {
+#: Most base64 in one message. The connection to the browser refuses a message
+#: over 1 MB, and an answer repeats the code it was asked to run, so both the
+#: page's source and its picture travel in slices.
+SLICE = 700_000
+
+_OPEN = r"""async (page) => {
   const ask = %s;
   await page.setViewportSize({ width: Math.max(ask.width, 320), height: 900 });
   await page.goto(ask.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
   await page.waitForFunction(() => typeof window.drawPlaygroundItem === 'function', null, { timeout: 20000 });
-  return await page.evaluate((item) => window.drawPlaygroundItem(item), { kind: ask.kind, text: ask.text, width: ask.width });
+  await page.evaluate(() => { window.itemSource = []; });
+  return { ready: true };
 }"""
+
+_SEND = r"""async (page) => {
+  await page.evaluate((slice) => { window.itemSource.push(slice); }, %s);
+  return { sent: true };
+}"""
+
+_DRAW = r"""async (page) => page.evaluate(async (ask) => {
+  const bytes = Uint8Array.from(atob(window.itemSource.join('')), (char) => char.charCodeAt(0));
+  const made = await window.drawPlaygroundItem({ ...ask, text: new TextDecoder().decode(bytes) });
+  window.itemPicture = made.image;
+  return { length: made.image.length, missing: made.missing };
+}, %s)"""
+
+_FETCH = r"""async (page) => page.evaluate(
+  ([from, to]) => ({ slice: window.itemPicture.slice(from, to) }), %s)"""
 
 
 class PictureUnavailable(Exception):
@@ -47,9 +68,14 @@ async def draw_page(kind: str, text: str, *, width: int = DEFAULT_WIDTH) -> Page
     """The whole page as one PNG, ``width`` CSS pixels wide."""
     browser = HiddenBrowser()
     try:
-        made = await browser.value(_DRAW % json.dumps(
-            {"url": _page_url(), "kind": kind, "text": text, "width": width}))
-        return PagePicture(base64.b64decode(made["image"]), int(made.get("missing") or 0))
+        await browser.value(_OPEN % json.dumps({"url": _page_url(), "width": width}))
+        source = base64.b64encode(text.encode()).decode()
+        for start in range(0, len(source), SLICE):
+            await browser.value(_SEND % json.dumps(source[start:start + SLICE]))
+        made = await browser.value(_DRAW % json.dumps({"kind": kind, "width": width}))
+        slices = [(await browser.value(_FETCH % json.dumps([start, start + SLICE])))["slice"]
+                  for start in range(0, made["length"], SLICE)]
+        return PagePicture(base64.b64decode("".join(slices)), int(made.get("missing") or 0))
     except BrowseError as error:
         raise PictureUnavailable(f"The page's picture couldn't be made ({error})") from error
     except (KeyError, ValueError) as error:
