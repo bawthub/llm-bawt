@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-import time
+import threading
 import uuid
 from types import SimpleNamespace
 
@@ -233,9 +233,9 @@ class _BawtHub:
         self.bots, self.rows_under, self.on_call, self.up = bots, None, False, True
         self.told, self.held = [], []
         self.voice_error = None
-        self.hold_seconds = 45
+        self.while_moving = None
 
-    async def __call__(self, method, path, json=None):
+    async def __call__(self, method, path, json=None, timeout=None):
         request = httpx.Request(method, f"http://bawthub{path}")
         *_, slug, action = path.split("/")
         self.told.append((action, slug, json and [*json.values()][0]))
@@ -246,13 +246,15 @@ class _BawtHub:
             if self.on_call:
                 return httpx.Response(409, json={}, request=request)
             self.held = [slug]  # asking again replaces the earlier hold
-            return httpx.Response(200, json={"seconds": self.hold_seconds}, request=request)
+            return httpx.Response(200, json={"seconds": 45}, request=request)
         if action == "release-calls":
             self.held.remove(slug)
             return httpx.Response(200, json={}, request=request)
         if not self.up:
             return httpx.Response(503, json={}, request=request)
         assert [bot for bot in (slug, json["slug"]) if self.bots(bot)], "neither ID is a bot"
+        if self.while_moving:
+            await self.while_moving()
         self.rows_under = json["slug"]
         return httpx.Response(200, json={}, request=request)
 
@@ -266,10 +268,13 @@ def looped(rig, monkeypatch):  # noqa: F811
         events.append((bot, renamed_from))
 
     monkeypatch.setattr(loop, "_bawthub", bawthub)
-    monkeypatch.setattr(loop, "_retry_at", {})  # rename IDs start over in a fresh test database
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(loop, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    for remembered in ("_retry_at", "_settled_at"):  # rename IDs start over in a fresh test database
+        monkeypatch.setattr(loop, remembered, {})
     monkeypatch.setattr("llm_bawt.bot_reference_sweep.app_redis", lambda _config: None)
     live = loop.LiveBots(lambda *_a, **_k: None, published)
-    return SimpleNamespace(bawthub=bawthub, events=events,
+    return SimpleNamespace(bawthub=bawthub, events=events, clock=clock,
                            run=lambda: asyncio.run(loop.run_pass(_service(rig), rig.engine, live)))
 
 
@@ -312,32 +317,84 @@ def test_without_a_voice_service_there_are_no_calls_to_hold(rig, fresh, looped):
     assert looped.run() is True and _queue(rig) == [(slug, fresh, "moved")]
 
 
-def _slow_move(monkeypatch, seconds):
-    """A bot with so much history that moving it takes this long."""
+def _long_move(monkeypatch, work):
+    """A bot with so much history that ``work`` happens while it moves."""
     real, runs = bot_renames._move_in_snapshot, []
 
-    def slow(raw, rename, last_step):
+    def long(raw, rename, last_step):
         def after_the_work():
             runs.append(rename.new_slug)
-            time.sleep(seconds)
+            work()
             last_step()
         return real(raw, rename, after_the_work)
 
-    monkeypatch.setattr(bot_renames, "_move_in_snapshot", slow)
+    monkeypatch.setattr(bot_renames, "_move_in_snapshot", long)
     return runs
+
+
+def _takes(looped, seconds):
+    def work():
+        looped.clock.now += seconds
+    return work
 
 
 def test_a_move_longer_than_one_hold_keeps_calls_waiting_and_finishes(rig, fresh, looped, monkeypatch):  # noqa: F811
     slug = rig.new_slug()
     _create(rig, slug)
     _rename(rig, slug, _name(fresh))
-    looped.bawthub.hold_seconds = 0.6
-    monkeypatch.setattr(loop, "RENEW_SECONDS", 0.1)
-    _slow_move(monkeypatch, 1.5)
+    monkeypatch.setattr(loop, "RENEW_SECONDS", 0.001)
+    asked, real = threading.Semaphore(0), loop._hold_calls
+
+    async def hold_calls(bot):
+        asked.release()
+        return await real(bot)
+
+    def work():
+        looped.clock.now += 100  # past the first hold
+        while asked.acquire(blocking=False):
+            pass
+        # The first may have read the clock before; the third means the second one's hold counts.
+        for _ in range(3):
+            assert asked.acquire(timeout=60), "calls were not asked to wait again"
+
+    monkeypatch.setattr(loop, "_hold_calls", hold_calls)
+    _long_move(monkeypatch, work)
     looped.run()
     assert _queue(rig) == [(slug, fresh, "moved")]
-    actions = [action for action, *_ in looped.bawthub.told]
-    assert actions.count("hold-calls") > 2 and actions[-1] == "release-calls" and not looped.bawthub.held
+    assert looped.bawthub.told[-1][0] == "release-calls" and not looped.bawthub.held
+
+
+@pytest.mark.parametrize("bawthub_was_asked", [False, True])
+def test_a_call_that_got_in_stops_the_move_although_the_hold_had_time_left(
+        rig, fresh, looped, monkeypatch, bawthub_was_asked):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    monkeypatch.setattr(loop, "RENEW_SECONDS", 0.001)
+    noticed, real = threading.Event(), loop._keep_holding
+
+    async def keep_holding(*args):
+        await real(*args)
+        noticed.set()
+
+    monkeypatch.setattr(loop, "_keep_holding", keep_holding)
+
+    def call_gets_in():
+        looped.bawthub.on_call = True
+        assert noticed.wait(60)
+
+    async def call_gets_in_meanwhile():
+        looped.bawthub.while_moving = None
+        await asyncio.to_thread(call_gets_in)
+
+    if bawthub_was_asked:
+        looped.bawthub.while_moving = call_gets_in_meanwhile
+    else:
+        _long_move(monkeypatch, call_gets_in)
+    assert looped.run() is True and _queue(rig) == [(slug, fresh, "pending")]
+    assert rig.store.get(slug) is not None and not looped.events
+    moves = [told for told in looped.bawthub.told if told[0] == "renamed"]
+    assert moves == ([("renamed", slug, fresh), ("renamed", fresh, slug)] if bawthub_was_asked else [])
 
 
 def test_a_long_move_that_fails_leaves_bawthub_alone_and_is_not_repeated_at_once(
@@ -345,17 +402,64 @@ def test_a_long_move_that_fails_leaves_bawthub_alone_and_is_not_repeated_at_once
     slug = rig.new_slug()
     _create(rig, slug)
     _rename(rig, slug, _name(fresh))
-    looped.bawthub.hold_seconds = 0.2  # and never renewed in time
-    monkeypatch.setattr(loop, "WAITING_SECONDS", 0.1)
-    runs = _slow_move(monkeypatch, 0.5)
-    for _ in range(3):
-        assert looped.run() is True and _queue(rig) == [(slug, fresh, "pending")]
-    assert runs == [fresh] and looped.bawthub.rows_under is None
+    monkeypatch.setattr(loop, "RENEW_SECONDS", 3600)  # never asked again, so the hold runs out
+    runs = _long_move(monkeypatch, _takes(looped, 100))
+    assert looped.run() is True
     assert "kept waiting" in _rows(rig, "SELECT error FROM bot_renames")[0][0]
-    monkeypatch.setattr(loop, "_retry_at", {})  # its time has come
-    looped.bawthub.hold_seconds = 45
+    looped.clock.now += 100 * loop.RETRY_FACTOR - 1
+    assert looped.run() is True and _queue(rig) == [(slug, fresh, "pending")]
+    assert runs == [fresh] and looped.bawthub.rows_under is None
+    looped.clock.now += 1
     looped.run()
-    assert _queue(rig) == [(slug, fresh, "moved")]
+    assert runs == [fresh, fresh]
+
+
+@pytest.mark.parametrize("app_restarts", [False, True])
+def test_bawthub_moving_its_rows_after_its_answer_was_given_up_on_is_undone(
+        rig, fresh, looped, monkeypatch, app_restarts):  # noqa: F811
+    slug = rig.new_slug()
+    _create(rig, slug)
+    _rename(rig, slug, _name(fresh))
+    runs = _long_move(monkeypatch, _takes(looped, 40))
+
+    async def no_answer():
+        looped.bawthub.while_moving = None
+        raise httpx.ReadTimeout("no answer")
+
+    def moves():
+        return [told[1:] for told in looped.bawthub.told if told[0] == "renamed"]
+
+    looped.bawthub.while_moving = no_answer
+    assert looped.run() is True and _queue(rig) == [(slug, fresh, "pending")]
+    if app_restarts:
+        loop._settled_at.clear()
+    assert looped.run() is True
+    assert moves() == [(slug, fresh)], "putting back now could come before the late move"
+    looped.bawthub.rows_under = fresh  # which happens here
+
+    looped.clock.now += loop.BAWTHUB_SECONDS
+    assert looped.run() is True
+    assert moves() == [(slug, fresh), (fresh, slug)] and looped.bawthub.rows_under == slug
+    assert runs == [fresh], "put back without moving everything again"
+    assert _rows(rig, "SELECT bawthub_slug FROM bot_renames") == [(None,)]
+    looped.clock.now += 40 * loop.RETRY_FACTOR
+    looped.run()
+    assert _queue(rig) == [(slug, fresh, "moved")] and looped.bawthub.rows_under == fresh
+
+
+@pytest.mark.parametrize("failure, may_still_happen", [
+    (httpx.ReadTimeout("x"), True), (httpx.RemoteProtocolError("x"), True), (502, True), (504, True),
+    (httpx.ConnectError("x"), False), (404, False), (500, False), (503, False)])
+def test_which_failures_leave_open_whether_bawthub_moves_its_rows(monkeypatch, failure, may_still_happen):
+    async def bawthub(method, path, **_kwargs):
+        if isinstance(failure, Exception):
+            raise failure
+        return httpx.Response(failure, request=httpx.Request(method, f"http://bawthub{path}"))
+
+    monkeypatch.setattr(loop, "_bawthub", bawthub)
+    with pytest.raises(bot_renames.NotYet) as raised:
+        asyncio.run(loop.move_bawthub("old-bot", "new-bot"))
+    assert isinstance(raised.value, loop.Unanswered) is may_still_happen
 
 
 def test_when_bawthub_cannot_move_its_rows_the_bot_stays_as_it_was(rig, fresh, looped):  # noqa: F811

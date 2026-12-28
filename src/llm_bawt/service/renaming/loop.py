@@ -40,6 +40,19 @@ RENEW_SECONDS = 15.0
 RETRY_FACTOR = 10
 #: When (``time.monotonic``) such a move may run again, by rename and new ID.
 _retry_at: dict[tuple[int, str], float] = {}
+#: BawtHub gives up on moving its rows after 60 s. Its answer is awaited longer than that, and
+#: when none came, this long passes before anything relies on where the rows are.
+BAWTHUB_SECONDS = 70.0
+#: When (``time.monotonic``) BawtHub is surely done with what it was last asked, by rename.
+_settled_at: dict[int, float] = {}
+
+
+class OnCall(NotYet):
+    """The voice service says a call with the bot is open."""
+
+
+class Unanswered(NotYet):
+    """BawtHub was asked to move its rows and may still do it."""
 
 
 @dataclass(frozen=True)
@@ -50,7 +63,7 @@ class LiveBots:
     announce: Callable[..., Awaitable[None]]
 
 
-async def _bawthub(method: str, path: str, **kwargs) -> httpx.Response:
+async def _bawthub(method: str, path: str, *, timeout: float = 20, **kwargs) -> httpx.Response:
     from agent_bridge.shared_tls import shared_tls
 
     from ...bawthub_auth import service_auth
@@ -58,7 +71,7 @@ async def _bawthub(method: str, path: str, **kwargs) -> httpx.Response:
 
     async with httpx.AsyncClient(verify=shared_tls()) as http:
         return await http.request(method, web_url() + path, headers={"X-Agent-Cron": "bot-rename"},
-                                  timeout=20, auth=service_auth(), **kwargs)
+                                  timeout=timeout, auth=service_auth(), **kwargs)
 
 
 def _error_code(response: httpx.Response) -> object:
@@ -98,7 +111,7 @@ async def _hold_calls(slug: str) -> float:
     if response is None:
         return float("inf")
     if response.status_code == 409:
-        raise NotYet(f"{slug} is on a call")
+        raise OnCall(f"{slug} is on a call")
     try:
         response.raise_for_status()
         return asked + float(response.json()["seconds"])
@@ -113,6 +126,10 @@ async def _keep_holding(slug: str, hold: _Hold, over: asyncio.Event) -> None:
             return
         try:
             hold.until = await _hold_calls(slug)
+        except OnCall as why:  # the voice service lost the hold (a restart, say), so this move is off
+            hold.until = float("-inf")
+            log.warning("The ID change of %s stops: %s", slug, why)
+            return
         except NotYet as why:  # the last hold still counts until it runs out
             log.warning("Calls to %s could not be kept waiting longer: %s", slug, why)
 
@@ -141,11 +158,29 @@ async def _calls_held(slug: str) -> AsyncIterator[_Hold]:
 async def move_bawthub(old: str, new: str) -> None:
     """Have BawtHub's own rows follow the bot from ``old`` to ``new``."""
     try:
-        response = await _bawthub("POST", f"/api/system/bots/{quote(old, safe='')}/renamed", json={"slug": new})
+        response = await _bawthub("POST", f"/api/system/bots/{quote(old, safe='')}/renamed", json={"slug": new},
+                                  timeout=BAWTHUB_SECONDS)
         response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        # 502 and 504 come from a proxy that lost BawtHub, not from BawtHub.
+        kind = Unanswered if status in (502, 504) else NotYet
+        raise kind(f"BawtHub's own records can't be moved now ({status})") from exc
     except httpx.HTTPError as exc:
-        status = getattr(getattr(exc, "response", None), "status_code", None)
-        raise NotYet(f"BawtHub's own records can't be moved now ({status or type(exc).__name__})") from exc
+        kind = NotYet if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)) else Unanswered
+        raise kind(f"BawtHub's own records can't be moved now ({type(exc).__name__})") from exc
+
+
+async def _move_rows(rename: Rename, old: str, new: str) -> None:
+    """:func:`move_bawthub`, but never while an earlier request for this rename may still take effect."""
+    if time.monotonic() < _settled_at.get(rename.id, 0):
+        raise NotYet("BawtHub may still be moving its own records")
+    _settled_at[rename.id] = 0
+    try:
+        await move_bawthub(old, new)
+    except Unanswered:
+        _settled_at[rename.id] = time.monotonic() + BAWTHUB_SECONDS
+        raise
 
 
 def _write(engine, change: Callable[..., None], *args) -> None:
@@ -155,7 +190,9 @@ def _write(engine, change: Callable[..., None], *args) -> None:
 
 async def _put_bawthub_back(engine, rename: Rename, slug: str) -> None:
     """BawtHub's rows return to the ID the bot still has."""
-    await move_bawthub(slug, rename.old_slug)
+    # Not known here: the app stopped part-way, perhaps with a request on its way.
+    _settled_at.setdefault(rename.id, time.monotonic() + BAWTHUB_SECONDS)
+    await _move_rows(rename, slug, rename.old_slug)
     await asyncio.to_thread(_write, engine, bot_renames.set_bawthub_slug, rename.id, None)
 
 
@@ -172,7 +209,7 @@ async def _move_everything(engine, rename: Rename, hold: _Hold) -> dict[str, int
         nonlocal asked
         require_held()  # before BawtHub's rows move, so they needn't be put back
         asked = True
-        asyncio.run_coroutine_threadsafe(move_bawthub(rename.old_slug, rename.new_slug), here).result()
+        asyncio.run_coroutine_threadsafe(_move_rows(rename, rename.old_slug, rename.new_slug), here).result()
         require_held()
 
     def moved_anyway() -> bool:
@@ -219,7 +256,7 @@ async def _move(service, engine, rename: Rename, live: LiveBots) -> None:
 async def _finish(service, engine, rename: Rename) -> None:
     from ...bot_reference_sweep import clear_redis_streams
 
-    await move_bawthub(rename.old_slug, rename.new_slug)
+    await _move_rows(rename, rename.old_slug, rename.new_slug)
     await asyncio.to_thread(bot_renames.settle, engine, rename)
     await asyncio.to_thread(clear_redis_streams, rename.old_slug, service.config)
     await asyncio.to_thread(_write, engine, bot_renames.finish, rename.id)
