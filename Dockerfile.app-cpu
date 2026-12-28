@@ -63,6 +63,12 @@ RUN uv sync --locked --no-dev --extra mcp --extra service --extra search \
 RUN mkdir -p /app/.run /app/.logs /app/storage /app/models /root/.config/llm-bawt \
         /root/.cache/huggingface /root/.cache/llm-bawt/models /var/lib/llm-bawt/media /var/lib/bawthub/skill-sources \
     && rm -f /tmp/uv-*.lock
+
+# The token table tiktoken otherwise downloads in the middle of the first turn
+# that uses a tool, which waits forever on an install with no way out.
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
+RUN mkdir -p /opt/tiktoken && /app/.venv/bin/python -c "import tiktoken; tiktoken.get_encoding('o200k_base')" \
+    && chmod -R a+rX /opt/tiktoken
 COPY docker/run-as-app-user.py /usr/local/libexec/run-as-app-user.py
 
 # TASK-2130: the product skills the tenant agent-bridge also bakes, at the

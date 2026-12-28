@@ -126,6 +126,12 @@ COPY --from=base /app/migrations /app/migrations
 # Runtime dirs. The entrypoint gives them to the user it runs the command as.
 RUN mkdir -p /app/.run /app/.logs /app/storage /app/models /root/.config/llm-bawt \
         /root/.cache/huggingface /root/.cache/llm-bawt/models
+
+# The token table tiktoken otherwise downloads in the middle of the first turn
+# that uses a tool, which waits forever on an install with no way out.
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
+RUN mkdir -p /opt/tiktoken && /app/.venv/bin/python -c "import tiktoken; tiktoken.get_encoding('o200k_base')" \
+    && chmod -R a+rX /opt/tiktoken
 COPY docker/run-as-app-user.py /usr/local/libexec/run-as-app-user.py
 
 # Container timezone; a tenant sets it with the TZ build arg (compose passes .env TZ).

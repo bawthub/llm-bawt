@@ -21,7 +21,7 @@ STRUCTURED_TOOL_RESULT_TYPE = "application/x-tool-blocks+json"
 # modern OpenAI encoding (o200k_base) as a deterministic ESTIMATE of the text
 # portion of a result — it is not the provider's exact tokenizer (Claude != o200k)
 # and does not account for image blocks or prompt-cache framing. The encoder is
-# resolved once per process (the first call may download+parse the vocab); any
+# resolved once per process (the app image carries the vocab, see its Dockerfile); any
 # failure degrades to the repo-wide len//4 heuristic so a tool turn never dies
 # over token counting.
 _TOKEN_ENCODING_NAME = "o200k_base"
