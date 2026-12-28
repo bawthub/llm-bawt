@@ -81,6 +81,9 @@ async def test_unknown_access_path_returns_unavailable_without_fetch(monkeypatch
     assert response.provider == "unavailable"
     assert response.status == "not_implemented"
     assert response.limits == []
+    # Having no report isn't a failure, so there is no error text for a screen to show.
+    assert response.error is None
+    assert response.access_path_key == "unrecognized-route"
 
 
 def test_usage_adapter_ownership_is_exact_and_unimplemented_routes_are_unknown():

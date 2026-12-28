@@ -53,7 +53,7 @@ def _unavailable(path: str | None) -> ProviderUsage:
         display_name="Usage unavailable",
         available=False,
         status=STATUS_NOT_IMPLEMENTED,
-        error=f"No usage report for access path {path or 'unknown'!r}.",
+        access_path_key=normalize_access_path(path) or None,
     )
 
 
