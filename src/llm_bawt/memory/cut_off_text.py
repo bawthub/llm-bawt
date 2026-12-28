@@ -15,6 +15,12 @@ CUT_OFF_NOTE = (
     "_This reply was cut off because the model ran out of room. "
     'Say "continue" for the rest._'
 )
+#: Under a reply whose run ended partway while no app was following it (TASK-4646).
+#: The chat's own words for that failure, ``failedTurnNote`` in BawtHub.
+STOPPED_NOTE = (
+    "⚠️ This reply was cut off before it finished. "
+    'If the bot doesn\'t start again by itself, say "continue".'
+)
 DONE_STAYS_DONE = "_Anything already done stays done."
 FAILED_TITLE = "Turn failed"
 #: The model itself is the cause: its server is off, slow, its provider is down, or it can't read that much.
@@ -68,10 +74,13 @@ def without_cut_off_note(role: str | None, content: str) -> str:
     """
     if role != "assistant":
         return content
-    # The note always follows a reply, so without the gap there is no note.
+    if content.strip() == STOPPED_NOTE:
+        return ""  # cut off before it said anything
+    # Any other note follows a reply, so without the gap there is no note.
     text, gap, note = content.rstrip().rpartition("\n\n")
     heard = note.removesuffix(INTERRUPTION_MARK)
-    if gap and (note == CUT_OFF_NOTE or (heard and heard != note and CUT_OFF_NOTE.startswith(heard))):
+    ours = (CUT_OFF_NOTE, STOPPED_NOTE)
+    if gap and (note in ours or (heard and heard != note and any(own.startswith(heard) for own in ours))):
         return text.rstrip()
     return content
 

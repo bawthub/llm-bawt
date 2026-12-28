@@ -7,7 +7,7 @@ import pytest
 from agent_bridge.events import AgentEvent, AgentEventKind as Kind
 from agent_bridge.run_contract import RunTerminal, TeardownReport
 from agent_bridge.terminal_replay import ReplayDisposition, RetainedRun
-from llm_bawt.service.turn_terminal_fold import IncompleteReplay, fold_retained_run
+from llm_bawt.service.turn_terminal_fold import IncompleteReplay, fold_retained_run, stopped_mid_reply
 
 
 def event(kind, **kwargs):
@@ -18,6 +18,37 @@ def event(kind, **kwargs):
 def replay(*events):
     return RetainedRun(ReplayDisposition.COMPLETE, "test", events,
                        RunTerminal("request", "claude-code", "boot", TeardownReport(exited=True)))
+
+
+def response(name, *, final=False, **kwargs):
+    return event(Kind.LLM_RESPONSE, raw={"response_id": name, "usage_state": "final" if final else "initial"},
+                 **kwargs)
+
+
+TEXT = event(Kind.ASSISTANT_DELTA, text="Half an")
+TOOL = [event(Kind.TOOL_START, tool_use_id="t"), event(Kind.TOOL_END, tool_use_id="t", tool_result="ok")]
+FAILED = event(Kind.ERROR, text="idle")
+CHILD = [response("c", parent_tool_use_id="t"), event(Kind.TOOL_START, tool_use_id="c1", parent_tool_use_id="t")]
+
+
+@pytest.mark.parametrize(("events", "cut"), [
+    ([response("a"), TEXT], True),
+    ([response("a"), TEXT, FAILED], True),
+    ([response("a"), TEXT, event(Kind.ASSISTANT_DONE, text="Half an", raw={"end_reason": "aborted"})], True),
+    ([response("a"), *TOOL, response("a", final=True)], True),       # the answer to the tool never came
+    ([response("a"), response("a", final=True), *TOOL], True),
+    ([response("a", final=True), response("b"), TEXT, response("a", final=True)], True),
+    # Finished, whatever became of the run afterwards.
+    ([response("a"), TEXT, response("a", final=True)], False),
+    ([response("a"), TEXT, response("a", final=True), FAILED], False),
+    ([response("a"), *TOOL, response("a", final=True), response("b"), TEXT, response("b", final=True)], False),
+    ([response("a"), TEXT, response("a", final=True), *CHILD], False),
+    ([response("a"), TEXT, event(Kind.ASSISTANT_DONE, text="Half an")], False),
+    # A backend that records no responses can't be judged.
+    ([], False), ([TEXT], False), ([TEXT, *TOOL, FAILED], False),
+])
+def test_only_an_unfinished_last_response_proves_a_reply_was_cut_off(events, cut):
+    assert stopped_mid_reply(events) is cut
 
 
 @pytest.mark.parametrize("deltas", [[], ["truncated"], ["Hello ", "world"], ["wrong draft"]])

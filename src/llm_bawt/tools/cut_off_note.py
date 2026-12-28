@@ -37,13 +37,13 @@ def _open_fence(text: str) -> str | None:
     return marker
 
 
-def cut_off_ending(text: str) -> str:
-    """What follows ``text`` when it stopped at the limit; empty when it says nothing."""
+def cut_off_ending(text: str, note: str = CUT_OFF_NOTE) -> str:
+    """What follows ``text`` when it stopped early; empty when it says nothing."""
     if is_blank(text):
         return ""
     # Inside an open code block the note would read as code.
     fence = _open_fence(text)
-    return f"\n{fence}\n\n{CUT_OFF_NOTE}" if fence else f"\n\n{CUT_OFF_NOTE}"
+    return f"\n{fence}\n\n{note}" if fence else f"\n\n{note}"
 
 
 def with_cut_off_note(stream: Iterable[Any]) -> Iterator[Any]:

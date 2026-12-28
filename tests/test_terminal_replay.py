@@ -76,7 +76,8 @@ def test_missing_is_distinct_from_active_stream(replay_case):
         assert (await read_retained_run(client, **identity)).disposition is ReplayDisposition.MISSING
         await client.xadd(key, {"payload": json.dumps(event())})
         pending = await read_retained_run(client, **identity)
-        assert pending.disposition is ReplayDisposition.PENDING and pending.events == ()
+        assert pending.disposition is ReplayDisposition.PENDING and pending.terminal is None
+        assert [e.text for e in pending.events] == ["Hello 🙂"]
     replay_case(scenario)
 
 

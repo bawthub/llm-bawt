@@ -12,13 +12,15 @@ from threading import Event
 from redis.exceptions import RedisError
 
 from agent_bridge.run_contract import RunContractError, RunTerminal, run_terminal_key
+from agent_bridge.terminal_replay import read_retained_run
 from .recovery.run_probe import BridgeRunProbe
 from .turn_execution import TurnExecution, turn_executions
 from .turn_terminal_evidence import load_recovery_evidence, recovery_candidate
-from .turn_terminal_fold import IncompleteReplay, fold_retained_run
+from .turn_terminal_fold import IncompleteReplay, fold_retained_run, stopped_mid_reply
 from .turn_terminal_follower import TerminalFollower
 from .turn_terminal_observe import observe_bound_run
 from .turn_terminal_projection import project_committed_terminal
+from .turn_termination import IN_PROCESS_RUN_KEY, turn_payload
 from ..sessions.tool_call_store import reconcile_finished_tool_safely
 
 log = logging.getLogger(__name__)
@@ -45,6 +47,31 @@ async def retained_terminal(redis, row, boot_id):
     except (RedisError, TimeoutError, RunContractError, UnicodeError):
         # Unknown is not exit proof, and never invents a successful response.
         return None
+
+
+async def reply_cut_off(redis, row, boot_id, *, stop_state) -> bool:
+    """Whether the saved partial provably stops short of the reply (TASK-4646).
+
+    Read after the stop, so an answer finished during it is seen. A run that may
+    still be going, or whose events can't all be read, proves nothing.
+    """
+    if row.terminal_protocol_state != "open":
+        return False  # not tied to its chat yet, so nothing may be saved for it
+    if not row.agent_request_id:
+        # Only a turn this app generated itself records these states.
+        return turn_payload(row.request_json).get(IN_PROCESS_RUN_KEY) == {"state": "started"}
+    if redis is None or not row.agent_session_key or not row.agent_backend:
+        return False
+    try:
+        async with asyncio.timeout(TERMINAL_READ_SECONDS):
+            replay = await read_retained_run(
+                redis, request_id=row.agent_request_id, session_key=row.agent_session_key,
+                backend=row.agent_backend, boot_id=boot_id,
+            )
+    except (RedisError, TimeoutError):
+        return False
+    over = replay.terminal is not None or stop_state in {"not_needed", "cancelled", "not_found", "tombstoned"}
+    return over and stopped_mid_reply(replay.events)
 
 
 def settle_reset_reply(engine, row, content):
@@ -166,7 +193,11 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
         # Re-read canonical partial/interaction/tool state after the bounded
         # waits. A competing Stop/commit causes fence loss instead of overwrite.
         evidence = await asyncio.to_thread(load_recovery_evidence, protocol, follower.lease)
-        candidate = recovery_candidate(evidence, content, incomplete_reason=incomplete)
+        # Only these three reasons leave a readable run, or none to read.
+        cut_off = may_defer and incomplete in {
+            "recovery_no_resumable_run", "recovery_run_not_terminal", "recovery_aggregate_unavailable",
+        } and await reply_cut_off(redis, evidence.row, evidence.boot_id, stop_state=stop_state)
+        candidate = recovery_candidate(evidence, content, incomplete_reason=incomplete, cut_off=cut_off)
         candidate["audit"].update(
             bridge_stop=stop_state,
             execution_exit_confirmed=bool(terminal and terminal.proves_exit),

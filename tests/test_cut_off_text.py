@@ -7,7 +7,7 @@ import pytest
 
 from llm_bawt.calls.live_voice import recent_lines
 from llm_bawt.core.base import BaseLLMBawt
-from llm_bawt.memory.cut_off_text import without_cut_off_note
+from llm_bawt.memory.cut_off_text import STOPPED_NOTE, without_cut_off_note
 from llm_bawt.memory.heard_cut import heard_text
 from llm_bawt.memory.summarization import Session, format_session_for_summarization, summarize_session_heuristic
 from llm_bawt.models.message import Message
@@ -21,12 +21,17 @@ from tests.test_local_model_conversation import _bot
 
 HALF = "One, two,"
 SAVED = HALF + cut_off_ending(HALF)
+STOPPED = HALF + cut_off_ending(HALF, STOPPED_NOTE)
 MARKER = prompt_text("chat.cut_off_marker")
 
 
 @pytest.mark.parametrize(("role", "content", "read"), [
     ("assistant", SAVED, HALF),
     ("assistant", SAVED + "\n", HALF),
+    ("assistant", STOPPED, HALF),
+    ("assistant", heard_text(STOPPED, STOPPED.index("before it")), HALF),
+    ("assistant", STOPPED_NOTE, ""),  # cut off before it said anything
+    ("user", STOPPED, None),
     ("assistant", "```py\nx = 1" + cut_off_ending("```py\nx = 1"), "```py\nx = 1\n```"),
     ("assistant", f"The note says:{cut_off_ending('x')} Then more.", None),
     ("assistant", HALF, None),

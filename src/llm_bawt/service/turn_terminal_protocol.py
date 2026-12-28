@@ -357,12 +357,14 @@ class TurnTerminalProtocol:
 
     def record_progress(
         self, lease: FollowerLease, *, request_payload: dict | None = None,
-        token_usage: dict | None = None,
+        token_usage: dict | None = None, generated: bool = False,
     ) -> None:
         """Record what an open turn was sent, or has used so far.
 
         A turn that is stopped or crashes keeps both: the terminal commit
         charges the last checkpoint when it brings no usage of its own.
+        ``generated`` records that generation inside the app has returned, so
+        a crash before the commit isn't taken for a reply cut off (TASK-4646).
         """
         with Session(self.engine) as session:
             row = self._row(session, lease.turn_id)
@@ -376,6 +378,9 @@ class TurnTerminalProtocol:
                 row.request_json = request_payload_with_audit(row.request_json, request_payload)
             if token_usage is not None:
                 row.token_usage_json = self.turn_store._encode_token_usage(token_usage, row.model)
+            if generated:
+                from .turn_termination import IN_PROCESS_RUN_KEY, merge_audit
+                row.request_json = merge_audit(row.request_json, IN_PROCESS_RUN_KEY, {"state": "ended"})
             session.add(row)
             session.commit()
 

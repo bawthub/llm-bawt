@@ -9,9 +9,11 @@ from sqlmodel import Session, select
 
 from agent_bridge.events import AgentEventKind
 from ..approvals.models import ToolApprovalRequest
+from ..memory.cut_off_text import STOPPED_NOTE
 from ..sessions.chat_pending_questions import PendingQuestion
 from ..sessions.tool_call_store import ToolCallRecord
 from ..sessions.turn_log_schema import TurnLog
+from ..tools.cut_off_note import cut_off_ending
 from .turn_terminal_fold import ReplayContent
 from .turn_terminal_protocol import FollowerFenceLost, OBSERVATION_STATES, _db_now
 
@@ -50,7 +52,10 @@ def load_recovery_evidence(protocol, lease) -> RecoveryEvidence:
             boot = session.execute(text(
                 "SELECT boot_id FROM bridge_run_accepts WHERE backend=:backend AND request_id=:request"
             ), {"backend": row.agent_backend, "request": row.agent_request_id}).scalar()
-        # Detached scalar models cannot lazy-read after the fenced snapshot.
+        # Detached scalar models cannot lazy-read after the fenced snapshot. Only a
+        # turn with no bridge run is judged by its payload, which can be large.
+        if not row.agent_request_id:
+            _ = row.request_json
         session.expunge_all()
         partial = protocol.sink(row).load_partial(
             row.id, {"response_text": row.response_text, "reasoning": row.reasoning})
@@ -67,8 +72,11 @@ def recorded_compactions(row: TurnLog) -> list[dict] | None:
 
 
 def recovery_candidate(evidence: RecoveryEvidence, content: ReplayContent | None, *,
-                       incomplete_reason: str | None = None) -> dict:
+                       incomplete_reason: str | None = None, cut_off: bool = False) -> dict:
     """Use durable partials on incomplete replay, never append a replay suffix.
+
+    ``cut_off`` is proof that the partial stops short, which the person is told
+    under it. A turn waiting on a question or approval already shows that instead.
 
     Interaction rows are read, not reconstructed: replay must never recreate an
     approval/question side effect. Missing required receipts force error.
@@ -114,6 +122,9 @@ def recovery_candidate(evidence: RecoveryEvidence, content: ReplayContent | None
     if content is None or incomplete_reason is not None:
         status, reason = "error", "error"
         response, reasoning = row.response_text or "", row.reasoning
+        if cut_off and not question and not approval:
+            # With nothing said, the note is the whole reply, like a failure note.
+            response = response + cut_off_ending(response, STOPPED_NOTE) if response.strip() else STOPPED_NOTE
         usage = json.loads(row.token_usage_json) if row.token_usage_json else None
         error = f"Incomplete turn recovery: {incomplete_reason or 'recovery_content_unavailable'}."
         attachments = None

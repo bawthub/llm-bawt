@@ -1,6 +1,8 @@
 """TASK-4323: a reply with text that stopped at its limit is finished, with a note."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from llm_bawt.clients.openai_client import OpenAIClient
@@ -70,6 +72,8 @@ def test_a_finished_reply_gets_no_note(run, client):
     last_finish_reason.set("length")  # left over from an earlier call
     _chunks, row = run(lambda: client().stream_raw(HELLO))
     assert (row.status, row.response_text) == ("ok", "All of it.")
+    # A crash from here on doesn't make it a reply cut off partway (TASK-4646).
+    assert json.loads(row.request_json)["in_process_run"] == {"state": "ended"}
 
 
 def test_a_cut_off_reply_without_text_is_still_an_empty_reply(run):

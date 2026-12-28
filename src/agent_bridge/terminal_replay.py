@@ -146,7 +146,7 @@ async def read_retained_run(
                     raise ValueError("acceptance boot mismatch")
             events.append(event)
         if terminal is None:
-            return RetainedRun(ReplayDisposition.PENDING, "run_stream_not_terminal")
+            return RetainedRun(ReplayDisposition.PENDING, "run_stream_not_terminal", tuple(events))
         for event in events:
             if event.kind == AgentEventKind.RUN_ACCEPTED and event.raw["boot_id"] != terminal.boot_id:
                 raise ValueError("acceptance and terminal boots differ")

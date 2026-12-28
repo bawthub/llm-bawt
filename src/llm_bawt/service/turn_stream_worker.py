@@ -455,6 +455,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 progress=progress,
                 stop_on_cancel=not is_agent_backend,
             )
+            if not is_agent_backend:
+                terminal_follower.record_generated()
             if stopped:
                 # Only ever set: the stream itself may have said it was cancelled.
                 progress.cancelled = True

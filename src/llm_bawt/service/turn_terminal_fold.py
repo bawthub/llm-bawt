@@ -10,7 +10,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 
-from agent_bridge.abort_contract import abort_cause_of
+from agent_bridge.abort_contract import END_REASON_ABORTED, abort_cause_of
 from agent_bridge.events import AgentEvent, AgentEventKind as Kind
 from agent_bridge.terminal_replay import ReplayDisposition, RetainedRun
 
@@ -75,6 +75,34 @@ def _live_text(events, aggregate: str) -> str:
     if raw < len(aggregate):
         add(aggregate[raw:])
     return "".join(parts)
+
+
+def stopped_mid_reply(events) -> bool:
+    """Whether an ended run's events prove its reply was never finished (TASK-4646).
+
+    A missing or failed ending proves nothing: a run held open by a background
+    command can fail minutes after its whole answer. So the bridge's record of
+    each main model response decides. The reply is unfinished when the last one
+    never reached its end, or ended on a tool call no later response followed.
+    A backend that records no responses is unknown, which is False.
+    """
+    response = None
+    unfinished = used_tool = False
+    for event in events:
+        raw = event.raw or {}
+        if event.kind is Kind.ASSISTANT_DONE and raw.get("end_reason") != END_REASON_ABORTED:
+            return False
+        if event.parent_tool_use_id:
+            continue
+        if event.kind is Kind.LLM_RESPONSE:
+            if raw.get("usage_state") == "final":
+                if raw.get("response_id") == response:
+                    unfinished = used_tool
+            elif raw.get("response_id") != response:
+                response, unfinished, used_tool = raw.get("response_id"), True, False
+        elif event.kind in (Kind.TOOL_PENDING, Kind.TOOL_START, Kind.TOOL_END) and response is not None:
+            unfinished = used_tool = True
+    return unfinished
 
 
 def fold_retained_run(replay: RetainedRun) -> ReplayContent:

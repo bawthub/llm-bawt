@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from redis.exceptions import RedisError
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel
@@ -15,6 +17,7 @@ from agent_bridge.events import AgentEvent, AgentEventKind
 from agent_bridge.run_contract import RunTerminal, TeardownReport
 from agent_bridge.terminal_replay import ReplayDisposition, RetainedRun
 from llm_bawt.approvals.models import ToolApprovalRequest
+from llm_bawt.memory.cut_off_text import STOPPED_NOTE
 from llm_bawt.sessions.chat_pending_questions import PendingQuestion
 from llm_bawt.sessions.tool_call_store import ToolCallRecord
 from llm_bawt.sessions.turn_log_schema import TurnLog
@@ -250,3 +253,88 @@ def test_live_run_is_released_for_the_very_next_pass(harness):
     h.status.assert_awaited_once()
     h.abort.assert_not_awaited()
     assert h.turn in h.protocol.recoverable_ids()
+
+
+NOTED = f"durable partial\n\n{STOPPED_NOTE}"
+
+
+def response(usage_state):
+    return AgentEvent(f"r-{usage_state}", "fixture:user", "run", AgentEventKind.LLM_RESPONSE, "system",
+                      raw={"response_id": "r", "usage_state": usage_state})
+
+
+@pytest.fixture
+def lost(harness, monkeypatch):
+    """``lost(events)``: the text the person is left with after a run that never finished its turn."""
+    def go(events, *, terminal=None, stop="not_found", reread=None):
+        disposition = ReplayDisposition.COMPLETE if terminal else ReplayDisposition.PENDING
+        replay = RetainedRun(disposition, "fixture", tuple(events), terminal)
+        harness.observer.return_value = RunObservation(
+            replay, None if terminal else "recovery_run_not_terminal")
+        harness.abort.return_value = stop and SimpleNamespace(state=SimpleNamespace(value=stop))
+        monkeypatch.setattr(mod, "read_retained_run", AsyncMock(
+            **({"side_effect": reread} if isinstance(reread, Exception) else {"return_value": reread or replay})))
+        result = run(harness)
+        assert result.snapshot["completion"]["status"] == "error"
+        assert read(harness.engine, harness.turn).response_text == result.snapshot["response_text"]
+        return result.snapshot["response_text"]
+    return go
+
+
+@pytest.mark.parametrize("stop", ["cancelled", "not_found", "tombstoned"])
+def test_a_reply_cut_off_partway_says_so_and_is_saved_that_way(harness, lost, stop):
+    assert lost([response("initial")], stop=stop) == NOTED
+    # Delivery retry reads this prefix.
+    assert read(harness.engine, harness.turn).error_text.startswith("Incomplete turn recovery: ")
+
+
+def test_a_run_that_failed_before_its_answer_was_whole_says_so(harness, lost):
+    assert lost([response("initial")], terminal=harness.terminal) == NOTED
+
+
+def test_a_reply_that_finished_before_its_run_failed_gets_no_note(harness, lost):
+    assert lost([response("initial"), response("final")], terminal=harness.terminal) == "durable partial"
+
+
+@pytest.mark.parametrize("stop", ["error", None])
+def test_a_run_that_may_still_be_going_gets_no_note(lost, stop):
+    assert lost([response("initial")], stop=stop) == "durable partial"
+
+
+@pytest.mark.parametrize("reread", [
+    RedisError("gone"), TimeoutError(), RetainedRun(ReplayDisposition.LIMIT, "run_stream_payload_limit"),
+    RetainedRun(ReplayDisposition.PENDING, "finished during the stop", (response("initial"), response("final"))),
+])
+def test_a_run_that_cannot_be_read_as_cut_off_after_the_stop_gets_no_note(lost, reread):
+    assert lost([response("initial")], reread=reread) == "durable partial"
+
+
+@pytest.mark.parametrize("text", ["", " \n"])
+def test_a_reply_cut_off_before_any_text_is_saved_as_the_note(harness, lost, text):
+    with harness.engine.begin() as conn:
+        conn.execute(TurnLog.__table__.update().values(response_text=text))
+    assert lost([response("initial")]) == STOPPED_NOTE
+
+
+def test_a_finished_reply_that_said_nothing_gets_no_note(harness, lost):
+    with harness.engine.begin() as conn:
+        conn.execute(TurnLog.__table__.update().values(response_text=""))
+    assert lost([response("initial"), response("final")]) == ""
+
+
+@pytest.mark.parametrize("waiting", ["question", "approval"])
+def test_a_turn_waiting_on_the_person_gets_no_note(harness, waiting):
+    evidence = replace(load_recovery_evidence(harness.protocol, harness.protocol.claim(harness.turn)),
+                       **{f"{waiting}s": (Mock(),)})
+    candidate = recovery_candidate(evidence, None, incomplete_reason="x", cut_off=True)
+    assert candidate["response_text"] == "durable partial"
+
+
+@pytest.mark.parametrize(("state", "text"), [
+    ("started", NOTED), ("ended", "durable partial"), ("unstarted", "durable partial"), (None, "durable partial"),
+])
+def test_a_turn_this_app_generated_itself(harness, state, text):
+    h = harness
+    h.turn = insert_turn(h.engine, response_text="durable partial", request_json=json.dumps(
+        {} if state is None else {"in_process_run": {"state": state}}))
+    assert run(h).snapshot["response_text"] == text
