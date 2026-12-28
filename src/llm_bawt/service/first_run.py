@@ -97,7 +97,6 @@ def start(service, bot_id: str, *, user_id: str, job: FirstJob) -> None:
 _COST = "Looking uses a little of your plan or credit, and I won't install anything without asking."
 OFFERS = {
     "graphics": f"Want me to look for a free AI model that runs on your graphics card? {_COST}",
-    "computer": f"Want me to look for a free AI model this computer can run? {_COST}",
     "faster": "Want me to look for a faster free model for this computer? I won't install anything without asking.",
 }
 
@@ -107,10 +106,10 @@ def offer(config, bot_id: str, user_id: str) -> str | None:
 
     A bot on a very small model can't do that job, so its hello says how to change the model instead.
     Null for any other bot or person than the two setup introduced, after their first week, and on a
-    computer without the memory for a useful model.
+    computer without a graphics card known to run a useful model.
     """
     from ..utils.db import get_shared_engine
-    from .ollama.bot_fit import room_for_a_model
+    from .ollama.bot_fit import card_runs_a_model
 
     if not in_first_week(get_runtime_settings_store(config), bot_id, user_id):
         return None
@@ -118,8 +117,9 @@ def offer(config, bot_id: str, user_id: str) -> str | None:
         local = local_model(conn, bot_id)
     if local and runs_small(config, *local):
         return TOO_SMALL
-    place = room_for_a_model(install_facts(config))
-    return OFFERS["faster" if local else place] if place else None
+    if not card_runs_a_model(install_facts(config)):
+        return None
+    return OFFERS["faster" if local else "graphics"]
 
 
 def offer_in(message: str) -> str | None:
@@ -203,7 +203,7 @@ def install_facts(config) -> dict[str, Any]:
 
 
 def _facts_lines(facts: dict[str, Any]) -> str:
-    from .ollama.bot_fit import processor_room, room_for_a_model
+    from .ollama.bot_fit import USEFUL_BYTES, card_runs_a_model, processor_room
     from .setup_models import GB
 
     names = {"system": "System", "processor": "Processor", "memory_gb": "Memory (GB)",
@@ -212,12 +212,17 @@ def _facts_lines(facts: dict[str, Any]) -> str:
     lines = [f"- {label}: {facts[key]}" for key, label in names.items() if facts.get(key) is not None]
     if facts and not facts.get("graphics_usable"):
         lines.append("- No graphics card BawtHub can use")
-    place = room_for_a_model(facts)
-    if place is None:
-        lines.append("- Room for a free AI model: none. One big enough to be useful needs more memory than this computer has")
-    elif place == "computer" and facts.get("memory_gb"):
-        lines.append("- Room for a free AI model (GB, loaded with 32K of context):"
-                     f" {processor_room(facts['memory_gb']) / GB:.1f} at most")
+    if facts and not card_runs_a_model(facts):
+        room = processor_room(facts["memory_gb"]) if facts.get("memory_gb") else None
+        if room is not None and room < USEFUL_BYTES:
+            lines.append("- Room for a free AI model: none. One big enough to be useful needs more memory than this computer has")
+        else:
+            if room is not None:
+                lines.append(f"- Room for a free AI model (GB, loaded with 32K of context): {room / GB:.1f} at most")
+            # The installer doesn't read a Mac's graphics, which Ollama can use.
+            if not str(facts.get("system")).startswith("macOS"):
+                lines.append("- Speed of a free AI model: slow. A bot like you would likely need several minutes"
+                             " to start each answer")
     return "\n".join(lines) or "- Nothing was recorded"
 
 

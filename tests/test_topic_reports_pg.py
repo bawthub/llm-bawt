@@ -96,7 +96,7 @@ def test_the_first_report_is_written_and_the_app_says_hello(env, monkeypatch):
 
 
 def test_someone_who_wrote_first_gets_the_offer_once_under_the_first_report(env, monkeypatch):
-    offer = first_run.OFFERS["computer"]
+    offer = first_run.OFFERS["graphics"]
     monkeypatch.setattr(first_run, "offer", lambda config, *who: offer)
     session = PostgreSQLShortTermManager(
         env.service.config, BOT, USER, provision_schema=False).get_or_create_active_session()
@@ -112,7 +112,7 @@ def test_someone_who_wrote_first_gets_the_offer_once_under_the_first_report(env,
 
 
 def test_a_recovered_first_report_keeps_the_offer(env, monkeypatch):
-    offer = first_run.OFFERS["computer"]
+    offer = first_run.OFFERS["graphics"]
     monkeypatch.setattr(first_run, "offer", lambda config, *who: offer)
     env.down = True
     run(env)
@@ -124,7 +124,7 @@ def test_a_recovered_first_report_keeps_the_offer(env, monkeypatch):
 
 
 def test_an_offer_they_moved_on_from_is_not_repeated_by_the_recovered_report(env, monkeypatch):
-    offer = first_run.OFFERS["computer"]
+    offer = first_run.OFFERS["graphics"]
     monkeypatch.setattr(first_run, "offer", lambda config, *who: offer)
     env.down = True
     run(env)

@@ -40,7 +40,7 @@ _GROWTH = 1.3
 SMALL_PARAMETERS = 3_500_000_000
 #: What a model takes once loaded at :data:`MIN_WINDOW`, at the least, to be of use to a bot.
 #: Measured on a 3.4B one, just under the line above.
-_USEFUL_BYTES = 5_000_000_000
+USEFUL_BYTES = 5_000_000_000
 _PROBE_LINE = "The quick brown fox jumps over the lazy dog while the band plays on. "
 _PROBE_LINES = 64  # about a thousand tokens
 
@@ -72,15 +72,14 @@ def processor_room(memory_gb: float) -> float:
     return memory_gb / 2 * GB / _GROWTH
 
 
-def room_for_a_model(facts: Mapping[str, Any]) -> str | None:
-    """Where a model big enough to be useful would run here: "graphics", "computer" or nowhere.
+def card_runs_a_model(facts: Mapping[str, Any]) -> bool:
+    """Whether a model big enough to be useful fits the graphics card, the only place a bot on it is quick.
 
-    A size the installer couldn't read is not a small one.
+    Without one, a bot took 7 to 10 minutes to start an answer (TASK-4650). A card
+    whose size the installer couldn't read is not a small one.
     """
-    card, memory = facts.get("graphics_memory_gb"), facts.get("memory_gb")
-    if facts.get("graphics_usable") and (not card or card * GB >= _USEFUL_BYTES):
-        return "graphics"
-    return "computer" if not memory or processor_room(memory) >= _USEFUL_BYTES else None
+    card = facts.get("graphics_memory_gb")
+    return bool(facts.get("graphics_usable")) and (not card or card * GB >= USEFUL_BYTES)
 
 
 def _require_size(row: Mapping[str, Any], accepted: bool) -> None:

@@ -79,13 +79,12 @@ def test_the_first_topic_starts_once(env):
     assert user_time_zone(env.config, USER) == "America/New_York"  # known before the first chat
 
 
-@pytest.mark.parametrize(("facts", "local", "kind"), [
-    ({"graphics": "Example GPU", "graphics_usable": True}, False, "graphics"),
-    ({"memory_gb": 16}, False, "computer"),
-    ({"graphics": "Example GPU", "graphics_usable": True}, True, "faster"),
-])
-def test_nothing_yet_still_gets_a_hello_that_ends_with_an_offer(env, monkeypatch, facts, local, kind):
-    env.settings.set_value("global", "*", first_run.FACTS_KEY, facts)
+CARD = {"graphics": "Example GPU", "graphics_usable": True}
+
+
+@pytest.mark.parametrize(("local", "kind"), [(False, "graphics"), (True, "faster")])
+def test_nothing_yet_still_gets_a_hello_that_ends_with_an_offer(env, monkeypatch, local, kind):
+    env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     monkeypatch.setattr(first_run, "local_model", lambda conn, bot: ("ollama-anthropic", "m") if local else None)
     monkeypatch.setattr(first_run, "runs_small", lambda config, *model: False)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
@@ -104,17 +103,29 @@ def test_nothing_yet_still_gets_a_hello_that_ends_with_an_offer(env, monkeypatch
     assert first_run.view(env.config)["started"]["topic"] is None
 
 
+ROOM, NO_ROOM, SLOW = "- Room for a free AI model (GB", "- Room for a free AI model: none", "- Speed of a free AI model: slow"
+
+
 @pytest.mark.parametrize("local", [False, True])
-def test_a_computer_without_the_memory_gets_a_hello_without_an_offer(env, monkeypatch, local):
-    env.settings.set_value("global", "*", first_run.FACTS_KEY, {"memory_gb": 8, "graphics_usable": False})
+@pytest.mark.parametrize(("facts", "told"), [
+    ({"memory_gb": 8}, {NO_ROOM}),
+    ({"memory_gb": 128}, {ROOM, SLOW}),
+    ({"memory_gb": 32, **CARD, "graphics_memory_gb": 4}, {ROOM, SLOW}),
+    ({"system": "Linux 6"}, {SLOW}),
+    ({"system": "macOS 26", "memory_gb": 32}, {ROOM}),  # its graphics are never read
+    ({}, set()),
+])
+def test_a_computer_without_a_card_for_it_gets_a_hello_without_an_offer(env, monkeypatch, facts, told, local):
+    env.settings.set_value("global", "*", first_run.FACTS_KEY, facts)
     monkeypatch.setattr(first_run, "local_model", lambda conn, bot: ("ollama-anthropic", "m") if local else None)
     monkeypatch.setattr(first_run, "runs_small", lambda config, *model: False)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     (hello,) = chat(env)
     assert hello.endswith(MORE) and first_run.offer_in(hello) is None
     assert env.told(env.session()) is None
-    # Someone who asks anyway is told the same.
-    assert "- Room for a free AI model: none" in first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
+    # Someone who asks anyway is told why.
+    said = first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
+    assert {line for line in (ROOM, NO_ROOM, SLOW) if line in said} == told
 
 
 @pytest.fixture
@@ -158,15 +169,17 @@ def test_a_very_small_model_promises_no_job_and_says_where_to_change_it(env, on_
 @pytest.mark.parametrize("size", [{"parameters": 8_800_000_000}, {}])
 def test_a_local_model_that_is_big_enough_or_of_unknown_size_keeps_the_offer(env, on_small_model, size):
     on_small_model[0] = {"id": "tiny:3b-32k", **size}
+    env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     assert chat(env)[0].endswith(first_run.OFFERS["faster"])
 
 
 def test_the_offer_is_only_for_the_two_setup_introduced(env):
+    env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     assert first_run.offer(env.config, BOT, USER) is None  # setup never ran
     with env.engine.begin() as conn:
         first_run.record(conn, BOT, user_id=USER, job=first_run.FirstJob(), now=datetime.now(UTC))
-    assert first_run.offer(env.config, BOT, USER) == first_run.OFFERS["computer"]
+    assert first_run.offer(env.config, BOT, USER) == first_run.OFFERS["graphics"]
     assert first_run.offer(env.config, "other", USER) is None
     assert first_run.offer(env.config, BOT, "alex") is None
     env.age(timedelta(days=8))

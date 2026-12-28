@@ -87,19 +87,16 @@ def test_a_model_on_the_processor_must_leave_memory_to_grow(ollama):
     assert fit(memory_gb=None, accepted=True)[1] == 64 * K  # another computer's memory is unknown
 
 
-@pytest.mark.parametrize(("facts", "place"), [
-    ({"memory_gb": 8}, None),
-    ({"memory_gb": 12}, None),  # where the smallest useful one was killed
-    ({"memory_gb": 15}, "computer"),  # sold as 16
-    ({"memory_gb": 8, "graphics_usable": True, "graphics_memory_gb": 8}, "graphics"),
-    ({"memory_gb": 8, "graphics_usable": True, "graphics_memory_gb": 4}, None),
-    ({"memory_gb": 32, "graphics_usable": True, "graphics_memory_gb": 4}, "computer"),
-    ({"memory_gb": 8, "graphics_usable": False, "graphics_memory_gb": 24}, None),
-    ({"graphics_usable": True}, "graphics"),
-    ({}, "computer"),
+@pytest.mark.parametrize(("facts", "runs"), [
+    ({"graphics_usable": True, "graphics_memory_gb": 8}, True),
+    ({"graphics_usable": True}, True),  # its size couldn't be read
+    ({"graphics_usable": True, "graphics_memory_gb": 4, "memory_gb": 128}, False),
+    ({"graphics_usable": False, "graphics_memory_gb": 24}, False),
+    ({"memory_gb": 128}, False),
+    ({}, False),
 ])
-def test_a_computer_has_room_only_for_a_model_setup_would_accept(facts, place):
-    assert sf.room_for_a_model(facts) == place
+def test_only_a_usable_card_with_room_runs_a_useful_model(facts, runs):
+    assert sf.card_runs_a_model(facts) is runs
 
 
 def test_the_list_shows_the_sized_version_instead_of_its_original():
