@@ -21,7 +21,7 @@ from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 from llm_bawt.mcp_server.server import mcp
 from llm_bawt.mcp_server.tool_access import Access
 
-PRELOAD_TOKEN_CEILING = 4330  # TASK-4241: measured 4,127 for the 12 defaults, +5%
+PRELOAD_TOKEN_CEILING = 4870  # TASK-4657: measured 4,634 with web_browse, +5%
 
 
 def _description(name):
