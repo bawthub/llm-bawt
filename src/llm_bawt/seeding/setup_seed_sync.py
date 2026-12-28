@@ -53,7 +53,7 @@ _OWN_HISTORY = re.compile(
     r"|\byou (?:used to be|started (?:out|life) as|were (?:once|originally|formerly|the first|promoted))\b"
     r"|\bsince (?:the (?:very )?(?:beginning|start|early days)|day one)\b(?! of)|\bfrom day one\b"
     # A renamed bot is told its old name (TASK-2955).
-    r"|\byou were (?:called|named|known as) [^.\n]{1,60}? (?:until|before)\b"
+    r"|\byou were (?:called|named|known as) (?!by\b)[^.,\n]{1,60}? (?:until|before)\b"
     r"|\byour (?:old|former|previous) name\b",
     re.IGNORECASE)
 
