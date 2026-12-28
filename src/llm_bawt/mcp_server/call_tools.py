@@ -197,7 +197,7 @@ def _user_wrote(bot_id: str, user_id: str) -> bool:
     access=Access.NOT_HISTORY,
     description=(
         "On a live call, act in the user's app when they ask. hang_up: ends the call after your goodbye. "
-        "text: write_message's words (left unsent), or a bot's name for pin_chat, add_pane, remove_pane. "
+        "text: words for open_search or write_message (left unsent), or a bot's name for pin_chat (yours if none), add_pane, remove_pane. "
         "Pages: ui_navigate. Claim only what it confirms."
     ),
 )
@@ -212,7 +212,7 @@ async def call_action(
     words = _words(text)
     if len(words or "") > call_setting.MAX_ACTION_TEXT:
         return {"error": f"text takes at most {call_setting.MAX_ACTION_TEXT} characters"}
-    if action in ("write_message", "pin_chat", "add_pane", "remove_pane") and not words:
+    if action in ("write_message", "add_pane", "remove_pane") and not words:
         return {"error": f"{action} needs text."}
     try:
         caller = signed_caller()
