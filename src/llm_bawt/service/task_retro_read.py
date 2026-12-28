@@ -6,11 +6,23 @@ from datetime import datetime
 
 from sqlalchemy import text
 
-from .task_retro_accounting import usage_facts
+from .task_retro_accounting import usage_facts, usage_totals
 
 MAX_RETRO_TURNS = 20_000
 MAX_RETRO_LINKS = 20_000
 
+# Almost all of a read is unpacking each turn's stored usage, which the planner
+# does not price, so it never splits the scan across workers by itself.
+_PARALLEL = text("""
+    SELECT set_config('max_parallel_workers_per_gather', '4', true),
+           set_config('parallel_setup_cost', '0', true),
+           set_config('parallel_tuple_cost', '0', true),
+           set_config('min_parallel_table_scan_size', '0', true),
+           set_config('min_parallel_index_scan_size', '0', true)
+""")
+
+# The usage record is mostly context detail; only the fields usage_facts() reads leave the DB.
+# A lateral join, not a scalar subquery: Postgres runs those outside the workers.
 _READ = text("""
     WITH links AS (
         SELECT bot_id, trigger_message_id, array_agg(DISTINCT task_ref) AS refs
@@ -20,13 +32,17 @@ _READ = text("""
     )
     SELECT t.id, t.bot_id, t.trigger_message_id, t.created_at, t.ended_at,
            t.status, t.model, t.task_ref, t.task_attribution_source,
-           t.token_usage_json, d.task_id AS delivery_task, d.message_kind,
+           row_to_json(u) AS usage, d.task_id AS delivery_task, d.message_kind,
            l.refs AS linked_tasks
     FROM turn_logs t
     LEFT JOIN inter_bot_deliveries d
       ON d.turn_id=t.id AND d.target_bot_id=t.bot_id
      AND d.payload_json->>'user'=t.user_id
     LEFT JOIN links l ON l.bot_id=t.bot_id AND l.trigger_message_id=t.trigger_message_id
+    LEFT JOIN LATERAL json_to_record(
+        CASE WHEN t.token_usage_json IS JSON OBJECT THEN CAST(t.token_usage_json AS json) END
+    ) AS u(access_path json, turn_request_totals json, total_cost_usd json,
+           output_tokens json, cost_source json, usage_status json) ON true
     WHERE t.user_id=:user AND t.bot_id=ANY(CAST(:bots AS text[]))
       AND t.status <> 'reserved'
       AND (CAST(:start AS timestamptz) IS NULL OR t.created_at>=CAST(:start AS timestamptz))
@@ -56,6 +72,7 @@ def attribution(row):
 
 
 def read_retro_turns(conn, *, user, bots, links, refs=None, start=None, end=None):
+    conn.execute(_PARALLEL)
     rows = conn.execute(_READ, {
         "user": user, "bots": bots, "links": json.dumps(links),
         "refs": refs, "start": start, "end": end, "limit": MAX_RETRO_TURNS + 1,
@@ -76,9 +93,33 @@ def read_retro_turns(conn, *, user, bots, links, refs=None, start=None, end=None
                 row["task_ref"], row["delivery_task"], *(row["linked_tasks"] or []),
             ]))),
             "status": row["status"], "model": row["model"],
-            "message_kind": row["message_kind"], **usage_facts(row["token_usage_json"]),
+            "message_kind": row["message_kind"], **usage_facts(row["usage"]),
         })
     return {"turns": turns, "truncated": truncated, "limit": MAX_RETRO_TURNS}
+
+
+def read_quota_fleet(conn, *, user, bots, start, end, window=None):
+    """Whole-fleet Anthropic subscription spend in [start, end), as totals.
+
+    ``window`` is an unfiltered (start, end, read_retro_turns result) already in
+    hand; only the parts of the quota week it doesn't cover are read again.
+    """
+    turns, truncated, gaps = [], False, [(start, end)]
+    if window is not None and window[0] < end and window[1] > start:
+        covered_from, covered_to, read = window
+        turns = [t for t in read["turns"] if start <= datetime.fromisoformat(t["created_at"]) < end]
+        truncated = read["truncated"]
+        gaps = [(start, covered_from), (covered_to, end)]
+    for gap_start, gap_end in gaps:
+        if gap_start < gap_end:
+            read = read_retro_turns(conn, user=user, bots=bots, links=[], start=gap_start, end=gap_end)
+            turns += read["turns"]
+            truncated = truncated or read["truncated"]
+    totals = usage_totals([t for t in turns
+                           if t["vendor"] == "anthropic" and t["billing_mode"] == "subscription"])
+    return {"fleet": {"turns": totals["turns"], "priced_turns": totals["measured_turns"]["cost_usd"],
+                      "cost_usd": totals["cost_usd"]},
+            "truncated": truncated or len(turns) > MAX_RETRO_TURNS}
 
 
 def read_retro_messages(conn, *, user, bots, refs=None, start=None, end=None):

@@ -1,8 +1,8 @@
 """Usage-only read contract for BawtHub task retros (TASK-2019)."""
 from datetime import timedelta
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import SQLAlchemyError
@@ -11,7 +11,8 @@ from ...bot_tags import BehaviorTag, BotTags
 from ...utils.db import get_shared_engine
 from ..dependencies import get_service
 from ..task_retro_read import (
-    MAX_RETRO_LINKS, cached_claude_quota, read_retro_messages, read_retro_turns, window_datetime,
+    MAX_RETRO_LINKS, cached_claude_quota, read_quota_fleet, read_retro_messages, read_retro_turns,
+    window_datetime,
 )
 
 router = APIRouter()
@@ -32,7 +33,8 @@ class RetroRead(BaseModel):
     start: AwareDatetime | None = None
     end: AwareDatetime | None = None
     # A caller reading a long range in weekly slices needs the quota week once.
-    include_quota: bool = True
+    # "totals" returns the week's fleet spend instead of every one of its turns.
+    include_quota: bool | Literal["totals"] = True
 
     @model_validator(mode="after")
     def bounded_window(self):
@@ -72,14 +74,20 @@ def task_retro_read(body: RetroRead) -> JSONResponse:
             snapshot = cached_claude_quota() if body.include_quota else None
             result["claude_quota"] = None
             if snapshot is not None:
-                quota = read_retro_turns(
-                    conn, user=body.user_id, bots=bots, links=links,
-                    start=window_datetime(snapshot["start"]),
-                    end=window_datetime(snapshot["fetched_at"]),
-                )
+                week = {"start": window_datetime(snapshot["start"]),
+                        "end": window_datetime(snapshot["fetched_at"])}
+                if body.include_quota == "totals":
+                    whole = body.start is not None and body.task_refs is None
+                    quota = read_quota_fleet(
+                        conn, user=body.user_id, bots=bots, **week,
+                        window=(body.start, body.end, result) if whole else None,
+                    )
+                else:
+                    quota = read_retro_turns(conn, user=body.user_id, bots=bots, links=links, **week)
                 result["claude_quota"] = {**snapshot, **quota, "basis": "recorded_visible_user_fleet"}
     except SQLAlchemyError as exc:
         raise HTTPException(503, "Task usage temporarily unavailable") from exc
-    # The payload is large: encode and render it here, in the threadpool this
-    # sync handler runs in, so FastAPI doesn't serialize it on the event loop.
-    return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
+    # The payload is large: render it here, in the threadpool this sync handler
+    # runs in, so FastAPI doesn't serialize it on the event loop. The reads
+    # return plain JSON values, so it needs no encoding pass first.
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})

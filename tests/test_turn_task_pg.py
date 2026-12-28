@@ -285,6 +285,39 @@ def test_retro_read_half_open_week_and_ambiguous_links(rig):
     assert excluded["turns"] == []
 
 
+def test_quota_fleet_totals_match_whether_or_not_the_window_was_already_read(rig):
+    from llm_bawt.service.task_retro_read import read_quota_fleet, read_retro_turns
+
+    bot = rig.bot()
+    week = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    path = {"vendor": "anthropic", "billing_mode": "subscription"}
+    # (day, usage): before the week, in each part of it, and after its end.
+    rows = [(-1, {"total_cost_usd": 1000, "access_path": path}),
+            (0, {"total_cost_usd": 1, "access_path": path}),
+            (2, {"total_cost_usd": "2.5", "access_path": path}),
+            (3, {"access_path": path}),
+            (3, {"total_cost_usd": 500, "access_path": {**path, "billing_mode": "api"}}),
+            (3, None),
+            (5, {"total_cost_usd": 4, "access_path": path}),
+            (6, {"total_cost_usd": 1000, "access_path": path})]
+    for day, usage in rows:
+        turn = _turn(rig.engine, bot, ended=True)
+        with rig.engine.begin() as conn:
+            conn.execute(sa_text("UPDATE turn_logs SET created_at=:at, token_usage_json=:usage WHERE id=:id"),
+                         {"at": week + timedelta(days=day), "id": turn,
+                          "usage": json.dumps(usage) if usage else "not json"})
+    scope = {"user": "fixture-user", "bots": [bot]}
+    quota = {**scope, "start": week, "end": week + timedelta(days=6)}
+    expected = {"fleet": {"turns": 4, "priced_turns": 3, "cost_usd": "7.5"}, "truncated": False}
+    with rig.engine.connect() as conn:
+        assert read_quota_fleet(conn, **quota) == expected
+        # Overlapping the start, inside, overlapping the end, and not at all.
+        for first, last in ((-3, 3), (2, 4), (3, 10), (-9, -2)):
+            start, end = week + timedelta(days=first), week + timedelta(days=last)
+            read = read_retro_turns(conn, **scope, links=[], start=start, end=end)
+            assert read_quota_fleet(conn, **quota, window=(start, end, read)) == expected
+
+
 def test_retro_messages_include_structured_steers_but_not_other_users(rig):
     from llm_bawt.service.task_retro_read import read_retro_messages
 

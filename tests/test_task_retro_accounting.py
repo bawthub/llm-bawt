@@ -94,7 +94,7 @@ def test_read_route_rejects_unbounded_or_invalid_input(extra):
     assert response.status_code == 422
 
 
-@pytest.mark.parametrize("include", [True, False])
+@pytest.mark.parametrize("include", [True, False, "totals"])
 def test_read_route_skips_the_quota_week_when_asked(monkeypatch, include):
     import json
     from contextlib import nullcontext
@@ -104,7 +104,7 @@ def test_read_route_skips_the_quota_week_when_asked(monkeypatch, include):
 
     tags = SimpleNamespace(available=True, known_bots=["worker"], has=lambda *_: False)
     conn = SimpleNamespace(execute=lambda *_: None)
-    reads = []
+    reads, fleet_reads = [], []
 
     def read_turns(_conn, **kwargs):
         reads.append(kwargs)
@@ -115,14 +115,20 @@ def test_read_route_skips_the_quota_week_when_asked(monkeypatch, include):
     monkeypatch.setattr(route, "get_shared_engine",
                         lambda _config: SimpleNamespace(connect=lambda: nullcontext(conn)))
     monkeypatch.setattr(route, "read_retro_turns", read_turns)
+    monkeypatch.setattr(route, "read_quota_fleet", lambda _conn, **kwargs: (
+        fleet_reads.append(kwargs) or {"fleet": {}, "truncated": False}))
     monkeypatch.setattr(route, "read_retro_messages", lambda *_a, **_k: {"messages": [], "messages_truncated": False})
     monkeypatch.setattr(route, "cached_claude_quota", lambda: {
         "start": 495200, "end": 1100000, "fetched_at": 1000000, "utilization_pct": 65})
     body = route.RetroRead(user_id="fixture-user", start="2026-11-01T00:00:00Z",
                            end="2026-11-08T00:00:00Z", include_quota=include)
     result = json.loads(route.task_retro_read(body).body)
-    assert (result["claude_quota"] is not None) is include
-    assert len(reads) == (2 if include else 1)
+    quota = result["claude_quota"]
+    assert (quota is not None) is bool(include)
+    assert len(reads) == (2 if include is True else 1)
+    if include == "totals":
+        assert "turns" not in quota
+        assert fleet_reads[0]["window"][2]["turns"] == []
 
 
 def test_quota_uses_only_existing_snapshot_in_its_actual_reset_window(monkeypatch):
