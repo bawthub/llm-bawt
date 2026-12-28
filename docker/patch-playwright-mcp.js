@@ -18,6 +18,13 @@
 // opened on it) and the next session relaunches it, and failed creates give
 // their count back. Disconnects are logged to stderr (docker logs).
 //
+// TASK-4661: a session closing twice at once (browser_close as its turn ends,
+// or two calls together) was disposed twice, because it was forgotten only
+// after the awaits. The count then stayed one too low until a restart, and the
+// next session to end closed the browser under everyone else's pages. A
+// session is now forgotten first, so it is disposed once. A close that finishes
+// late also no longer drops the page its session has opened since.
+//
 // Build fails if the upstream code changes shape, so a base bump re-checks it.
 const fs = require("fs");
 
@@ -138,11 +145,33 @@ const after = `      create: async (clientInfo) => {
         });
       }`;
 
-const source = fs.readFileSync(file, "utf8");
-const count = source.split(before).length - 1;
-if (count !== 1) {
-  console.error(`patch-playwright-mcp: expected 1 match, found ${count}`);
-  process.exit(1);
+const disposeBefore = `        await backend.dispose?.();
+        await factory.disposed(backend).catch(serverDebug);
+        this._backends.delete(backend);`;
+const disposeAfter = `        this._backends.delete(backend);
+        await backend.dispose?.();
+        await factory.disposed(backend).catch(serverDebug);`;
+const closeBefore = `      const backend = await backendPromise;
+      const toolResult = await backend.callTool(request2.params.name, request2.params.arguments || {}, extra.signal);
+      if (toolResult.isClose) {
+        await backendManager.disposeBackend(backend).catch(serverDebug);
+        backendPromise = void 0;`;
+const closeAfter = `      const current = backendPromise;
+      const backend = await current;
+      const toolResult = await backend.callTool(request2.params.name, request2.params.arguments || {}, extra.signal);
+      if (toolResult.isClose) {
+        await backendManager.disposeBackend(backend).catch(serverDebug);
+        if (backendPromise === current)
+          backendPromise = void 0;`;
+
+let source = fs.readFileSync(file, "utf8");
+for (const [from, to] of [[before, after], [disposeBefore, disposeAfter], [closeBefore, closeAfter]]) {
+  const count = source.split(from).length - 1;
+  if (count !== 1) {
+    console.error(`patch-playwright-mcp: expected 1 match, found ${count}, for:\n${from}`);
+    process.exit(1);
+  }
+  source = source.replace(from, () => to);
 }
-fs.writeFileSync(file, source.replace(before, after));
-console.log("patch-playwright-mcp: session contexts close on dispose; a dead shared browser relaunches");
+fs.writeFileSync(file, source);
+console.log("patch-playwright-mcp: sessions close once, with their context; a dead shared browser relaunches");
