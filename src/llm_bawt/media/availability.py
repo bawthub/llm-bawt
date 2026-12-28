@@ -92,6 +92,24 @@ def configured_providers(media_type: str) -> list[str]:
             if provider_configured(cap.provider)]
 
 
+def connected_since(media_type: str) -> float | None:
+    """When the first of the connected ``media_type`` providers was connected (Unix seconds).
+
+    None when there is none; 0 when one runs without a stored connection, so
+    nothing says since when.
+    """
+    from ..providers.base import CredentialStore  # noqa: PLC0415 — keep media imports light
+    from ..utils.config import Config  # noqa: PLC0415
+    from ..utils.timestamps import parse_timestamp  # noqa: PLC0415
+
+    store, times = CredentialStore(Config()), []
+    for provider in configured_providers(media_type):
+        key = PROVIDER_KEYS.get(media_provider_registry.canonical_provider(provider))
+        record = store.load(key.connection_id) if key else None
+        times.append(parse_timestamp(record.connected_at) or 0.0 if record else 0.0)
+    return min(times, default=None)
+
+
 def no_provider_reason(media_type: str) -> str:
     """The reason given when no provider of ``media_type`` has its key."""
     labels = " or ".join(f"an {PROVIDER_KEYS[cap.provider].connection_label} key"

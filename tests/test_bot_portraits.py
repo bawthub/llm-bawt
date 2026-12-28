@@ -23,6 +23,7 @@ from llm_bawt.core.base import BaseLLMBawt
 from llm_bawt.media import bot_portraits
 from llm_bawt.mcp_server import attachment_tools, media_generation_tools as tools
 from llm_bawt.mcp_server.task_images import ImageRefError
+from llm_bawt.models.message import Message
 from llm_bawt.prompts.synced_defaults import synced_body
 from llm_bawt.service.routes import profiles
 from llm_bawt.tools.parser import format_tool_result
@@ -336,6 +337,82 @@ def test_a_bot_that_could_never_send_one_promises_nothing(store, monkeypatch, ch
     bot = _chat_bot(["bots_list_available"], allowlist=change.get("allowlist"))
     bot.tool_format = change.get("tool_format", "native")
     assert _selfie_prompt(bot) == ""
+
+
+NO_PORTRAIT, NO_KEY = f"Add a photo on [my profile]{PORTRAIT_LINK}.", f"Add a key in [Settings]{KEY_LINK}."
+
+
+def _sent(monkeypatch, history, *, tools_offered=("generate_image",)):
+    from tests.test_delivery_context_prefix import _chat_bot as context_bot
+
+    bot = context_bot(monkeypatch)
+    for name, value in vars(_chat_bot(tools_offered)).items():
+        if name != "config_resolver":
+            setattr(bot, name, value)
+    bot.history_manager = SimpleNamespace(
+        build_context_payload=lambda **_: SimpleNamespace(inline_history=list(history)))
+    return [m.content for m in BaseLLMBawt._build_context_messages(bot, history[-1].content)][1:]
+
+
+@pytest.fixture
+def ready(store, monkeypatch):
+    """Portrait saved at 100, the image provider connected at 200."""
+    store.save("pixel", picture())
+    with store.engine.begin() as conn:
+        conn.execute(text("UPDATE bot_portraits SET updated_at = '1970-01-01 00:01:40'"))
+    monkeypatch.setattr("llm_bawt.media.availability.connected_since", lambda media_type: 200.0)
+
+
+def _setup(portrait, provider):
+    return synced_body("chat.selfie_setup_marker").format(portrait=portrait, provider=provider)
+
+
+def test_a_right_answer_keeps_what_it_was_based_on(ready, monkeypatch):
+    first, second = f"{NO_PORTRAIT} {NO_KEY}", NO_KEY
+    asked = [Message("user", "hi", timestamp=5), Message("assistant", "hey", timestamp=6),
+             Message("user", "selfie?", timestamp=10), Message("assistant", first, timestamp=11),
+             Message("user", "added the picture", timestamp=110), Message("assistant", second, timestamp=111)]
+    half = ["hi", "hey", _setup("missing", "missing"), "selfie?", first,
+            _setup("added", "missing"), "added the picture"]
+    assert _sent(monkeypatch, asked[:5], tools_offered=("bots_list_available",)) == half
+    asked.append(Message("user", "selfie now?", timestamp=210))
+    whole = [*half, second, _setup("added", "connected"), "selfie now?"]
+    assert _sent(monkeypatch, asked) == whole
+    # They stay where they were on later turns, so the cached prompt keeps matching.
+    later = [Message("assistant", "here!", timestamp=211), Message("user", "another?", timestamp=220)]
+    assert _sent(monkeypatch, asked + later) == [*whole, "here!", "another?"]
+
+
+def test_two_pieces_added_between_messages_make_one_note(ready, monkeypatch):
+    history = [Message("user", "selfie?", timestamp=10), Message("assistant", NO_PORTRAIT, timestamp=11),
+               Message("user", "now?", timestamp=210)]
+    assert _sent(monkeypatch, history) == [
+        _setup("missing", "missing"), "selfie?", NO_PORTRAIT, _setup("added", "connected"), "now?"]
+
+
+@pytest.mark.parametrize("history", [
+    [("user", "hi", 10), ("assistant", "hey", 11), ("user", "selfie?", 210)],  # never named a missing piece
+    [("user", "swap it?", 101), ("assistant", NO_PORTRAIT, 102), ("user", "selfie?", 210)],  # it had one by then
+    [("user", "keys?", 210), ("assistant", NO_KEY, 211), ("user", "selfie?", 220)],
+    [("user", "selfie?", 10), ("assistant", NO_KEY, 11), ("user", "ok", 90)],  # nothing added yet
+])
+def test_a_chat_the_setup_did_not_change_gets_no_notes(ready, monkeypatch, history):
+    assert _sent(monkeypatch, [Message(role, said, timestamp=at) for role, said, at in history]) == [
+        said for _, said, _ in history]
+
+
+def test_an_image_provider_counts_from_the_first_one_connected(monkeypatch):
+    from llm_bawt.media import availability
+
+    records = {"xai": "1970-01-01T00:05:00+00:00", "openai-api": "1970-01-01T00:03:20.500000+00:00"}
+    monkeypatch.setattr("llm_bawt.providers.base.CredentialStore", lambda config: SimpleNamespace(
+        load=lambda name: SimpleNamespace(connected_at=records[name]) if name in records else None))
+    monkeypatch.setattr(availability, "configured_providers", lambda media_type: ["grok", "openai"])
+    assert availability.connected_since("image") == 200.5
+    del records["openai-api"]  # runs on a key from the environment: nothing says since when
+    assert availability.connected_since("image") == 0
+    monkeypatch.setattr(availability, "configured_providers", lambda media_type: [])
+    assert availability.connected_since("image") is None
 
 
 def test_a_key_change_lists_the_tools_again_at_once(monkeypatch):

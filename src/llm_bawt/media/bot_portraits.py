@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import text
 
+from ..utils.timestamps import parse_timestamp
 from .asset_kinds import model_image
 
 MIME = "image/webp"
@@ -53,6 +54,13 @@ class BotPortraitStore:
         with self.engine.connect() as conn:
             return conn.execute(text("SELECT 1 FROM bot_portraits WHERE bot_id = :bot"),
                                 {"bot": bot_id}).first() is not None
+
+    def saved_at(self, bot_id: str) -> float | None:
+        """When the current portrait was saved (Unix seconds); None without one."""
+        with self.engine.connect() as conn:
+            value = conn.execute(text("SELECT updated_at FROM bot_portraits WHERE bot_id = :bot"),
+                                 {"bot": bot_id}).scalar()
+        return parse_timestamp(value)
 
     def delete(self, bot_id: str) -> bool:
         with self.engine.begin() as conn:
