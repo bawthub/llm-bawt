@@ -49,7 +49,7 @@ def own_model(service: Any, bot: Any, *, job: str, max_tokens: int) -> Callable[
     from ...models.message import Message
 
     ref = model_ref(service, bot)
-    client, _ = service._get_background_client(model_override=ref, job=job)
+    client, _ = service._get_background_client(model_override=ref, job=job, bot_id=bot.slug)
     if client is None:
         raise CannotAsk(f"{ref} can't be called outside a conversation")
     personality = (bot_base_prompt(service.config, bot) or "").strip()

@@ -165,18 +165,18 @@ def test_an_agent_hears_the_call_lines_since_its_last_reply(env):
 
 def charged(env):
     with env.engine.connect() as conn:
-        return conn.execute(text("SELECT turn_id, provider, cost_usd FROM api_balance_ledger")).all()
+        return conn.execute(text("SELECT turn_id, provider, cost_usd, usage_json::jsonb ->> 'bot_id' AS bot FROM api_balance_ledger")).all()
 
 
 def test_a_call_is_charged_its_running_total_once(env):
-    report = {"call_id": "sess-1", "model": "gpt-live-1.2", "started_at": time.time()}
+    report = {"call_id": "sess-1", "bot_id": BOT, "model": "gpt-live-1.2", "started_at": time.time()}
     for seconds in (60, 90, 90, 30):  # a repeat and a late report change nothing
         assert env.client.post(f"{URL}/usage", json={**report, "seconds": seconds}).status_code == 200
-    [(entry, provider, cost)] = charged(env)
-    assert (entry, cost) == ("live:sess-1", Decimal("0.075")) and provider.startswith("openai")
+    [(entry, provider, cost, bot)] = charged(env)
+    assert (entry, cost, bot) == ("live:sess-1", Decimal("0.075"), BOT) and provider.startswith("openai")
 
 
 def test_a_model_without_a_price_is_charged_as_unpriced(env):
-    env.client.post(f"{URL}/usage", json={"call_id": "s", "model": "new-live", "seconds": 5,
+    env.client.post(f"{URL}/usage", json={"call_id": "s", "bot_id": BOT, "model": "new-live", "seconds": 5,
                                           "started_at": time.time()})
     assert charged(env)[0].cost_usd is None

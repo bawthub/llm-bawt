@@ -262,8 +262,10 @@ class MonitoredClient:
 
     def __init__(self, client: Any, *, job: str, model: str | None, provider: str | None,
                  credential: str | None, health: MaintenanceHealth | None = None,
-                 reasoning_effort: Callable[[], str | None] | None = None) -> None:
+                 reasoning_effort: Callable[[], str | None] | None = None,
+                 bot_id: str | None = None) -> None:
         self._client = client
+        self._bot_id = bot_id
         self._reasoning_effort = reasoning_effort
         self._job = job
         self._labels = {"model": model, "provider": provider, "credential": credential}
@@ -280,7 +282,7 @@ class MonitoredClient:
         from ..usage import utility_usage
 
         messages = kwargs.get("messages", args[0] if args else None)
-        with utility_usage.job_call(self._job, self._labels["model"], messages) as box:
+        with utility_usage.job_call(self._job, self._labels["model"], messages, self._bot_id) as box:
             if getattr(getattr(self._client, "usage_observer", None), "free", None) is True:
                 utility_usage.note_cost(Decimal(0))
             box["reply"] = result = getattr(self._client, method)(*args, **kwargs)

@@ -247,7 +247,7 @@ async def test_synthesizer_sends_the_calling_bot_as_a_label(monkeypatch):
 PRICED = {"input": 1, "output": 2, "cache_read": 0.5}
 
 
-def _job(answer, model_def=None, job="image_captions"):
+def _job(answer, model_def=None, job="image_captions", bot_id=None):
     """The monitored job client over a provider that answers with ``answer(client)``."""
     from types import SimpleNamespace
 
@@ -257,7 +257,8 @@ def _job(answer, model_def=None, job="image_captions"):
     client = SimpleNamespace(usage_observer=BackgroundSpendRecorder(
         {"access_path": "custom", "auth_mechanism": "api-key", "pricing": PRICED, **(model_def or {})}))
     client.query = lambda messages, **_kw: answer(client)
-    return MonitoredClient(client, job=job, model="ref", provider="p", credential=None, health=MaintenanceHealth())
+    return MonitoredClient(client, job=job, model="ref", provider="p", credential=None, health=MaintenanceHealth(),
+                           bot_id=bot_id)
 
 
 def _answer(text="done", response=None):
@@ -275,6 +276,19 @@ def test_a_job_call_records_its_name_tokens_and_cost(rig):
         "image_captions", "ref", 100, False, "ok")
     assert row["cost_usd"] == Decimal("0.00017")  # 100 in, 20 cached, 30 out per million
     assert SECRET not in repr(row)
+
+
+def test_a_job_call_names_the_bot_it_works_for(rig):
+    """TASK-4556: the charge and the call record both say whose it is."""
+    _, rows = rig
+    charged = []
+
+    def answer(client):
+        charged.append(utility_usage.calling_bot())
+        return "done"
+    _job(answer, bot_id="robin").query([])
+    _job(answer).query([])
+    assert charged == [row["bot_id"] for row in rows] == ["robin", None]
 
 
 def test_the_providers_own_cost_wins(rig):

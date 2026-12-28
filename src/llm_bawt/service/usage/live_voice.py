@@ -20,7 +20,7 @@ def call_cost(model: str, seconds: float) -> Decimal | None:
     return None if rate is None else (rate * Decimal(str(seconds)) / 60).quantize(_CENT_FRACTION)
 
 
-def charge_call(engine, *, call_id: str, model: str, seconds: float, started_at: float) -> Decimal | None:
+def charge_call(engine, *, call_id: str, bot_id: str, model: str, seconds: float, started_at: float) -> Decimal | None:
     """Charge a call's running total; each report replaces the last, so repeats are safe."""
     cost = call_cost(model, seconds)
     adapter = balance_adapter_for_path(ACCESS_PATH)
@@ -38,7 +38,7 @@ def charge_call(engine, *, call_id: str, model: str, seconds: float, started_at:
             created_at=datetime.fromtimestamp(started_at, timezone.utc), cost=cost,
             # The app pushes a balance moved by a charge outside a turn only for this source.
             source=SOURCE_MAINTENANCE,
-            usage_json=json.dumps({"model": model, "kind": "live_voice", "cost_source": "list_price"}),
+            usage_json=json.dumps({"model": model, "bot_id": bot_id, "kind": "live_voice", "cost_source": "list_price"}),
         )
         notify_in_transaction(conn)
     return cost

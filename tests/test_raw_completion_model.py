@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from llm_bawt.service import utility_completion as llm
-from llm_bawt.service.routes.llm import raw_completion
+from llm_bawt.service.utility_completion import complete_utility as raw_completion
 from llm_bawt.service.schemas import RawCompletionRequest
 
 

@@ -533,8 +533,11 @@ class InstanceManagerMixin:
     def _get_background_client(
         self, model_override: str | None = None, *, job: str = "background",
         allow_fallback: bool = False, heuristic_fallback: bool = False, use_backup: bool = True,
+        bot_id: str | None = None,
     ) -> tuple[Any | None, str | None]:
         """Background client wrapped so every call's outcome is recorded for ``job``.
+
+        ``bot_id`` is the bot the job works for, when there is one: its calls are charged to it.
 
         An unusable configured model is a failure. With no model selected,
         ``heuristic_fallback`` describes what the caller actually does instead.
@@ -560,7 +563,7 @@ class InstanceManagerMixin:
         client, model_alias, model_def = self._resolve_background_endpoint(preferred)
         provider, credential = self._background_credential_labels(model_alias, model_def)
         if client is None and allow_fallback and use_backup:
-            backup = self._unusable_primary_backup(job, preferred)
+            backup = self._unusable_primary_backup(job, preferred, bot_id)
             if backup is not None:
                 return backup
         elif client is not None and allow_fallback:
@@ -572,14 +575,16 @@ class InstanceManagerMixin:
             )
             return None, None
         monitored = MonitoredClient(client, job=job, model=model_alias, provider=provider,
-                                    credential=credential,
+                                    credential=credential, bot_id=bot_id,
                                     reasoning_effort=self._maintenance_reasoning_effort)
         if not allow_fallback or not provider:
             return monitored, model_alias
         return self._with_maintenance_fallback(monitored, job, model_alias, provider,
-                                               use_backup=use_backup), model_alias
+                                               use_backup=use_backup, bot_id=bot_id), model_alias
 
-    def _unusable_primary_backup(self, job: str, preferred: str) -> tuple[Any, str] | None:
+    def _unusable_primary_backup(
+        self, job: str, preferred: str, bot_id: str | None = None,
+    ) -> tuple[Any, str] | None:
         """Serve ``job`` on ``maintenance_model_fallback`` when the primary can't be built.
 
         Any provider will do: unlike a spending limit, nothing about the primary's
@@ -604,11 +609,11 @@ class InstanceManagerMixin:
         log.warning("Maintenance job %s: model '%s' unusable, using backup '%s'",
                     job, preferred, backup_alias)
         return MonitoredClient(client, job=job, model=backup_alias, provider=provider,
-                               credential=credential,
+                               credential=credential, bot_id=bot_id,
                                reasoning_effort=self._maintenance_reasoning_effort), backup_alias
 
     def _with_maintenance_fallback(self, primary: Any, job: str, model_alias: str,
-                                   provider: str, *, use_backup: bool = True) -> Any:
+                                   provider: str, *, use_backup: bool = True, bot_id: str | None = None) -> Any:
         """Wrap ``primary`` so a spending limit reaches the configured backup (slice B)."""
         from ..runtime_settings import resolve_job_model
         from .maintenance_fallback import (
@@ -636,7 +641,7 @@ class InstanceManagerMixin:
                 incompatible(backup_alias, "must be on a different provider than the primary")
                 return None
             return Backup(client=MonitoredClient(client, job=job, model=backup_alias,
-                                                 provider=backup_provider, credential=credential,
+                                                 provider=backup_provider, credential=credential, bot_id=bot_id,
                                                  reasoning_effort=self._maintenance_reasoning_effort),
                           model=backup_alias, provider=backup_provider)
 

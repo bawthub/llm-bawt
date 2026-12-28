@@ -45,6 +45,7 @@ class CallLine(CallScope):
 
 class CallUsage(BaseModel):
     call_id: str = Field(min_length=1, max_length=58)
+    bot_id: str = Field(min_length=1, max_length=128)
     model: str = Field(min_length=1, max_length=128)
     seconds: float = Field(ge=0, le=86_400, allow_inf_nan=False)
     started_at: float = Field(gt=0, allow_inf_nan=False)
@@ -92,5 +93,6 @@ async def save_line(request: Request):
 async def report_usage(request: Request):
     usage = await read_body(request, CallUsage)
     engine = get_service()._turn_log_store.engine
-    cost = await run_in_threadpool(lambda: charge_call(engine, **usage.model_dump()))
+    facts = {**usage.model_dump(), "bot_id": usage.bot_id.strip().lower()}
+    cost = await run_in_threadpool(lambda: charge_call(engine, **facts))
     return {"cost_usd": None if cost is None else float(cost)}

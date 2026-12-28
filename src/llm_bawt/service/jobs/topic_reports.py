@@ -35,7 +35,7 @@ def _own_model(service: Any, bot: Any):
     from ...models.message import Message
 
     ref = bot_model_ref(service.config, bot) or service._resolve_request_model(None, bot.slug, False)[0]
-    client, _ = service._get_background_client(model_override=ref, job="topic_reports")
+    client, _ = service._get_background_client(model_override=ref, job="topic_reports", bot_id=bot.slug)
     if client is None:
         raise writer.ReportFailed("the bot's model can't be called outside a conversation")
     return lambda prompt: client.query(

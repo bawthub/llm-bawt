@@ -228,7 +228,7 @@ def _service(chat, reply):
         calls.append(kw)
         return reply(kw["messages"][-1].content)
 
-    def client(model_override, job):
+    def client(model_override, job, bot_id):
         calls.append(model_override)
         return SimpleNamespace(query=query), model_override
 

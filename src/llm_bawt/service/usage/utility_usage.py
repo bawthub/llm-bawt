@@ -89,8 +89,8 @@ def _text_chars(messages: Any) -> int:
 
 
 @contextmanager
-def job_call(job: str, model: str | None, messages: Any) -> Iterator[dict]:
-    """Record one background job call under its job name.
+def job_call(job: str, model: str | None, messages: Any, bot_id: str | None = None) -> Iterator[dict]:
+    """Record one background job call under its job name, and the bot it works for if any.
 
     Set ``box["reply"]`` to the result. Inside an open call (``complete_utility``
     names the caller and writes its own row) this records nothing, so no call
@@ -101,7 +101,7 @@ def job_call(job: str, model: str | None, messages: Any) -> Iterator[dict]:
         return
     start = time.perf_counter()
     outcome = "ok"
-    with capture() as box:
+    with capture(bot_id) as box:
         try:
             yield box
         except BaseException as error:
@@ -112,7 +112,7 @@ def job_call(job: str, model: str | None, messages: Any) -> Iterator[dict]:
             if outcome == "ok" and isinstance(reply, str) and not reply.strip():
                 outcome = "empty"
             record(build_row(
-                caller=job, bot_id=None, model=model, box=box,
+                caller=job, bot_id=bot_id, model=model, box=box,
                 estimate={"input_tokens": _text_chars(messages) // 4,
                           "output_tokens": len(reply) // 4 if isinstance(reply, str) else 0},
                 elapsed_ms=(time.perf_counter() - start) * 1000, outcome=outcome,

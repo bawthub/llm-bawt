@@ -68,7 +68,8 @@ def regenerate_summary(service, entity_type: EntityType, entity_id: str) -> Prof
         if not requested_model:
             raise HTTPException(503, "No profile summary model is configured.")
         client, _ = service._get_background_client(
-            model_override=requested_model, job="profile_summary", allow_fallback=True
+            model_override=requested_model, job="profile_summary", allow_fallback=True,
+            bot_id=snapshot.entity_id if entity_type == EntityType.BOT else None,
         )
         if client is None:
             raise HTTPException(503, "The configured profile summary model is unavailable.")

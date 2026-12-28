@@ -94,6 +94,20 @@ def test_restart_finishes_open_and_undownloaded_videos_and_closes_the_rest(follo
     assert media._poll_tasks == {}
 
 
+def test_a_finished_clip_is_charged_to_the_private_bot_it_was_made_for(follow):
+    from llm_bawt.service.usage import utility_usage
+
+    charged = []
+
+    class Billed(Client):
+        async def poll_status(self, job_id):
+            charged.append(utility_usage.calling_bot())
+            return await super().poll_status(job_id)
+
+    follow(Store(_row(private_bot_id="robin")), Billed("completed"))
+    assert charged == ["robin"]
+
+
 def test_a_long_provider_blip_backs_off_and_recovers(follow):
     store = Store(_row())
     pauses = follow(store, Client(*[RuntimeError("down")] * 6, "processing", "completed"))

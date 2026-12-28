@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -112,13 +113,13 @@ def test_route_maps_expansion_errors_to_400_and_passes_maintenance_errors_throug
 
     with patch("llm_bawt.media.prompt_expansion.expand_prompt", side_effect=PromptExpansionError("bad")), \
          pytest.raises(HTTPException) as exc:
-        asyncio.run(media.expand_media_prompt(PromptExpansionRequest(prompt="cat")))
+        asyncio.run(media.expand_media_prompt(PromptExpansionRequest(prompt="cat"), SimpleNamespace(headers={})))
     assert exc.value.status_code == 400
 
     missing = HTTPException(status_code=503, detail="No maintenance model configured")
     with patch("llm_bawt.media.prompt_expansion.expand_prompt", side_effect=missing), \
          pytest.raises(HTTPException) as exc:
-        asyncio.run(media.expand_media_prompt(PromptExpansionRequest(prompt="cat")))
+        asyncio.run(media.expand_media_prompt(PromptExpansionRequest(prompt="cat"), SimpleNamespace(headers={})))
     assert exc.value.status_code == 503
 
 

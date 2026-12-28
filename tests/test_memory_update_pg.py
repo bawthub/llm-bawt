@@ -61,7 +61,7 @@ class Nightly(Chat):
         self.service = SimpleNamespace(config=config, _get_background_client=self._client,
                                        _resolve_request_model=lambda *_: ("own-model", []))
 
-    def _client(self, model_override, job):
+    def _client(self, model_override, job, bot_id):
         assert model_override == "own-model"
         return SimpleNamespace(query=self._query), model_override
 

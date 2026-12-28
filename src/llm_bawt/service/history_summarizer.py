@@ -104,6 +104,7 @@ def build_history_summarizer(
         client, model_alias = service._get_background_client(
             model_override=requested_model,
             job=job, allow_fallback=not model, heuristic_fallback=heuristic_fallback,
+            bot_id=bot_id,
         )
     if model_sets_trigger and model_alias:
         trigger_tokens = config.resolve_context_budget(model_alias)[2]

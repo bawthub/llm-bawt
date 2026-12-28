@@ -48,9 +48,11 @@ from ...media.schemas import (
     PromptExpansionResponse,
 )
 from ...media.storage import MediaStorage
+from ...sessions.private_attachments import bot_is_private
 from ...utils.db import get_shared_engine
 from ..dependencies import get_media_generation_store, get_ops_service, get_service
 from ..http_errors import safe_error_text
+from ..usage import utility_usage
 from .media_handoff import router as handoff_router
 from .media_models import publish_library
 from .media_models import router as models_router
@@ -241,7 +243,8 @@ async def _advance_video_job(gen_id: str, provider: str) -> bool:
     row = await asyncio.to_thread(store.get_by_id, gen_id)
     if row is None:
         return True  # deleted
-    result = await client.poll_status(row["provider_job_id"])
+    with utility_usage.capture(row.get("private_bot_id")):  # the finished clip is charged here
+        result = await client.poll_status(row["provider_job_id"])
     if result.status == "completed" and not result.media_url:
         result.status, result.error = "failed", "The provider finished without returning a video"
     if result.status == "failed":
@@ -443,13 +446,14 @@ def _original_prompt(request: MediaGenerationRequest) -> str | None:
 
 
 @router.post("/v1/media/prompts/expand", response_model=PromptExpansionResponse)
-async def expand_media_prompt(request: PromptExpansionRequest):
+async def expand_media_prompt(request: PromptExpansionRequest, http_request: Request):
     """Rewrite a short idea into a detailed prompt with the registry template
     and the global maintenance_model. Nothing is stored; Studio shows the result
     for editing and sends it back with ``original_prompt`` on submit."""
     from ...media.prompt_expansion import PromptExpansionError, expand_prompt
     from .llm import complete_utility
 
+    bot_id = signed_bot(http_request)
     try:
         expanded = await asyncio.to_thread(
             expand_prompt,
@@ -458,7 +462,7 @@ async def expand_media_prompt(request: PromptExpansionRequest):
             duration=request.duration,
             aspect_ratio=request.aspect_ratio,
             source_image=request.source_image,
-            complete=lambda req: complete_utility(req, caller="prompt_expansion"),
+            complete=lambda req: complete_utility(req, caller="prompt_expansion", bot_id=bot_id),
         )
     except PromptExpansionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -530,6 +534,10 @@ async def create_generation(request: MediaGenerationRequest, http_request: Reque
     if negative_prompt and not media_provider_registry.capabilities(provider).negative_prompt:
         raise HTTPException(status_code=400, detail=f"{provider} does not support a negative prompt")
 
+    maker = signed_bot(http_request)
+    # Made by a private bot, or from its picture: as private as that bot.
+    private_bot_id = reference.get("private_bot_id") or (
+        maker if maker and await asyncio.to_thread(bot_is_private, maker) else None)
     gen_id = new_generation_id()
     await asyncio.to_thread(store.insert, {
         "id": gen_id,
@@ -545,23 +553,23 @@ async def create_generation(request: MediaGenerationRequest, http_request: Reque
         "resolution": resolution,
         "progress": 0,
         "created_at": datetime.now(timezone.utc),
-        # Made from a private bot's picture: as private as that one.
-        "private_bot_id": reference.get("private_bot_id"),
+        "private_bot_id": private_bot_id,
         # The person who made it; a bot reusing a picture keeps that picture's person.
         "owner_user_id": web_user(http_request) or reference.get("owner_user_id"),
     })
 
     try:
         if request.media_type == "image":
-            generated = await _generation_service.generate_image(
-                prompt=request.prompt,
-                provider=provider,
-                model=model,
-                source_image=source_image,
-                aspect_ratio=aspect_ratio,
-                resolution=resolution,
-                num_outputs=request.num_outputs,
-            )
+            with utility_usage.capture(private_bot_id or maker):  # its charge names the bot
+                generated = await _generation_service.generate_image(
+                    prompt=request.prompt,
+                    provider=provider,
+                    model=model,
+                    source_image=source_image,
+                    aspect_ratio=aspect_ratio,
+                    resolution=resolution,
+                    num_outputs=request.num_outputs,
+                )
             await asyncio.to_thread(store.update, gen_id, {
                 "status": "processing",
                 "provider_job_id": generated.result.provider_job_id,
@@ -573,19 +581,20 @@ async def create_generation(request: MediaGenerationRequest, http_request: Reque
         else:
             client = _get_video_client(provider)
             try:
-                result = await client.generate(
-                    prompt=request.prompt,
-                    media_type="video",
-                    model=model,
-                    source_image=source_image,
-                    aspect_ratio=aspect_ratio,
-                    duration=request.duration or 5,
-                    resolution=resolution,
-                    num_outputs=request.num_outputs,
-                    **({"calibration_generation": request.calibration_generation}
-                       if request.calibration_generation is not None else {}),
-                    **({"negative_prompt": negative_prompt} if negative_prompt else {}),
-                )
+                with utility_usage.capture(private_bot_id or maker):
+                    result = await client.generate(
+                        prompt=request.prompt,
+                        media_type="video",
+                        model=model,
+                        source_image=source_image,
+                        aspect_ratio=aspect_ratio,
+                        duration=request.duration or 5,
+                        resolution=resolution,
+                        num_outputs=request.num_outputs,
+                        **({"calibration_generation": request.calibration_generation}
+                           if request.calibration_generation is not None else {}),
+                        **({"negative_prompt": negative_prompt} if negative_prompt else {}),
+                    )
             except httpx.HTTPStatusError as exc:
                 await raise_if_dropped(chosen, exc)
                 raise

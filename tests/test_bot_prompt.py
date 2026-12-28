@@ -80,11 +80,12 @@ def _client():
 
 def test_route_uses_the_maintenance_model_and_names_its_caller():
     done = RawCompletionResponse(content="You are Ada.", model="maint", tokens=5, elapsed_ms=1.0)
-    with patch.object(bot_prompt, "complete_utility", return_value=done) as call:
+    with patch.object(bot_prompt, "complete_utility", return_value=done) as call, \
+         patch.object(bot_prompt, "signed_bot", return_value="robin"):
         answer = _client().post("/v1/bots/prompt/write", json={"text": "Help me", "name": "Ada"})
     assert answer.json() == {"prompt": "You are Ada.", "model": "maint"}
     assert call.call_args.args[0].model is None
-    assert call.call_args.kwargs == {"caller": "bot_prompt"}
+    assert call.call_args.kwargs == {"caller": "bot_prompt", "bot_id": "robin"}
 
 
 @pytest.mark.parametrize("raised, status, words", [
