@@ -20,6 +20,7 @@ import logging
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any
 
 from cryptography.fernet import InvalidToken
@@ -116,6 +117,75 @@ def turn_messages(engine: Any, bot_id: str, trigger: str) -> list[str]:
             "AND role='user' AND author_entity_type='user' ORDER BY timestamp"),
             {"bot": sanitize_table_name(bot_id), "trigger": trigger}).scalars().all()
     return [trigger, *map(str, rows)]
+
+
+# How people ask for a move. A misheard name counts only just after one of these.
+_ASKING = frozenset(
+    "transfer transferred switch switched pass put hand connect patch move send take bring get give "
+    "turn turned return back talk speak call want".split())
+_ASKING_REACH = 5
+_SOUNDS = str.maketrans({"c": "k", "q": "k", "x": "ks", "z": "s", "v": "f", "j": "g"})
+
+
+def _sound(word: str) -> str:
+    """A word's consonants, so "Meera" and "Mira" are alike."""
+    plain = word.replace("ph", "f").replace("ck", "k").translate(_SOUNDS)
+    first = "a" if plain[:1] in set("aeiou") else plain[:1]
+    return re.sub(r"(.)\1+", r"\1", first + re.sub(r"[aeiouhwy]", "", plain[1:]))
+
+
+def _misheard(heard: str, name: str) -> bool:
+    if min(len(heard), len(name)) < 3:
+        return False
+    return _sound(heard) == _sound(name) or SequenceMatcher(None, heard, name).ratio() >= 0.75
+
+
+def names_bot(said: str, slug: str, names: Mapping[str, str | None]) -> bool:
+    """Whether the user's words name this bot, allowing for a misheard name.
+
+    A near match needs asking words just before it, and is never a word that is
+    itself another bot's name.
+    """
+    wanted = {_spoken(slug), _spoken(names.get(slug) or "")} - {""}
+    # "Watson" is enough for "Doctor Watson".
+    parts = {part for part in re.findall(r"\w+", (names.get(slug) or "").casefold()) if len(part) > 3}
+    others = {_spoken(n) for other, name in names.items() if other != slug for n in (other, name or "")}
+    words = [word for word in re.split(r"[\W_]+", said.casefold()) if word]
+    longest = 1 + max((len(re.findall(r"[^\W_]+", n)) for n in (slug, names.get(slug) or "")), default=1)
+    for start in range(len(words)):
+        asked = not _ASKING.isdisjoint(words[max(0, start - _ASKING_REACH):start])
+        for size in range(1, longest + 1):
+            spoken = words[start:start + size]
+            heard = "".join(spoken)
+            if len(spoken) < size:
+                break
+            if heard in wanted:
+                return True
+            if (asked and _ASKING.isdisjoint(spoken) and others.isdisjoint({heard, *spoken})
+                    and any(_misheard(heard, name) for name in wanted | parts)):
+                return True
+    # Languages written without spaces.
+    return any(not name.isascii() and name in _spoken(said) for name in wanted)
+
+
+def user_asked_for(engine: Any, bot_id: str, trigger: str, to_bot: str) -> bool:
+    """Whether the user's own words in this turn name the bot a call would move to.
+
+    True too when no bot has that name: the tool then moves nothing and asks.
+    """
+    from sqlalchemy import text
+
+    from ..utils.bot_partition import sanitize_table_name
+
+    with engine.connect() as conn:
+        names = {slug: name for slug, name in conn.execute(text("SELECT slug, name FROM bot_profiles"))}
+        said = conn.execute(text(
+            "SELECT content FROM messages WHERE bot_id=:bot "
+            "AND (id=:trigger OR interrupt_source_message_id=:trigger) "
+            "AND role='user' AND author_entity_type='user'"),
+            {"bot": sanitize_table_name(bot_id), "trigger": trigger}).scalars().all()
+    targets = match_bot(to_bot, names)
+    return not targets or any(names_bot(words, slug, names) for words in said for slug in targets)
 
 
 def opening_text(ticket: HandoverTicket) -> str:

@@ -6,8 +6,8 @@ own call; see :mod:`llm_bawt.calls.settings`.
 ``call_switch`` (TASK-4241): the signed caller and its turn come from the turn's own capability, never from
 arguments. The voice server refuses unless one of that turn's messages is
 something the caller said in the call this bot is on, so another bot's message, a
-schedule or a typed chat can't move a call. ``content_provenance.write_kind``
-refuses the tool in a turn that has read untrusted content.
+schedule or a typed chat can't move a call. In a turn that has read untrusted
+content, ``content_provenance`` also needs the user's own words to name the bot.
 """
 from __future__ import annotations
 

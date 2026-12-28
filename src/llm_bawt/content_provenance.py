@@ -153,7 +153,7 @@ class ContentProvenanceStore:
 
     def admit(
         self, turn: ContentTurn, *, tool_name: str, write_kind: str,
-        invocation_hash: str, action: str = "",
+        invocation_hash: str, action: str = "", user_asked: bool = False,
     ) -> WriteAdmission:
         """Linearize the decision against exposure; receipt is not execution."""
         receipt_id = str(uuid4())
@@ -162,7 +162,8 @@ class ContentProvenanceStore:
             exposed = self._seen(conn, key, write_kind=write_kind)
             # TASK-3004: working memory is the bot's own visible scratchpad, so
             # exposure is recorded on the receipt but never holds the write.
-            held = exposed and write_kind != "working_memory"
+            # TASK-4658: nor does it hold a call the user's own words asked to move.
+            held = exposed and write_kind != "working_memory" and not user_asked
             conn.execute(_writes.insert().values(
                 id=receipt_id, source_turn=turn.turn_id, bot_id=turn.bot_id,
                 user_id=turn.user_id, trigger_message_id=turn.trigger_message_id,
