@@ -132,7 +132,9 @@ async def computer_use(
     return [Image(data=image, format="jpeg"), info] if image else [info]
 
 
-_ALREADY_ON = "Computer access is on. Your next turn has the tools."
+_ALREADY_ON = ("Computer access is already on, and any notice that it is off is out of date. Do the job now with "
+               "your command and file tools. Only if you truly don't have them (access came on after this turn "
+               "started), say you'll do it as soon as they send another message.")
 
 
 class AccessRequestResult(BaseModel):

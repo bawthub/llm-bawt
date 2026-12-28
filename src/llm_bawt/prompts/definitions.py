@@ -601,6 +601,18 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             ),
         },
     ),
+    "agents.computer_unlocked_notice": PromptDefinition(
+        key="agents.computer_unlocked_notice",
+        title="Agent Computer Access Back On Notice",
+        category="agent_execution",
+        metadata={
+            "notes": (
+                "Prefixed to a chat's first agent turn after computer access is turned "
+                "on, because the chat still holds the notices that it was off. Repeats "
+                "until one turn ends normally. TASK-4632."
+            ),
+        },
+    ),
     "agents.computer_access_granted": PromptDefinition(
         key="agents.computer_access_granted",
         title="Agent Computer Access Granted",

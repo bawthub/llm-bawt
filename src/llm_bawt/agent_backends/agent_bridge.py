@@ -38,7 +38,7 @@ from .bridge_run_events import (
     steer_lifecycle_item,
 )
 from ..seed_framing import resolve_seed_framing
-from ..computer_access import turn_lock, with_locked_notice
+from ..computer_access import turn_lock, with_access_notice
 from ..setting_definitions import SETTING_DEFINITIONS
 from ..room_freeze_notice import room_freeze_state, with_room_freeze_notice
 from ..turn_cutoff_notice import is_session_command, with_cutoff_notice
@@ -370,9 +370,10 @@ class AgentBridgeBackend(AgentBackend):
             # TASK-4073: while computer access is off, the bridge starts the turn
             # without the tools that reach the computer.
             computer_state = turn_lock(_turn_log_engine(), self.name)
-            prompt = with_locked_notice(
-                prompt, computer_state, bot_id=str(config.get("bot_id") or "").strip() or None,
-                reset_action=config.get("bridge_reset_action"),
+            prompt = with_access_notice(
+                prompt, computer_state, engine=_turn_log_engine(), backend=self.name,
+                bot_id=str(config.get("bot_id") or "").strip() or None,
+                session_key=session_key, reset_action=config.get("bridge_reset_action"),
             )
             # TASK-4511: the bot can't open files then, so it gets their text.
             if computer_state is not None and attachments and not is_session_command(

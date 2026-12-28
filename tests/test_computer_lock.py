@@ -195,7 +195,7 @@ def test_an_unreadable_state_locks_without_telling_the_bot_a_story(engine):
     with engine.begin() as conn:
         conn.execute(text("DROP TABLE computer_access"))
     assert access.turn_lock(engine, "codex") == access.UNKNOWN
-    assert access.with_locked_notice("hi", access.UNKNOWN, bot_id="b") == "hi"
+    assert with_notice("hi", access.UNKNOWN, engine=engine) == "hi"
 
 
 def test_a_backend_the_lock_does_not_cover_may_not_run_while_locked(engine):
@@ -257,9 +257,52 @@ def test_the_notice_names_the_request_tool_and_skips_commands():
     notice = prompt_text(access.NOTICE_KEY, None, {})
     assert "computer_access_request" in notice
     assert "web_fetch" in notice and "search key wouldn't change it" in notice
-    assert access.with_locked_notice("hi", lock.LOCKED, bot_id=None) == f"{notice}\n\nhi"
-    assert access.with_locked_notice("/compact", lock.LOCKED, bot_id=None) == "/compact"
-    assert access.with_locked_notice("hi", None, bot_id=None) == "hi"
+    assert with_notice("hi", lock.LOCKED) == f"{notice}\n\nhi"
+    assert with_notice("/compact", lock.LOCKED) == "/compact"
+    assert with_notice("hi", None) == "hi"
+
+
+def with_notice(prompt, state, *, engine=None, backend="claude-code", session="sample:operator"):
+    return access.with_access_notice(prompt, state, engine=engine, backend=backend, bot_id="sample",
+                                     session_key=session)
+
+
+@pytest.fixture
+def turns(engine):
+    """Adds ended turns to the chat; access came on at 00:00 on 2026-01-01."""
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE turn_logs (bot_id TEXT, agent_session_key TEXT, created_at TIMESTAMP,"
+                          " status TEXT, user_prompt TEXT)"))
+
+    def add(created_at, status="ok", prompt="hello"):
+        with engine.begin() as conn:
+            conn.execute(text("INSERT INTO turn_logs VALUES ('sample', 'sample:operator', :at, :status, :prompt)"),
+                         {"at": created_at, "status": status, "prompt": prompt})
+    return add
+
+
+BEFORE, AFTER = "2025-12-31 23:00:00", "2026-01-01 01:00:00"
+
+
+def test_a_chat_from_before_access_came_on_is_told_until_a_turn_ends_normally(engine, turns):
+    set_row(engine, True)
+    told = f"{prompt_text(access.UNLOCKED_NOTICE_KEY, None, {})}\n\nhi"
+    assert with_notice("hi", None, engine=engine) == "hi"  # a new chat has nothing to correct
+    turns(BEFORE)
+    assert with_notice("hi", None, engine=engine) == told
+    assert with_notice("/compact", None, engine=engine) == "/compact"
+    assert with_notice("hi", None, engine=engine, session="sample:other") == "hi"
+    assert with_notice("hi", None, engine=engine, backend="local") == "hi"  # it has no tools to get back
+    turns(AFTER, status="error")
+    turns(AFTER, prompt="/compact")
+    assert with_notice("hi", None, engine=engine) == told
+    turns(AFTER)
+    assert with_notice("hi", None, engine=engine) == "hi"
+
+
+def test_an_install_that_was_never_locked_is_told_nothing(engine, turns):
+    turns(BEFORE)
+    assert with_notice("hi", None, engine=engine) == "hi"
 
 
 def test_held_mcp_tools_are_refused_only_while_locked(engine, monkeypatch):

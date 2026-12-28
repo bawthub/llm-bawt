@@ -20,6 +20,7 @@ from agent_bridge.computer_lock import LOCKED
 logger = logging.getLogger(__name__)
 
 NOTICE_KEY = "agents.computer_locked_notice"
+UNLOCKED_NOTICE_KEY = "agents.computer_unlocked_notice"
 #: The state couldn't be read: the turn is locked, but nothing is said about it.
 UNKNOWN = "unknown"
 #: Backends whose turns the lock covers. ``local`` runs a model with no tools.
@@ -106,12 +107,46 @@ def turn_lock(engine, backend: str) -> str | None:
     return state
 
 
-def with_locked_notice(prompt: str, state: str | None, *, bot_id: str | None,
-                       reset_action: str | None = None) -> str:
-    """``prompt``, prefixed with what the bot can't do while locked."""
+#: A turn from before access came on, and none since that ended normally. A
+#: compaction doesn't count: its summary can carry the old notice on.
+_JUST_UNLOCKED = text("""
+    SELECT 1 FROM computer_access a WHERE a.allowed
+      AND EXISTS (SELECT 1 FROM turn_logs t WHERE t.bot_id = :bot
+                  AND t.agent_session_key = :session AND t.created_at < a.changed_at)
+      AND NOT EXISTS (SELECT 1 FROM turn_logs t WHERE t.bot_id = :bot
+                      AND t.agent_session_key = :session AND t.created_at >= a.changed_at
+                      AND t.status = 'ok' AND COALESCE(t.user_prompt, '') NOT LIKE '/compact%')
+""")
+
+
+def _just_unlocked(engine, bot_id: str | None, session_key: str) -> bool:
+    """Whether this chat may still believe access is off. A failed read says no."""
+    if engine is None or not bot_id:
+        return False
+    try:
+        with engine.connect() as conn:
+            return conn.execute(_JUST_UNLOCKED, {"bot": bot_id, "session": session_key}).first() is not None
+    except Exception as error:  # noqa: BLE001 - a missing notice never blocks a turn
+        logger.warning("computer access change unreadable for %s: %s", session_key, type(error).__name__)
+        return False
+
+
+def with_access_notice(prompt: str, state: str | None, *, engine, backend: str, bot_id: str | None,
+                       session_key: str, reset_action: str | None = None) -> str:
+    """``prompt``, prefixed with what the bot can't do while locked, or that it can again.
+
+    The locked notices stay in the chat's history, so without the second a bot
+    keeps believing them after a person turns access on (TASK-4632).
+    """
     from .prompts.text import prompt_text
     from .turn_cutoff_notice import is_session_command
 
-    if state != LOCKED or is_session_command(prompt, reset_action):
+    if is_session_command(prompt, reset_action):
         return prompt
-    return f"{prompt_text(NOTICE_KEY, bot_id, {})}\n\n{prompt}"
+    if state == LOCKED:
+        key = NOTICE_KEY
+    elif state is None and backend != "local" and _just_unlocked(engine, bot_id, session_key):
+        key = UNLOCKED_NOTICE_KEY
+    else:
+        return prompt
+    return f"{prompt_text(key, bot_id, {})}\n\n{prompt}"
