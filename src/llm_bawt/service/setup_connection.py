@@ -136,12 +136,18 @@ def _why_failed(connection: Connection, error: Exception) -> dict[str, Any]:
     return _failure(status, connection)
 
 
-def _with_choice(options: list[dict[str, str]], model_id: str) -> list[dict[str, str]]:
+def _option(row: dict, reason: str, *, local: bool) -> dict[str, Any]:
+    """One model on the short list. ``remote`` (it runs on Ollama's servers) is left out when the list doesn't say."""
+    option = {"model_id": row["id"], "name": display_name(row["id"], row, local=local), "reason": reason}
+    return {**option, "remote": row["remote"]} if "remote" in row else option
+
+
+def _with_choice(options: list[dict[str, Any]], model_id: str) -> list[dict[str, Any]]:
     """The short list once ``model_id`` is the one that fits: it stands in for the model it was made from."""
-    def is_it(option: dict[str, str]) -> bool:
+    def is_it(option: dict[str, Any]) -> bool:
         return option["model_id"] == model_id or model_id in sizes_of(option["model_id"])
 
-    chosen = next((option for option in options if is_it(option)), {"reason": "It fits this computer."})
+    chosen = next((option for option in options if is_it(option)), {"reason": "It fits this computer.", "remote": False})
     return [{**chosen, "model_id": model_id, "name": display_name(model_id, local=True)},
             *(option for option in options if not is_it(option))]
 
@@ -201,8 +207,7 @@ def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None 
         return _why_failed(connection, error)
     facts = first_run.install_facts(config)
     picks = recommend(connection, without_sized_bases(rows) if local else rows, facts)
-    options = [{"model_id": p.model_id, "name": display_name(p.model_id, rows[p.model_id], local=local),
-                "reason": p.reason} for p in picks
+    options = [_option(rows[p.model_id], p.reason, local=local) for p in picks
                if p is picks[0] or not is_small(rows[p.model_id])]  # tried if need be, never suggested
     candidates: list[str] = []
     if endpoint_id is not None:
@@ -220,8 +225,7 @@ def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None 
     elif model_id not in rows:
         raise UnknownChoice("That model isn't on this connection's list.")
     if all(option["model_id"] != model_id for option in options):
-        options.append({"model_id": model_id, "name": display_name(model_id, rows[model_id], local=local),
-                        "reason": "You picked this one."})
+        options.append(_option(rows[model_id], "You picked this one.", local=local))
     try:
         row = _first_fit(config, connection, [rows[i] for i in candidates or [model_id]], facts, accept_slow)
         if row["id"] != model_id:

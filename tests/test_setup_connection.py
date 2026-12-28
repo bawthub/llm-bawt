@@ -230,6 +230,22 @@ def test_a_local_model_is_used_at_the_size_that_fits(local):
     assert "largest" in result["options"][0]["reason"]
 
 
+def test_the_choice_says_which_models_run_on_ollamas_servers_and_keeps_saying_it(local, monkeypatch):
+    """A copy of a cloud model can have any name (TASK-4640)."""
+    for row in local.listed.values():
+        row["remote"] = False
+    local.listed["my-copy"] = {"id": "my-copy", "tools": True, "remote": True}
+    local.fits = lambda row: row if row["remote"] else {**row, "id": f"{row['id']}:64k"}
+    result = check("ollama", model_id="my-copy")
+    assert {o["model_id"]: o["remote"] for o in result["options"]} == {"big": False, "small": False, "my-copy": True}
+    monkeypatch.setattr(sc, "_agent_route", lambda *_a: None)
+    assert sc.saved(None)["options"] == result["options"]
+    assert check("ollama")["options"][0].items() >= {"model_id": "big:64k", "remote": False}.items()
+    del local.listed["my-copy"]["remote"]
+    local.fits = lambda row: row
+    assert "remote" not in check("ollama", model_id="my-copy")["options"][-1]
+
+
 def test_a_very_small_model_is_not_suggested_beside_a_larger_one(local):
     local.listed["small"]["parameters"] = 1_200_000_000
     assert [o["model_id"] for o in check("ollama")["options"]] == ["big:64k"]
