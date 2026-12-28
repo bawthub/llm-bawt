@@ -12,6 +12,7 @@ the model's own window is rarely the one that acts.
 | Compact threshold ("Compact size" in the UI) | the bot's own `agent_compact_size`, else catalog `models.compact_threshold`, else global `agent_compact_threshold` | 200000 | How large we let an agent session get. 0 means no BawtHub limit: the CLI then uses its own. |
 | Native compact point | the CLI, from the threshold | threshold minus 33K on Claude Code (250K → 217K, 500K → 467K) | The CLI summarizes the session in place, even mid-turn. |
 | Start fresh before compacting | `agent_auto_new` (per bot), `agent_auto_new_percent` (global) | on, 80% | A turn that **ended** above this share of the threshold makes the next turn a new session. |
+| Chat too long for its model | the model window; no setting | always on | When the last measured size plus the new message no longer fits (usually after switching to a smaller model), the same thread drops its transcript and restarts from its own recent history. No model call. The turn records `context_action_reason: model_window`, and chat says older messages were left out. |
 | Start fresh on expired cache | `agent_auto_new_cache_expired` (per bot), `agent_auto_new_cache_min_tokens` (global) | off, 100000 | See below. |
 | Cache lifetime | `prompt_cache_ttl` (per bot or global), `5m` or `1h` | unset, so the CLI decides | How long after its last request a session's prompt stays cached. |
 | Idle gap | `conversation_gap_hours` | 0.5 for chat bots | Agents use it only when their own bot row sets it. |
@@ -64,7 +65,9 @@ after the cache expires re-reads all of it uncached.
 An ordinary recap is bounded by `history_tokens` and `summary_count`
 ([history flow](history-context-flow.md#6-sizing-knobs--how-much-history-and-how-many-summaries)).
 A sized one (`/new 7d`, `/new 300k`) may use about 40% of the model window or the
-compact threshold, whichever is smaller.
+compact threshold, whichever is smaller. Agent sessions are also capped at half the
+room between their own instructions (about 16K) and the compact point: about 3.5K
+on a 32K window, 37K on 128K and 65K on 200K.
 
 ## Raising a limit
 
@@ -91,6 +94,7 @@ compact threshold, whichever is smaller.
 | Topic | File (`src/`) |
 |---|---|
 | Start-fresh decisions, who counts as a person | `llm_bawt/service/session_lifecycle/auto_new.py` |
+| Chat too long for its model | `llm_bawt/service/session_lifecycle/context_fit.py`, limits in `agent_bridge/context_limits.py` |
 | Cache expiry | `llm_bawt/service/session_lifecycle/cache_expiry.py` |
 | Resolving the threshold for a bot | `llm_bawt/service/core.py` |
 | Passing it to the CLI | `claude_code_bridge/context_env.py`, `codex_bridge/context_window.py` |
