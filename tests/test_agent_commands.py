@@ -1,8 +1,7 @@
 """TASK-3816: commands the product names exist in the agent-bridge image.
 
 The image build runs docker/check-agent-commands.py against its own PATH. These
-tests cover that check, and catch an own helper (bh-*, bawt-*) that is named in
-source but not shipped before anything is built.
+tests cover that check, and fail on the same gap before anything is built.
 """
 from __future__ import annotations
 
@@ -37,11 +36,19 @@ def _shipped() -> set[str]:
     return copied | set(project["scripts"])
 
 
-def test_every_own_helper_named_to_bots_ships_in_the_image():
+# Other programs in the image that bots are told to run. Listed by hand, because
+# the machine running this test may have more or fewer. Add a name only if
+# Dockerfile.agent-bridge installs it; one that runs somewhere else goes in
+# ELSEWHERE in docker/check-agent-commands.py.
+IMAGE_TOOLS = {"curl", "echo", "git", "grep", "mkdir", "mktemp", "node", "npx",
+               "pgrep", "pkill", "rm", "setsid", "ssh"}
+
+
+def test_every_command_named_to_bots_is_in_the_image():
     shipped = _shipped()
-    gaps = {name: where for name, where in check.missing(SOURCES, shipped.__contains__).items()
-            if check.OWN.fullmatch(name)}
-    assert not gaps
+    gaps = check.missing(SOURCES, (shipped | IMAGE_TOOLS).__contains__)
+    assert not gaps, "bots are told to run commands the agent-bridge image lacks:\n" + "\n".join(
+        f"{name}: {', '.join(sorted(where))}" for name, where in sorted(gaps.items()))
     assert {"bh-playground", "bawt-testbot", "bawt-upload"} <= shipped
 
 

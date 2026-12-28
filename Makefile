@@ -341,8 +341,10 @@ test-profile: ## Report all unit durations including setup/call/teardown
 test-target: ## Safe explicit nodes, e.g. make test-target NODES=tests/test_ops_health.py
 	$(TEST_RUNNER) target $(NODES)
 
+# Runs with every focused suite: a gap here fails the agent-bridge image build.
+IMAGE_COMMANDS_TEST := tests/test_agent_commands.py::test_every_command_named_to_bots_is_in_the_image
 test-focused: ## Explicit nodes in a disposable test container (the llm-bawt.test-run focused suite)
-	LLM_BAWT_TEST_CONTAINER_RUN=1 $(TEST_RUNNER) target $(NODES)
+	LLM_BAWT_TEST_CONTAINER_RUN=1 $(TEST_RUNNER) target $(NODES) $(IMAGE_COMMANDS_TEST)
 
 # Lint runs even when a test fails, and last, so its errors are in the job's output tail.
 test-rules: ## Lint, and tests that read the whole repo, which any change can break (the focused suite's "rules" job)
