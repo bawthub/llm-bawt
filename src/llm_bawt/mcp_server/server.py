@@ -362,6 +362,7 @@ from . import profile_tools as _profile_tools  # noqa: E402,F401
 # ---------------------------------------------------------------------------
 
 from . import initiative_tools as _initiative_tools  # noqa: F401, E402
+from . import browse_tools as _browse_tools  # noqa: F401, E402
 from . import browser_check_tools as _browser_check_tools  # noqa: F401, E402
 from .inspection_tools import register_inspection_tool  # noqa: E402
 from . import project_tools as _project_tools  # noqa: F401, E402

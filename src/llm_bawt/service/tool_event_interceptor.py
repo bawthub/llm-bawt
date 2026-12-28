@@ -639,13 +639,18 @@ class ToolEventInterceptor:
         # envelope (the SAME shape /v1/history emits) so the live tool card
         # renders the thumbnail inline. Worker thread, so the sync SELECT is
         # fine. Failure degrades to no inline image.
-        if not item.get("attachments"):
+        refs = item.get("attachments")
+        if not refs:
+            from ..mcp_server.step_pictures import shown_pictures
+
+            refs = shown_pictures(item.get("name") or "", item.get("result"))
+        if not refs:
             return None
         try:
             from ..media.assets import MediaAssetStore
             from ..media.serializers import enrich_attachments_for_messages
 
-            shell = [{"attachments": list(item["attachments"])}]
+            shell = [{"attachments": list(refs)}]
             enrich_attachments_for_messages(shell, MediaAssetStore(self.svc.config))
             return shell[0].get("attachments") or None
         except Exception as enrich_err:

@@ -60,6 +60,7 @@ TOOL_TIMEOUT_SECONDS = {
     "generate_image": 240.0,  # OpenAI's picture client waits up to 180 s
     "speech_generate": 210.0,  # voice server: 190 s
     "youtube_upload": 660.0,  # 600 s for the video itself
+    "web_browse": 130.0,  # 110 s: the user's own browser may wait for its screen
     "computer_use": 60.0,  # 4 s for a computer to take it, 45 s to finish
     "context_recall": 40.0,  # 30 s
     "dreams": 165.0,  # 150 s: several calls to the bot's own model

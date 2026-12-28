@@ -258,7 +258,8 @@ async def test_catalog_token_budgets():
         assert size <= exempt.get(tool.name, 100), f"{tool.name}: {size} description tokens"
     # Both totals leave about 5% headroom, so an ordinary new tool or field needs no
     # edit here. Raise one only on purpose, saying what the growth buys in the commit.
-    assert sum(descriptions) <= 6400, f"Descriptions grew to {sum(descriptions)} tokens"
+    # TASK-4657: `web_browse` replaces writing browser code or shell commands for every step.
+    assert sum(descriptions) <= 6800, f"Descriptions grew to {sum(descriptions)} tokens"
     definitions = [{"name": f"mcp__bawthub__{t.name}", "description": t.description or "", "input_schema": t.input_schema} for t in tools]
     total = len(encoder.encode(json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))))
     assert total <= 18300, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"

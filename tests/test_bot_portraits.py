@@ -21,7 +21,7 @@ from sqlmodel import Session
 
 from llm_bawt.core.base import BaseLLMBawt
 from llm_bawt.media import bot_portraits
-from llm_bawt.mcp_server import attachment_tools, media_generation_tools as tools
+from llm_bawt.mcp_server import attachment_tools, media_generation_tools as tools, step_pictures
 from llm_bawt.mcp_server.task_images import ImageRefError
 from llm_bawt.models.message import Message
 from llm_bawt.prompts.synced_defaults import synced_body
@@ -129,7 +129,7 @@ def studio(store, monkeypatch):
     monkeypatch.setattr(tools, "current_turn_id", lambda bot, user: "turn-1")
     monkeypatch.setattr(tools, "resolve_user_id", lambda user: "sam")
     monkeypatch.setattr(tools.availability, "configured_providers", lambda kind: ["grok"])
-    monkeypatch.setattr(tools, "bot_is_private", lambda bot: bot == "quiet")
+    monkeypatch.setattr(step_pictures, "bot_is_private", lambda bot: bot == "quiet")
     monkeypatch.setattr(tools, "trusted_caller",
                         lambda: SimpleNamespace(bot_id=state.bot, user_id="sam") if state.bot else None)
     return state

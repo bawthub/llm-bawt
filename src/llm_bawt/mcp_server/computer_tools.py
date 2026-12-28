@@ -28,6 +28,7 @@ from llm_bawt.utils.db import get_shared_engine
 from .bot_access_identity import current_turn_id, signed_caller, trusted_caller
 from .bot_grant_tools import _forward
 from .registry import mcp
+from .step_pictures import keep_picture
 from .tool_access import Access
 from ..redis_clients import connect_async, redis_url
 
@@ -129,7 +130,9 @@ async def computer_use(
     elif status == control.BUSY:
         info["message"] = busy_message(reply)
     image = control.decode_image(reply.get("image"))
-    return [Image(data=image, format="jpeg"), info] if image else [info]
+    if not image:
+        return [info]
+    return [await keep_picture(image, bot_id, caller.user_id) | info, Image(data=image, format="jpeg")]
 
 
 _ALREADY_ON = ("Computer access is already on, and any notice that it is off is out of date. Do the job now with "

@@ -44,13 +44,13 @@ from llm_bawt.media.bot_portraits import portrait_store
 from llm_bawt.media.clients import provider_reason
 from llm_bawt.media.db import MediaGenerationStore
 from llm_bawt.media.generation_service import MediaGenerationService
-from llm_bawt.sessions.private_attachments import bot_is_private
 from llm_bawt.utils import usage_call
 from llm_bawt.utils.config import Config
 
 from .bot_access_identity import current_turn_id, trusted_caller
 from .notify_tools import push_picture
 from .registry import mcp
+from .step_pictures import store_picture
 from .tool_access import Access
 
 logger = logging.getLogger(__name__)
@@ -231,20 +231,12 @@ async def generate_image(
         return [{"error": f"Image generation error: {provider_reason(e, quote=True)}"}]
 
     fmt = image_format(raw) or "png"
-    private_bot_id = bot_id if bot_id and await asyncio.to_thread(bot_is_private, bot_id) else None
 
     # 4) Store the raw bytes (content-addressed; deduped). The bridge re-uploads
     #    these SAME bytes for the chat thumbnail and dedups to this same asset.
     try:
-        asset = await asyncio.to_thread(
-            store.upload,
-            raw_bytes=raw,
-            original_mime=f"image/{fmt}",
-            source=_SOURCE,
-            owner_user_id=owner,
-            private_bot_id=private_bot_id,
-            private_session=private_session,
-        )
+        asset = await store_picture(store, raw, f"image/{fmt}", source=_SOURCE, owner=owner,
+                                    bot_id=bot_id, private_session=private_session)
     except Exception as e:
         logger.exception("generate_image: media store upload failed")
         return [{"error": f"Generated image but failed to store it: {e}"}]

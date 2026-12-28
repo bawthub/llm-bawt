@@ -44,6 +44,7 @@ HELD_MCP_TOOLS = frozenset({
     "ops_approval_resolve",
     "ops_catalog_edit",
     "ops_run",
+    "web_browse",
 })
 
 HELD_MESSAGE = (

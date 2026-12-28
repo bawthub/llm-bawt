@@ -159,9 +159,14 @@ def _tool(monkeypatch, reply, caller=SimpleNamespace(bot_id="vex", user_id=USER)
 
 def test_the_tool_returns_the_screenshot_for_the_signed_user(monkeypatch):
     asked = _tool(monkeypatch, {"status": "done", "computer": "desk", "changed": True, "image": JPEG})
-    image, info = asyncio.run(computer_tools.computer_use("vex", "screenshot"))
+    async def keep(jpeg, bot, user):
+        return {"asset_id": "ma_1"}
+
+    monkeypatch.setattr(computer_tools, "keep_picture", keep)
+    info, image = asyncio.run(computer_tools.computer_use("vex", "screenshot"))
     assert image.data.startswith(b"\xff\xd8\xff")
-    assert info == {"status": "done", "computer": "desk", "changed": True}
+    assert info == {"asset_id": "ma_1", "status": "done", "computer": "desk", "changed": True}
+    assert next(iter(info)) == "asset_id"  # the chat finds its picture there
     assert asked[0]["user_id"] == USER
 
 

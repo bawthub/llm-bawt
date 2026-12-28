@@ -19,6 +19,8 @@ MCP_EXTERNAL_TOOLS = frozenset({
     "youtube_comments",
     # TASK-3790: a screenshot shows whatever page or mail is open.
     "computer_use",
+    # TASK-4657: any page on the web.
+    "web_browse",
 })
 WORKING_MEMORY_MUTATORS = frozenset({"working_memory_create", "working_memory_update"})
 
