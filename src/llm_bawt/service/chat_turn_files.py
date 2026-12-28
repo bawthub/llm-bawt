@@ -15,6 +15,7 @@ from typing import Any
 from .agent_turn_files import MAX_FILE_BYTES, _unavailable
 from ..media.attached_files import MAX_TEXT_CHARS, file_line, file_note, text_lines, text_room
 from ..media.file_text import is_pdf
+from ..media.tall_pictures import picture_count
 from ..sessions.private_attachments import clean_mime
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ def chat_file_note(llm_bawt: Any, *, refs: list[dict] | None, images: list | Non
              if r.get("asset_id") and r.get("kind") != "image" and r["asset_id"] not in held]
     lines = [file_line(e.get("filename"), e.get("mimeType"), e.get("size_bytes"),
                    f"you can't read it: {e['unavailable']}") for e in unavailable]
-    lost_images = sum(r.get("kind") == "image" for r in refs) - len(images or [])
+    lost_images = sum(r.get("kind") == "image" for r in refs) - picture_count(images)
     if lost_images > 0:
         lines.append(f"- {lost_images} image(s): you can't see them, they could not be loaded")
 

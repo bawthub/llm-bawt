@@ -212,14 +212,15 @@ def test_a_refusal_about_the_api_key_is_not_quoted(studio):
 
 
 def test_another_bot_cannot_open_or_reuse_a_private_picture(studio, monkeypatch):
-    studio.media.stat.return_value = SimpleNamespace(private_bot_id="quiet")
+    studio.media.stat.return_value = SimpleNamespace(
+        private_bot_id="quiet", width=8, height=8, original_mime_type="image/png")
     studio.media.read_variant.return_value = (b"x", "image/webp")
     monkeypatch.setattr("llm_bawt.media.get_media_store", lambda: studio.media)
     assert "private bot" in _make(reference_asset_id=ASSET)[0]["error"]
     with pytest.raises(ImageRefError, match="private bot"):
         attachment_tools._read_chat_upload(ASSET)
     studio.bot = "quiet"
-    assert attachment_tools._read_chat_upload(ASSET) == b"x"
+    assert attachment_tools._read_chat_upload(ASSET) == (b"x", "image/png")
 
 
 # --- showing it in the chat -----------------------------------------------

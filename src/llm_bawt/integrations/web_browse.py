@@ -199,9 +199,13 @@ class HiddenBrowser:
             raise BrowseError(f"That didn't work: {_problem(raw)}")
         return raw
 
+    async def value(self, code: str) -> dict[str, Any]:
+        """The object ``code``, a Playwright function of the page, returns. ValueError without one."""
+        return _result(await self._run(code))
+
     async def step(self, ask: dict[str, Any]) -> dict[str, Any]:
         try:
-            found = _result(await self._run(_STEP % json.dumps(ask)))
+            found = await self.value(_STEP % json.dumps(ask))
         except ValueError:
             raise BrowseError("The browser's answer made no sense. Try again.") from None
         if found.pop("missing", False):

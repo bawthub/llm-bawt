@@ -12,6 +12,7 @@ from typing import Any
 
 from ..prompts.text import prompt_text
 from .file_text import NoText, file_text
+from .tall_pictures import picture_count
 
 #: Most file text one turn carries, shared by its files. A model with a small
 #: context gets less: about a quarter of it.
@@ -45,7 +46,7 @@ def locked_turn_files(prompt: str, attachments: list | None, *, window: Any = No
             lost += 1  # the original of a picture shown inline, unless it didn't load
         else:
             files.append(entry)
-    lost -= len(pictures)
+    lost -= picture_count(pictures)
     if lost > 0:
         lines.append(f"- {lost} image(s): you can't see them, they could not be loaded")
     left = text_room(window)

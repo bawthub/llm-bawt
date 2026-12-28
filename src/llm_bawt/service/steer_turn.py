@@ -156,14 +156,15 @@ async def _resolve_steer_attachments(
     """
     from ..media import get_media_store
     from ..media.serializers import build_agent_image_manifest
+    from ..media.tall_pictures import picture_count
     from .stream_request_attachments import resolve_attachment_ids
 
     try:
         store = get_media_store()
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Media store unavailable") from exc
-    images, refs = await resolve_attachment_ids(asset_ids, store, log=log)
-    if len(images) != len(asset_ids) or len(refs) != len(asset_ids):
+    images, refs = await resolve_attachment_ids(asset_ids, store, log=log, max_pictures=MAX_STEER_IMAGES)
+    if picture_count(images) != len(asset_ids) or len(refs) != len(asset_ids):
         raise HTTPException(status_code=422, detail="steer_attachment_unresolved")
     config = getattr(service, "config", None)
     try:

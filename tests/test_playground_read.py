@@ -12,6 +12,7 @@ from llm_bawt.bot_access import BotAccessError
 from llm_bawt.mcp_server import bot_access_identity, playground_tools
 from llm_bawt.media.object_store import FsBlobBackend
 from llm_bawt.playground import service as pg_service
+from llm_bawt.playground.picture import PagePicture, PictureUnavailable
 from llm_bawt.playground.readable import html_text
 from llm_bawt.playground.service import Playground, Source, source_from_inline
 from llm_bawt.playground.store import PlaygroundStore
@@ -174,6 +175,50 @@ def test_a_picture_comes_back_as_an_image_and_stays_unread(pg):
     assert Image.open(io.BytesIO(image.data)).size == (1568, 784)
     assert details["title"] == "Chart" and details["revision"] == 1
     assert pg.store.get(row["id"], USER) == before
+
+
+def _drawn(monkeypatch, height=2500, missing=0):
+    asked = []
+
+    async def draw_page(kind, text, *, width):
+        asked.append((kind, text, width))
+        buffer = io.BytesIO()
+        Image.new("RGB", (width, height), "red").save(buffer, "PNG")
+        return PagePicture(buffer.getvalue(), missing)
+    monkeypatch.setattr(playground_tools, "draw_page", draw_page)
+    return asked
+
+
+def test_a_page_is_shown_as_it_looks_in_parts_and_stays_unread(pg, monkeypatch):
+    asked = _drawn(monkeypatch, height=12000, missing=2)
+    row = _send(pg, content="<h1>Hi</h1>", fmt="html")
+    before = pg.store.get(row["id"], USER)
+    *pictures, details = _read(id=row["id"], picture=True)
+    assert asked == [("html", "<h1>Hi</h1>", 1280)]
+    assert len(pictures) == playground_tools.READ_PARTS and details["next_part"] == 9
+    assert details["parts"].startswith("1-8 of ") and "2 picture(s)" in details["notice"]
+    *_, rest = _read(id=row["id"], picture=True, part=9)
+    assert rest["parts"].startswith("9-") and "next_part" not in rest
+    assert pg.store.get(row["id"], USER) == before
+
+
+def test_a_short_page_is_one_picture_at_the_asked_width(pg, monkeypatch):
+    asked = _drawn(monkeypatch, height=600)
+    image, details = _read(id=_send(pg)["id"], picture=True, width=390)
+    assert asked[0][2] == 390 and "parts" not in details
+
+
+def test_a_page_that_cannot_be_drawn_says_so(pg, monkeypatch):
+    async def fail(*args, **kw):
+        raise PictureUnavailable("No browser.")
+    monkeypatch.setattr(playground_tools, "draw_page", fail)
+    result = _read(id=_send(pg)["id"], picture=True)
+    assert result["error"] == "no_picture" and "No browser." in result["notice"]
+
+
+def test_a_private_bots_page_is_never_drawn(pg, monkeypatch):
+    asked = _drawn(monkeypatch)
+    assert _read(id=_send(pg, bot="secretive")["id"], picture=True) == {"error": "not_found"} and not asked
 
 
 def test_a_private_bots_picture_stays_hidden(pg):

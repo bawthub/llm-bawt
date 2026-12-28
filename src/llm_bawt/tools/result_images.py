@@ -44,18 +44,26 @@ _REFUSAL = re.compile("|".join((
 )), re.I)
 
 
-def _data_url(block: Any) -> str | None:
-    """An MCP image block as a data URL the model can take, or None."""
+def _data_urls(block: Any) -> list[str]:
+    """An MCP image block as data URLs the model can take: several for a long picture, none if unreadable."""
     from ..media.asset_kinds import IMAGE_MIME_TYPES, VARIANT_MIME, model_image, normalize_mime
+    from ..media.tall_pictures import picture_parts
 
     mime = normalize_mime(getattr(block, "mime_type", None) or getattr(block, "mimeType", None))
     try:
         data = base64.b64decode(block.data, validate=True)
+        parts = picture_parts(data, limit=MAX_ROUND_IMAGES)
+        if parts:
+            return [_url(part, VARIANT_MIME) for part in parts.pictures]
         if mime not in IMAGE_MIME_TYPES or len(data) > MAX_PASS_BYTES:
             data, mime = model_image(data), VARIANT_MIME
     except (binascii.Error, TypeError, ValueError) as error:
         logger.warning("Tool result picture not readable: %s", type(error).__name__)
-        return None
+        return []
+    return [_url(data, mime)]
+
+
+def _url(data: bytes, mime: str) -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
 
 
@@ -64,9 +72,9 @@ def take_images(result: Any, images: list[str] | None) -> str:
     blocks = [b for b in getattr(result, "content", None) or [] if getattr(b, "type", None) == "image"]
     if images is None or not blocks:
         return ""
-    urls = [_data_url(block) for block in blocks]
-    images.extend(url for url in urls if url)
-    lost = urls.count(None)
+    shown = [_data_urls(block) for block in blocks]
+    images.extend(url for urls in shown for url in urls)
+    lost = shown.count([])
     return f"[{lost} picture(s) in this result could not be read]" if lost else ""
 
 

@@ -18,7 +18,8 @@ so a send or revision from one is refused unless the user asked to keep that
 artifact (``keep=true``, TASK-4167).
 
 ``playground_read`` (TASK-3948) lists the user's artifacts and returns one's
-text, or the picture itself (TASK-3956). It never changes anything, the read
+text, or the picture itself (TASK-3956); with ``picture`` it shows what the
+page looks like, a long one in readable parts (TASK-4662). It never changes anything, the read
 mark included. Artifacts sent or last revised by a private bot exist only for
 that bot.
 """
@@ -35,8 +36,10 @@ from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.integrations import notify as notify_module
 from llm_bawt.media.asset_kinds import model_image
 from llm_bawt.media.object_store import BlobBackendUnavailable
+from llm_bawt.media.tall_pictures import picture_parts
 from llm_bawt.playground import bell as playground_bell
 from llm_bawt.playground.mockup_css import own_css_warning
+from llm_bawt.playground.picture import DEFAULT_WIDTH, PictureUnavailable, draw_page
 from llm_bawt.playground.readable import MAX_READ_BYTES, TEXT_KINDS, html_text
 from llm_bawt.playground.service import (
     PlaygroundError,
@@ -217,6 +220,8 @@ async def playground_send(
 
 LIST_LIMIT = 20
 READ_CHARS = 8000
+#: Most parts of a long page one call shows.
+READ_PARTS = 8
 MAX_QUERY = 200
 
 
@@ -238,11 +243,17 @@ def _summary(row: dict) -> dict:
     return {key: value for key, value in out.items() if value is not None}
 
 
+def _source(playground, row: dict) -> str:
+    """A text artifact as it was sent, or its first part when it is very large."""
+    large = (row["size_bytes"] or 0) > MAX_READ_BYTES
+    content = playground.read(row, f"bytes=0-{MAX_READ_BYTES - 1}" if large else None)
+    return content if isinstance(content, str) else content.data.decode("utf-8", "replace")
+
+
 def _text(playground, row: dict) -> tuple[str, str | None]:
     """``(text, notice)`` of a text artifact; the notice says what the text leaves out."""
     size = row["size_bytes"] or 0
-    content = playground.read(row, f"bytes=0-{MAX_READ_BYTES - 1}" if size > MAX_READ_BYTES else None)
-    text = content if isinstance(content, str) else content.data.decode("utf-8", "replace")
+    text = _source(playground, row)
     notices = []
     if row["kind"] == "html":
         text, scripts = html_text(text)
@@ -253,22 +264,46 @@ def _text(playground, row: dict) -> tuple[str, str | None]:
     return text, " ".join(notices) or None
 
 
-def _picture(playground, row: dict, result: dict) -> list[Any] | dict:
+def _show(data: bytes, result: dict, part: int, *, page: bool = False, notes: tuple[str, ...] = ()) -> list[Any]:
+    """A picture as image blocks, a long one in parts from ``part`` on, plus its details."""
+    notice = "The picture comes with this result, for this turn only; read it again to look at it later."
+    parts = picture_parts(data, first=part, limit=READ_PARTS, page=page,
+                          more=f'playground_read id="{result["id"]}"' + (", picture=true" if page else ""))
+    if parts is None:
+        return [Image(data=model_image(data), format="webp"), {**result, "notice": " ".join((notice, *notes))}]
+    if parts.total > 1:
+        result["parts"] = f"{parts.first}-{parts.last} of {parts.total}, top to bottom"
+    if parts.next:
+        result["next_part"] = parts.next
+    return [*(Image(data=picture, format="webp") for picture in parts.pictures),
+            {**result, "notice": " ".join((notice, *notes))}]
+
+
+async def _draw(row: dict, source: str, result: dict, part: int, width: int) -> list[Any] | dict:
+    """What a page, document or text looks like in the viewer."""
+    try:
+        made = await draw_page(row["kind"], source, width=width)
+        notes = (f"{made.missing} picture(s) on the page couldn't be included.",) if made.missing else ()
+        return await asyncio.to_thread(_show, made.data, result, part, page=True, notes=notes)
+    except (PictureUnavailable, ValueError) as error:
+        return {**result, "error": "no_picture", "notice": f"{error} Read it without picture for its words."}
+
+
+def _picture(playground, row: dict, result: dict, part: int) -> list[Any] | dict:
     """The stored picture as an image block plus its details, or why it can't be shown."""
     if (row["size_bytes"] or 0) > MAX_READ_BYTES:
         return {**result, "notice": "This picture is too large to show; only its title and note."}
     content = playground.read(row, None)
     try:
-        data = model_image(content.data)
+        return _show(content.data, result, part)
     except ValueError:
         return {**result, "notice": f"This picture's format ({row['mime']}) can't be shown; "
                                     "only its title and note."}
-    return [Image(data=data, format="webp"),
-            {**result, "notice": "The picture comes with this result, for this turn only; "
-                                 "read it again to look at it later."}]
 
 
-def _read(caller, artifact_id: str | None, query: str, offset: int) -> dict | list[Any]:
+def _read(caller, artifact_id: str | None, query: str, offset: int, picture: bool = False,
+          part: int = 1) -> dict | list[Any] | tuple[dict, str, dict]:
+    """The answer; or ``(row, source, result)`` of a page whose picture must be drawn."""
     bots = _readable_bots(caller)
     playground = get_playground()
     if artifact_id is None:
@@ -288,10 +323,14 @@ def _read(caller, artifact_id: str | None, query: str, offset: int) -> dict | li
         return {"error": "not_found"}
     result = {**_summary(row), "revision": row["revision"] or 1}
     if row["kind"] == "image":
-        return _picture(playground, row, result)
+        return _picture(playground, row, result, part)
     if row["kind"] not in TEXT_KINDS:
         return {**result, "notice": f"No readable text for this kind ({row['kind']}); "
                                     "only its title and note."}
+    if picture:
+        if (row["size_bytes"] or 0) > MAX_READ_BYTES:
+            return {**result, "error": "no_picture", "notice": "This page is too large to draw; read it without picture."}
+        return row, _source(playground, row), result
     text, notice = _text(playground, row)
     end = offset + READ_CHARS
     result.update(text=text[offset:end], total_chars=len(text))
@@ -305,8 +344,8 @@ def _read(caller, artifact_id: str | None, query: str, offset: int) -> dict | li
 @mcp.tool(
     access=Access.NOT_HISTORY,  # TASK-3948: the caller's own user; hides private bots' items itself
     description=(
-        "List the user's Playground (pages, pictures), or open one by id (text or picture). "
-        "query: title, note, sender words. Read-only."
+        "List the user's Playground (pages, pictures), or open one by id. picture=true shows how "
+        "a page looks, long ones in readable parts. query: title, note, sender words. Read-only."
     ),
     structured_output=False,
     annotations=ToolAnnotations(readOnlyHint=True),
@@ -315,18 +354,24 @@ async def playground_read(
     id: Annotated[str | None, Field(max_length=MAX_ID)] = None,
     query: Annotated[str | None, Field(max_length=MAX_QUERY)] = None,
     offset: Annotated[int, Field(ge=0)] = 0,
+    picture: bool = False,
+    part: Annotated[int, Field(ge=1)] = 1,
+    width: Annotated[int, Field(ge=320, le=1600)] = DEFAULT_WIDTH,
 ) -> Any:
     """List the user's Playground, newest first, or open one artifact by ``id``.
 
     ``query`` words match the title, note or sending bot. HTML comes back as
     the page's words, not markup. A picture comes back as an image you can
-    see. PDFs, video and other files return their title and note.
+    see. ``picture`` shows a page, document or text as the user sees it,
+    ``width`` pixels wide (390 is a phone); a long one comes as labelled parts,
+    top to bottom, at most 8 a call from ``part`` on. PDFs, video and other files return their title and note.
     ``next_offset`` continues a long text. Read-only: nothing is marked read
     or changed.
     """
     try:
-        return await asyncio.to_thread(_read, signed_caller(), (id or "").strip() or None,
-                                       query or "", offset)
+        found = await asyncio.to_thread(_read, signed_caller(), (id or "").strip() or None,
+                                        query or "", offset, picture, part)
+        return await _draw(*found, part, width) if isinstance(found, tuple) else found
     except BotAccessError as error:
         return {"error": error.code}
     except FileNotFoundError:

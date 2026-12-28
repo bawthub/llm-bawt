@@ -41,7 +41,7 @@ def media(monkeypatch):
 
     resolved = {"value": ([IMAGE], [REF])}
 
-    async def resolve(ids, store, *, log):
+    async def resolve(ids, store, *, log, max_pictures):
         return resolved["value"]
 
     monkeypatch.setattr(resolver, "resolve_attachment_ids", resolve)

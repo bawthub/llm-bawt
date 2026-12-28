@@ -11,6 +11,8 @@ import base64
 from typing import Any
 
 from ..media import MediaAssetNotFound, get_media_store
+from ..media.asset_kinds import VARIANT_MIME, is_tall, picture_shape
+from ..media.tall_pictures import MAX_MESSAGE_PICTURES, MAX_PARTS, Parts, picture_parts
 from .chat_message_text import message_content_text
 from ..sessions.private_attachments import placeholder
 
@@ -104,18 +106,98 @@ async def prepare_stream_request_attachments(
     return user_prompt, user_attachments, attachments_to_persist, media_store
 
 
+def _part_entries(parts: Parts) -> list[dict]:
+    # ``continues`` marks every entry after a picture's first, so callers can
+    # still count pictures (picture_count). The agent's file copy is the whole original.
+    return [{"mimeType": VARIANT_MIME, "content": base64.b64encode(data).decode("ascii"), "skip_save": True,
+             **({"continues": True} if index else {})} for index, data in enumerate(parts.pictures)]
+
+
+def _share(images: int, long_ones: int, limit: int) -> int:
+    """How many parts each long picture gets when the message holds ``images`` others."""
+    return max(1, min(MAX_PARTS, (limit - images) // long_ones))
+
+
+async def split_inline_pictures(images: list[dict]) -> tuple[list[dict], list[dict]]:
+    """``(images, originals)``: inline pictures with the long ones in parts (TASK-4662).
+
+    ``originals`` are the whole pictures that were split, for an agent's files.
+    Entries resolved from the media store are already in parts and stay as they are.
+    """
+    def split() -> tuple[list[dict], list[dict]]:
+        long_ones = {}
+        for index, image in enumerate(images):
+            if image.get("skip_save"):
+                continue
+            try:
+                raw = base64.b64decode(image["content"])
+                if is_tall(*picture_shape(raw)):
+                    long_ones[index] = raw
+            except Exception:  # not a picture we can read: it goes to the model as it is
+                continue
+        if not long_ones:
+            return images, []
+        limit = _share(len(images) - len(long_ones), len(long_ones), MAX_MESSAGE_PICTURES)
+        out, originals = [], []
+        for index, image in enumerate(images):
+            parts = picture_parts(long_ones[index], limit=limit) if index in long_ones else None
+            if parts:
+                out += _part_entries(parts)
+                originals.append({k: image[k] for k in ("mimeType", "content", "filename") if k in image})
+            else:
+                out.append(image)
+        return out, originals
+
+    return await asyncio.to_thread(split) if images else (images, [])
+
+
+def _long_original(media_store: Any, asset_id: str, meta: Any) -> bytes | None:
+    """The full-size bytes of a stored long picture; None for any other."""
+    if meta is None or not is_tall(getattr(meta, "width", None), getattr(meta, "height", None),
+                                   getattr(meta, "original_mime_type", None)):
+        return None
+    return media_store.read_variant(asset_id, "original")[0]
+
+
 async def resolve_attachment_ids(
     asset_ids: list[str],
     media_store: Any | None,
     *,
     log: Any,
+    max_pictures: int = MAX_MESSAGE_PICTURES,
 ) -> tuple[list[dict], list[dict]]:
     """Resolve media asset IDs to LLM image bytes and durable refs.
 
     Images become ``{mimeType, content}`` (the preview rendition, falling back
     to the original) plus ``{asset_id, kind: "image"}``; other kinds become
     refs only. An unresolvable ID is logged and skipped.
+
+    A long picture becomes several entries, its parts in order (TASK-4662),
+    sharing what ``max_pictures`` leaves after the others.
     """
+    singles, refs, long_ones = await _resolve(asset_ids, media_store, log=log)
+    if not long_ones:
+        return singles, refs
+    limit = _share(len(singles) - len(long_ones), len(long_ones), max_pictures)
+    images: list[dict] = []
+    for index, single in enumerate(singles):
+        parts = None
+        if index in long_ones:
+            asset_id, raw, mime = long_ones[index]
+            parts = await asyncio.to_thread(
+                picture_parts, raw, limit=limit, mime=mime, more=f'attachment_get ref="{asset_id}"')
+        images += _part_entries(parts) if parts else [single]
+    return images, refs
+
+
+async def _resolve(
+    asset_ids: list[str],
+    media_store: Any | None,
+    *,
+    log: Any,
+) -> tuple[list[dict], list[dict], dict[int, tuple[str, bytes, str | None]]]:
+    """One whole entry per image, the refs, and the long ones' originals by entry index."""
+    long_ones: dict[int, tuple[str, bytes, str | None]] = {}
     user_attachments: list[dict] = []
     attachments_to_persist: list[dict] = []
     requested_ids = list(asset_ids or [])
@@ -189,7 +271,14 @@ async def resolve_attachment_ids(
             mime = header.split(":")[1].split(";")[0]
         except Exception:
             continue
+        try:
+            raw = await asyncio.to_thread(_long_original, media_store, asset_id, meta)
+        except Exception as exc:
+            log.warning("TASK-4662: long picture %s goes as its small preview: %s", asset_id, exc)
+            raw = None
+        if raw is not None:
+            long_ones[len(user_attachments)] = (asset_id, raw, meta.original_mime_type)
         # TASK-3368: the agent's file copy is the original (agent_turn_files).
         user_attachments.append({"mimeType": mime, "content": payload, "skip_save": True})
         attachments_to_persist.append({"asset_id": asset_id, "kind": "image"})
-    return user_attachments, attachments_to_persist
+    return user_attachments, attachments_to_persist, long_ones

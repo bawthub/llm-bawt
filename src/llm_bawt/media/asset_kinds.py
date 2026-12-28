@@ -10,7 +10,7 @@ Rather than sprinkling ``if kind == "file"`` through ``upload`` /
 strategy object:
 
 ``ImageAssetKind`` (``kind='image'``)
-    The pre-existing behaviour, byte-for-byte: strip metadata, cap at 1568px,
+    Strip metadata, cap at 1568px (a long picture keeps its size, TASK-4662),
     encode WebP Q85, derive ``thumb`` (256) + ``preview`` (1024). sha256 is
     computed on the *normalised* original so identical screenshots dedup.
 
@@ -175,6 +175,32 @@ def shard_key(subdir: str, sha256_hex: str, suffix: str = "") -> str:
     return f"{subdir}/{sha256_hex[:2]}/{sha256_hex[2:4]}/{sha256_hex}{suffix}"
 
 
+def picture_shape(raw_bytes: bytes) -> tuple[int, int, str]:
+    """``(width, height, MIME)`` as shown, read from the header without decoding a pixel."""
+    with Image.open(io.BytesIO(raw_bytes), formats=READABLE_FORMATS) as src:
+        width, height = src.size
+        if src.getexif().get(0x0112, 1) >= 5:  # stored on its side
+            width, height = height, width
+        return width, height, Image.MIME.get(src.format or "", "")
+
+
+def is_tall(width: int | None, height: int | None, mime: str | None) -> bool:
+    """Whether shrinking this picture to a model's size would make its text unreadable.
+
+    Either far taller than any phone screen, or a big page. A photo may have as
+    many pixels as a page and lose nothing, so a JPEG counts only by its shape.
+    The browser applies the same rule before upload (``tallPicture.ts``).
+    """
+    if not width or not height:
+        return False
+    if height > MAX_LONG_EDGE and height >= width * 2.7:
+        return True
+    if normalize_mime(mime) == "image/jpeg" or height <= 2400 or height < width * 1.65:
+        return False
+    phone_screen = height <= 3200 and width * 2.1 <= height <= width * 2.5
+    return not phone_screen
+
+
 class PictureTooLarge(ValueError):
     """Decoding this picture would take too much memory."""
 
@@ -324,12 +350,21 @@ class ImageAssetKind(AssetKind):
     def __init__(self, *, full_size: bool = False) -> None:
         self.full_size = full_size
 
+    @staticmethod
+    def _keeps_size(raw: bytes) -> bool:
+        """A long picture stays readable only at full size (TASK-4662)."""
+        try:
+            return is_tall(*picture_shape(raw))
+        except Exception:  # unreadable: normalizing says why
+            return False
+
     def blob_key(self, variant: str, sha256_hex: str) -> str:
         self.require_variant(variant)
         return shard_key(VARIANT_DIRS[variant], sha256_hex, ".webp")
 
     def prepare(self, raw: bytes, declared_mime: str) -> PreparedAsset:
-        original_bytes, normalized, width, height = _normalize_to_original(raw, full_size=self.full_size)
+        original_bytes, normalized, width, height = _normalize_to_original(
+            raw, full_size=self.full_size or self._keeps_size(raw))
         sha256_hex = hashlib.sha256(original_bytes).hexdigest()
         # Variants derive from the same normalized buffer (NOT re-decoding
         # the WebP we just produced — that would stack lossy compression).

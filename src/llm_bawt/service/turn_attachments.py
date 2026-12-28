@@ -12,7 +12,8 @@ from .agent_turn_files import (
 from .chat_turn_files import refused_private_files
 from ..sessions.private_attachments import (
     bot_is_private, drop_private_files, has_attachments, requests_no_store)
-from .stream_request_attachments import has_user_turn, prepare_stream_request_attachments
+from .stream_request_attachments import (
+    has_user_turn, prepare_stream_request_attachments, split_inline_pictures)
 
 
 @dataclass
@@ -42,10 +43,15 @@ class TurnAttachments:
             request, user_id=user_id, log=log, **({"private": True} if private else {}),
         ))
         message = next((m for m in reversed(request.messages) if m.role == "user"), None)
+        turn.images, split = await split_inline_pictures(turn.images)
         if takes_files(client):
             # TASK-3368: an agent bot gets attachments as files on its own
             # filesystem; ones it asked for that no longer exist are named.
             turn.private_files = missing_attachments(message, turn.refs)
+            # The parts of a long picture are only shown; its file is the whole
+            # one, which a stored picture's ref already brings.
+            if private:
+                turn.private_files += [{**image, "save_only": True, "no_store": True} for image in split]
             if private:
                 files, held = take_private_files(message, log=log, images=turn.images)
                 turn.private_files += files

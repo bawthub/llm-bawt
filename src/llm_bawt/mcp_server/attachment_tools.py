@@ -9,6 +9,7 @@ an MCP image block, which works in every harness and in headless runs.
 
 - Chat uploads are read from llm-bawt's own media store (the preview variant,
   which is what vision inlining uses elsewhere).
+- A long picture comes back in readable parts, as in chat (TASK-4662).
 - Task-UI uploads are fetched from BawtHub's serve route on its internal
   address (``service_urls.web_url``), which needs no sign-in.
 - A text, PDF, Word or Excel file attached to the message the calling turn answers comes back
@@ -26,8 +27,9 @@ from agent_bridge.shared_tls import shared_tls
 from mcp.server.mcpserver import Image
 
 from llm_bawt.bot_access import BotAccessError
-from llm_bawt.media.asset_kinds import image_format
+from llm_bawt.media.asset_kinds import image_format, is_tall
 from llm_bawt.media.file_text import NoText, file_text
+from llm_bawt.media.tall_pictures import Parts, picture_parts
 from llm_bawt.service_urls import web_url
 from llm_bawt.task_refs import short_task_ref
 
@@ -90,7 +92,8 @@ def _read_attached_text(ref: str, start: int) -> dict[str, Any] | None:
     return chunk
 
 
-def _read_chat_upload(asset_id: str) -> bytes:
+def _read_chat_upload(asset_id: str) -> tuple[bytes, str | None]:
+    """The picture to show and its MIME before it was stored: a long one whole, others as the preview."""
     from llm_bawt.media import MediaRegistryUnavailable, get_media_store
     from llm_bawt.media.asset_kinds import UnsupportedVariant
     from llm_bawt.media.object_store import BlobBackendUnavailable
@@ -99,7 +102,10 @@ def _read_chat_upload(asset_id: str) -> bytes:
     try:
         if not may_read_asset(store, asset_id):
             raise ImageRefError(f"upload {asset_id} belongs to a private bot")
-        data, _mime = store.read_variant(asset_id, "preview")
+        asset = store.stat(asset_id)
+        mime = getattr(asset, "original_mime_type", None)
+        tall = asset is not None and is_tall(asset.width, asset.height, mime)
+        data, _mime = store.read_variant(asset_id, "original" if tall else "preview")
     except UnsupportedVariant as exc:
         raise ImageRefError(f"upload {asset_id} is not an image") from exc
     except LookupError as exc:
@@ -110,7 +116,7 @@ def _read_chat_upload(asset_id: str) -> bytes:
         raise  # a tool error: no reference can load until the store is back
     except BlobBackendUnavailable as exc:
         raise ImageRefError(f"upload storage is unavailable for {asset_id}") from exc
-    return data
+    return data, mime
 
 
 async def _fetch_task_upload(path: str) -> bytes:
@@ -126,15 +132,18 @@ async def _fetch_task_upload(path: str) -> bytes:
     return resp.content
 
 
-async def _load(ref: str) -> bytes:
+async def _load(ref: str, part: int, limit: int) -> bytes | Parts:
+    """The picture, or up to ``limit`` parts of a long one from ``part`` on."""
     asset_id, stored = parse_image_ref(ref)
     if asset_id:
-        data = await asyncio.to_thread(_read_chat_upload, asset_id)
+        data, mime = await asyncio.to_thread(_read_chat_upload, asset_id)
     else:
-        data = await _fetch_task_upload(stored)
-    if len(data) > MAX_IMAGE_BYTES:
+        data, mime = await _fetch_task_upload(stored), None
+    parts = await asyncio.to_thread(
+        picture_parts, data, first=part, limit=limit, mime=mime, more=f'attachment_get ref="{asset_id or stored}"')
+    if parts is None and len(data) > MAX_IMAGE_BYTES:
         raise ImageRefError(f"{ref} is larger than {MAX_IMAGE_BYTES} bytes")
-    return data
+    return parts or data
 
 
 async def _task_image_refs(task_ref: str) -> list[str]:
@@ -149,11 +158,12 @@ async def _task_image_refs(task_ref: str) -> list[str]:
     name="attachment_get",
     access=Access.NOT_HISTORY,
     description="See an uploaded image (ma_ id, URL/path, TASK-N) or read this message's files as text.",
-    published_fields=("ref", "text_from"),  # max_images is named when images were left out
+    # max_images and part are named when images or parts were left out
+    published_fields=("ref", "text_from"),
     structured_output=False,
     annotations=ToolAnnotations(readOnlyHint=True),
 )
-async def attachment_get(ref: str, max_images: int = 4, text_from: int = 0) -> list[Any]:
+async def attachment_get(ref: str, max_images: int = 4, text_from: int = 0, part: int = 1) -> list[Any]:
     """Load an uploaded image, or an attached file's text, into this turn.
 
     ``ref``: a chat upload id (``ma_…``), an upload URL or path (chat upload
@@ -162,6 +172,8 @@ async def attachment_get(ref: str, max_images: int = 4, text_from: int = 0) -> l
     ``max_images``, capped at 8). No host or sign-in needed.
     A text, PDF, Word or Excel file on the message this turn answers returns
     ``text``, 20,000 characters from ``text_from``; pass ``text_next`` to read on.
+    A long picture comes as labelled parts, top to bottom, at most 8 a call;
+    ``part`` is the first one to show.
     Returns image blocks plus a short info entry; a reference that can't be
     loaded comes back as ``{"ref", "error"}`` without failing the others.
     """
@@ -184,14 +196,24 @@ async def attachment_get(ref: str, max_images: int = 4, text_from: int = 0) -> l
 
     blocks: list[Any] = []
     loaded: list[dict[str, Any]] = []
-    for item in refs[:limit]:
+    shown = refs[:limit]
+    for index, item in enumerate(shown):
+        # Every other image still to come keeps its place.
+        room = MAX_IMAGES_CAP - len(blocks) - (len(shown) - index - 1)
         try:
-            data = await _load(item)
+            data = await _load(item, max(1, int(part or 1)) if len(refs) == 1 else 1, room)
         except ImageRefError as exc:
             loaded.append({"ref": item, "error": str(exc)})
             continue
         except httpx.HTTPError as exc:
             loaded.append({"ref": item, "error": f"fetch failed: {exc}"})
+            continue
+        if isinstance(data, Parts):
+            blocks += [Image(data=picture, format="webp") for picture in data.pictures]
+            entry = {"ref": item, "parts": f"{data.first}-{data.last} of {data.total}"}
+            if data.next:
+                entry["note"] = f'ref="{item}", part={data.next} shows the next parts'
+            loaded.append(entry)
             continue
         blocks.append(Image(data=data, format=image_format(data) or "png"))
         loaded.append({"ref": item, "bytes": len(data)})
