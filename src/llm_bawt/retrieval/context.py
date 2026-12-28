@@ -34,7 +34,7 @@ from llm_bawt.memory.read_scope import FIND_FROM
 
 from .find import (
     FIND_HANDLES, TOKEN_MAX, FindContinuation, FindError, FindScope,
-    ServedCard, _ReadSnapshot, _SPACE, failure, serialize, snippet,
+    ServedCard, _ReadSnapshot, _SPACE, failure, serialize, shown_speaker, snippet,
 )
 from .handles import HandleExpired, HandleStore, Owner
 

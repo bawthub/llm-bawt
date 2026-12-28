@@ -78,6 +78,16 @@ def test_window_is_chronological_around_the_anchor(ctx):
     assert full["more_before"] is None and full["more_after"] is None
 
 
+def test_a_live_voices_lines_are_named_as_its_own(ctx):
+    ctx.message("pub", "s_pub", "are you there", age=30, mid="lv-" + "a" * 32)
+    ctx.message("pub", "s_pub", "yes, go ahead", role="assistant", author=("bot", "pub"), age=20, mid="lv-" + "b" * 32)
+    after = ctx.message("pub", "s_pub", "my own reply", role="assistant", author=("bot", "pub"), age=10)
+    resp = ctx.ctx(bot="pub", id="lv-" + "b" * 32)
+    assert resp["anchor"]["speaker"] == "live_voice"
+    assert [n["speaker"] for n in resp["neighbors"]["before"]] == ["user_to_live_voice"]
+    assert [(n["id"], n["speaker"]) for n in resp["neighbors"]["after"]] == [(after, "bot")]
+
+
 def test_default_window_is_three(ctx):
     m = thread(ctx, n=9)
     resp = ctx.ctx(bot="pub", id=m[4])

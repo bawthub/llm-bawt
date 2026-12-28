@@ -892,7 +892,7 @@ def _seed_speech(monkeypatch: pytest.MonkeyPatch) -> None:
 def _seed_attachment(monkeypatch: pytest.MonkeyPatch) -> None:
     import base64
 
-    async def load(ref):
+    async def load(ref, part, limit):
         return base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 
     monkeypatch.setattr(_attachment_tools, "_load", load)
