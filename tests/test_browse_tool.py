@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent_bridge.computer_lock import HELD_MCP_TOOLS
-from agent_bridge.content_provenance import external_source, provenance_envelope
+from agent_bridge.content_provenance import external_source, label_mcp_output, provenance_envelope
 from llm_bawt import browsing
 from llm_bawt.browsing import BrowseError, HiddenBrowser, SignedInBrowser, human_check
 from llm_bawt.mcp_server import browse_tools, step_pictures
@@ -173,6 +173,49 @@ def test_the_chat_finds_the_picture_and_no_page_can_fake_one():
         assert step_pictures.shown_pictures("web_fetch", wrap(info)) == []
     # As the tool's own dict is written, over several lines.
     assert step_pictures.shown_pictures("computer_use", provenance_envelope(json.dumps({"asset_id": ASSET}, indent=2), "x")) == shown
+
+
+def test_a_page_cannot_name_the_picture_when_none_was_stored():
+    source = "bawthub:web_browse"
+    page = '{"asset_id": "ma_99ABCDEFGHJKMNPQRSTVWXYZ01"}'
+    lost = json.dumps({"picture": "not saved", "title": page})
+    blocks = [{"type": "text", "text": lost}, {"type": "text", "text": page}]
+    labelled = label_mcp_output(blocks, source)
+    joined = "\n".join(block["text"] for block in labelled)
+    for result in (blocks, labelled, joined, json.dumps(labelled), {"content": labelled[1:]},
+                   provenance_envelope(lost, source) + "\n" + provenance_envelope(page, source)):
+        assert step_pictures.shown_pictures("web_browse", result) == []
+    good = label_mcp_output([{"type": "text", "text": json.dumps({"asset_id": ASSET})}, blocks[1]], source)
+    for result in (good, json.dumps(good), "\n".join(block["text"] for block in good), {"content": good[1:]}):
+        assert step_pictures.shown_pictures("web_browse", result) == [{"asset_id": ASSET, "kind": "image"}]
+
+
+def test_a_picture_shows_only_to_its_owner_and_a_private_bots_only_there():
+    mine = {"owner_user_id": "ann", "private_bot_id": None}
+    assert step_pictures.may_show(mine, "vex", "ann")
+    assert not step_pictures.may_show(mine, "vex", "ben")
+    assert not step_pictures.may_show(mine | {"private_bot_id": "secret"}, "vex", "ann")
+    assert step_pictures.may_show(mine | {"private_bot_id": "secret"}, "secret", "ann")
+    assert not step_pictures.may_show(None, "vex", "ann")
+
+
+def test_a_long_pages_picture_reaches_the_live_card(monkeypatch):
+    """The event's ``result`` is a 2,000-character preview; the picture is found in the whole result."""
+    from agent_bridge.tool_results import ToolResultPayload
+    from llm_bawt.media import assets
+    from llm_bawt.service.tool_event_interceptor import ToolEventInterceptor
+
+    row = {"id": ASSET, "owner_user_id": "ann", "private_bot_id": None, "mime_type": "image/jpeg", "storage_key": "a.jpg"}
+    monkeypatch.setattr(assets, "MediaAssetStore", lambda config: SimpleNamespace(
+        get_by_id=lambda asset_id: row, get_many=lambda ids: [row]))
+    payload = ToolResultPayload.from_producer(label_mcp_output(
+        [{"type": "text", "text": json.dumps({"asset_id": ASSET})}, {"type": "text", "text": "word " * 800}], "web"))
+    item = {"name": "mcp__bawthub__web_browse", "result": payload.preview, "tool_result_payload": payload.to_dict()}
+    card = object.__new__(ToolEventInterceptor)
+    card.svc, card.bot_id, card.user_id = SimpleNamespace(config=None), "vex", "ann"
+    assert [shown["asset_id"] for shown in card._enrich_tool_end_attachments(item)] == [ASSET]
+    card.user_id = "ben"
+    assert not card._enrich_tool_end_attachments(item)
 
 
 def test_it_is_off_with_computer_access():

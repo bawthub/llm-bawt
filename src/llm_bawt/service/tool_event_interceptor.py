@@ -639,19 +639,23 @@ class ToolEventInterceptor:
         # envelope (the SAME shape /v1/history emits) so the live tool card
         # renders the thumbnail inline. Worker thread, so the sync SELECT is
         # fine. Failure degrades to no inline image.
-        refs = item.get("attachments")
-        if not refs:
-            from ..mcp_server.step_pictures import shown_pictures
+        from ..mcp_server.step_pictures import may_show, shown_pictures
 
-            refs = shown_pictures(item.get("name") or "", item.get("result"))
-        if not refs:
+        refs = item.get("attachments")
+        # ``result`` may be a preview, cut in the middle of its JSON.
+        whole = (item.get("tool_result_payload") or {}).get("content") or item.get("result")
+        named = [] if refs else shown_pictures(item.get("name") or "", whole)
+        if not (refs or named):
             return None
         try:
             from ..media.assets import MediaAssetStore
             from ..media.serializers import enrich_attachments_for_messages
 
+            store = MediaAssetStore(self.svc.config)
+            refs = refs or [ref for ref in named
+                            if may_show(store.get_by_id(ref["asset_id"]), self.bot_id, self.user_id)]
             shell = [{"attachments": list(refs)}]
-            enrich_attachments_for_messages(shell, MediaAssetStore(self.svc.config))
+            enrich_attachments_for_messages(shell, store)
             return shell[0].get("attachments") or None
         except Exception as enrich_err:
             log.warning("TASK-483: tool_end attachment enrichment failed: %s", enrich_err)

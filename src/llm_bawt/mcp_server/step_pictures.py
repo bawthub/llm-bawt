@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import re
 
 from llm_bawt.media import get_media_store
-from llm_bawt.media.assets import MediaAsset
+from llm_bawt.media.assets import MediaAsset, shown_to
 from llm_bawt.media.store import MediaStore
 from llm_bawt.sessions.private_attachments import bot_is_private
 
@@ -22,10 +23,7 @@ log = logging.getLogger(__name__)
 
 #: The tools that start their answer with the picture's id.
 TOOLS = frozenset({"web_browse", "computer_use"})
-# Only as the very first field: later text comes from pages and can say anything.
-# The backslashes are the layers of JSON a result passes through on its way here.
-_FIRST_FIELD = re.compile(r'(?:^\s*\[?\s*|(?:data|text|result)\\*":\s*\\*"?)\{(?:\\*n|\s)*\\*"asset_id\\*":\s*\\*"(ma_[0-9A-Z]{26})\\*"')
-_WRAPPER_CHARS = 250
+_ASSET_ID = re.compile(r"ma_[0-9A-Z]{26}")
 
 
 def as_jpeg(raw: bytes) -> bytes:
@@ -61,9 +59,52 @@ async def keep_picture(jpeg: bytes, bot_id: str, user_id: str) -> dict[str, str]
         return {"picture": "not saved, so the user didn't see it"}
 
 
+def _own_facts(value: object, depth: int = 0) -> dict | None:
+    """The tool's own first block, whatever a harness wrapped it in. Only that block is
+    read: the ones after it, and every string inside it, may hold words from a page."""
+    if depth > 8:
+        return None
+    if isinstance(value, str):
+        rest = value.lstrip()
+        try:
+            first, end = json.JSONDecoder().raw_decode(rest)
+        except ValueError:
+            return None
+        if not isinstance(first, (dict, list)):
+            return None
+        return _own_facts(rest[end:] if _is_notice(first) else first, depth + 1)
+    if isinstance(value, list):
+        blocks = value[1:] if value and _is_notice(value[0]) else value
+        return _own_facts(blocks[0], depth + 1) if blocks else None
+    if isinstance(value, dict):
+        if value.get("untrusted_content") is True:
+            return _own_facts(value.get("data"), depth + 1)
+        for wrapper in ("content", "result"):
+            if isinstance(value.get(wrapper), (list, str)):
+                return _own_facts(value[wrapper], depth + 1)
+        return _own_facts(value.get("text"), depth + 1) if value.get("type") == "text" else value
+    return None
+
+
+def _is_notice(block: object) -> bool:
+    """The label ``label_mcp_output`` puts before a list of blocks."""
+    if isinstance(block, dict) and block.get("type") == "text":
+        try:
+            block = json.loads(block.get("text") or "")
+        except ValueError:
+            return False
+    data = block.get("data") if isinstance(block, dict) and block.get("untrusted_content") is True else None
+    return isinstance(data, dict) and set(data) == {"applies_to"}
+
+
 def shown_pictures(tool_name: str, result: object) -> list[dict[str, str]]:
     """Attachment refs of the picture a finished call stored."""
-    if (tool_name or "").split("__")[-1] not in TOOLS or not isinstance(result, str):
+    if (tool_name or "").split("__")[-1] not in TOOLS:
         return []
-    found = _FIRST_FIELD.search(result)
-    return [{"asset_id": found.group(1), "kind": "image"}] if found and found.start() < _WRAPPER_CHARS else []
+    found = (_own_facts(result) or {}).get("asset_id")
+    return [{"asset_id": found, "kind": "image"}] if isinstance(found, str) and _ASSET_ID.fullmatch(found) else []
+
+
+def may_show(asset: dict | None, bot_id: str, user_id: str) -> bool:
+    """Whether a picture named in a result belongs in this bot's chat with this user."""
+    return bool(asset) and shown_to(asset, user_id) and asset.get("private_bot_id") in (None, bot_id)
