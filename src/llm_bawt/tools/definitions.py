@@ -89,19 +89,8 @@ SEARCH_TOOL = Tool(
 # News tool (NewsAPI)
 NEWS_TOOL = Tool(
     name="news",
-    description="Get news articles and headlines via NewsAPI. Use action='search' to search articles or action='headlines' for top headlines by country/category.",
+    description="Top general headlines by country or category, from NewsAPI. They can run a day behind: for news on a topic, or from today or the past 24 hours, use search with type='news'.",
     parameters=[
-        ToolParameter(
-            name="action",
-            type="string",
-            description="'search' (search articles by keyword) or 'headlines' (top headlines)",
-        ),
-        ToolParameter(
-            name="query",
-            type="string",
-            description="Search keywords (required for search, optional for headlines)",
-            required=False,
-        ),
         ToolParameter(
             name="max_results",
             type="integer",
@@ -112,22 +101,15 @@ NEWS_TOOL = Tool(
         ToolParameter(
             name="country",
             type="string",
-            description="For headlines: 2-letter country code (e.g. 'us', 'gb', 'de'). Default 'us'",
+            description="2-letter country code (e.g. 'us', 'gb', 'de'). Default 'us'",
             required=False,
             default="us",
         ),
         ToolParameter(
             name="category",
             type="string",
-            description="For headlines: business, entertainment, general, health, science, sports, technology",
+            description="business, entertainment, general, health, science, sports, technology",
             required=False,
-        ),
-        ToolParameter(
-            name="sort_by",
-            type="string",
-            description="For search: 'publishedAt' (default), 'relevancy', or 'popularity'",
-            required=False,
-            default="publishedAt",
         ),
     ]
 )

@@ -1,14 +1,14 @@
-"""NewsAPI client for article search and top headlines.
+"""NewsAPI client for top headlines, by country or category (/v2/top-headlines).
 
-Uses newsapi.org REST API:
-- /v2/everything - Search articles by keyword across 150k+ sources
-- /v2/top-headlines - Top headlines by country, category, or source
+Topic news comes from ``llm_bawt.search``: NewsAPI's free keys run a day behind.
 """
 
 import logging
 from typing import Any
 
 import httpx
+from llm_bawt.search.base import SearchResult, format_results_for_llm
+from llm_bawt.search.recency import read_date
 from llm_bawt.settings_locations import INTEGRATIONS_SETTINGS
 
 logger = logging.getLogger(__name__)
@@ -28,13 +28,11 @@ class NewsAPIClient:
         self,
         api_key: str | None = None,
         timeout: int = 10,
-        language: str = "en",
     ):
         # Callers resolve the key (llm_bawt.search.credentials.resolve_key);
         # no env read here, so a disconnected key stays off.
         self._api_key = api_key or ""
         self._timeout = timeout
-        self._language = language
         self._client: httpx.Client | None = None
 
     def _get_client(self) -> httpx.Client:
@@ -51,69 +49,19 @@ class NewsAPIClient:
         return self._client
 
     def _format_articles(self, articles: list[dict[str, Any]]) -> str:
-        """Format NewsAPI articles for LLM consumption."""
-        if not articles:
-            return "No articles found."
-
-        lines = [f"Found {len(articles)} articles:\n"]
-
-        for i, article in enumerate(articles, 1):
-            title = article.get("title") or "Untitled"
-            url = article.get("url") or ""
-            description = article.get("description") or ""
-            published = article.get("publishedAt", "")
-            source_name = article.get("source", {}).get("name", "")
-
-            lines.append(f"{i}. **{title}**")
-            meta_parts = []
-            if source_name:
-                meta_parts.append(source_name)
-            if published:
-                meta_parts.append(published[:10])
-            if meta_parts:
-                lines.append(f"   [{' | '.join(meta_parts)}]")
-            if description:
-                lines.append(f"   {description}")
-            if url:
-                lines.append(f"   {url}")
-            lines.append("")
-
-        return "\n".join(lines)
-
-    def search(
-        self,
-        query: str,
-        max_results: int = 5,
-        sort_by: str = "publishedAt",
-        from_date: str | None = None,
-        to_date: str | None = None,
-    ) -> str:
-        """Search articles via /v2/everything.
-
-        Args:
-            query: Search keywords
-            max_results: Number of results (max 100)
-            sort_by: 'relevancy', 'popularity', or 'publishedAt'
-            from_date: Oldest article date (ISO 8601, e.g. '2026-01-01')
-            to_date: Newest article date (ISO 8601)
-
-        Returns:
-            Formatted string of articles
-        """
-        params: dict[str, Any] = {
-            "q": query,
-            "sortBy": sort_by,
-            "language": self._language,
-        }
-        if from_date:
-            params["from"] = from_date
-        if to_date:
-            params["to"] = to_date
-        return self._fetch("/everything", params, max_results, "search")
+        """Format NewsAPI articles for LLM consumption, each with its publish time."""
+        return format_results_for_llm([
+            SearchResult(
+                title=article.get("title") or "Untitled",
+                url=article.get("url") or "",
+                snippet=article.get("description") or "",
+                published=read_date(article.get("publishedAt")),
+            )
+            for article in articles
+        ], dated=True)
 
     def headlines(
         self,
-        query: str | None = None,
         max_results: int = 5,
         country: str = "us",
         category: str | None = None,
@@ -121,7 +69,6 @@ class NewsAPIClient:
         """Get top headlines via /v2/top-headlines.
 
         Args:
-            query: Optional keyword filter
             max_results: Number of results (max 100)
             country: 2-letter country code (e.g. 'us', 'gb', 'de')
             category: business, entertainment, general, health, science, sports, technology
@@ -130,8 +77,6 @@ class NewsAPIClient:
             Formatted string of headlines
         """
         params: dict[str, Any] = {}
-        if query:
-            params["q"] = query
         if country:
             params["country"] = country.lower()
         if category:

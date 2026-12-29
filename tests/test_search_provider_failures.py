@@ -322,11 +322,7 @@ def test_news_nobody_has_is_an_empty_answer_and_only_a_failure_asks_the_slow_eng
     assert client.search_news("cars") == [] and asked == ["yahoo", "duckduckgo"]
 
 
-@pytest.mark.parametrize("call, path", [
-    (lambda client: client.search("cars", max_results=3), "/v2/everything"),
-    (lambda client: client.headlines("cars", max_results=3), "/v2/top-headlines"),
-])
-def test_newsapi_pages_until_it_has_enough_distinct_articles(call, path):
+def test_newsapi_pages_until_it_has_enough_distinct_articles():
     import httpx
 
     from llm_bawt.integrations.newsapi.client import NEWSAPI_BASE, NewsAPIClient
@@ -342,7 +338,7 @@ def test_newsapi_pages_until_it_has_enough_distinct_articles(call, path):
 
     client = NewsAPIClient(api_key="synthetic")
     client._client = httpx.Client(base_url=NEWSAPI_BASE, transport=httpx.MockTransport(answer))
-    text = call(client)
+    text = client.headlines(max_results=3)
 
-    assert asked == [(path, "1", "3"), (path, "2", "3")]
+    assert asked == [("/v2/top-headlines", "1", "3"), ("/v2/top-headlines", "2", "3")]
     assert [name for name in "abcde" if f"https://news.example/{name}" in text] == ["a", "b", "c"]

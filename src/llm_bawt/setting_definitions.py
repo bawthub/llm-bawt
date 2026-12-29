@@ -381,6 +381,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "ExitPlanMode",
             "EnterWorktree",
             "ExitWorktree",
+            "WebSearch",
         ],
         applies_to=(),  # GLOBAL-ONLY: read from the global scope; bot rows ignored.
         storage=STORAGE_RUNTIME_SETTING,

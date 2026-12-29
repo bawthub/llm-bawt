@@ -632,7 +632,7 @@ class ToolExecutor:
             logger.warning(f"Failed to initialize search client: {e}")
 
     def _execute_news(self, tool_call: ToolCall) -> str:
-        """Execute NewsAPI tool - article search or headlines."""
+        """Execute NewsAPI tool - top headlines."""
         self._ensure_news_client()
         if not self.news_client:
             return format_tool_result(
@@ -641,36 +641,13 @@ class ToolExecutor:
                 error=f"NewsAPI not available. Connect a NewsAPI key in {INTEGRATIONS_SETTINGS}.",
             )
 
-        action = tool_call.arguments.get("action", "search").lower()
-        query = tool_call.arguments.get("query", "")
         max_results = tool_call.arguments.get("max_results", tool_call.arguments.get("n_results", 5))
 
         try:
-            if action == "headlines":
-                country = tool_call.arguments.get("country", "us")
-                category = tool_call.arguments.get("category")
-                result = self.news_client.headlines(
-                    query=query or None,
-                    max_results=max_results,
-                    country=country,
-                    category=category,
-                )
-                logger.info(f"News headlines (country={country}, category={category}) returned")
-            else:
-                if not query:
-                    return format_tool_result(
-                        tool_call.name,
-                        None,
-                        error="Missing required parameter: query (required for action='search')",
-                    )
-                sort_by = tool_call.arguments.get("sort_by", "publishedAt")
-                result = self.news_client.search(
-                    query=query,
-                    max_results=max_results,
-                    sort_by=sort_by,
-                )
-                logger.info(f"News search ({len(query)} chars) returned")
-
+            country = tool_call.arguments.get("country", "us")
+            category = tool_call.arguments.get("category")
+            result = self.news_client.headlines(max_results=max_results, country=country, category=category)
+            logger.info(f"News headlines (country={country}, category={category}) returned")
             return format_tool_result(tool_call.name, result)
 
         except Exception as e:

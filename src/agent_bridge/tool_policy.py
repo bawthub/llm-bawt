@@ -16,6 +16,8 @@ DEFAULT_DISALLOWED_TOOLS: tuple[str, ...] = (
     "ExitPlanMode",
     "EnterWorktree",
     "ExitWorktree",
+    # No dates and no time window; BawtHub's web_search has both (TASK-4677).
+    "WebSearch",
 )
 PROXY_DISALLOWED_TOOLS: tuple[str, ...] = ("WebSearch", "WebFetch")
 #: TASK-4044: also left out when the model runs on the user's own computer,

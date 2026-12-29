@@ -77,14 +77,16 @@ Compose sets the ones marked "Compose"; set any other in a Compose override.
 
 The global runtime setting `claude_code_disallowed_tools` controls the base
 `ClaudeAgentOptions.disallowed_tools` list. Its code default disables the
-harness-only planning and worktree workflows:
+harness-only planning and worktree workflows, and Claude's own web search, which
+returns no dates and can't be limited to recent news as `web_search` can:
 
 ```json
 [
   "EnterPlanMode",
   "ExitPlanMode",
   "EnterWorktree",
-  "ExitWorktree"
+  "ExitWorktree",
+  "WebSearch"
 ]
 ```
 

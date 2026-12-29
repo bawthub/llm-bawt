@@ -159,8 +159,17 @@ def test_a_failed_page_fetch_or_news_call_is_an_error_result() -> None:
                             web_fetch_client=WebFetchClient(base_url="http://127.0.0.1:1"))
     calls = [("web_fetch", {"url": "https://example.com"}, "Cannot connect to web fetch service"),
              ("web_fetch", {"url": "ftp://example.com"}, "Invalid URL"),
-             ("news", {"query": "q"}, "NewsAPI key not configured"),
-             ("news", {"action": "headlines"}, "NewsAPI key not configured")]
+             ("news", {}, "NewsAPI key not configured")]
     for name, arguments, problem in calls:
         result = executor.execute(ToolCall(name=name, arguments=arguments, raw_text=""))
         assert 'status="error"' in result and problem in result, name
+
+
+def test_headlines_carry_their_publish_time() -> None:
+    from llm_bawt.integrations.newsapi.client import NewsAPIClient
+
+    text = NewsAPIClient()._format_articles([
+        {"title": "Dated", "url": "https://a.example/1", "publishedAt": "2026-12-28T00:44:57Z"},
+        {"title": "Bare", "url": "https://a.example/2", "description": None, "publishedAt": None},
+    ])
+    assert "Published: 2026-12-28T00:44+00:00" in text and "Published: undated" in text

@@ -1,4 +1,4 @@
-"""NewsAPI integration for article search and top headlines."""
+"""NewsAPI integration for top headlines."""
 
 from .client import NewsAPIClient
 
