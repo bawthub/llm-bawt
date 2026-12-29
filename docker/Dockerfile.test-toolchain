@@ -13,7 +13,7 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 RUN set -eu; apt-get update; \
-    apt-get install -y --no-install-recommends git make build-essential ca-certificates curl xz-utils redis-server rsync; \
+    apt-get install -y --no-install-recommends git make build-essential ca-certificates curl xz-utils redis-server rsync jq; \
     rm -rf /var/lib/apt/lists/*; \
     # Installer/VM tests run scripts with a host-like PATH that has no /usr/local/bin.
     ln -sf /usr/local/bin/python3 /usr/bin/python3; \
@@ -48,4 +48,4 @@ RUN set -eu; [ -n "$POWERSHELL_VERSION" ] || exit 0; apt-get update; \
       'exec /opt/powershell/pwsh "$@"' > /usr/bin/pwsh; chmod 755 /usr/bin/pwsh
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy
 # Fail the build, not a later test run, when a tool is missing.
-RUN python3 --version && uv --version && node --version && corepack --version && make --version >/dev/null && git --version && redis-server --version && rsync --version >/dev/null && /usr/bin/python3 --version && docker --version && docker compose version
+RUN python3 --version && uv --version && node --version && corepack --version && make --version >/dev/null && git --version && redis-server --version && rsync --version >/dev/null && jq --version && /usr/bin/python3 --version && docker --version && docker compose version
