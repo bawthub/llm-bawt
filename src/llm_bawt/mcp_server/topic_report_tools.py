@@ -97,10 +97,10 @@ def _whole(report: dict[str, Any]) -> dict[str, Any]:
 @mcp.tool(
     access=Access.NOT_HISTORY,  # the signed caller's own user, and only bots it may read
     description=(
-        "Your user's daily news reports, from any bot. No arguments: the newest; day or about picks another from the "
-        "last 7 days. Out loud: who made it, how many stories, the top few in a sentence each, no links; for more, "
-        "web_fetch a story's link. Starting your own needs topic and local_time; the first comes right away. "
-        "find_stories=true: what's new now, when asked for a report. Never reschedule to force one."
+        "Your user's news reports, from any bot. No arguments: the newest; day or about picks one from the last 7 days. "
+        "Out loud: who made it, how many stories, the top few in a sentence each, no links; for more, web_fetch a "
+        "story's link. To start your own: topic and local_time. "
+        "find_stories=true: what's new now, when asked for a report."
     ),
     annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False),
 )
@@ -108,8 +108,8 @@ async def topic_report(
     day: Annotated[str | None, Field(max_length=10, description="today, yesterday or YYYY-MM-DD")] = None,
     about: Annotated[str | None, Field(max_length=60, description="Read the report on this topic")] = None,
     find_stories: bool = False,
-    topic: Annotated[str | None, Field(max_length=200, description="Set your report's topic")] = None,
-    local_time: Annotated[str | None, Field(max_length=5, description="HH:MM, in their time zone")] = None,
+    topic: Annotated[str | None, Field(max_length=200, description="Set your report's topic; the first report comes right away")] = None,
+    local_time: Annotated[str | None, Field(max_length=5, description="HH:MM, in their time zone. Never change it to force a report")] = None,
     timezone: Annotated[str | None, Field(max_length=64)] = None,
     cadence: Literal["daily", "weekly"] | None = None,
     state: Literal["on", "paused", "stopped"] | None = None,
