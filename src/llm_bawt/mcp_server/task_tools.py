@@ -548,8 +548,8 @@ async def associate_task_to_current_turn(task_id: str) -> dict:
     name="tasks_update",
     access=Access.NOT_HISTORY,
     description=(
-        "Patch. Done → REVIEW: the app tells the card's coordinator, who checks receipts and "
-        "closes COMPLETED. NEEDS_USER + check_links: only a step the user must take. BUG is "
+        "Patch. Done → REVIEW: the app tells the coordinator, who closes COMPLETED. "
+        "NEEDS_USER + check_links: only the user can act. BUG is "
         "human-locked. BLOCKED (rare) needs blocked_reason: what the user must "
         "do/decide; rules in tasks_create. Own bot_id fills missing owner; "
         "associate_current_turn links work and its images."
@@ -1158,9 +1158,8 @@ async def remove_task_dependency(
     name="tasks_create",
     access=Access.NOT_HISTORY,
     description=(
-        "Create task/steps. Own bot_id; associate_current_turn links new work via trusted "
-        "turn. Attach every relevant chat image (screenshots, errors) so bots needn't "
-        "re-capture; linked turns attach theirs unless attach_turn_images=false. "
+        "Create task/steps. Own bot_id; associate_current_turn links new work. "
+        "Attach every relevant chat image so bots needn't re-capture; linked turns attach theirs unless attach_turn_images=false. "
         f"{BLOCKED_GUIDE}"
     ),
     published_fields=(
