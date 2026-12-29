@@ -6,8 +6,8 @@ first chat never sees it. When the worker's turn ends and the card is done, the
 bot that handed it over gets one notice carrying the answer, to pass on.
 
 Only a card handed over in a turn a person started counts: nobody is waiting in
-the chat for work a bot or a schedule passed along. A worker that already
-messaged the assigner in that turn has reported back itself.
+the chat for work a bot or a schedule passed along. Nothing is sent when the
+worker already reported the result to the assigner, in this turn or an earlier one.
 """
 from __future__ import annotations
 
@@ -34,18 +34,41 @@ FINISHED = ("REVIEW", "COMPLETED", "BLOCKED")
 ANSWER_CHARS = 12_000
 
 # The latest handoff of this card to the bot whose turn ended, unless that bot
-# already wrote to the assigner during the turn or the notice was sent before.
-_HANDOFF = text("""
+# already reported the result to the assigner or the notice was sent before.
+#
+# A message is the result, not progress, when it was sent in the turn where the
+# worker finished the card, or later. A worker that leaves the closing to the
+# assigner reports after the last status it set itself. The message is about this
+# card when it is filed under it or opens by naming it ("TASK-1 and TASK-2 are
+# done"); one that names no card counts only in the turn that just ended.
+_HANDOFF = text(f"""
+    WITH h AS (
+        SELECT * FROM inter_bot_deliveries d
+        WHERE d.target_bot_id = :worker AND d.task_id = :ref
+          AND d.metadata_json->>'card_event' = 'handoff' AND d.status <> 'CANCELLED'
+        ORDER BY d.ordinal DESC LIMIT 1
+    ), last_status AS (
+        SELECT CASE WHEN c.arguments_json::jsonb->>'status' = ANY(:finished)
+                    THEN COALESCE(t.created_at, c.created_at) ELSE c.created_at END AS since
+        FROM h JOIN tool_call_records c ON c.bot_id = h.target_bot_id AND c.created_at >= h.created_at
+        LEFT JOIN turn_logs t ON t.id = c.turn_id
+        WHERE c.{_TASK_TOOL_SQL} AND c.tool_name ~ '(^|__)tasks_update$' AND c.is_error IS NOT TRUE
+          AND CASE WHEN pg_input_is_valid(c.arguments_json, 'jsonb')
+                   THEN upper(btrim(c.arguments_json::jsonb->>'task_id')) = :ref
+                        AND c.arguments_json::jsonb->>'status' <> '' ELSE false END
+        ORDER BY c.created_at DESC LIMIT 1
+    )
     SELECT h.id, h.sender_bot_id AS assigner, h.payload_json->>'user' AS user_id, h.created_at
-    FROM inter_bot_deliveries h
-    WHERE h.id = (SELECT d.id FROM inter_bot_deliveries d
-                  WHERE d.target_bot_id = :worker AND d.task_id = :ref
-                    AND d.metadata_json->>'card_event' = 'handoff' AND d.status <> 'CANCELLED'
-                  ORDER BY d.ordinal DESC LIMIT 1)
-      AND h.author_entity_type = 'bot' AND h.sender_bot_id <> h.target_bot_id
+    FROM h
+    WHERE h.author_entity_type = 'bot' AND h.sender_bot_id <> h.target_bot_id
       AND NOT EXISTS (SELECT 1 FROM inter_bot_deliveries r
                       WHERE r.sender_bot_id = h.target_bot_id AND r.target_bot_id = h.sender_bot_id
-                        AND r.created_at >= CAST(:turn_started AS timestamptz) AND r.status <> 'CANCELLED')
+                        AND r.status <> 'CANCELLED'
+                        AND r.created_at >= COALESCE((SELECT since FROM last_status), h.created_at)
+                        AND (r.task_id = :ref
+                             OR r.message ~ ('^(TASK-[0-9]+(, and | and |, ))*' || :ref || '\\M')
+                             OR (r.task_id IS NULL AND r.message !~ 'TASK-[0-9]'
+                                 AND r.created_at >= CAST(:turn_started AS timestamptz))))
       AND NOT EXISTS (SELECT 1 FROM inter_bot_deliveries n
                       WHERE n.target_bot_id = h.sender_bot_id AND n.idempotency_key = 'handoff-result:' || h.id)
 """)
@@ -78,7 +101,7 @@ def _handoff(engine, turn: TurnTask, ref: str) -> dict[str, Any] | None:
     """The handoff ``turn``'s bot was working on, if a person's request led to it."""
     worker = turn.bot_id.strip().lower()
     with engine.connect() as conn:
-        row = conn.execute(_HANDOFF, {"worker": worker, "ref": ref,
+        row = conn.execute(_HANDOFF, {"worker": worker, "ref": ref, "finished": list(FINISHED),
                                       "turn_started": turn.started_at}).mappings().first()
         if row is None or not row["user_id"]:
             return None

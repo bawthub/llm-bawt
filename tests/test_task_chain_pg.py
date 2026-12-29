@@ -578,7 +578,60 @@ def test_work_no_person_asked_for_is_not_reported(chain):
     assert _finish(chain, _handed_over(chain, asked_by="bot")) == []
 
 
-def test_a_worker_that_reported_back_itself_is_not_repeated(chain):
+def _worker_turn(chain, *steps):
+    """A turn of the worker, earlier than the one ``_finish`` ends. Each step is a status it
+    sets on the card, or a ``(message, task_id)`` it sends to the assigner."""
+    from llm_bawt.message_authorship import AuthorReference
+
+    turn = f"turn-{uuid.uuid4().hex}"
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text) VALUES (:id, now(), now(), '/test', true, :b, 'sam', 'completed', '', '')",
+              id=turn, b=chain.owner)
+    for step in steps:
+        if isinstance(step, str):
+            chain.sql("INSERT INTO tool_call_records (created_at, turn_id, bot_id, tool_name, arguments_json,"
+                      " result_text, iteration) VALUES (now(), :t, :b, 'mcp__bawthub__tasks_update', :a, '{}', 0)",
+                      t=turn, b=chain.owner, a=json.dumps({"task_id": chain.short, "status": step}))
+        else:
+            message, task_id = step
+            chain.checker.deliveries.enqueue(
+                sender_bot_id=chain.owner, target_bot_id=chain.lead, message=message, payload={"user": "sam"},
+                author=AuthorReference("bot", chain.owner), task_id=task_id)
+
+
+def _reported(chain, how):
+    """The worker's turns before a short last one, in which it says nothing to the assigner."""
+    report, other = (ANSWER, chain.short), "TASK-1"
+    return {
+        "finished, then reported": [("REVIEW", report)],
+        "reported, then finished": [(report, "REVIEW")],
+        "reported a turn after finishing": [("REVIEW",), (report,)],
+        "left the closing to the assigner": [("IN_PROGRESS",), (report,)],
+        "never set a status": [(report,)],
+        "reported two cards at once": [("REVIEW", (f"{other} and {chain.short} are done.", other))],
+        "never reported": [("REVIEW",)],
+        "progress only": [("IN_PROGRESS", ("Halfway. Is $40 too much?", chain.short)), ("REVIEW",)],
+        "progress, then waited": [(("Two shops so far.", chain.short), "WAITING")],
+        "another card": [("REVIEW", (f"{other} is done, which helps {chain.short}.", other))],
+        "something else": [("REVIEW", ("Is the board slow for you too?", None))],
+    }[how]
+
+
+@pytest.mark.parametrize("how, notices", [
+    ("finished, then reported", 0), ("reported, then finished", 0), ("reported a turn after finishing", 0),
+    ("left the closing to the assigner", 0), ("never set a status", 0), ("reported two cards at once", 0),
+    ("never reported", 1), ("progress only", 1), ("progress, then waited", 1), ("another card", 1),
+    ("something else", 1),
+])
+def test_a_result_the_worker_reported_in_an_earlier_turn_is_not_repeated(chain, how, notices):
+    handoff = _handed_over(chain)
+    for steps in _reported(chain, how):
+        _worker_turn(chain, *steps)
+    assert len(_finish(chain, handoff)) == notices
+
+
+@pytest.mark.parametrize("filed", [True, False])
+def test_a_worker_that_reports_back_in_its_last_turn_is_not_repeated(chain, filed):
     from llm_bawt.message_authorship import AuthorReference
 
     handoff = _handed_over(chain)
@@ -587,7 +640,7 @@ def test_a_worker_that_reported_back_itself_is_not_repeated(chain):
               id=f"turn-{handoff.id}", b=chain.owner, r=ANSWER)
     chain.checker.deliveries.enqueue(
         sender_bot_id=chain.owner, target_bot_id=chain.lead, message=ANSWER, payload={"user": "sam"},
-        author=AuthorReference("bot", chain.owner), task_id=chain.short)
+        author=AuthorReference("bot", chain.owner), task_id=chain.short if filed else None)
     assert _finish(chain, handoff) == []
 
 
