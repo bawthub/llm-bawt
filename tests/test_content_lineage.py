@@ -128,6 +128,39 @@ def test_all_actual_batch_members_inherit_into_head_execution_turn(setup):
     assert store.seen(target())
 
 
+def carried(sender, *, id, by):
+    row = delivery(sender, id=id, batch="first-head")
+    row["metadata_json"]["batch_carried_by"] = by
+    return row
+
+
+def test_a_retry_inherits_every_message_it_carries_even_when_retried_again(setup):
+    engine, rows, store, service = setup
+    first = delivery(source("first"), id="restart", retry=True)
+    first["metadata_json"] |= {"restart_retry_of": "first-head", "batch_carried_ids": ["rider"]}
+    again = delivery(source("first"), retry=True)
+    again["metadata_json"] |= {"manual_retry_of": "restart", "batch_carried_ids": ["rider"]}
+    with engine.begin() as conn:
+        conn.execute(rows.insert(), [first, again, carried(source("rider"), id="rider", by="restart")])
+    for retry in ("restart", "head"):
+        assert {turn.bot_id for turn in lineage.delivery_sources(service, retry, target())} == {"first", "rider"}
+    store.expose(source("rider"))
+    assert json.loads(lineage.inherit_delivery(service, "head", target()))["data"]["sender_bot_ids"] == [
+        "first", "rider"]
+    assert_held(store, target())
+
+
+@pytest.mark.parametrize("forged", ["list", "pointer", "producer"])
+def test_a_sender_cannot_add_origins_by_claiming_to_carry_a_message(setup, forged):
+    engine, rows, _store, service = setup
+    head = delivery(source(), retry=forged != "producer")
+    head["metadata_json"]["batch_carried_ids"] = [] if forged == "pointer" else ["other"]
+    other = carried(source("other"), id="other", by="elsewhere" if forged == "list" else "head")
+    with engine.begin() as conn:
+        conn.execute(rows.insert(), [head, other])
+    assert [turn.bot_id for turn in lineage.delivery_sources(service, "head", target())] == ["sender"]
+
+
 def test_steering_links_running_turn_not_injected_message_identity(setup):
     engine, rows, store, service = setup
     row = delivery(source())

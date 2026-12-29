@@ -5,10 +5,11 @@ import json
 import logging
 from dataclasses import dataclass
 
-from sqlalchemy import JSON, text
+from sqlalchemy import JSON, bindparam, text
 
 from ..content_provenance import ContentTurn
 from ..delivery.failure import FailureOrigin
+from ..delivery.retry import RETRY_MARKERS, RETRY_PRODUCER
 from .dependencies import get_content_provenance_store
 
 log = logging.getLogger(__name__)
@@ -59,14 +60,46 @@ class DeliverySource:
     harness_control: bool = False
 
 
+def _with_carried(conn, rows) -> list:
+    """``rows`` plus every message their retries carry in their own prompt.
+
+    A retry of a batched turn repeats the whole batch, but the carried rows keep
+    their first head (``delivery.batch.settle_retry``). A retry of that retry
+    repeats it again and only names the one before it, so follow that chain too.
+    Only a server-made retry is followed, and a carried row counts only if it
+    names the retry that lists it: a sender's own metadata adds nothing.
+    """
+    found = {row["id"]: row for row in rows}
+    pending, walked = list(rows), set()
+    while pending:
+        carrier = pending.pop()
+        metadata = carrier.get("metadata_json") or {}
+        if carrier["id"] in walked or metadata.get("_request_identity_producer") != RETRY_PRODUCER:
+            continue
+        walked.add(carrier["id"])
+        earlier = {metadata[key] for key in RETRY_MARKERS if metadata.get(key)}
+        listed = set(metadata.get("batch_carried_ids") or [])
+        for row in conn.execute(text(
+            "SELECT * FROM inter_bot_deliveries WHERE id IN :ids"
+        ).bindparams(bindparam("ids", expanding=True)).columns(metadata_json=JSON),
+                {"ids": sorted(earlier | listed)}).mappings():
+            if row["id"] in earlier:
+                pending.append(row)
+            elif (row.get("metadata_json") or {}).get("batch_carried_by") == carrier["id"]:
+                found.setdefault(row["id"], row)
+                pending.append(row)
+    return list(found.values())
+
+
 def delivery_origins(service, delivery_id: str, target: ContentTurn) -> list[DeliverySource]:
-    """Read the claimed head and its actual batch followers, not metadata IDs."""
+    """Read the claimed head, its actual batch followers and what a retry carries."""
     delivery_store = service.dispatcher.store
     with delivery_store.engine.connect() as conn:
         rows = conn.execute(text("""
             SELECT * FROM inter_bot_deliveries
             WHERE id=:id OR batch_head_id=:id
         """).columns(metadata_json=JSON), {"id": delivery_id}).mappings().all()
+        rows = _with_carried(conn, rows)
     head = next((row for row in rows if row["id"] == delivery_id), None)
     if head is None or head["target_bot_id"] != target.bot_id or target.turn_id not in {
         head["turn_id"], head.get("target_turn_id"),

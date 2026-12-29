@@ -633,6 +633,34 @@ def test_a_retry_carried_by_a_second_restart_still_decides_the_first_messages(no
     assert named == {carried.id, first.id, second.id}
 
 
+@pytest.mark.parametrize("again", [None, "restart", "manual"])
+def test_a_retry_inherits_the_origin_of_every_message_it_carries(notices, again):
+    """TASK-4710: a retried batch only inherited its first message's sender."""
+    from types import SimpleNamespace
+
+    from llm_bawt.content_provenance import ContentTurn
+    from llm_bawt.delivery.retry import retry_failed_delivery
+    from llm_bawt.service.content_lineage import delivery_sources
+
+    head, carried, retry = _carried_batch(notices)
+    senders = {head.sender_bot_id, carried.sender_bot_id}
+    if again == "manual":
+        assert fail_queued(notices.deliveries, retry.id, "second failure")
+        retry, _ = retry_failed_delivery(notices.deliveries, retry.id)
+    elif again == "restart":  # a second restart kills the turn the retry was batched into
+        ahead, _ = _send(notices, caller=_origin(notices, notices.bot()))
+        _sql(notices, "UPDATE inter_bot_deliveries SET ordinal=(SELECT min(ordinal)-1"
+                      " FROM inter_bot_deliveries) WHERE id=:id", id=ahead.id)
+        retry = _restart(notices, _claim(notices, ahead))
+        senders.add(ahead.sender_bot_id)
+    claim = _claim(notices, retry)
+    sources = delivery_sources(
+        SimpleNamespace(dispatcher=SimpleNamespace(store=notices.deliveries)), claim.id,
+        ContentTurn(notices.target, "initiating-owner", claim.turn_id, claim.user_message_id))
+    assert {source.bot_id for source in sources} == senders
+    assert carried.sender_turn_id in {source.turn_id for source in sources}
+
+
 def test_a_sender_cannot_mark_its_own_message_as_carried(notices):
     other, _ = _send(notices)
     source, _ = _send(notices, metadata={"batch_carried_by": other.id})
