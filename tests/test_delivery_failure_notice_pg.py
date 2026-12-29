@@ -545,6 +545,101 @@ def test_restart_retried_delivery_notifies_only_if_the_retry_fails(notices, ends
     assert _notices_for(notices, source.id) == []
 
 
+def _restart(notices, claim):
+    """The target's host shuts down mid-turn; returns the restart retry, if any."""
+    from agent_bridge.abort_contract import ABORT_CAUSE_KEY, HOST_SHUTDOWN
+    from llm_bawt.delivery.retry import fail_claim_with_restart_retry
+
+    _end(notices, claim.turn_id, status="aborted", error="host shutdown")
+    with notices.store.engine.begin() as conn:
+        conn.execute(text("UPDATE turn_logs SET request_json=:audit WHERE id=:id"), {
+            "audit": json.dumps({ABORT_CAUSE_KEY: {"cause": HOST_SHUTDOWN}}), "id": claim.turn_id})
+    failed, child = fail_claim_with_restart_retry(
+        notices.deliveries, claim, claim.claim_token, "host shutdown")
+    assert failed.status == "FAILED"
+    return child
+
+
+def _carried_batch(notices):
+    """Two senders' messages ride one turn, which a restart kills: (head, carried, retry)."""
+    from llm_bawt.runtime_settings import RuntimeSettingsStore
+
+    RuntimeSettingsStore(notices.store.config).set_value("bot", notices.target, "inbox_batch", True)
+    head, _ = _send(notices)
+    carried, _ = _send(notices, caller=_origin(notices, notices.bot()))
+    child = _restart(notices, _claim(notices, head))
+    row = _row(notices, carried.id)
+    assert (row["status"], row["metadata_json"]["batch_carried_by"]) == ("FAILED", child.id)
+    return head, carried, child
+
+
+def test_messages_a_restart_retry_carries_send_no_notice(notices):
+    """TASK-4706: each carried message told its sender it had failed."""
+    _, carried, child = _carried_batch(notices)
+    assert notices.pump.run_pass().notified == []
+    assert _decision(notices, carried.id) is None  # the retry hasn't ended
+
+    claim = _claim(notices, child)
+    assert notices.pump.run_pass().notified == []
+    _delivered(notices, claim)
+    _end(notices, claim.turn_id, status="ok", error="")
+    assert notices.pump.run_pass().notified == []
+    assert _decision(notices, carried.id) == {"outcome": "settled"}
+
+
+@pytest.mark.parametrize("ends", ["send_failed", "turn_error", "killed_again", "cancelled"])
+def test_a_retry_that_ends_badly_tells_each_sender_about_their_own_message(notices, ends):
+    head, carried, child = _carried_batch(notices)
+    assert notices.pump.run_pass().notified == []
+    if ends == "send_failed":
+        assert fail_queued(notices.deliveries, child.id, "second failure")
+    elif ends == "cancelled":
+        assert notices.deliveries.cancel(child.id).status == "CANCELLED"
+    else:
+        claim = _claim(notices, child)
+        if ends == "turn_error":
+            _delivered(notices, claim)
+            _end(notices, claim.turn_id)
+        else:
+            assert _restart(notices, claim) is None  # one restart retry, no chain
+
+    sent = {notice.target_bot_id: _row(notices, notice.id)["metadata_json"]
+            for notice in notices.pump.run_pass().notified}
+    own = sent.pop(carried.sender_bot_id)
+    assert (own["failed_delivery_id"], own["failed_turn_id"]) == (carried.id, child.turn_id)
+    if ends == "cancelled":  # its own sender gets the cancel notice
+        assert own["delivery_status"] == "CANCELLED" and sent == {}
+    else:
+        assert sent[head.sender_bot_id]["original_delivery_id"] == head.id and len(sent) == 1
+    assert notices.pump.run_pass().notified == []
+
+
+def test_a_retry_carried_by_a_second_restart_still_decides_the_first_messages(notices):
+    _, carried, first = _carried_batch(notices)
+    ahead, _ = _send(notices)
+    with notices.store.engine.begin() as conn:  # another message heads the retry's turn
+        conn.execute(text("""
+            UPDATE inter_bot_deliveries SET ordinal=(SELECT min(ordinal)-1 FROM inter_bot_deliveries)
+            WHERE id=:id
+        """), {"id": ahead.id})
+    second = _restart(notices, _claim(notices, ahead))
+    assert second.metadata["batch_carried_ids"] == [first.id, carried.id]
+    assert _row(notices, carried.id)["metadata_json"]["batch_carried_by"] == second.id
+    assert notices.pump.run_pass().notified == []
+
+    assert fail_queued(notices.deliveries, second.id, "third failure")
+    named = {_row(notices, notice.id)["metadata_json"]["failed_delivery_id"]
+             for notice in notices.pump.run_pass().notified}
+    assert named == {carried.id, first.id, second.id}
+
+
+def test_a_sender_cannot_mark_its_own_message_as_carried(notices):
+    other, _ = _send(notices)
+    source, _ = _send(notices, metadata={"batch_carried_by": other.id})
+    assert fail_queued(notices.deliveries, source.id, "failure")
+    assert len(notices.pump.run_pass().notified) == 1
+
+
 @pytest.mark.parametrize("deferred", [False, True])
 def test_undecided_restart_retry_holds_the_notice_until_it_is_decided_or_errors(notices, deferred):
     from llm_bawt.delivery.recovery import RESTART_RETRY_PENDING

@@ -30,9 +30,17 @@ _OPEN_TURNS = text("""
 
 # A delivery stays DISPATCHING until the dispatcher settles it after its turn
 # ends, so one whose turn already ended is not pending work: it is the very
-# turn whose end is being checked.
+# turn whose end is being checked. A restart retry also counts for the cards of
+# the messages it carries: their own rows are FAILED (TASK-4706).
 _PENDING_DELIVERIES = text("""
-    SELECT d.target_bot_id, d.task_id, d.message_kind FROM inter_bot_deliveries d
+    SELECT d.target_bot_id, m.task_id, m.message_kind FROM inter_bot_deliveries d
+    JOIN LATERAL (
+        SELECT d.task_id, d.message_kind
+        UNION ALL
+        SELECT k.task_id, k.message_kind FROM inter_bot_deliveries k
+        WHERE k.id IN (SELECT jsonb_array_elements_text(d.metadata_json->'batch_carried_ids')
+                       WHERE jsonb_typeof(d.metadata_json->'batch_carried_ids')='array')
+          AND k.metadata_json->>'batch_carried_by'=d.id) m ON true
     WHERE d.status = ANY(:pending)
       AND NOT (d.status = 'DISPATCHING' AND EXISTS (
           SELECT 1 FROM turn_logs t

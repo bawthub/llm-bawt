@@ -265,6 +265,21 @@ def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> An
             messages[-1] = {**messages[-1], "content": content}
             payload["messages"] = messages
         from .record import DeliveryRecord
+        members = list(meta["batch_member_ids"])
+        # TASK-4706: a member can itself be a restart retry carrying others.
+        # Point those at the new child too, so ``batch_carried_by`` always
+        # names the delivery that decides their outcome.
+        members += conn.execute(sa_text("""
+            UPDATE inter_bot_deliveries SET last_error=:error,
+                metadata_json=metadata_json || jsonb_build_object('batch_carried_by', CAST(:child AS text))
+            WHERE id IN (
+                SELECT jsonb_array_elements_text(m.metadata_json->'batch_carried_ids')
+                FROM inter_bot_deliveries m
+                WHERE m.id=ANY(:ids) AND jsonb_typeof(m.metadata_json->'batch_carried_ids')='array')
+              AND status='FAILED' AND metadata_json->>'batch_carried_by'=ANY(:ids)
+            RETURNING id
+        """), {"error": f"carried by restart retry {child.id}", "child": child.id,
+              "ids": members}).scalars().all()
         batch = meta.get("batch_prompt") or ""
         message = child.message or ""
         message = message.replace(head_text, batch, 1) if head_text and head_text in message \
@@ -278,7 +293,7 @@ def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> An
                     || jsonb_build_object('batch_carried_ids', CAST(:ids AS jsonb))
             WHERE id=:id RETURNING *
         """), {"id": child.id, "payload": json.dumps(payload), "message": message,
-              "ids": json.dumps(meta["batch_member_ids"])}).mappings().one()
+              "ids": json.dumps(members)}).mappings().one()
         child = DeliveryRecord.from_mapping(updated_child)
         settle_where(conn, FAILED, _HELD_FOLLOWERS, {"id": head_id},
                      error=f"carried by restart retry {child.id}",

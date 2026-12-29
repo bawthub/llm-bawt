@@ -205,6 +205,27 @@ def test_a_busy_owner_or_a_next_event_is_never_woken(chain):
     assert chain.notices() == []
 
 
+def test_a_message_waiting_inside_a_restart_retry_is_its_cards_next_event(chain):
+    """TASK-4706: the carried message's own row is FAILED; the retry has another card."""
+    chain.card()
+
+    def send(task_id):
+        return chain.checker.deliveries.enqueue(
+            sender_bot_id=chain.owner, target_bot_id=chain.lead, message="please review", task_id=task_id,
+            payload={"bot_id": chain.lead, "messages": [{"role": "user", "content": "please review"}]})[0]
+
+    carried, retry = send(chain.short), send("TASK-1")
+    chain.sql("UPDATE inter_bot_deliveries SET status = 'FAILED', metadata_json = metadata_json"
+              " || jsonb_build_object('batch_carried_by', CAST(:retry AS text)) WHERE id = :id",
+              id=carried.id, retry=retry.id)
+    chain.sql("UPDATE inter_bot_deliveries SET metadata_json = metadata_json"
+              " || jsonb_build_object('batch_carried_ids', jsonb_build_array(CAST(:carried AS text)))"
+              " WHERE id = :id", id=retry.id, carried=carried.id)
+    chain.turn_end()
+    assert chain.checker.run_pass()["judged"] == {chain.short: "chained"}
+    assert chain.notices() == []
+
+
 def test_another_bots_turn_on_the_card_by_its_id_judges_the_card(chain):
     """Association stores the card's cuid on the turn; board rows carry it as ``id``."""
     card = chain.card()

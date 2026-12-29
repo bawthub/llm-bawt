@@ -29,6 +29,30 @@ from ..task_refs import task_ref
 from ..utils.db import prefer_indexes
 
 PROMPT_KEY = "deliveries.failure_notice"
+
+
+def _failed(d: str, t: str) -> str:
+    """SQL: delivery ``d`` (own turn ``t``) failed, or owned a turn that did."""
+    return f"""({d}.status='FAILED' OR (
+        {d}.status='DELIVERED' AND {d}.delivery_mode='turn'
+        AND {t}.id={d}.turn_id AND {t}.bot_id={d}.target_bot_id
+        AND {t}.trigger_message_id={d}.user_message_id
+        AND {t}.user_id={d}.payload_json->>'user'
+        AND {t}.ended_at IS NOT NULL AND {t}.status IN ('error','timeout')))"""
+
+
+# TASK-4706: a batched message whose restart retry carries it (``delivery.batch``)
+# is FAILED on its own row, but its outcome is the carrying delivery's. Nothing
+# is decided until that one ends. Only a server-made carrier that lists the row
+# counts: the same metadata from a caller changes nothing.
+_CARRIER = """
+    LEFT JOIN LATERAL (
+        SELECT k.* FROM inter_bot_deliveries k
+        WHERE k.id=d.metadata_json->>'batch_carried_by' AND k.target_bot_id=d.target_bot_id
+          AND k.metadata_json->>'_request_identity_producer'='retry'
+          AND k.metadata_json->'batch_carried_ids' ? d.id) c ON true
+    LEFT JOIN turn_logs ct ON ct.id=c.turn_id
+"""
 # Fixed SQL identifiers only; caller-shaped values remain bound parameters.
 # A row whose restart retry is undecided waits for that decision, unless the
 # retry already errored and is backing off (TASK-3758).
@@ -40,12 +64,10 @@ _PENDING = f"""
     AND NOT (d.metadata_json ? 'prompt_schedule')
     AND NOT (d.metadata_json ? 'restart_retry_pending'
              AND NOT (d.metadata_json ? 'restart_retry_deferred_until'))
-    AND (d.status='FAILED' OR (
-        d.status='DELIVERED' AND d.delivery_mode='turn'
-        AND t.id=d.turn_id AND t.bot_id=d.target_bot_id
-        AND t.trigger_message_id=d.user_message_id
-        AND t.user_id=d.payload_json->>'user'
-        AND t.ended_at IS NOT NULL AND t.status IN ('error','timeout')))
+    AND CASE WHEN c.id IS NULL THEN {_failed("d", "t")}
+        ELSE d.status='FAILED' AND (c.status='CANCELLED' OR ({_failed("c", "ct")}
+             AND NOT (c.metadata_json ? 'restart_retry_pending'
+                      AND NOT (c.metadata_json ? 'restart_retry_deferred_until')))) END
 """
 _SENDER_ALLOWED, _SENDER_PARAMS = sql_allowed(
     "d.sender_bot_id", {BehaviorTag.PRIVATE}, prefix="failure_sender")
@@ -70,22 +92,28 @@ _D_UNDECIDED = f"d.metadata_json ? '{ORIGIN}' AND NOT (d.metadata_json ? '{DECIS
 # A delivered steer can be reopened by a late not-run proof or conflict
 # (delivery/steer_fence.py), so it settles only a day later.
 # Like a notice decision, a private or unprofiled bot's row is never stamped.
-_FINAL_DELIVERED = """(d.metadata_json ? 'new_session_receipt' OR (
-    COALESCE(d.session_policy, 'continue')='continue'
-    AND NOT (d.metadata_json ? 'new_session_intent')))"""
+def _delivered_for_good(d: str, t: str) -> str:
+    return f"""({d}.status='DELIVERED'
+        AND ({d}.metadata_json ? 'new_session_receipt' OR (
+            COALESCE({d}.session_policy, 'continue')='continue'
+            AND NOT ({d}.metadata_json ? 'new_session_intent')))
+        AND (({d}.delivery_mode IS DISTINCT FROM 'turn' AND {d}.updated_at < now() - interval '1 day')
+            OR ({d}.delivery_mode='turn'
+                AND {t}.ended_at IS NOT NULL AND {t}.status NOT IN ('error','timeout'))))"""
+
+
 _SETTLED_IDS = f"""
     SELECT d.id FROM inter_bot_deliveries d
     LEFT JOIN LATERAL (SELECT t.status, t.ended_at FROM turn_logs t
                        WHERE t.id=d.turn_id OFFSET 0) t ON true
+    {_CARRIER}
     WHERE {_D_UNDECIDED} AND (
         d.author_entity_type IS DISTINCT FROM 'bot' OR d.sender_bot_id = d.target_bot_id
         OR d.message_kind IN ('{NOTICE_KIND}', 'DELIVERY_CANCELLED')
         OR d.metadata_json ? 'prompt_schedule'
         OR d.status='CANCELLED'
-        OR (d.status='DELIVERED' AND {_FINAL_DELIVERED} AND (
-            (d.delivery_mode IS DISTINCT FROM 'turn' AND d.updated_at < now() - interval '1 day')
-            OR (d.delivery_mode='turn'
-                AND t.ended_at IS NOT NULL AND t.status NOT IN ('error','timeout')))))
+        OR {_delivered_for_good("d", "t")}
+        OR (d.status='FAILED' AND {_delivered_for_good("c", "ct")}))
       AND {_ALLOWED}
     ORDER BY d.updated_at, d.ordinal LIMIT :limit
     FOR UPDATE OF d SKIP LOCKED
@@ -93,8 +121,8 @@ _SETTLED_IDS = f"""
 _SETTLE_BATCH = 500
 
 # Never select the request message, payload or response/tool body.
-_SELECT = """
-    SELECT d.id, d.sender_bot_id, d.target_bot_id, d.author_entity_type,
+_SELECT = f"""
+    SELECT d.id, c.id AS carrier_id, d.sender_bot_id, d.target_bot_id, d.author_entity_type,
            d.author_entity_id, d.sender_turn_id, d.turn_id, d.target_turn_id,
            d.user_message_id, d.delivery_mode, d.status, d.metadata_json,
            d.task_id, d.project_id, d.last_error, d.payload_json->>'user' AS delivery_user,
@@ -105,6 +133,7 @@ _SELECT = """
     FROM inter_bot_deliveries d
     LEFT JOIN turn_logs t ON t.id=CASE WHEN d.delivery_mode='steer'
                                      THEN d.target_turn_id ELSE d.turn_id END
+    {_CARRIER}
 """
 _SAFE_DELIVERY = re.compile(r"delivery-[0-9a-f]{32}\Z")
 
@@ -119,6 +148,7 @@ class FailureNoticePump(NoticePump):
             candidates = conn.execute(sa_text(f"""
                 SELECT d.id, d.sender_bot_id, d.target_bot_id FROM inter_bot_deliveries d
                 LEFT JOIN turn_logs t ON t.id=d.turn_id
+                {_CARRIER}
                 WHERE {_PENDING} AND {_ALLOWED} AND d.id <> ALL(:waiting)
                 ORDER BY d.updated_at, d.ordinal LIMIT :limit
             """), {**_PARAMS, "waiting": self.backing_off(), "limit": self.batch_size}).mappings().all()
@@ -153,23 +183,29 @@ class FailureNoticePump(NoticePump):
             ), {**_PARAMS, "id": candidate["id"]}).mappings().first()
             if row is None:
                 return False
+            # What failed: the row itself, or the delivery that carried it.
+            failed = row if row["carrier_id"] is None else conn.execute(
+                sa_text(f"{_SELECT} WHERE d.id=:id"), {"id": row["carrier_id"]}).mappings().one()
             origin = FailureOrigin.from_row(row)
-            if origin is None or not self._owned_origin(conn, origin) or self._user_stopped(row):
+            if origin is None or not self._owned_origin(conn, origin) or self._user_stopped(failed):
                 self._stamp(conn, row["id"], "ineligible")
                 return True
             # A shared turn's terminal state does not confer failure on every
             # accepted steer. FAILED here is this delivery's own send failure.
-            variables = self._variables(row, origin)
+            variables = self._variables(row, failed, origin)
             # Retry markers in caller metadata are not authority. Only an
             # actual server-produced child with its deterministic key counts.
             existing_retry = conn.execute(sa_text("""
                 SELECT id, idempotency_key=:restart AS is_restart FROM inter_bot_deliveries
-                WHERE sender_bot_id=:sender AND target_bot_id=:target
+                WHERE sender_bot_id=ANY(:senders) AND target_bot_id=:target
                   AND metadata_json->>'_request_identity_producer'='retry'
                   AND ((idempotency_key=:manual AND metadata_json->>'manual_retry_of'=:id)
+                    OR (idempotency_key=:carrier_manual AND metadata_json->>'manual_retry_of'=:carrier)
                     OR (idempotency_key=:restart AND metadata_json->>'restart_retry_of'=:id))
                 ORDER BY ordinal LIMIT 1
-            """), {"sender": row["sender_bot_id"], "target": row["target_bot_id"], "id": row["id"],
+            """), {"senders": [row["sender_bot_id"], failed["sender_bot_id"]],
+                   "target": row["target_bot_id"], "id": row["id"],
+                   "carrier": failed["id"], "carrier_manual": f"manual-retry:{failed['id']}",
                    "manual": f"manual-retry:{row['id']}", "restart": f"restart-retry:{row['id']}"}).mappings().first()
             if existing_retry is not None and existing_retry["is_restart"]:
                 # TASK-3758: the server already resent it, so the initiator has
@@ -230,11 +266,12 @@ class FailureNoticePump(NoticePump):
         return isinstance(request, dict) and bool(request.get("abort_request"))
 
     @staticmethod
-    def _variables(row, origin):
-        owns_turn = (row["delivery_mode"] == "turn" and row.get("execution_turn_id") == row["turn_id"]
-                     and row.get("execution_bot_id") == row["target_bot_id"]
-                     and row.get("execution_user_id") == row.get("delivery_user")
-                     and row.get("execution_trigger_id") == row["user_message_id"])
+    def _variables(row, failed, origin):
+        """``row`` names the initiator's own message; ``failed`` is what ended it."""
+        owns_turn = (failed["delivery_mode"] == "turn" and failed.get("execution_turn_id") == failed["turn_id"]
+                     and failed.get("execution_bot_id") == failed["target_bot_id"]
+                     and failed.get("execution_user_id") == failed.get("delivery_user")
+                     and failed.get("execution_trigger_id") == failed["user_message_id"])
         metadata = row["metadata_json"] or {}
         original = ((metadata.get("manual_retry_of") or metadata.get("restart_retry_of"))
                     if metadata.get("_request_identity_producer") == "retry" else None)
@@ -246,10 +283,10 @@ class FailureNoticePump(NoticePump):
             # Stable fallback identity remains inspectable even before a turn
             # was reserved. A steer has only a shared target, not a failed
             # command-specific turn, and is explicitly labelled unattributed.
-            "failed_turn_id": (row.get("target_turn_id") or "unavailable") if row["delivery_mode"] == "steer" else row["turn_id"],
+            "failed_turn_id": (failed.get("target_turn_id") or "unavailable") if failed["delivery_mode"] == "steer" else failed["turn_id"],
             "initiating_turn_id": origin.turn_id,
-            "delivery_status": row["status"],
-            "turn_status": row["execution_status"] if owns_turn else "unattributed",
-            "error_code": failure_code(row["last_error"] or (row["execution_error"] if owns_turn else None)),
+            "delivery_status": failed["status"],
+            "turn_status": failed["execution_status"] if owns_turn else "unattributed",
+            "error_code": failure_code(failed["last_error"] or (failed["execution_error"] if owns_turn else None)),
             "existing_retry_delivery_id": "none",
         }
