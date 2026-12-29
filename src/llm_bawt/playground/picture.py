@@ -3,13 +3,17 @@
 The app itself draws it: BawtHub's bare ``/playground-picture`` page shows the
 content with the viewer's own frame, styles and mockup tags, and copies it the
 way Copy screenshot does. It runs in the hidden browser, which isn't signed in,
-so the content is passed in and nothing is opened, or marked read, as the user.
+so the content and the uploads it shows are passed in, and nothing is opened, or
+marked read, as the user.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from llm_bawt.integrations.web_browse import BrowseError, HiddenBrowser
@@ -22,22 +26,44 @@ DEFAULT_WIDTH = 1280
 #: page's source and its picture travel in slices.
 SLICE = 700_000
 
+#: Most bytes of uploads passed in for one page; the rest count as missing.
+MAX_UPLOADS = 24_000_000
+
+_UPLOAD = r"/api/chat/uploads/(ma_[0-9A-Za-z]{10,40})(?:/(thumb|preview))?(?![0-9A-Za-z/])"
+#: The viewer hands a web page only the uploads its src and poster name
+#: (`withMediaBridge`); a document's own links load as they are.
+_SHOWN = {"html": re.compile(r"""\s(?:src|poster)\s*=\s*["'](?:https?://[^"'\s/]+)?""" + _UPLOAD, re.IGNORECASE),
+          "markdown": re.compile(_UPLOAD)}
+
+#: Reads an upload by id and variant ("original", "thumb", "preview"): its bytes and type, or None.
+ReadUpload = Callable[[str, str], "tuple[bytes, str] | None"]
+
 _OPEN = r"""async (page) => {
   const ask = %s;
+  // The app asks for uploads itself; a sandboxed page's own requests fail, as they do in the viewer.
+  await page.route('**/api/chat/uploads/**', async (route) => {
+    const path = decodeURI(route.request().url()).replace(/^https?:\/\/[^/]+|[?#].*$/g, '');
+    const file = route.request().frame() === page.mainFrame()
+      ? await page.evaluate((path) => window.itemParts[path]?.join(''), path) : null;
+    if (!file) return route.abort();
+    const [contentType, body] = file.split(',');
+    // This code has no Buffer; Playwright only asks one for its length and its base64.
+    await route.fulfill({ contentType, body: { length: body.length * 3 / 4 - (body.match(/=*$/)[0].length), toString: () => body } });
+  });
   await page.setViewportSize({ width: Math.max(ask.width, 320), height: 900 });
   await page.goto(ask.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
   await page.waitForFunction(() => typeof window.drawPlaygroundItem === 'function', null, { timeout: 20000 });
-  await page.evaluate(() => { window.itemSource = []; });
+  await page.evaluate(() => { window.itemParts = {}; });
   return { ready: true };
 }"""
 
 _SEND = r"""async (page) => {
-  await page.evaluate((slice) => { window.itemSource.push(slice); }, %s);
+  await page.evaluate(([name, slice]) => { (window.itemParts[name] ??= []).push(slice); }, %s);
   return { sent: true };
 }"""
 
 _DRAW = r"""async (page) => page.evaluate(async (ask) => {
-  const bytes = Uint8Array.from(atob(window.itemSource.join('')), (char) => char.charCodeAt(0));
+  const bytes = Uint8Array.from(atob(window.itemParts.source.join('')), (char) => char.charCodeAt(0));
   const made = await window.drawPlaygroundItem({ ...ask, text: new TextDecoder().decode(bytes) });
   window.itemPicture = made.image;
   return { length: made.image.length, missing: made.missing };
@@ -64,14 +90,30 @@ def _page_url() -> str:
     return f"{origin or web_url()}/playground-picture"
 
 
-async def draw_page(kind: str, text: str, *, width: int = DEFAULT_WIDTH) -> PagePicture:
+def _uploads(kind: str, text: str, read: ReadUpload) -> dict[str, str]:
+    """Each upload the viewer would show in the page, by path, as ``type,base64``."""
+    found: dict[str, str] = {}
+    room = MAX_UPLOADS
+    for asset_id, variant in dict.fromkeys(_SHOWN[kind].findall(text)) if kind in _SHOWN else ():
+        upload = read(asset_id, variant or "original")
+        if upload is None or len(upload[0]) > room:
+            continue
+        room -= len(upload[0])
+        path = f"/api/chat/uploads/{asset_id}" + (f"/{variant}" if variant else "")
+        found[path] = f"{upload[1]},{base64.b64encode(upload[0]).decode()}"
+    return found
+
+
+async def draw_page(kind: str, text: str, read_upload: ReadUpload, *, width: int = DEFAULT_WIDTH) -> PagePicture:
     """The whole page as one PNG, ``width`` CSS pixels wide."""
+    parts = await asyncio.to_thread(_uploads, kind, text, read_upload)
+    parts["source"] = base64.b64encode(text.encode()).decode()
     browser = HiddenBrowser()
     try:
         await browser.value(_OPEN % json.dumps({"url": _page_url(), "width": width}))
-        source = base64.b64encode(text.encode()).decode()
-        for start in range(0, len(source), SLICE):
-            await browser.value(_SEND % json.dumps(source[start:start + SLICE]))
+        for name, part in parts.items():
+            for start in range(0, len(part), SLICE):
+                await browser.value(_SEND % json.dumps([name, part[start:start + SLICE]]))
         made = await browser.value(_DRAW % json.dumps({"kind": kind, "width": width}))
         slices = [(await browser.value(_FETCH % json.dumps([start, start + SLICE])))["slice"]
                   for start in range(0, made["length"], SLICE)]

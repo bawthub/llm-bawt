@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from llm_bawt.bot_access import BotAccessError
-from llm_bawt.mcp_server import bot_access_identity, playground_tools
+from llm_bawt.mcp_server import bot_access_identity, media_generation_tools, playground_tools
 from llm_bawt.media.object_store import FsBlobBackend
 from llm_bawt.playground import service as pg_service
 from llm_bawt.playground.picture import PagePicture, PictureUnavailable
@@ -180,7 +180,7 @@ def test_a_picture_comes_back_as_an_image_and_stays_unread(pg):
 def _drawn(monkeypatch, height=2500, missing=0):
     asked = []
 
-    async def draw_page(kind, text, *, width):
+    async def draw_page(kind, text, read_upload, *, width):
         asked.append((kind, text, width))
         buffer = io.BytesIO()
         Image.new("RGB", (width, height), "red").save(buffer, "PNG")
@@ -206,6 +206,17 @@ def test_a_short_page_is_one_picture_at_the_asked_width(pg, monkeypatch):
     asked = _drawn(monkeypatch, height=600)
     image, details = _read(id=_send(pg)["id"], picture=True, width=390)
     assert asked[0][2] == 390 and "parts" not in details
+
+
+@pytest.mark.parametrize("owner, maker, shown", [
+    (USER, None, True), (None, None, True), ("user-2", None, False), (USER, "secretive", False), (USER, "chatty", True)])
+def test_a_page_shows_only_uploads_its_reader_may_see(monkeypatch, owner, maker, shown):
+    _as(monkeypatch, "chatty")
+    monkeypatch.setattr(media_generation_tools, "trusted_caller", lambda: SimpleNamespace(bot_id="chatty", user_id=USER))
+    store = SimpleNamespace(stat=lambda _id: SimpleNamespace(owner_user_id=owner, private_bot_id=maker),
+                            read_variant=lambda _id, variant: (variant.encode(), "image/webp"))
+    monkeypatch.setattr(playground_tools, "get_media_store", lambda: store)
+    assert playground_tools._read_upload(USER, "ma_0123456789", "thumb") == ((b"thumb", "image/webp") if shown else None)
 
 
 def test_a_page_that_cannot_be_drawn_says_so(pg, monkeypatch):

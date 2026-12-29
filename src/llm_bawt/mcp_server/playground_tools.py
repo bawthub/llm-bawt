@@ -26,6 +26,7 @@ that bot.
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Image
@@ -34,7 +35,8 @@ from pydantic import Field
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.integrations import notify as notify_module
-from llm_bawt.media.asset_kinds import model_image
+from llm_bawt.media import get_media_store
+from llm_bawt.media.asset_kinds import UnsupportedVariant, model_image
 from llm_bawt.media.object_store import BlobBackendUnavailable
 from llm_bawt.media.tall_pictures import picture_parts
 from llm_bawt.playground import bell as playground_bell
@@ -51,6 +53,7 @@ from llm_bawt.playground.store import ReviseRefused, public_view, status_of
 from llm_bawt.task_refs import task_ref
 
 from .bot_access_identity import signed_caller
+from .media_generation_tools import may_read_asset
 from .registry import mcp
 from .tool_access import Access
 from .turn_user import current_private_session
@@ -279,10 +282,22 @@ def _show(data: bytes, result: dict, part: int, *, page: bool = False, notes: tu
             {**result, "notice": " ".join((notice, *notes))}]
 
 
+def _read_upload(user_id: str, asset_id: str, variant: str) -> tuple[bytes, str] | None:
+    """An upload a page shows, or None when it's gone, someone else's or a private bot's."""
+    store = get_media_store()
+    try:
+        asset = store.stat(asset_id)
+        if asset is None or asset.owner_user_id not in (None, user_id) or not may_read_asset(store, asset_id):
+            return None
+        return store.read_variant(asset_id, variant)
+    except (LookupError, FileNotFoundError, UnsupportedVariant):
+        return None
+
+
 async def _draw(row: dict, source: str, result: dict, part: int, width: int) -> list[Any] | dict:
     """What a page, document or text looks like in the viewer."""
     try:
-        made = await draw_page(row["kind"], source, width=width)
+        made = await draw_page(row["kind"], source, partial(_read_upload, row["user_id"]), width=width)
         notes = (f"{made.missing} picture(s) on the page couldn't be included.",) if made.missing else ()
         return await asyncio.to_thread(_show, made.data, result, part, page=True, notes=notes)
     except (PictureUnavailable, ValueError) as error:

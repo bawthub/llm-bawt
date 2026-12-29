@@ -19,11 +19,12 @@ class Service:
     """The Playwright service: runs the four steps and echoes the code, as the real one does."""
 
     def __init__(self, image: bytes):
-        self.image, self.source, self.largest = base64.b64encode(image).decode(), "", 0
+        self.image, self.parts, self.largest = base64.b64encode(image).decode(), {}, 0
 
     async def run(self, code: str) -> str:
-        if "itemSource.push" in code:
-            self.source += json.loads(re.search(r'"[^"]*"', code)[0])
+        if ".push(slice)" in code:
+            name, part = json.loads(re.search(r'\["[^\]]*\]', code)[0])
+            self.parts[name] = self.parts.get(name, "") + part
             found = {"sent": True}
         elif "drawPlaygroundItem({" in code:
             found = {"length": len(self.image), "missing": 1}
@@ -48,7 +49,29 @@ def test_a_large_page_and_its_picture_stay_under_the_message_limit(monkeypatch, 
     monkeypatch.setattr(HiddenBrowser, "_run", lambda self, code: service.run(code))
     monkeypatch.setattr(HiddenBrowser, "close", lambda self: asyncio.sleep(0, self._task.cancel()))
 
-    made = asyncio.run(picture.draw_page("html", text))
+    made = asyncio.run(picture.draw_page("html", text, lambda *_: None))
     assert made == picture.PagePicture(image, 1)
-    assert base64.b64decode(service.source).decode() == text
+    assert base64.b64decode(service.parts["source"]).decode() == text
     assert service.largest < LIMIT
+
+
+ONE, TWO = "ma_01MAZSYD50H4EER6ZQN47QDXN6", "ma_01MAZSYDFE9X4GXXVD8CJNJKZ3"
+
+
+@pytest.mark.parametrize("kind, text, paths", [
+    ("html", f'<img src="/api/chat/uploads/{ONE}"><img src="https://app.example/api/chat/uploads/{TWO}/preview?v=1">',
+     [f"/api/chat/uploads/{ONE}", f"/api/chat/uploads/{TWO}/preview"]),
+    # The viewer doesn't load these either.
+    ("html", f'<div style="background:url(/api/chat/uploads/{ONE})"></div>', []),
+    ("markdown", f"![](/api/chat/uploads/{ONE})", [f"/api/chat/uploads/{ONE}"]),
+    ("text", f"/api/chat/uploads/{ONE}", []),
+])
+def test_a_page_gets_the_uploads_the_viewer_would_show(kind, text, paths):
+    assert list(picture._uploads(kind, text, lambda _id, _variant: (b"x", "image/webp"))) == paths
+
+
+def test_uploads_past_the_limit_or_unreadable_are_left_out(monkeypatch):
+    monkeypatch.setattr(picture, "MAX_UPLOADS", 3)
+    text = f'<img src="/api/chat/uploads/{ONE}"><img src="/api/chat/uploads/{TWO}">'
+    assert list(picture._uploads("html", text, lambda _id, _variant: (b"xx", "image/webp"))) == [f"/api/chat/uploads/{ONE}"]
+    assert picture._uploads("html", text, lambda _id, _variant: None) == {}
