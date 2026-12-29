@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from llm_bawt import page_handoff as relay
+from llm_bawt.approvals import page_handoff as relay
 from llm_bawt.integrations import web_browse as browsing
 from llm_bawt.integrations.web_browse import BrowseError, HiddenBrowser, SignedInBrowser
 from llm_bawt.mcp_server import browse_tools, page_handoffs

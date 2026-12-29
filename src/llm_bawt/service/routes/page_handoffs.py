@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.responses import JSONResponse, StreamingResponse
 
-from ... import page_handoff as relay
+from ...approvals import page_handoff as relay
 from ...redis_clients import connect_async, redis_url
 from .computer_access import require_person
 from .service_auth import NO_STORE, read_body

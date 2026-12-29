@@ -1,6 +1,6 @@
 """Tell a bot that the page it handed to the user is over, and hand its card back (TASK-4620).
 
-The tool process that shows the page ends it (:mod:`llm_bawt.page_handoff`). This loop
+The tool process that shows the page ends it (:mod:`llm_bawt.approvals.page_handoff`). This loop
 hears of that at once. Its sweep ends a page whose tool process is gone, so no bot
 waits for a page nobody holds.
 """
@@ -11,7 +11,7 @@ import logging
 import time
 from typing import Any
 
-from ... import page_handoff as relay
+from ...approvals import page_handoff as relay
 from ...delivery.notice import announcer, send_system_notice, with_facts
 from ...prompts.text import prompt_text
 from ...redis_clients import connect_async, redis_url

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from llm_bawt import page_handoff as relay
+from llm_bawt.approvals import page_handoff as relay
 from llm_bawt.approvals.needs_you import card_of, reply_of
 from llm_bawt.integrations.web_browse import BrowseError, HiddenBrowser, SignedInBrowser, human_check
 from llm_bawt.redis_clients import connect_async, redis_url

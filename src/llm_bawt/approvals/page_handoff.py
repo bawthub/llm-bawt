@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from .approvals.needs_you import Question
+from .needs_you import Question
 
 #: ``part`` is BawtHub's ``PAGE_PART``.
 QUESTION = Question(label="Show you're human", part="page-handoff",
