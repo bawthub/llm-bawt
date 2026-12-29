@@ -34,7 +34,7 @@ _STEP_TYPE_SET = frozenset(STEP_TYPES)
 
 # Mirrors Prisma TaskStatus; task tools accept str so HTTP can normalize case.
 TASK_STATUSES = (
-    "QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW",
+    "QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "NEEDS_USER",
     "COMPLETED", "FAILED", "BUG", "CANCELLED", "DELETED", "BLOCKED", "WAITING",
 )
 
@@ -126,7 +126,7 @@ SPEC_ARTIFACTS_DOC = (
 
 
 CHECK_LINKS_DOC = (
-    'Required for REVIEW: [{label, path "/app/path", steps: 1-4 checks}]; replaces.'
+    'Required for NEEDS_USER: [{label, path "/app/path", steps: 1-4 checks}]; replaces.'
 )
 
 

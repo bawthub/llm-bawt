@@ -48,7 +48,14 @@ def chain(private_app_pg):
     activity: list[tuple[str, str, dict]] = []
     protected: set[str] = set()
     blocked: list[tuple[str, str]] = []
+    latest: dict[str, dict] = {}  # a closed card leaves the board but can still be read
+
+    def patch(ref, fields):
+        latest[ref].update(fields)  # the board holds the same row
+
     checker = ChainChecker(engine, deliveries, board=lambda: [dict(c) for c in board],
+                           patch=patch, fetch=lambda ref: dict(latest[ref]) if ref in latest else None,
+                           reviews=lambda ref: [],
                            activity=lambda ref, kind, meta: activity.append((ref, kind, meta)),
                            block=lambda ref, reason: blocked.append((ref, reason)),
                            protected=lambda bot: bot in protected)
@@ -56,9 +63,10 @@ def chain(private_app_pg):
 
     def card(**over):
         row = {"id": f"cuid-{tag}", "shortId": short, "title": "Sample card", "status": "IN_PROGRESS",
-               "agentBotId": owner, "archivedAt": None, "waitingOn": None, "waitingReason": None}
+               "agentBotId": owner, "coordinatorBotId": None, "archivedAt": None, "waitingOn": None, "waitingReason": None}
         row.update(over)
         board[:] = [row]
+        latest[short] = row
         return row
 
     def sql(statement, **params):
@@ -89,7 +97,7 @@ def chain(private_app_pg):
             " AND message_kind LIKE 'TASK_CHAIN_%'", b=list(bots))
 
     ctx = SimpleNamespace(engine=engine, checker=checker, board=board, owner=owner, lead=lead, other_lead=other_lead,
-                          short=short, card=card, sql=sql, turn_end=turn_end, notices=notices,
+                          short=short, card=card, latest=latest, role=role, sql=sql, turn_end=turn_end, notices=notices,
                           handled=handled, activity=activity, protected=protected, blocked=blocked)
     yield ctx
     with engine.begin() as conn:
@@ -482,7 +490,7 @@ def test_the_dispatcher_drops_a_stale_notice_before_it_claims(chain, monkeypatch
     dispatcher = InterBotDeliveryDispatcher.__new__(InterBotDeliveryDispatcher)
     dispatcher.store = chain.checker.deliveries
     dispatcher._emit = emit
-    asyncio.run(dispatcher._drop_stale_event_notices(chain.owner))
+    asyncio.run(dispatcher._drop_stale_task_notices(chain.owner))
     assert emitted == ["CANCELLED"]
     assert dispatcher.store.claim_next(chain.owner, claim_owner="test", steer_capable=False) is None
 
@@ -521,7 +529,7 @@ def test_open_breaks_alone_read_the_board_only_on_the_timer(chain):
     assert reads
 
 
-# -- a finished card goes back to the bot that handed it over (TASK-4466) --------
+# -- a finished card goes to its coordinator (TASK-4685), with the answer a person waits for (TASK-4466) --
 
 ANSWER = "1. A leather wallet, $40\n2. A bird feeder, $25"
 
@@ -551,11 +559,14 @@ def _handed_over(chain, *, asked_by="user", assigned_with="agent_bot_id"):
 
 
 def _finish(chain, handoff, status="REVIEW", **over):
-    """The worker's turn ends with the card in ``status``; a completed card leaves the board."""
-    card = chain.card(status=status, **over)
+    """The worker's turn ends with the card in ``status``; a completed card leaves the board.
+
+    Returns every notice sent about it.
+    """
+    kept = chain.latest.get(chain.short, {}).get("coordinatorBotId")
+    chain.card(status=status, **{"statusSince": "2026-01-01T00:00:00.000Z", "coordinatorBotId": kept, **over})
     if status == "COMPLETED":
         chain.board.clear()
-    chain.checker.fetch = lambda ref: card if ref == chain.short else None
     turn = f"turn-{handoff.id}"
     chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
               " response_text) VALUES (:id, now(), now(), '/test', true, :b, 'sam', 'completed', '', :r)"
@@ -563,18 +574,144 @@ def _finish(chain, handoff, status="REVIEW", **over):
     chain.sql("INSERT INTO task_chain_checks (turn_id, bot_id, task_ref) VALUES (:t, :b, :r)"
               " ON CONFLICT (turn_id) DO UPDATE SET processed_at = NULL", t=turn, b=chain.owner, r=chain.short)
     chain.checker.run_pass()
-    return chain.sql("SELECT message, payload_json FROM inter_bot_deliveries WHERE target_bot_id = :b"
-                     " AND message_kind = 'TASK_HANDOFF_RESULT'", b=chain.lead).mappings().all()
+    return _told(chain)
 
 
-@pytest.mark.parametrize("status", ["REVIEW", "COMPLETED", "BLOCKED"])
+def _told(chain):
+    return chain.sql("SELECT target_bot_id AS bot, message_kind AS kind, message, payload_json, status"
+                     " FROM inter_bot_deliveries WHERE task_id = :r AND status <> 'CANCELLED'"
+                     " AND message_kind IN ('TASK_REVIEW', 'TASK_HANDOFF_RESULT') ORDER BY ordinal",
+                     r=chain.short).mappings().all()
+
+
+def _no_coordinators(chain):
+    chain.sql("UPDATE bot_tag_catalog SET capabilities = '[]'::jsonb WHERE slug = :r", r=chain.role)
+
+
+@pytest.mark.parametrize("status", ["REVIEW", "NEEDS_USER", "COMPLETED", "BLOCKED"])
 def test_a_finished_card_brings_its_answer_back_once(chain, status):
     handoff = _handed_over(chain)
     [notice] = _finish(chain, handoff, status)
-    assert _facts(notice) == {"task": chain.short, "title": "Sample card", "status": status,
-                              "done_by": chain.owner, "answer": ANSWER}
+    assert (notice["bot"], notice["kind"]) == (chain.lead, "TASK_REVIEW")
+    assert _facts(notice) == {"task": chain.short, "title": "Sample card", "status": status, "done_by": chain.owner,
+                              "asked_by": "sam", "asked_bot": chain.lead, "answer": ANSWER}
     assert notice["payload_json"]["user"] == "sam"  # it runs in the conversation of whoever asked
     assert len(_finish(chain, handoff, status)) == 1
+
+
+def test_the_cards_coordinator_is_told_and_learns_which_bot_was_asked(chain):
+    [notice] = _finish(chain, _handed_over(chain), coordinatorBotId=chain.other_lead)
+    assert notice["bot"] == chain.other_lead
+    facts = _facts(notice)
+    assert (facts["asked_by"], facts["asked_bot"]) == ("sam", chain.lead)
+
+
+def test_a_card_finished_without_a_review_goes_to_the_bot_that_was_asked(chain):
+    [notice] = _finish(chain, _handed_over(chain), "COMPLETED", coordinatorBotId=chain.other_lead)
+    assert notice["bot"] == chain.lead
+
+
+def test_a_card_moved_on_after_its_review_is_told_once(chain):
+    handoff = _handed_over(chain)
+    _finish(chain, handoff)
+    assert len(_finish(chain, handoff, "COMPLETED")) == 1
+
+
+@pytest.mark.parametrize("named", ["other_lead", None, "owner", "stranger"])
+def test_a_reviewed_card_has_a_coordinator_who_is_told_once_per_entry(chain, named):
+    """One is picked when the card has none, or one that can't check it: its own worker, or no coordinator."""
+    named = getattr(chain, str(named), named)
+    chain.card(status="REVIEW", statusSince="2026-01-01T00:00:00.000Z", coordinatorBotId=named,
+               response="Pushed abc123.")
+    chain.checker.run_pass()  # no turn ended: a person moved the card
+    chain.checker.run_pass()
+    [notice] = _told(chain)
+    assert notice["bot"] == (chain.other_lead if named == chain.other_lead else chain.lead)
+    assert chain.latest[chain.short]["coordinatorBotId"] == notice["bot"]
+    assert _facts(notice) == {"task": chain.short, "title": "Sample card", "status": "REVIEW",
+                              "done_by": chain.owner, "response": "Pushed abc123."}
+
+    # Sent back, then finished again: a new entry, a new notice.
+    chain.sql("UPDATE inter_bot_deliveries SET status = 'DELIVERED' WHERE task_id = :r", r=chain.short)
+    coordinator = notice["bot"]
+    chain.card(status="IN_PROGRESS", statusSince="2026-01-02T00:00:00.000Z", coordinatorBotId=coordinator)
+    chain.checker.run_pass()
+    chain.card(status="REVIEW", statusSince="2026-01-03T00:00:00.000Z", coordinatorBotId=coordinator)
+    chain.checker.run_pass()
+    assert [n["bot"] for n in _told(chain)] == [coordinator, coordinator]
+
+
+def test_a_new_coordinator_is_told_and_the_old_ones_notice_is_dropped(chain):
+    from llm_bawt.task_chain.review_notice import drop_stale_reviews
+
+    since = "2026-01-01T00:00:00.000Z"
+    store = chain.checker.deliveries
+
+    def drop(bot):
+        return drop_stale_reviews(store, bot, fetch=chain.checker.fetch)
+
+    chain.card(status="REVIEW", statusSince=since, coordinatorBotId=chain.lead)
+    chain.checker.run_pass()
+    assert drop(chain.lead) == []  # still its card
+    chain.card(status="REVIEW", statusSince=since, coordinatorBotId=chain.other_lead)
+    chain.checker.run_pass()
+    assert len(drop(chain.lead)) == 1
+    assert [n["bot"] for n in _told(chain)] == [chain.other_lead]
+    # Handed back before the first one ever ran: it is told after all.
+    chain.card(status="REVIEW", statusSince=since, coordinatorBotId=chain.lead)
+    chain.checker.run_pass()
+    assert {n["bot"] for n in _told(chain)} == {chain.lead, chain.other_lead}
+    chain.card(status="IN_PROGRESS", coordinatorBotId=chain.lead)
+    assert len(drop(chain.lead)) == 1
+
+
+def test_a_review_waits_for_the_turn_still_on_the_card(chain):
+    card = chain.card(status="REVIEW", statusSince="2026-01-01T00:00:00.000Z")
+    turn = f"turn-open-{uuid.uuid4().hex}"
+    chain.sql("INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text, task_ref) VALUES (:id, now(), '/test', true, :b, 'operator', 'streaming', '', '', :r)",
+              id=turn, b=chain.owner, r=card["shortId"])
+    chain.checker.run_pass()
+    assert _told(chain) == []
+    chain.sql("UPDATE turn_logs SET ended_at = now(), status = 'completed' WHERE id = :id", id=turn)
+    chain.checker.run_pass()
+    assert len(_told(chain)) == 1
+
+
+@pytest.mark.parametrize("why", ["none exists", "the only ones are private"])
+def test_with_no_usable_coordinator_the_user_checks_the_card(chain, why):
+    if why == "none exists":
+        _no_coordinators(chain)
+    else:
+        chain.sql("INSERT INTO bot_tag_catalog (slug, name, kind, capabilities) VALUES ('private', 'private',"
+                  " 'behavior', '[]'::jsonb) ON CONFLICT DO NOTHING")
+        chain.sql("INSERT INTO bot_profile_tags (bot_slug, tag_slug) SELECT unnest(CAST(:b AS text[])), 'private'",
+                  b=[chain.lead, chain.other_lead])
+    handoff = _handed_over(chain)
+    [notice] = _finish(chain, handoff)  # the bot the person asked still gets the result
+    assert (notice["bot"], notice["kind"]) == (chain.lead, "TASK_HANDOFF_RESULT")
+    assert _facts(notice)["answer"] == ANSWER
+    card = chain.latest[chain.short]
+    assert card["status"] == "NEEDS_USER"
+    assert card["checkLinks"][0]["path"] == f"/tasks/board?taskModal={chain.short}"
+    assert len(_finish(chain, handoff, "NEEDS_USER")) == 1
+
+
+def test_with_no_coordinator_a_completed_card_still_reports_back(chain):
+    _no_coordinators(chain)
+    [notice] = _finish(chain, _handed_over(chain), "COMPLETED")
+    assert (notice["bot"], notice["kind"]) == (chain.lead, "TASK_HANDOFF_RESULT")
+
+
+def test_a_break_escalates_to_the_cards_coordinator_after_its_owner(chain):
+    chain.card(coordinatorBotId=chain.other_lead)
+    chain.turn_end()
+    chain.checker.run_pass()
+    assert [n["target_bot_id"] for n in chain.notices()] == [chain.owner]
+    chain.handled(chain.owner)
+    chain.turn_end()
+    chain.checker.run_pass()
+    assert [n["target_bot_id"] for n in chain.notices()] == [chain.owner, chain.other_lead]
 
 
 def test_a_new_card_given_away_with_bot_id_alone_counts(chain):
@@ -588,7 +725,7 @@ def test_an_answer_given_before_the_closing_turn_still_arrives(chain):
               " 'Two ideas so far.', :r)", id=f"turn-{uuid.uuid4().hex}", b=chain.owner, r=chain.short)
     [notice] = _finish(chain, handoff, "COMPLETED", response="The list, with shops.")
     assert _facts(notice)["answer"] == f"Two ideas so far.\n\n{ANSWER}"
-    assert _facts(notice)["answer_on_card"] == "The list, with shops."
+    assert _facts(notice)["response"] == "The list, with shops."
 
 
 @pytest.mark.parametrize("progress, reply, answer", [
@@ -616,7 +753,9 @@ def test_an_unfinished_card_is_not_reported(chain):
 
 
 def test_work_no_person_asked_for_is_not_reported(chain):
-    assert _finish(chain, _handed_over(chain, asked_by="bot")) == []
+    assert _finish(chain, _handed_over(chain, asked_by="bot"), "COMPLETED") == []
+    [notice] = _finish(chain, _handed_over(chain, asked_by="bot"))  # its coordinator still checks it
+    assert "asked_by" not in _facts(notice)
 
 
 def _worker_turn(chain, *steps):
@@ -668,7 +807,7 @@ def test_a_result_the_worker_reported_in_an_earlier_turn_is_not_repeated(chain, 
     handoff = _handed_over(chain)
     for steps in _reported(chain, how):
         _worker_turn(chain, *steps)
-    assert len(_finish(chain, handoff)) == notices
+    assert len(_finish(chain, handoff, "COMPLETED")) == notices
 
 
 @pytest.mark.parametrize("filed", [True, False])
@@ -682,7 +821,7 @@ def test_a_worker_that_reports_back_in_its_last_turn_is_not_repeated(chain, file
     chain.checker.deliveries.enqueue(
         sender_bot_id=chain.owner, target_bot_id=chain.lead, message=ANSWER, payload={"user": "sam"},
         author=AuthorReference("bot", chain.owner), task_id=chain.short if filed else None)
-    assert _finish(chain, handoff) == []
+    assert _finish(chain, handoff, "COMPLETED") == []
 
 
 def test_only_the_person_who_asked_gets_the_answer(chain):
@@ -705,10 +844,10 @@ def test_a_card_handed_over_for_someone_who_did_not_ask_is_not_reported(chain):
     handoff = _handed_over(chain)
     chain.sql("UPDATE inter_bot_deliveries SET payload_json = jsonb_set(payload_json::jsonb, '{user}', '\"alex\"')"
               " WHERE id = :id", id=handoff.id)
-    assert _finish(chain, handoff) == []
+    assert _finish(chain, handoff, "COMPLETED") == []
 
 
 @pytest.mark.parametrize("side", ["owner", "lead"])
 def test_a_protected_bot_on_either_side_stays_out_of_it(chain, side):
     chain.protected.add(getattr(chain, side))
-    assert _finish(chain, _handed_over(chain)) == []
+    assert _finish(chain, _handed_over(chain), "COMPLETED") == []

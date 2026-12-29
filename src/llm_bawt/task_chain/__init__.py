@@ -6,10 +6,10 @@ that will move it next. A card with none is a broken chain: its owner is
 woken at once, and if the owner's next turn ends with the card still
 chainless, one bot holding the coordinate capability is told. Succeeded
 release and restart operations wake the cards WAITING on them. A finished card
-that a bot handed over for a person is reported back to that bot.
+is reported to its coordinator, one bot holding that capability.
 
 * :mod:`.schema` - durable tables and the turn-end staging hook.
-* :mod:`.handoff_result` - the finished answer, sent back to the assigner.
+* :mod:`.review_notice` - finished work, sent to the card's coordinator.
 * :mod:`.rules` - the pure decision: which cards lack a next event.
 * :mod:`.evidence` - the database reads behind those rules.
 * :mod:`.checker` - the app-side pass that sends notices and records activity.

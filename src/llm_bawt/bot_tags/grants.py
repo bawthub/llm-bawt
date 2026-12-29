@@ -165,15 +165,16 @@ def manager_roles(conn, capability: str | None, *, lock: bool = False) -> frozen
 
 
 def capability_holders(conn, capability: str) -> list[str]:
-    """Non-private bots holding a role that carries ``capability``, by slug."""
+    """Bots holding a role that carries ``capability``, by slug; private and inactive ones are left out."""
     return list(conn.execute(text("""
         SELECT DISTINCT t.bot_slug FROM bot_profile_tags t
         JOIN bot_tag_catalog c ON c.slug = t.tag_slug AND c.kind = 'role'
         WHERE c.capabilities @> jsonb_build_array(CAST(:capability AS text))
           AND NOT EXISTS (SELECT 1 FROM bot_profile_tags p
-                          WHERE p.bot_slug = t.bot_slug AND p.tag_slug = :private)
+                          WHERE p.bot_slug = t.bot_slug AND p.tag_slug = ANY(:excluded))
         ORDER BY t.bot_slug
-    """), {"capability": capability.strip(), "private": BehaviorTag.PRIVATE.value}).scalars())
+    """), {"capability": capability.strip(),
+           "excluded": [BehaviorTag.PRIVATE.value, BehaviorTag.INACTIVE.value]}).scalars())
 
 
 def is_grant_manager(conn, bot_slug: str, capability: str | None, *, lock: bool = False) -> bool:

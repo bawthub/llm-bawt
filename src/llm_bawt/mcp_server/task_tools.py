@@ -121,9 +121,9 @@ def _task_status_docs(function):
     name="tasks_list",
     access=Access.NOT_HISTORY,
     description=(
-        "Lean task rows; active work: tasks_board(q=). Literal q, project_id='none' "
-        f"unassigned. One status: {'|'.join(TASK_STATUSES)}. Omitted excludes DELETED. "
-        "focused=true: user's ranked focus; archived=false hides archived; tasks_update "
+        "Lean rows; active work: tasks_board(q=). Literal q, project_id='none' "
+        f"unassigned. status: {'|'.join(TASK_STATUSES)}. Omitted excludes DELETED. "
+        "focused=true: ranked focus; archived=false hides archived; tasks_update "
         "edits both."
     ),
     annotations=ToolAnnotations(readOnlyHint=True),
@@ -548,16 +548,15 @@ async def associate_task_to_current_turn(task_id: str) -> dict:
     name="tasks_update",
     access=Access.NOT_HISTORY,
     description=(
-        "Patch; UI/UX the user can see → REVIEW with dev URL/steps. Other work: coordinators "
-        "close COMPLETED after review (Tier 0: self-check), attributable push and test/live "
-        "receipt. BUG is human-locked. BLOCKED (rare) needs blocked_reason: what the user must "
+        "Patch. Done → REVIEW: the app tells the card's coordinator, who checks receipts and "
+        "closes COMPLETED. NEEDS_USER + check_links: only a step the user must take. BUG is human-locked. BLOCKED (rare) needs blocked_reason: what the user must "
         "do/decide; rules in tasks_create. Own bot_id fills missing owner; "
         "associate_current_turn links work and its images."
     ),
     published_fields=(
         "task_id", "title", "description", "priority", "focus", "archived",
         "status", "response", "outcome", "waiting_on", "waiting_reason",
-        "blocked_reason", "associate_current_turn", "bot_id", "agent_bot_id", "add_image_urls",
+        "blocked_reason", "associate_current_turn", "bot_id", "agent_bot_id", "coordinator_bot_id", "add_image_urls",
         "image_role", "image_captions", "replace_current_results", "check_links",
         "add_spec_artifacts", "release", "release_components",
     ),
@@ -575,6 +574,7 @@ async def update_task(
     planned: bool | None = None,
     project_id: str | None = None,
     agent_bot_id: str | None = None,
+    coordinator_bot_id: str | None = None,
     bot_id: str | None = None,
     associate_current_turn: bool = False,
     blocked_reason: str | None = None,
@@ -616,11 +616,12 @@ async def update_task(
 
     Common patterns:
     - Start work: status="IN_PROGRESS", model_id="claude-opus-4-6"
-    - Visually confirmable UI/UX: status="REVIEW", check_links=[...],
-      outcome="Plain-language change"
-    - Other finished work: record review (Tier 0: self-check), attributable
-      pushed commit and test/live check in response; a coordinator closes
-      status="COMPLETED" after verifying those receipts.
+    - Finished work: status="REVIEW", with review (Tier 0: self-check),
+      attributable pushed commit and test/live check in response. BawtHub
+      tells the card's coordinator, who verifies them and closes
+      status="COMPLETED"; don't message the coordinator too.
+    - Only the user can take the next step: status="NEEDS_USER",
+      check_links=[...], outcome="Plain-language change"
     - Report failure: status="FAILED", response="What went wrong"
 
     Images: attach every relevant image from the conversation (screenshots,
@@ -629,15 +630,13 @@ async def update_task(
     attaches that message's own images automatically.
 
     Started work has an owner: moving an unowned task to PLANNING, IN_PROGRESS,
-    WAITING or REVIEW makes you its owner. An owned task never changes hands
+    WAITING, REVIEW or NEEDS_USER makes you its owner. An owned task never changes hands
     that way; pass agent_bot_id only to deliberately hand it to a different bot.
 
-    IMPORTANT: REVIEW is only for UI/UX the user can visually inspect, and
-    needs check_links. For backend, infra, tooling
-    and skills, a coordinator verifies the review (Tier 0: self-check), pushed
-    attributable commit and test/live receipt before closing COMPLETED,
-    including their own reviewed work. Leave incomplete work open with its
-    blocker recorded. No agent may move a task out of BUG status.
+    IMPORTANT: NEEDS_USER is only for a step or decision that needs the user
+    in person, and needs check_links; it shows the card on their Home.
+    Leave incomplete work open with its blocker recorded. No agent may move
+    a task out of BUG status.
 
     BUG status is human-locked: you may SET a task to BUG (to flag a defect for
     the user), but you CANNOT move a task OUT of BUG — the server rejects such
@@ -686,6 +685,10 @@ async def update_task(
                       also message it. Defaults to you when you start an unowned
                       task. Explicitly unassigning while entering REVIEW is
                       rejected.
+        coordinator_bot_id: The coordinator that checks the card when it
+                      reaches REVIEW; "" clears it. Defaults to the
+                      coordinator who hands the card out, else one is picked
+                      at REVIEW.
         bot_id: YOUR bot ID (the actor) for activity attribution. Never pass
                 another bot's id.
         associate_current_turn: Also link this trusted current chat turn to the
@@ -769,6 +772,8 @@ async def update_task(
     # unowned card gets it (TASK-2244, TASK-4591).
     if agent_bot_id is not None:
         body["agentBotId"] = agent_bot_id or None  # "" unassigns
+    if coordinator_bot_id is not None:
+        body["coordinatorBotId"] = coordinator_bot_id or None
 
     turn_urls, turn_error = await linked_turn_images(associate_current_turn, attach_turn_images)
     try:
@@ -1158,7 +1163,7 @@ async def remove_task_dependency(
         f"{BLOCKED_GUIDE}"
     ),
     published_fields=(
-        "title", "description", "priority", "status", "bot_id", "agent_bot_id",
+        "title", "description", "priority", "status", "bot_id", "agent_bot_id", "coordinator_bot_id",
         "associate_current_turn", "image_urls", "image_role", "image_captions", "outcome",
         "steps", "project_id", "blocked_reason", "waiting_on", "waiting_reason",
         "spec_artifacts",
@@ -1175,6 +1180,7 @@ async def create_task(
     steps: list[TaskStepInput] | None = None,
     bot_id: str | None = None,
     agent_bot_id: str | None = None,
+    coordinator_bot_id: str | None = None,
     associate_current_turn: bool = False,
     blocked_reason: str | None = None,
     waiting_on: WaitingOn | None = None,
@@ -1214,10 +1220,11 @@ async def create_task(
         bot_id: Your bot ID for activity attribution. Another bot's id here,
                 without agent_bot_id, assigns the card to that bot.
         agent_bot_id: Assign the new task to this bot. Omitted, a task
-                      created PLANNING, IN_PROGRESS, WAITING or REVIEW is
-                      yours; any other is left unassigned.
+                      created PLANNING, IN_PROGRESS, WAITING, REVIEW or
+                      NEEDS_USER is yours; any other is left unassigned.
                       Assigning hands the card to that bot (see handoff in
                       the result); don't also message it.
+        coordinator_bot_id: Who checks it at REVIEW, as in tasks_update.
         associate_current_turn: Link the newly created task to this trusted
                 current chat session and exact turn immediately after creation.
                 The server supplies all correlation IDs.
@@ -1235,7 +1242,7 @@ async def create_task(
         image_role: Role of the attached images (default "requirement");
                     as in tasks_update.
         image_captions: Caption per image ref, as in tasks_update.
-        check_links: As in tasks_update; required for a REVIEW create.
+        check_links: As in tasks_update; required for a NEEDS_USER create.
         spec_artifacts: {spec_artifacts_doc}
         hold: With agent_bot_id, assign without handing the card over
               (deliberately parked; it is not delivered later either).
@@ -1254,8 +1261,9 @@ async def create_task(
     body = _given(
         title=title, priority=priority, status=status, description=description, outcome=outcome,
         projectId=project_id, blockedReason=blocked_reason, waitingOn=waiting_on, waitingReason=waiting_reason,
-        agentBotId=agent_bot_id or None, hold=True if hold and agent_bot_id else None,
-        # A bot-created REVIEW task requires them; the backend validates.
+        agentBotId=agent_bot_id or None, coordinatorBotId=coordinator_bot_id or None,
+        hold=True if hold and agent_bot_id else None,
+        # A bot-created NEEDS_USER task requires them; the backend validates.
         checkLinks=check_links, specArtifacts=spec_artifacts or None,
     )
     if steps is not None:

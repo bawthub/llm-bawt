@@ -2,7 +2,7 @@
 
 A bot asks with ``computer_access_request``. Its row in
 ``computer_access_requests`` puts the question on Home, and the card it was
-working on goes to REVIEW ("Needs you") with a link to the message. Turning
+working on goes to NEEDS_USER ("Needs you") with a link to the message. Turning
 access on tells every waiting bot, each in a turn of its own (a running turn
 keeps the tools it started with), and hands its card back.
 """
@@ -138,10 +138,10 @@ def _update_card(task_ref: str, change: Callable[[dict], dict | None]) -> None:
 def card_needs_user(task_ref: str, bot_id: str, message_id: str | None) -> None:
     """Put the card under "Needs you", with a link to the message."""
     def change(card: dict) -> dict | None:
-        if card.get("archivedAt") or card.get("status") not in ("QUEUED", "IN_PROGRESS", "WAITING", "REVIEW"):
+        if card.get("archivedAt") or card.get("status") not in ("QUEUED", "IN_PROGRESS", "WAITING", "REVIEW", "NEEDS_USER"):
             return None
         ours = {"label": CARD_LINK_LABEL, "path": message_path(bot_id, message_id), "steps": [CARD_LINK_STEP]}
-        return {"status": "REVIEW", "checkLinks": [ours, *_links(card)][:_LINKS_MAX]}
+        return {"status": "NEEDS_USER", "checkLinks": [ours, *_links(card)][:_LINKS_MAX]}
     _update_card(task_ref, change)
 
 
@@ -149,7 +149,7 @@ def card_resumes(task_ref: str) -> None:
     """Hand the card back to its bot, unless someone moved it meanwhile."""
     def change(card: dict) -> dict | None:
         kept = _links(card)
-        if card.get("status") != "REVIEW" or len(kept) == len(card.get("checkLinks") or []):
+        if card.get("status") != "NEEDS_USER" or len(kept) == len(card.get("checkLinks") or []):
             return None
         return {"status": "IN_PROGRESS", "checkLinks": kept}
     _update_card(task_ref, change)

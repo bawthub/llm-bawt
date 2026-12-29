@@ -374,7 +374,7 @@ def test_task_update_closure_guidance_matches_visual_review_policy():
 
     for text in (_description("tasks_update"), update_task.__doc__):
         assert "REVIEW" in text and "COMPLETED" in text
-        assert "UI/UX" in text and "coordinator" in text
+        assert "NEEDS_USER" in text and "coordinator" in text
         assert "BUG" in text
         assert "Nick-requested" not in text
         assert "REVIEW by default" not in text
@@ -386,7 +386,7 @@ async def test_task_and_step_status_guidance_uses_canonical_values():
     from llm_bawt.mcp_server.task_tools import list_tasks, update_task
 
     assert TASK_STATUSES == (
-        "QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW",
+        "QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "NEEDS_USER",
         "COMPLETED", "FAILED", "BUG", "CANCELLED", "DELETED", "BLOCKED", "WAITING",
     )
     tools = {tool.name: tool for tool in await mcp.list_tools()}

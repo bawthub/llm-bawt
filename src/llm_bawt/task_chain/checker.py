@@ -20,8 +20,10 @@ One pass, under a session advisory lock so only one app process runs it:
    WAITING on that kind of event, with one notice per card: a later event joins
    the notice still queued, and the dispatcher drops one whose card has moved on
    (:mod:`.event_notices`).
-5. A turn that finished a card another bot handed over for a person sends its
-   answer back to that bot (:mod:`.handoff_result`).
+5. Each card that entered REVIEW gets a coordinator if it has none, and that
+   bot is told once per entry. A turn that finished a card without a REVIEW, for
+   a person who asked another bot, tells a coordinator too (:mod:`.review_notice`).
+   The timer pass covers a card a person moved by hand.
 
 Every notice is a durable system delivery with an idempotency key derived
 from the break, event or handoff row, so a crash mid-pass resends nothing. Each break,
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import fnmatch
 import logging
+from collections import Counter
 from collections.abc import Callable
 from functools import partial
 from typing import Any
@@ -49,10 +52,10 @@ from ..turn_task import normalize_task_ref, resolve_turn_tasks
 from . import prompts
 from .event_notices import wake_owner
 from .evidence import ESCALATION_KIND, OWNER_KIND, gather
-from .handoff_result import report_back
-from .rules import card_key, card_refs, is_checked, missing, next_event, owner, running, waits_on
+from .review_notice import ReviewNotices
+from .rules import card_key, card_refs, coordinator, is_checked, missing, next_event, owner, running, waits_on
 from .schema import EPOCH_EVENT
-from .wakeup_staleness import fetch_task
+from .wakeup_staleness import fetch_reviews, fetch_task
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +159,9 @@ class ChainChecker:
                  board: Callable[[], list[dict]] = partial(board_rows, fresh=True),
                  activity: Callable[[str, str, dict], None] = post_activity,
                  block: Callable[[str, str], None] = block_card,
+                 patch: Callable[[str, dict[str, Any]], None] = patch_card,
                  fetch: Callable[[str], dict | None] = fetch_task,
+                 reviews: Callable[[str], list[dict]] = fetch_reviews,
                  protected: Callable[[str], bool] | None = None):
         self.engine = engine
         self.deliveries = deliveries
@@ -165,7 +170,9 @@ class ChainChecker:
         self.board = board
         self.activity = activity
         self.block = block
+        self.patch = patch
         self.fetch = fetch
+        self.reviews = reviews
         self.protected = protected or self._protected
 
     # -- entry ---------------------------------------------------------------------
@@ -173,8 +180,8 @@ class ChainChecker:
     def run_pass(self, *, recheck_breaks: bool = True) -> dict[str, Any]:
         """One pass; returns what it did. Skips when another process holds the lock.
 
-        Open breaks alone are worth a board read only with ``recheck_breaks``
-        (the timer); new checks or events re-judge them anyway.
+        Without new checks or events, only the timer (``recheck_breaks``) reads
+        the board: for open breaks, and for cards a person moved to REVIEW.
         """
         with self.engine.connect() as lock:
             lock.detach()  # held across HTTP calls, so it must not occupy a pool slot
@@ -199,7 +206,7 @@ class ChainChecker:
                 " AND kind <> 'epoch' ORDER BY created_at, id")).mappings()]
             breaks = {r["task_ref"]: dict(r) for r in conn.execute(text(
                 "SELECT * FROM task_chain_breaks WHERE state <> 'resolved'")).mappings()}
-        if not checks and not events and not (breaks and recheck_breaks):
+        if not checks and not events and not recheck_breaks:
             return {"checks": 0}
         board = self.board()
         by_ref = {ref: card for card in board for ref in card_refs(card)}
@@ -237,17 +244,59 @@ class ChainChecker:
                 judged[key] = "error"
         woken = [result for kind in dict.fromkeys(e["kind"] for e in events)
                  for result in self._fire_events([e for e in events if e["kind"] == kind], board)]
-        for turn in worked:
-            try:
-                report_back(self.deliveries, turn, by_ref, fetch=self.fetch,
-                            protected=self.protected, announce=self.on_enqueued)
-            except Exception:
-                logger.exception("reporting %s back to the bot that handed it over failed", turn.task_ref)
+        self._report_finished(board, by_ref, worked, evidence)
         if checks:
             with self.engine.begin() as conn:
                 conn.execute(text("UPDATE task_chain_checks SET processed_at = now()"
                                   " WHERE id = ANY(:ids)"), {"ids": [c["id"] for c in checks]})
         return {"checks": len(checks), "judged": judged, "events": woken}
+
+    # -- finished work ---------------------------------------------------------------
+
+    def _report_finished(self, board: list[dict], by_ref: dict[str, dict], worked: list, evidence) -> None:
+        """Tell coordinators of the cards that entered REVIEW and of those finished without one."""
+        notices = ReviewNotices(self.deliveries, fetch=self.fetch, reviews=self.reviews,
+                                protected=self.protected, announce=self.on_enqueued)
+        load = Counter(coordinator(card) for card in board)
+        ready = []
+        for card in board:
+            # A turn still on the card may be adding its answer; its end checks again.
+            if card.get("status") != "REVIEW" or card.get("archivedAt") or running(card, evidence):
+                continue
+            try:
+                holders = self._coordinators(owner(card))
+                if not holders:
+                    self._leave_to_user(card, notices)
+                    continue
+                if coordinator(card) not in holders:
+                    card["coordinatorBotId"] = self._pick(holders, evidence, load)
+                    self.patch(card_key(card), {"coordinatorBotId": card["coordinatorBotId"]})
+                ready.append(card)
+            except Exception:  # retried on the next pass
+                logger.exception("finding a coordinator for %s failed", card_key(card))
+        for card, key in notices.unsent(ready):
+            try:
+                notices.review(card, key)
+            except Exception:
+                logger.exception("telling %s that %s is in REVIEW failed", coordinator(card), card_key(card))
+        for turn in worked:
+            try:
+                bot = turn.bot_id.strip().lower()
+                notices.finished(by_ref.get(turn.task_ref), turn.task_ref, bot, self._coordinators(bot),
+                                 lambda holders: self._pick(holders, evidence, load))
+            except Exception:
+                logger.exception("telling a coordinator that %s is finished failed", turn.task_ref)
+
+    def _leave_to_user(self, card: dict, notices: ReviewNotices) -> None:
+        """No bot can check the card, so the user does; the bot a person asked still gives them the result."""
+        key = card_key(card)
+        full = self.fetch(key)
+        if not full or full.get("status") != "REVIEW":
+            return
+        notices.tell_asked(full)
+        links = full.get("checkLinks") or [{"label": "Finished work", "path": f"/tasks/board?taskModal={key}",
+                                            "steps": ["Read what the bot did, then close the card or send it back."]}]
+        self.patch(key, {"status": "NEEDS_USER", "checkLinks": links})
 
     # -- judging ---------------------------------------------------------------------
 
@@ -327,7 +376,8 @@ class ChainChecker:
             "delivery_id": record.id})
 
     def _escalate(self, card: dict, brk: dict, evidence) -> None:
-        target = self._coordinator(brk["bot_id"], evidence)
+        holders = self._coordinators(brk["bot_id"])
+        target = coordinator(card) if coordinator(card) in holders else self._pick(holders, evidence)
         delivery_id = None
         if target is not None:
             facts = self._facts(card, brk)
@@ -346,13 +396,19 @@ class ChainChecker:
             "owner": brk["bot_id"], "escalated_to": target, "missing": brk.get("missing"),
             "break_id": brk["id"], "delivery_id": delivery_id})
 
-    def _coordinator(self, owner_bot: str, evidence) -> str | None:
-        """One coordinate-capable bot other than the owner, idle ones first."""
+    def _coordinators(self, owner_bot: str | None) -> list[str]:
+        """The bots that can check ``owner_bot``'s work: capable, available and not the owner."""
         with self.engine.connect() as conn:
-            holders = [b for b in capability_holders(conn, COORDINATOR_CAPABILITY)
-                       if b != owner_bot and not self.protected(b)]
-        idle = [b for b in holders if b not in evidence.busy_bots]
-        return (idle or holders or [None])[0]
+            return [b for b in capability_holders(conn, COORDINATOR_CAPABILITY)
+                    if b != owner_bot and not self.protected(b)]
+
+    @staticmethod
+    def _pick(holders: list[str], evidence, load: Counter | None = None) -> str | None:
+        """An idle one first, then the one with the fewest cards in ``load``, which counts the pick."""
+        load = Counter() if load is None else load
+        bot = min(holders, key=lambda b: (b in evidence.busy_bots, load[b]), default=None)
+        load[bot] += 1
+        return bot
 
     # -- events ------------------------------------------------------------------------
 

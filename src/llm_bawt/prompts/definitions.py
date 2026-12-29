@@ -995,7 +995,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         metadata={"notes": (
             "TASK-2294: prefix of the system delivery sent to a bot when a one-time "
             "task-tagged wake-up it scheduled is skipped because the task completed, "
-            "was archived, went to REVIEW or was handed off. JSON with the reason, "
+            "was archived, was finished or was handed off. JSON with the reason, "
             "task, occurrence and the original prompt is appended. It must tell the "
             "bot to finish any work the prompt still carries or reschedule it. Used "
             "verbatim; a blank body falls back to the seed. Target-bot overrides supported."
@@ -1051,6 +1051,20 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "to the seed. Target-bot overrides supported."
         )},
     ),
+    "tasks.review_notice": PromptDefinition(
+        key="tasks.review_notice",
+        title="Card Ready for Its Coordinator",
+        category="agent_execution",
+        metadata={"notes": (
+            "TASK-4685: prefix of the system delivery sent to a card's coordinator each time "
+            "the card enters REVIEW, and once when a bot finishes work a person asked another "
+            "bot for without a REVIEW. JSON with the card, its result and reviews is appended, "
+            "plus asked_by, asked_bot and answer when a person is waiting. It must ask for the "
+            "card to be closed, sent back or passed to the user, and for the person's result to "
+            "reach the chat they asked in. Used verbatim; a blank body falls back to the seed. "
+            "Target-bot overrides supported."
+        )},
+    ),
     "tasks.handoff_result": PromptDefinition(
         key="tasks.handoff_result",
         title="Handed-Off Card Finished",
@@ -1058,7 +1072,9 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         metadata={"notes": (
             "TASK-4466: prefix of the system delivery sent to the bot that assigned a card "
             "to another bot because a person asked it to, once that bot finishes the card "
-            "without reporting back. JSON with the card and the finished answer is appended. "
+            "without reporting back. Only for an install with no usable coordinator; otherwise "
+            "tasks.review_notice goes to one (TASK-4685). JSON with the card and the finished "
+            "answer is appended. "
             "It must ask for the result itself in the assigner's own chat. Used verbatim; a "
             "blank body falls back to the seed. Target-bot overrides supported."
         )},

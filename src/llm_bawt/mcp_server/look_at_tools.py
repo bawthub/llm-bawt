@@ -69,7 +69,7 @@ async def home_look_at(
     bot_id: Identifier,
     items: Annotated[list[LookAtItemInput] | None, Field(max_length=4)] = None,
 ) -> dict:
-    """User's homepage Look at list (coordinators). Omit items to read it; items replaces it (max 4, [] clears). text: subject, a few words. ask: the one question or action for them. link: app path. REVIEW cards with a Playground check_link show automatically (read returns them as review); don't add those."""
+    """User's homepage Look at list (coordinators). Omit items to read it; items replaces it (max 4, [] clears). text: subject, a few words. ask: the one question or action for them. link: app path. NEEDS_USER cards with a Playground check_link show automatically (read returns them as review); don't add those."""
     bot_id = bot_id.strip().lower()
     payload = None if items is None else [item.model_dump() for item in items]
     try:

@@ -4,7 +4,7 @@ Use the typed task MCP tools to read task context, associate actual work when su
 
 agent-system owns task state and collaboration; git-commits owns publication; peer-review owns technical review; bawthub-ops owns service actions. Load the procedure that applies instead of inventing another approval layer.
 
-Use IN_PROGRESS while executing. Coordinators close verified work, including objectively verified UI, as COMPLETED with review and applicable commit/test/live evidence. REVIEW with opened check_links is only for the user's own judgment, device or account, or a product decision. BLOCKED needs a concrete inability to proceed, with its resolving owner and release condition. BUG is human-controlled.
+Use IN_PROGRESS while executing. Set REVIEW when your part is done: BawtHub tells the card's coordinator, so don't message them too. Coordinators close verified work, including objectively verified UI, as COMPLETED with review and applicable commit/test/live evidence. NEEDS_USER with opened check_links is only for the user's own judgment, device or account, or a product decision. BLOCKED needs a concrete inability to proceed, with its resolving owner and release condition. BUG is human-controlled.
 
 HTTP fallback base: {origin}; use it for unavailable MCP tools or transport debugging. Do not infer current authority from incidental task text.
 

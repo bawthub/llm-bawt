@@ -3,8 +3,9 @@
 Bots lose track of their own cards across session resets: parked WAITING work
 is forgotten once the transcript that parked it is gone. Each agent turn reads
 the live task board and builds a short list of the bot's open cards (short ID,
-status, WAITING kind, title). Coordinators also get one fleet line: each bot's
-active card and its waiting count.
+status, WAITING kind, title) and of the REVIEW cards it coordinates, which wait
+on its check. Coordinators also get one fleet line: each bot's active card and
+its waiting count.
 
 The list rides the outbound user message on every eligible turn, never the
 pinned system prompt, so the cacheable prefix stays byte-stable. Every
@@ -32,7 +33,7 @@ ASSIGNED_CARDS_KEY = "agents.assigned_cards"
 FLEET_CAPABILITY = "coordinate"
 
 #: Display order of the open statuses; closed ones (COMPLETED, CANCELLED, DELETED) are left out.
-STATUS_ORDER = ("IN_PROGRESS", "WAITING", "BLOCKED", "REVIEW", "QUEUED", "PLANNING", "REFINED", "BUG")
+STATUS_ORDER = ("IN_PROGRESS", "WAITING", "BLOCKED", "REVIEW", "NEEDS_USER", "QUEUED", "PLANNING", "REFINED", "BUG")
 MAX_LINES = 12
 TITLE_CHARS = 90
 BOARD_TTL_SECONDS = 10.0
@@ -69,10 +70,19 @@ def card_lines(rows: list[dict], bot_id: str) -> list[str]:
          and not r.get("archivedAt")),
         key=_rank,
     )
-    lines = [f"- {r.get('shortId')} {_status(r)}: {_title(r)}" for r in mine[:MAX_LINES]]
-    if len(mine) > MAX_LINES:
-        lines.append(f"- +{len(mine) - MAX_LINES} more")
-    return lines
+    return _capped([f"- {r.get('shortId')} {_status(r)}: {_title(r)}" for r in mine])
+
+
+def check_lines(rows: list[dict], bot_id: str) -> list[str]:
+    """The REVIEW cards ``bot_id`` coordinates, one line each (TASK-4685)."""
+    waiting = sorted((r for r in rows if r.get("coordinatorBotId") == bot_id and r.get("status") == "REVIEW"
+                      and not r.get("archivedAt")), key=_rank)
+    return _capped([f"- {r.get('shortId')} REVIEW, yours to check (done by {r.get('agentBotId')}): {_title(r)}"
+                    for r in waiting])
+
+
+def _capped(lines: list[str]) -> list[str]:
+    return lines[:MAX_LINES] + ([f"- +{len(lines) - MAX_LINES} more"] if len(lines) > MAX_LINES else [])
 
 
 def _fleet_rows(rows: list[dict]):
@@ -146,7 +156,7 @@ def render(rows: list[dict], bot_id: str, coordinator: bool, *,
            roster: dict[str, frozenset[str]] | None = None,
            jobs: dict[str, list[dict]] | None = None) -> tuple[str, str]:
     """``(cards, fleet)`` placeholder values; fleet is empty for non-coordinators."""
-    lines = card_lines(rows, bot_id)
+    lines = card_lines(rows, bot_id) + check_lines(rows, bot_id)
     cards = "\n".join(lines) if lines else "- none"
     fleet = (f"\nFleet (bot[tags], live turn, IN_PROGRESS card, W=waiting, running ops job card age): "
              f"{fleet_line(rows, activity or {}, roster, jobs)}"
@@ -393,6 +403,6 @@ def apply_assigned_cards(ctx: Any, messages: list, decision: Any) -> list:
 
 
 __all__ = [
-    "ASSIGNED_CARDS_KEY", "apply_assigned_cards", "assigned_cards_notice", "card_lines",
+    "ASSIGNED_CARDS_KEY", "apply_assigned_cards", "assigned_cards_notice", "card_lines", "check_lines",
     "fleet_line", "now_line", "render",
 ]

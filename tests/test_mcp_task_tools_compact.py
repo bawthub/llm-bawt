@@ -514,11 +514,11 @@ def test_create_forwards_blocked_reason(monkeypatch: pytest.MonkeyPatch) -> None
     assert "blockedReason" not in calls[1]["json"]
 
 
-def test_check_links_pass_through_and_compact_shows_them_in_review(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_check_links_pass_through_and_compact_shows_them_when_the_user_is_needed(monkeypatch: pytest.MonkeyPatch) -> None:
     # TASK-1422: check_links passes through as checkLinks; BawtHub validates
-    # paths and requires them for a bot's move to REVIEW.
-    links = [{"label": "Tasks board", "path": "/tasks/board", "steps": ["Open a REVIEW card"]}]
-    review = {**_full_task(), "status": "REVIEW", "agentBotId": "nova", "checkLinks": links}
+    # paths and requires them for a bot's move to NEEDS_USER.
+    links = [{"label": "Tasks board", "path": "/tasks/board", "steps": ["Open a card"]}]
+    review = {**_full_task(), "status": "NEEDS_USER", "agentBotId": "nova", "checkLinks": links}
     patches: list[dict[str, Any]] = []
 
     async def fake_patch(path: str, json: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any]:
@@ -532,6 +532,9 @@ def test_check_links_pass_through_and_compact_shows_them_in_review(monkeypatch: 
     assert result["task"]["checkLinks"] == links
     assert "checkLinks" not in task_tools._compact_task({**_full_task(), "status": "IN_PROGRESS", "checkLinks": links})
     assert "check_links" in (task_tools.update_task.__doc__ or "")
+    _run(task_tools.update_task("TASK-1", coordinator_bot_id="lead"))
+    _run(task_tools.update_task("TASK-1", coordinator_bot_id=""))
+    assert patches[1:] == [{"coordinatorBotId": "lead"}, {"coordinatorBotId": None}]
     assert "{check_links_doc}" not in (task_tools.update_task.__doc__ or "")
 
 

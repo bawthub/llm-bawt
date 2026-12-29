@@ -28,6 +28,7 @@ def test_exempt_occurrences_are_never_looked_up(monkeypatch, snapshot, kind):
     ({"shortId": "TASK-9", "status": "COMPLETED", "agentBotId": "caid"}, "TASK-9 is completed"),
     ({"shortId": "TASK-9", "status": "CANCELLED", "agentBotId": "caid"}, "TASK-9 is cancelled"),
     ({"shortId": "TASK-9", "status": "REVIEW", "agentBotId": "caid"}, "TASK-9 is in REVIEW"),
+    ({"shortId": "TASK-9", "status": "NEEDS_USER", "agentBotId": "caid"}, "TASK-9 is waiting on the user"),
     ({"shortId": "TASK-9", "status": "IN_PROGRESS", "agentBotId": "caid",
       "archivedAt": "2026-11-05T00:00:00Z"}, "TASK-9 is archived"),
     ({"shortId": "TASK-9", "status": "IN_PROGRESS", "agentBotId": "Nova"},
@@ -47,6 +48,11 @@ def test_stale_task_records_its_reason(monkeypatch, task, expected):
 def test_live_or_unknown_task_fires(monkeypatch, task):
     monkeypatch.setattr(ws, "fetch_task", lambda ref: task)
     assert ws.wakeup_stale_reason(snap(), "scheduled") is None
+
+
+def test_a_card_in_review_keeps_its_coordinators_wake_up(monkeypatch):
+    monkeypatch.setattr(ws, "fetch_task", lambda ref: {"shortId": ref, "status": "REVIEW", "agentBotId": "caid"})
+    assert ws.wakeup_stale_reason(snap(bot_id="lead", task_owner_bot_id="caid"), "scheduled") is None
 
 
 def test_fetch_failure_fails_open(monkeypatch):
