@@ -98,8 +98,10 @@ def short_here(hosts, monkeypatch):
     for job in ("o", "q"):
         ledger._locked(lambda s, job=job: s["units"].update({f"{job}:x": {
             "job": job, "mb": 1, "cpus": 1, "ticket": 1, "granted": False, "seen": ledger.clock()}}))
-    # From another thread: memory is read while the ledger is locked.
-    hosts["free_spare"] = lambda: threading.Thread(target=ledger.release_job, args=("q",)).start()
+    # From another thread: memory is read while the ledger is locked. Both leave: one
+    # that stayed would hold its place ahead of the moved run until it went stale.
+    hosts["free_spare"] = lambda: threading.Thread(
+        target=lambda: [ledger.release_job(job) for job in ("q", "o")]).start()
     hosts["here"] = test_run.AdmissionLedger(hosts["lock_root"], jobs_root=hosts["lock_root"].parent)
     monkeypatch.setattr(test_run, "host_memory_available_mb", lambda: hosts["free"]())
     monkeypatch.setattr(test_run, "MOVE_ASK_SECONDS", 0)
