@@ -2,7 +2,7 @@
 
 The bridge reports the split as ``token_usage.route_switch``: when it moved, and
 each route with its own request totals. The app names both accounts and prices
-them (``llm_bawt.service.route_switch``).
+them (``llm_bawt.service.usage.route_switch``).
 """
 
 from __future__ import annotations

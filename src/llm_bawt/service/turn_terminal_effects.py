@@ -13,7 +13,7 @@ def record_terminal_effects(session, row) -> None:
     from ..sessions.tool_call_store import interrupt_unresolved_tools
     from .usage.balance import record_turn_charge
 
-    from .route_switch import link_follow_up
+    from .usage.route_switch import link_follow_up
     from .turn_quota_snapshot import record_turn_quota
 
     link_follow_up(session, row)

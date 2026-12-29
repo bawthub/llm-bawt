@@ -11,7 +11,7 @@ from claude_agent_sdk import ResultMessage, StreamEvent
 from agent_bridge.events import AgentEventKind
 from claude_code_bridge.secondary_fallback import FlipPlan, TranscriptMark
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
-from llm_bawt.service.route_switch import finishing_ref
+from llm_bawt.service.usage.route_switch import finishing_ref
 from llm_bawt.service.task_retro_accounting import earlier_usage_facts, usage_facts
 from llm_bawt.service.turn_usage import encode_token_usage
 from tests.test_claude_code_send_boundaries import MODEL, _SDKStream, _SendHarness

@@ -120,7 +120,7 @@ def record_turn_charge(conn, *, turn_id: str, created_at: datetime, token_usage_
     """
     if conn.dialect.name != "postgresql":
         return
-    from ..route_switch import earlier_part
+    from .route_switch import earlier_part
 
     usage = _usage(token_usage_json)
     entries = [(turn_id, usage, None)]

@@ -17,8 +17,8 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..model_catalog import ModelResolutionError
-from .turn_usage import access_path_snapshot, catalog_turn_cost, classify_turn_cost
+from ...model_catalog import ModelResolutionError
+from ..turn_usage import access_path_snapshot, catalog_turn_cost, classify_turn_cost
 
 log = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ def finishing_ref(token_usage_json: str | None, model_ref: str | None) -> str | 
 
 def link_follow_up(session: Any, row: Any) -> None:
     """Point a quota follow-up turn at the turn that ran out, before its usage is read."""
-    from .quota_fallback import METADATA_KEY
+    from ..quota_fallback import METADATA_KEY
 
     if session.get_bind().dialect.name != "postgresql" or not row.token_usage_json:
         return

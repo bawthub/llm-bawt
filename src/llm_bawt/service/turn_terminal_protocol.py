@@ -458,7 +458,7 @@ class TurnTerminalProtocol:
                 setattr(row, name, value)
             if token_usage is not None:
                 row.token_usage_json = self.turn_store._encode_token_usage(token_usage, row.model)
-            from .route_switch import finishing_ref
+            from .usage.route_switch import finishing_ref
             # Only now: a turn that resumes after a restart starts on its first route again.
             row.model = finishing_ref(row.token_usage_json, row.model)
             fields =dict(completion_fields or {})

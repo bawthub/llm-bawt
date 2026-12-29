@@ -175,7 +175,7 @@ def encode_token_usage(
     """
     if not isinstance(token_usage, dict):
         return None
-    from .route_switch import finishing_part, name_routes
+    from .usage.route_switch import finishing_part, name_routes
 
     # After a move to the fallback route, that route is the turn's own (TASK-4798).
     token_usage, model_ref = name_routes(token_usage, model_ref=model_ref, catalog=catalog)
