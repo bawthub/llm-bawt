@@ -424,6 +424,7 @@ def tool(pg, monkeypatch):
     monkeypatch.setattr(pg_service, "_instance", pg)
     monkeypatch.setattr(playground_tools.notify_module, "sender_name", lambda bot_id: bot_id)
     monkeypatch.setattr(playground_tools.playground_bell, "record_artifact_bell", bell)
+    monkeypatch.setattr(playground_tools, "_draw_ahead", lambda row, caller: asyncio.sleep(0))
     return bells
 
 

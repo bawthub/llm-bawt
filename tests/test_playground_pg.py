@@ -46,3 +46,14 @@ def test_mailbox_search_and_trash_purge_on_postgres(pg, tmp_path):
     assert pg.sweep(30)["purged"] == 1
     assert not (tmp_path / second["blob_key"]).exists()
     assert [row["id"] for row in pg.store.list("u", view="all", status="expired")] == [second["id"]]
+
+
+def test_a_saved_picture_goes_with_its_revision_on_postgres(pg):
+    row = _send(pg)
+    pg.save_picture(row, "look", b"png", 1)
+    assert pg.picture(row, "look") == (b"png", 1)
+    pg.revise(row["id"], user_id="u", bot_id="vex", title="t", note=None,
+              source=Source(kind="audio", mime="audio/wav", filename=None, data=b"RIFF2"))
+    assert pg.picture(row, "look") is None
+    pg.save_picture(row, "look", b"late", 0)
+    assert pg.picture(row, "look") is None

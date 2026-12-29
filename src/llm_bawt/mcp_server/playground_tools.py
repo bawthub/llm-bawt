@@ -19,13 +19,16 @@ artifact (``keep=true``, TASK-4167).
 
 ``playground_read`` (TASK-3948) lists the user's artifacts and returns one's
 text, or the picture itself (TASK-3956); with ``picture`` it shows what the
-page looks like, a long one in readable parts (TASK-4662). It never changes anything, the read
-mark included. Artifacts sent or last revised by a private bot exist only for
+page looks like, a long one in readable parts (TASK-4662). That picture is drawn
+when the page is sent or revised and saved, so a read rarely waits for the
+browser (TASK-4756). It never changes anything, the read mark included. Artifacts sent or last revised by a private bot exist only for
 that bot.
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import logging
 from functools import partial
 from typing import Annotated, Any, Literal
 
@@ -41,7 +44,7 @@ from llm_bawt.media.object_store import BlobBackendUnavailable
 from llm_bawt.media.tall_pictures import picture_parts
 from llm_bawt.playground import bell as playground_bell
 from llm_bawt.playground.mockup_css import own_css_warning
-from llm_bawt.playground.picture import DEFAULT_WIDTH, PictureUnavailable, draw_page
+from llm_bawt.playground.picture import DEFAULT_WIDTH, PagePicture, PictureUnavailable, draw_page, shown_uploads
 from llm_bawt.playground.readable import MAX_READ_BYTES, TEXT_KINDS, html_text
 from llm_bawt.playground.service import (
     PlaygroundError,
@@ -51,12 +54,15 @@ from llm_bawt.playground.service import (
 )
 from llm_bawt.playground.store import ReviseRefused, public_view, status_of
 from llm_bawt.task_refs import task_ref
+from llm_bawt.working_memory.early_reads import in_background
 
 from .bot_access_identity import signed_caller
 from .media_generation_tools import may_read_asset
 from .registry import mcp
 from .tool_access import Access
 from .turn_user import current_private_session
+
+logger = logging.getLogger(__name__)
 
 MAX_TITLE = 200
 MAX_NOTE = 300
@@ -207,6 +213,7 @@ async def playground_send(
     except ReviseRefused as refused:
         return {"error": _REVISE_REFUSALS.get(refused.code, _REVISE_REFUSALS["not_found"])}
     await _bell(row)
+    in_background(_draw_ahead(row, caller))
     result = {"id": row["id"], "kind": row["kind"], "size_bytes": row["size_bytes"],
               "status": status_of(row), "revision": row.get("revision") or 1,
               "link": playground_bell.artifact_link(row["id"]),
@@ -267,47 +274,102 @@ def _text(playground, row: dict) -> tuple[str, str | None]:
     return text, " ".join(notices) or None
 
 
-def _show(data: bytes, result: dict, part: int, *, page: bool = False, notes: tuple[str, ...] = ()) -> list[Any]:
-    """A picture as image blocks, a long one in parts from ``part`` on, plus its details."""
+def _show(data: bytes, result: dict, part: int | None, *, page: bool = False, notes: tuple[str, ...] = ()) -> list[Any]:
+    """A picture as image blocks, a long one in parts from ``part`` on, plus its details.
+
+    A page without a ``part`` shows only its top, which is what a look at it needs.
+    """
     notice = "The picture comes with this result, for this turn only; read it again to look at it later."
-    parts = picture_parts(data, first=part, limit=READ_PARTS, page=page,
+    parts = picture_parts(data, first=part or 1, limit=1 if page and part is None else READ_PARTS, page=page,
                           more=f'playground_read id="{result["id"]}"' + (", picture=true" if page else ""))
     if parts is None:
         return [Image(data=model_image(data), format="webp"), {**result, "notice": " ".join((notice, *notes))}]
     if parts.total > 1:
-        result["parts"] = f"{parts.first}-{parts.last} of {parts.total}, top to bottom"
+        shown = str(parts.first) if parts.first == parts.last else f"{parts.first}-{parts.last}"
+        result["parts"] = f"{shown} of {parts.total}, top to bottom"
     if parts.next:
         result["next_part"] = parts.next
     return [*(Image(data=picture, format="webp") for picture in parts.pictures),
             {**result, "notice": " ".join((notice, *notes))}]
 
 
-def _read_upload(owners: frozenset[str], asset_id: str, variant: str) -> tuple[bytes, str] | None:
-    """An upload a page shows, or None when it's gone, another person's or a private bot's.
+def _may_show(owners: frozenset[str], asset_id: str) -> bool:
+    """False for an upload that is gone, another person's or a private bot's.
 
     ``owners``: the page's user and the bots the caller may read; a bot's upload is its own.
     """
     store = get_media_store()
+    asset = store.stat(asset_id)
+    return (asset is not None and (asset.owner_user_id or None) in owners | {None}
+            and may_read_asset(store, asset_id))
+
+
+def _read_upload(owners: frozenset[str], asset_id: str, variant: str) -> tuple[bytes, str] | None:
+    """An upload a page shows, or None when it can't be shown."""
     try:
-        asset = store.stat(asset_id)
-        if asset is None or (asset.owner_user_id or None) not in owners | {None} or not may_read_asset(store, asset_id):
-            return None
-        return store.read_variant(asset_id, variant)
+        return get_media_store().read_variant(asset_id, variant) if _may_show(owners, asset_id) else None
     except (LookupError, FileNotFoundError, UnsupportedVariant):
         return None
 
 
-async def _draw(row: dict, source: str, bots: frozenset[str], result: dict, part: int, width: int) -> list[Any] | dict:
+def _look(row: dict, source: str, owners: frozenset[str], width: int) -> str:
+    """Names a saved picture by its width and the uploads this reader may see, so
+    nobody is shown a picture drawn for someone who may see more."""
+    seen = [asset_id for asset_id in dict.fromkeys(asset_id for asset_id, _ in shown_uploads(row["kind"], source))
+            if _may_show(owners, asset_id)]
+    return hashlib.sha256(" ".join((str(width), *seen)).encode()).hexdigest()[:16]
+
+
+#: Pictures being drawn, so a read of a page just sent joins the drawing already under way.
+_drawing: dict[tuple[str, int, str], asyncio.Task[PagePicture]] = {}
+
+
+async def _page_picture(row: dict, source: str, bots: frozenset[str], width: int) -> PagePicture:
+    """The page's saved picture, or a new one, which is then saved (TASK-4756)."""
+    owners = bots | {row["user_id"]}
+    look = await asyncio.to_thread(_look, row, source, owners, width)
+    saved = await asyncio.to_thread(get_playground().picture, row, look)
+    if saved is not None:
+        return PagePicture(*saved)
+    key = (row["id"], row.get("revision") or 1, look)
+    if key not in _drawing:
+        _drawing[key] = in_background(_draw_and_save(row, source, owners, look, width))
+        _drawing[key].add_done_callback(lambda _: _drawing.pop(key, None))
+    return await asyncio.shield(_drawing[key])
+
+
+async def _draw_and_save(row: dict, source: str, owners: frozenset[str], look: str, width: int) -> PagePicture:
+    made = await draw_page(row["kind"], source, partial(_read_upload, owners), width=width)
+    try:
+        await asyncio.to_thread(get_playground().save_picture, row, look, made.data, made.missing)
+    except Exception as error:  # the reader still gets the picture
+        logger.warning("playground picture of %s not saved: %s", row["id"], type(error).__name__)
+    return made
+
+
+async def _draw_ahead(row: dict, caller) -> None:
+    """Draw a page just sent or revised, so the first bot to look at it needn't wait."""
+    if row["kind"] not in TEXT_KINDS or (row["size_bytes"] or 0) > MAX_READ_BYTES:
+        return
+    try:
+        bots = await asyncio.to_thread(_readable_bots, caller)
+        source = await asyncio.to_thread(_source, get_playground(), row)
+        await _page_picture(row, source, bots, DEFAULT_WIDTH)
+    except Exception as error:  # reading it draws it again, and says what is wrong
+        logger.warning("playground picture of %s not drawn ahead: %s", row["id"], type(error).__name__)
+
+
+async def _draw(row: dict, source: str, bots: frozenset[str], result: dict, part: int | None, width: int) -> list[Any] | dict:
     """What a page, document or text looks like in the viewer."""
     try:
-        made = await draw_page(row["kind"], source, partial(_read_upload, bots | {row["user_id"]}), width=width)
+        made = await _page_picture(row, source, bots, width)
         notes = (f"{made.missing} picture(s) on the page couldn't be included.",) if made.missing else ()
         return await asyncio.to_thread(_show, made.data, result, part, page=True, notes=notes)
     except (PictureUnavailable, ValueError) as error:
         return {**result, "error": "no_picture", "notice": f"{error} Read it without picture for its words."}
 
 
-def _picture(playground, row: dict, result: dict, part: int) -> list[Any] | dict:
+def _picture(playground, row: dict, result: dict, part: int | None) -> list[Any] | dict:
     """The stored picture as an image block plus its details, or why it can't be shown."""
     if (row["size_bytes"] or 0) > MAX_READ_BYTES:
         return {**result, "notice": "This picture is too large to show; only its title and note."}
@@ -320,7 +382,7 @@ def _picture(playground, row: dict, result: dict, part: int) -> list[Any] | dict
 
 
 def _read(caller, artifact_id: str | None, query: str, offset: int, picture: bool = False,
-          part: int = 1) -> dict | list[Any] | tuple[dict, str, frozenset[str], dict]:
+          part: int | None = None) -> dict | list[Any] | tuple[dict, str, frozenset[str], dict]:
     """The answer; or ``(row, source, readable bots, result)`` of a page whose picture must be drawn."""
     bots = _readable_bots(caller)
     playground = get_playground()
@@ -362,8 +424,8 @@ def _read(caller, artifact_id: str | None, query: str, offset: int, picture: boo
 @mcp.tool(
     access=Access.NOT_HISTORY,  # TASK-3948: the caller's own user; hides private bots' items itself
     description=(
-        "List the user's Playground (pages, pictures), or open one by id. picture=true shows how "
-        "a page looks, long ones in readable parts. query: title, note, sender words. Read-only."
+        "List the user's Playground (pages, pictures), or open one by id. picture=true shows the "
+        "top of a page as it looks, part=1 all of it in readable parts. query: title, note, sender words. Read-only."
     ),
     structured_output=False,
     annotations=ToolAnnotations(readOnlyHint=True),
@@ -373,16 +435,16 @@ async def playground_read(
     query: Annotated[str | None, Field(max_length=MAX_QUERY)] = None,
     offset: Annotated[int, Field(ge=0)] = 0,
     picture: bool = False,
-    part: Annotated[int, Field(ge=1)] = 1,
+    part: Annotated[int | None, Field(ge=1)] = None,
     width: Annotated[int, Field(ge=320, le=1600)] = DEFAULT_WIDTH,
 ) -> Any:
     """List the user's Playground, newest first, or open one artifact by ``id``.
 
     ``query`` words match the title, note or sending bot. HTML comes back as
     the page's words, not markup. A picture comes back as an image you can
-    see. ``picture`` shows a page, document or text as the user sees it,
-    ``width`` pixels wide (390 is a phone); a long one comes as labelled parts,
-    top to bottom, at most 8 a call from ``part`` on. PDFs, video and other files return their title and note.
+    see. ``picture`` shows the top of a page, document or text as the user sees
+    it, ``width`` pixels wide (390 is a phone). To read a long one, pass ``part``:
+    it comes as labelled parts, top to bottom, at most 8 a call from there on. PDFs, video and other files return their title and note.
     ``next_offset`` continues a long text. Read-only: nothing is marked read
     or changed.
     """

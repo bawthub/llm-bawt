@@ -66,7 +66,7 @@ _DRAW = r"""async (page) => page.evaluate(async (ask) => {
   const bytes = Uint8Array.from(atob(window.itemParts.source.join('')), (char) => char.charCodeAt(0));
   const made = await window.drawPlaygroundItem({ ...ask, text: new TextDecoder().decode(bytes) });
   window.itemPicture = made.image;
-  return { length: made.image.length, missing: made.missing };
+  return { length: made.image.length, missing: made.missing, slice: made.image.slice(0, ask.slice) };
 }, %s)"""
 
 _FETCH = r"""async (page) => page.evaluate(
@@ -90,11 +90,16 @@ def _page_url() -> str:
     return f"{origin or web_url()}/playground-picture"
 
 
+def shown_uploads(kind: str, text: str) -> list[tuple[str, str]]:
+    """``(id, variant)`` of each upload the viewer would show in the page; no variant is the original."""
+    return list(dict.fromkeys(_SHOWN[kind].findall(text))) if kind in _SHOWN else []
+
+
 def _uploads(kind: str, text: str, read: ReadUpload) -> dict[str, str]:
     """Each upload the viewer would show in the page, by path, as ``type,base64``."""
     found: dict[str, str] = {}
     room = MAX_UPLOADS
-    for asset_id, variant in dict.fromkeys(_SHOWN[kind].findall(text)) if kind in _SHOWN else ():
+    for asset_id, variant in shown_uploads(kind, text):
         upload = read(asset_id, variant or "original")
         if upload is None or len(upload[0]) > room:
             continue
@@ -114,9 +119,10 @@ async def draw_page(kind: str, text: str, read_upload: ReadUpload, *, width: int
         for name, part in parts.items():
             for start in range(0, len(part), SLICE):
                 await browser.value(_SEND % json.dumps([name, part[start:start + SLICE]]))
-        made = await browser.value(_DRAW % json.dumps({"kind": kind, "width": width}))
-        slices = [(await browser.value(_FETCH % json.dumps([start, start + SLICE])))["slice"]
-                  for start in range(0, made["length"], SLICE)]
+        made = await browser.value(_DRAW % json.dumps({"kind": kind, "width": width, "slice": SLICE}))
+        # The first slice comes along: every message to the browser costs about half a second.
+        slices = [made["slice"]] + [(await browser.value(_FETCH % json.dumps([start, start + SLICE])))["slice"]
+                                    for start in range(SLICE, made["length"], SLICE)]
         return PagePicture(base64.b64decode("".join(slices)), int(made.get("missing") or 0))
     except BrowseError as error:
         raise PictureUnavailable(f"The page's picture couldn't be made ({error})") from error

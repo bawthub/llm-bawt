@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -189,11 +190,95 @@ def _drawn(monkeypatch, height=2500, missing=0):
     return asked
 
 
+def test_a_page_shows_its_top_unless_a_part_is_asked_for(pg, monkeypatch):
+    _drawn(monkeypatch, height=12000)
+    row = _send(pg)
+    _, details = _read(id=row["id"], picture=True)
+    assert details["parts"].startswith("1 of ") and details["next_part"] == 2
+
+
+def _pictures(pg):
+    return sorted((pg.backend.root / "playground").glob("*.r*"))
+
+
+def test_a_drawn_page_is_saved_until_it_is_revised_or_deleted(pg, monkeypatch):
+    asked = _drawn(monkeypatch, missing=2)
+    row = _send(pg)
+    first, again = (_read(id=row["id"], picture=True) for _ in range(2))
+    assert len(asked) == 1 and first[0].data == again[0].data and first[-1] == again[-1]
+    _read(id=row["id"], picture=True, width=390)
+    assert len(asked) == 2 and len(_pictures(pg)) == 2
+
+    pg.revise(row["id"], user_id=USER, bot_id="scout", title="Notes", note=None,
+              source=source_from_inline("changed", "markdown"))
+    _read(id=row["id"], picture=True)
+    assert asked[-1] == ("markdown", "changed", 1280) and len(_pictures(pg)) == 3
+    later = datetime.now(timezone.utc) + timedelta(minutes=11)
+    assert len(pg.store.retired_before(later)) == 2  # the replaced revision's
+    pg.expire(row["id"], USER)
+    assert len(pg.store.retired_before(later)) == 3
+
+
+def test_a_picture_finished_after_a_revision_or_deletion_is_not_saved(pg):
+    row = _send(pg)
+    pg.revise(row["id"], user_id=USER, bot_id="scout", title="Notes", note=None,
+              source=source_from_inline("changed", "markdown"))
+    pg.save_picture(row, "look", b"old", 0)
+    current = pg.store.get(row["id"], USER)
+    pg.expire(row["id"], USER)
+    pg.save_picture(current, "look", b"old", 0)
+    assert not _pictures(pg) and pg.picture(row, "look") is None
+
+
+def test_a_saved_picture_whose_file_is_gone_is_drawn_again(pg, monkeypatch):
+    asked = _drawn(monkeypatch)
+    row = _send(pg)
+    _read(id=row["id"], picture=True)
+    _pictures(pg)[0].unlink()
+    _read(id=row["id"], picture=True)
+    assert len(asked) == 2 and len(_pictures(pg)) == 1
+
+
+def test_a_picture_is_shared_only_between_readers_who_may_see_the_same_uploads(pg, monkeypatch):
+    asked, allowed = _drawn(monkeypatch), {"ma_01MAZSYD50H4EER6ZQN47QDXN6"}
+    monkeypatch.setattr(playground_tools, "_may_show", lambda owners, asset_id: asset_id in allowed)
+    row = _send(pg, content="![](/api/chat/uploads/ma_01MAZSYD50H4EER6ZQN47QDXN6)")
+    _read(id=row["id"], picture=True)
+    allowed.clear()
+    _read(id=row["id"], picture=True)
+    _read(id=row["id"], picture=True)
+    assert len(asked) == 2
+
+
+def test_sending_a_page_draws_it_and_a_read_meanwhile_waits_for_that_drawing(pg, monkeypatch):
+    asked = _drawn(monkeypatch)
+    draw, started, go = playground_tools.draw_page, asyncio.Event(), asyncio.Event()
+
+    async def slow(*args, **kwargs):
+        started.set()
+        await go.wait()
+        return await draw(*args, **kwargs)
+    monkeypatch.setattr(playground_tools, "draw_page", slow)
+    monkeypatch.setattr(playground_tools, "_bell", lambda row: asyncio.sleep(0))
+    monkeypatch.setattr(playground_tools, "current_private_session", lambda: None)
+    monkeypatch.setattr(playground_tools, "_task", lambda *args, **kwargs: asyncio.sleep(0, (None, None)))
+
+    async def run():
+        sent = await playground_tools.playground_send(bot_id="chatty", title="Page", content="hi", format="text")
+        await asyncio.wait_for(started.wait(), 5)
+        read = asyncio.create_task(playground_tools.playground_read(id=sent["id"], picture=True))
+        await asyncio.sleep(0.05)
+        go.set()
+        return await read
+    image, _ = asyncio.run(run())
+    assert image.data and asked == [("text", "hi", 1280)]
+
+
 def test_a_page_is_shown_as_it_looks_in_parts_and_stays_unread(pg, monkeypatch):
     asked = _drawn(monkeypatch, height=12000, missing=2)
     row = _send(pg, content="<h1>Hi</h1>", fmt="html")
     before = pg.store.get(row["id"], USER)
-    *pictures, details = _read(id=row["id"], picture=True)
+    *pictures, details = _read(id=row["id"], picture=True, part=1)
     assert asked == [("html", "<h1>Hi</h1>", 1280)]
     assert len(pictures) == playground_tools.READ_PARTS and details["next_part"] == 9
     assert details["parts"].startswith("1-8 of ") and "2 picture(s)" in details["notice"]

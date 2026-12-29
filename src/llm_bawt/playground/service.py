@@ -31,6 +31,8 @@ TRASH_SETTING = "playground_trash_days"
 DEFAULT_TRASH_DAYS = 30
 #: How long a blob a revision replaced stays readable before the sweep deletes it.
 RETIRED_GRACE = timedelta(minutes=10)
+#: How long a page's drawn picture is kept; read after that, it is drawn again.
+PICTURE_KEPT = timedelta(days=30)
 #: Inline HTML/Markdown/text cap; anything bigger should be a file asset.
 MAX_INLINE_BYTES = 1024 * 1024
 INLINE_FORMATS = {
@@ -181,6 +183,30 @@ class Playground:
             return self.backend.get_range(row["blob_key"], range_header)
         except BlobNotFound as exc:
             raise FileNotFoundError(row["id"]) from exc
+
+    def picture(self, row: dict[str, Any], look: str) -> tuple[bytes, int] | None:
+        """``(picture, missing)`` saved for this revision of a page, or None (TASK-4756).
+
+        ``look`` names what was drawn: the width and the uploads its reader may see.
+        """
+        key = self.store.picture_key(row["id"], self._picture_prefix(row, look))
+        if key is None:
+            return None
+        try:
+            return self.backend.get(key), int(key.rpartition("-")[2])
+        except BlobNotFound:
+            return None
+
+    def save_picture(self, row: dict[str, Any], look: str, data: bytes, missing: int) -> None:
+        """Keep a drawn picture, unless the page was revised or deleted meanwhile."""
+        key = f"{self._picture_prefix(row, look)}{missing}"
+        if self.store.record_picture(row["id"], row.get("revision") or 1, key,
+                                     datetime.now(timezone.utc) + PICTURE_KEPT):
+            self.backend.replace(key, data, "image/png")
+
+    @staticmethod
+    def _picture_prefix(row: dict[str, Any], look: str) -> str:
+        return f"{blob_key_for(row['id'])}.r{row.get('revision') or 1}-{look}-"
 
     def expire(self, artifact_id: str, user_id: str | None = None, *,
                in_trash: bool = False, trashed_before: datetime | None = None,

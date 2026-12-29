@@ -27,6 +27,10 @@ first copies the replaced content into ``playground_versions``, so earlier
 versions stay readable until the artifact is deleted forever. Then their
 blobs go to ``playground_retired_blobs`` and the sweep deletes them after a
 grace period.
+
+Pictures (TASK-4756). What a revision looks like, drawn once for the bots that
+read it, is a blob recorded in ``playground_retired_blobs`` from the start,
+with the day it may go; a revision or a deletion brings that day forward.
 """
 
 from __future__ import annotations
@@ -253,6 +257,7 @@ class PlaygroundStore:
                 **{name: current[name] for name in (
                     "title", "note", "kind", "mime", "filename", "size_bytes", "blob_key",
                     "inline_content")}))
+            self._retire_pictures(conn, [artifact_id])
             notify_in_transaction(conn)  # open viewers and mailboxes refresh (topic ``playground``)
             row = conn.execute(
                 update(artifacts)
@@ -298,6 +303,37 @@ class PlaygroundStore:
             conn.execute(insert(retired_blobs).values(
                 blob_key=blob_key, artifact_id=artifact_id, retired_at=now))
         conn.execute(versions.delete().where(versions.c.artifact_id.in_(ids)))
+        PlaygroundStore._retire_pictures(conn, ids)
+
+    @staticmethod
+    def _retire_pictures(conn, ids: list[str]) -> None:
+        """Their saved pictures, the only blobs recorded with a day still to come, go now."""
+        now, c = _now(), retired_blobs.c
+        conn.execute(update(retired_blobs).where(c.artifact_id.in_(ids), c.retired_at > now).values(retired_at=now))
+
+    def picture_key(self, artifact_id: str, prefix: str) -> str | None:
+        """The blob key of a saved picture whose key starts with ``prefix``."""
+        c = retired_blobs.c
+        with self.engine.connect() as conn:
+            return conn.execute(select(c.blob_key).where(
+                c.artifact_id == artifact_id, c.blob_key.startswith(prefix, autoescape=True),
+                c.retired_at > _now()).limit(1)).scalar()
+
+    def record_picture(self, artifact_id: str, revision: int, blob_key: str, keep_until: datetime) -> bool:
+        """Record a picture about to be saved; False when that revision is no longer the live one."""
+        c = artifacts.c
+        with self.engine.begin() as conn:
+            # The lock orders this against a revision or a deletion, which retire what is recorded.
+            live = conn.execute(select(c.revision).where(
+                c.id == artifact_id, c.expired_at.is_(None)).with_for_update()).first()
+            if live is None or (live[0] or 1) != revision:
+                return False
+            kept = conn.execute(update(retired_blobs).where(retired_blobs.c.blob_key == blob_key)
+                                .values(retired_at=keep_until)).rowcount
+            if not kept:
+                conn.execute(insert(retired_blobs).values(
+                    blob_key=blob_key, artifact_id=artifact_id, retired_at=keep_until))
+        return True
 
     def retired_before(self, cutoff: datetime, limit: int = 500) -> list[str]:
         """Retired blob keys past their grace period (the sweep's work list)."""

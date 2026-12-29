@@ -27,7 +27,7 @@ class Service:
             self.parts[name] = self.parts.get(name, "") + part
             found = {"sent": True}
         elif "drawPlaygroundItem({" in code:
-            found = {"length": len(self.image), "missing": 1}
+            found = {"length": len(self.image), "missing": 1, "slice": self.image[:picture.SLICE]}
         elif "itemPicture.slice" in code:
             start, end = json.loads(re.search(r"\[\d+, \d+\]", code)[0])
             found = {"slice": self.image[start:end]}
