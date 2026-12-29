@@ -195,7 +195,7 @@ def find_background_model(config: Any) -> str | None:
     subscription login, say, and an API key was added separately), fall back to
     a usable small model on any other connection, unless every bot is local.
     """
-    from .job_model import allowed_companies, find_local_model
+    from .jobs.job_model import allowed_companies, find_local_model
 
     bots = _candidate_bots(config)
     for bot in bots:

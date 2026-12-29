@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore, resolve_job_model
-from llm_bawt.service import job_model as jm
+from llm_bawt.service.jobs import job_model as jm
 from llm_bawt.service import maintenance_default as md
 from llm_bawt.service.background_service import BackgroundService
 from llm_bawt.service.health import maintenance as health

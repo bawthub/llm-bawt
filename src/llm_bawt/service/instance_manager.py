@@ -564,7 +564,7 @@ class InstanceManagerMixin:
             record_unconfigured(job, "maintenance_model", fallback=heuristic_fallback)
             return None, None
         if allow_fallback or model_override is None:
-            from .job_model import job_model
+            from .jobs.job_model import job_model
 
             picked = job_model(self.config, preferred, bot_id)
             if picked.ref is None:

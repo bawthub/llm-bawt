@@ -118,7 +118,7 @@ def _company(model_def: dict) -> str:
 
 
 def _resolve(config: Any, ref: str | None, harness: str | None = None) -> dict | None:
-    from ..model_catalog import resolve_model_config
+    from ...model_catalog import resolve_model_config
 
     if not ref:
         return None
@@ -130,7 +130,7 @@ def _resolve(config: Any, ref: str | None, harness: str | None = None) -> dict |
 
 
 def _local_endpoints(config: Any) -> list[str]:
-    from .maintenance_default import _NOT_CHAT, _catalog
+    from ..maintenance_default import _NOT_CHAT, _catalog
 
     catalog = _catalog(config)
     if catalog is None:
@@ -140,7 +140,7 @@ def _local_endpoints(config: Any) -> list[str]:
 
 
 def _bot_ref(config: Any, bot: Any) -> str | None:
-    from ..model_catalog import bot_model_ref
+    from ...model_catalog import bot_model_ref
 
     try:
         return bot_model_ref(config, bot)
@@ -150,8 +150,8 @@ def _bot_ref(config: Any, bot: Any) -> str | None:
 
 
 def _is_private(config: Any, slug: str) -> bool:
-    from ..sessions.private_attachments import bot_is_private
-    from ..utils.db import get_shared_engine
+    from ...sessions.private_attachments import bot_is_private
+    from ...utils.db import get_shared_engine
 
     return bot_is_private(slug, get_shared_engine(config))
 
@@ -174,7 +174,7 @@ def allowed_companies(config: Any, bot: Any, *, private: bool = False) -> frozen
 def _candidates(config: Any, own: str | None, others: list[Any], companies: frozenset[str]) -> Iterator[str]:
     """The bot's own model, the same model on another route, a small model from a company
     that already has its chats, local models other bots run, then any other local model."""
-    from .maintenance_default import _catalog, small_models_anywhere
+    from ..maintenance_default import _catalog, small_models_anywhere
 
     if own:
         yield own
@@ -188,8 +188,8 @@ def _candidates(config: Any, own: str | None, others: list[Any], companies: froz
 
 
 def _find_allowed(config: Any, own: str | None, others: list[Any], companies: frozenset[str]) -> str | None:
-    from .background_clients import resolve_background_model
-    from .maintenance_default import _usable
+    from ..background_clients import resolve_background_model
+    from ..maintenance_default import _usable
 
     tried: set[str] = set()
     for ref in _candidates(config, own, others, companies):
@@ -223,9 +223,9 @@ def job_model(config: Any, ref: str, bot_id: str | None) -> JobModel:
     A job about no particular bot can hold any bot's chats, so one local bot is enough
     to keep it local. Private bots don't count there: those jobs leave their chats out.
     """
-    from ..runtime_settings import AutoPick
-    from .health.maintenance import maintenance_health
-    from .maintenance_default import _candidate_bots
+    from ...runtime_settings import AutoPick
+    from ..health.maintenance import maintenance_health
+    from ..maintenance_default import _candidate_bots
 
     if not isinstance(ref, AutoPick):
         return JobModel(ref)  # the user chose it, or the caller named it
