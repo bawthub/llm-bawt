@@ -10,6 +10,9 @@ When nothing allowed works the job is skipped and a health row says why. A model
 user chose is theirs to decide and serves every bot.
 
 A pick from before choices were recorded counts as BawtHub's own.
+
+A bot can also be set to do its jobs on its own model (TASK-4776). That comes before
+all of the above, and nothing ever stands in for it.
 """
 
 from __future__ import annotations
@@ -29,6 +32,8 @@ log = logging.getLogger(__name__)
 
 LOCAL, ONLINE, UNKNOWN = "local", "online", "unknown"
 HEALTH_ROW = "job_model"
+#: Stands for the model of a bot that has none, so its jobs are skipped, not shared.
+_NO_MODEL = "(no model)"
 _LOCAL_VENDORS = ("local", "custom")
 _ENGINE_TYPES = ("gguf", "vllm", "ollama")
 #: Ollama serves these names from its own cloud, through the server on this machine.
@@ -217,42 +222,97 @@ def find_local_model(config: Any, bots: list[Any]) -> str | None:
     return _find_allowed(config, None, bots, frozenset())
 
 
+def _find_bot(config: Any, bot_id: str | None) -> Any | None:
+    from ..maintenance_default import _candidate_bots
+
+    return next((bot for bot in _candidate_bots(config) if bot_id and bot.slug == bot_id), None)
+
+
+def bot_model(config: Any, bot_id: str) -> tuple[bool, str | None]:
+    """Whether the bot exists, and the model it chats with."""
+    bot = _find_bot(config, bot_id)
+    return bot is not None, _bot_ref(config, bot) if bot is not None else None
+
+
+def own_choice(config: Any, bot_id: str | None) -> str | None:
+    """The bot's own model when the user set its background jobs to run there, else None.
+
+    Callers put it ahead of every other job model setting.
+    """
+    from ...runtime_settings import RuntimeSettingsStore, uses_own_job_model
+
+    if not bot_id or not uses_own_job_model(RuntimeSettingsStore(config), bot_id):
+        return None
+    return _bot_ref(config, _find_bot(config, bot_id)) or _NO_MODEL
+
+
+def own_model_problem(config: Any, bot_id: str) -> str | None:
+    """Why the bot's own model can't do its background jobs, or None when it can."""
+    from ..background_clients import has_background_client
+
+    bot = _find_bot(config, bot_id)
+    name = getattr(bot, "name", None) or bot_id
+    ref = _bot_ref(config, bot) if bot is not None else None
+    if not ref:
+        return f"{name} has no model of its own"
+    if has_background_client(config, ref):
+        return None
+    if (_resolve(config, ref, getattr(bot, "harness", None)) or {}).get("auth_mechanism") == "oauth":
+        return f"{name}'s model uses a subscription sign-in, which can't do background jobs"
+    return f"{name}'s model can't do background jobs"
+
+
 def job_model(config: Any, ref: str, bot_id: str | None) -> JobModel:
-    """The model that may serve a job whose settings resolved to ``ref``.
+    """The model that may serve a job whose settings resolved to ``ref``; a skipped
+    job's reason goes on a health row."""
+    from ..health.maintenance import maintenance_health
+
+    row = f"{HEALTH_ROW}:{bot_id}" if bot_id and _find_bot(config, bot_id) else HEALTH_ROW
+    own = own_choice(config, bot_id)
+    if own is None:
+        picked, reason = shared_job_model(config, ref, bot_id)
+    elif problem := own_model_problem(config, bot_id):
+        picked, reason = JobModel(None, guarded=True), (
+            f"{problem}. They are skipped, and nothing was sent to the shared job model. "
+            "Change the bot's model, or set its background jobs to the shared one")
+    else:
+        picked, reason = JobModel(own, guarded=True), None
+    if reason:
+        maintenance_health().record_unconfigured(row, reason)
+    else:
+        maintenance_health().clear(row)
+    return picked
+
+
+def shared_job_model(config: Any, ref: str, bot_id: str | None) -> tuple[JobModel, str | None]:
+    """What serves a bot's jobs from the shared settings, and why they are skipped if they are.
 
     A job about no particular bot can hold any bot's chats, so one local bot is enough
     to keep it local. Private bots don't count there: those jobs leave their chats out.
     """
     from ...runtime_settings import AutoPick
-    from ..health.maintenance import maintenance_health
     from ..maintenance_default import _candidate_bots
 
     if not isinstance(ref, AutoPick):
-        return JobModel(ref)  # the user chose it, or the caller named it
+        return JobModel(ref), None  # the user chose it, or the caller named it
     ref = str(ref)
     bots = _candidate_bots(config)
     own = next((bot for bot in bots if bot_id and bot.slug == bot_id), None)
-    row = f"{HEALTH_ROW}:{own.slug}" if own is not None else HEALTH_ROW
     private = own is not None and _is_private(config, own.slug)
     if own is not None:
         companies = allowed_companies(config, own, private=private)
     else:
         companies = frozenset() if any(allowed_companies(config, bot) is not None for bot in bots) else None
     if companies is None:
-        maintenance_health().clear(row)
-        return JobModel(ref)
+        return JobModel(ref), None
     model_def = _resolve(config, ref)
     if model_def and _allowed(config, model_def, companies):
         found = ref
     else:
         own_ref = _bot_ref(config, own) if own is not None else None
-        found = _cached(_picks, (row, own_ref, companies),
+        found = _cached(_picks, (own.slug if own is not None else None, own_ref, companies),
                         lambda: _find_allowed(config, own_ref, bots, companies))
-    if found is None:
-        maintenance_health().record_unconfigured(row, _skip_reason(own, companies))
-        return JobModel(None, guarded=True)
-    maintenance_health().clear(row)
-    return JobModel(found, guarded=True)
+    return JobModel(found, guarded=True), None if found else _skip_reason(own, companies)
 
 
 def _skip_reason(bot: Any, companies: frozenset[str]) -> str:

@@ -270,3 +270,125 @@ def test_a_model_the_caller_names_is_not_second_guessed(world, monkeypatch):
     svc = _service(world, monkeypatch, [])
     ref = world.picked()
     assert svc._get_background_client(ref, job="dream", bot_id="sam")[1] == ref
+
+
+# TASK-4776: a bot's jobs can run on its own model instead of the shared one.
+
+def _own(world, *slugs):
+    for slug in slugs:
+        world.store.set_value("bot", slug, "job_model_source", "own")
+
+
+def test_a_bot_set_to_its_own_model_uses_it_whatever_is_shared(world):
+    _own(world, "sam", "pat")
+    for ref in (world.picked(), world.chosen("haiku@anthropic-api"), "haiku@anthropic-api"):
+        assert world.serve(ref, "sam") == jm.JobModel("qwen@ollama-messages", guarded=True)
+        assert world.serve(ref, "pat") == jm.JobModel("flash@router", guarded=True)
+    world.store.set_value("bot", "sam", "job_model_source", "shared")
+    assert world.serve(world.setting(), "sam") == jm.JobModel("haiku@anthropic-api")
+
+
+def test_an_own_model_that_cannot_do_jobs_skips_them_and_says_why(world):
+    world.bots.append(CLAUDE_BOT)
+    _own(world, "kit")
+    ref = world.chosen()
+    assert world.serve(ref, "kit") == jm.JobModel(None, guarded=True)
+    assert "Kit's model uses a subscription sign-in" in world.rows()["job_model:kit"]
+    world.store.set_value("bot", "kit", "job_model_source", "shared")
+    assert world.serve(ref, "kit") == jm.JobModel(ref)
+    assert world.rows() == {}
+
+
+def test_a_bot_without_a_model_does_not_fall_back_to_the_shared_one(world):
+    world.bots.append(SimpleNamespace(slug="new", name="New", default_model=None, harness="chat"))
+    _own(world, "new", "gone")
+    assert jm.own_choice(world.config, "new")
+    assert world.serve(world.chosen(), "new") == jm.JobModel(None, guarded=True)
+    assert world.serve(world.setting(), "gone") == jm.JobModel(None, guarded=True)
+
+
+def test_an_own_model_has_no_backup(world, monkeypatch):
+    built = []
+    svc = _service(world, monkeypatch, built)
+    world.store.set_value("global", "*", "maintenance_model_fallback", "haiku@anthropic-api")
+    _own(world, "sam")
+    client, alias = svc._get_background_client(
+        world.chosen(), job="title", allow_fallback=True, bot_id="sam")
+    assert (alias, type(client).__name__) == ("qwen@ollama-messages", "MonitoredClient")
+    assert built == ["qwen"]
+
+
+def test_the_choice_is_refused_for_a_model_that_cannot_do_jobs(world, monkeypatch):
+    from fastapi import HTTPException
+
+    from llm_bawt.service.routes import settings as routes
+
+    world.bots.append(CLAUDE_BOT)
+    monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(config=world.config))
+
+    def write(slug, value, scope="bot"):
+        routes._validate_setting_writes(world.store.engine, [(scope, slug, "job_model_source", value)])
+
+    for slug, value in (("sam", "own"), ("kit", "shared"), ("kit", None), ("not-made-yet", "own")):
+        write(slug, value)
+    for bad in (("kit", "own"), ("sam", "mine"), ("*", "own", "global")):
+        with pytest.raises(HTTPException) as refused:
+            write(*bad)
+        assert refused.value.status_code == 400
+
+
+def test_the_bot_page_reads_both_options(world, monkeypatch):
+    from fastapi import HTTPException
+
+    from llm_bawt.service.routes import bot_job_model as route
+
+    world.bots.append(CLAUDE_BOT)
+    monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=world.config))
+    world.picked()
+    _own(world, "sam")
+    sam, kit = route.bot_job_model("sam"), route.bot_job_model("kit")
+    assert sam["choice"] == "own" and sam["own"] == {"ref": "qwen@ollama-messages", "name": "qwen", "problem": None}
+    assert sam["shared"]["ref"] == "qwen@ollama-messages"  # BawtHub's pick keeps a local bot local
+    assert kit["choice"] == "shared" and "subscription" in kit["own"]["problem"]
+    assert kit["shared"] == {"ref": "flash@router", "name": "flash", "problem": None}
+    with pytest.raises(HTTPException):
+        route.bot_job_model("nobody")
+
+
+def test_a_model_saved_for_summaries_gives_way_to_the_bots_own(world, monkeypatch):
+    from llm_bawt.service.history_summarizer import build_history_summarizer
+
+    asked = []
+
+    class Service:
+        config = SimpleNamespace(**vars(world.config), resolve_summarization_job=lambda: {"model": "tiny@ollama"},
+                                 resolve_context_budget=lambda _ref: (0, 0, 1000))
+
+        def _get_background_client(self, model_override=None, **options):
+            asked.append((model_override, options["allow_fallback"]))
+            return None, None
+
+    def build(**options):
+        build_history_summarizer(Service(), "sam", selects_sessions=False, **options)
+        return asked.pop()
+
+    monkeypatch.setattr("llm_bawt.service.history_summarizer.resolve_summarization_limits", lambda *_a: (1, 1),
+                        raising=False)
+    monkeypatch.setattr("llm_bawt.memory.summarization.HistorySummarizer", lambda *_a, **_k: SimpleNamespace())
+    saved = {"model": "haiku@anthropic-api"}
+    assert build(overrides=saved) == ("haiku@anthropic-api", False)
+    assert build() == ("tiny@ollama", True)
+    _own(world, "sam")
+    assert build(overrides=saved) == ("qwen@ollama-messages", True)
+    assert build(overrides=saved, model="flash@router") == ("flash@router", False)  # named for this run
+
+
+def test_pictures_for_a_bot_on_its_own_model_are_not_captioned():
+    from llm_bawt.media.assets import MediaAssetStore
+    from tests.support.stores import settings_store
+
+    store = settings_store()
+    store.set_value("bot", "sam", "job_model_source", "own")
+    assets = MediaAssetStore.__new__(MediaAssetStore)
+    assets.engine = store.engine
+    assert [assets._own_job_model(bot) for bot in ("sam", "Sam", "pat", None)] == [True, True, False, False]

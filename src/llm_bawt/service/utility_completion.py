@@ -122,14 +122,15 @@ def _complete_utility(
 
     Ordinary utility behavior is preserved. The bounded contract additionally
     requires a transport-bounded client, disables retries, validates model budgets
-    and sanitizes failures. Model selection is the global maintenance setting
-    unless an ordinary utility caller explicitly supplies a catalog model.
+    and sanitizes failures. Model selection is the bot's own choice, else the global
+    maintenance setting, unless a caller explicitly supplies a catalog model.
     """
     from ..runtime_settings import resolve_job_model
+    from .jobs.job_model import own_choice
     from .maintenance_fallback import served_model
 
     service = get_service()
-    requested_model = request.model or resolve_job_model(service.config, "maintenance_model")
+    requested_model = request.model or own_choice(service.config, bot_id) or resolve_job_model(service.config, "maintenance_model")
     # Health rows and logs name the real caller: a 3 s dictation cleanup is
     # not recall (TASK-3285). Recall keeps its established job name.
     if timeout_seconds is None:

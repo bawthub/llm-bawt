@@ -87,6 +87,7 @@ async def prepare_stream_request_attachments(
                             original_mime=mime,
                             source="chat_upload",
                             owner_user_id=user_id,
+                            for_bot=getattr(request, "bot_id", None),
                         )
                         attachments_to_persist.append(
                             {"asset_id": asset.id, "kind": "image"}

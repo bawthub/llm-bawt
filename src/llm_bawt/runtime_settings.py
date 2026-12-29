@@ -881,6 +881,14 @@ class RuntimeSettingsResolver:
         return configured_default(self.config, key)
 
 
+def uses_own_job_model(store: "RuntimeSettingsStore", bot_id: str | None) -> bool:
+    """Whether the user set this bot's background jobs to run on the bot's own model (TASK-4776)."""
+    from .setting_definitions import JOB_MODEL_OWN, JOB_MODEL_SOURCE
+
+    slug = (bot_id or "").strip().lower()
+    return bool(slug) and store.get_value("bot", slug, JOB_MODEL_SOURCE) == JOB_MODEL_OWN
+
+
 def resolve_job_model(config: Config, key: str) -> str | None:
     """Resolve a background-job model alias from the GLOBAL runtime setting.
 

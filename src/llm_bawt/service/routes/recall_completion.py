@@ -76,14 +76,14 @@ class RecallCompletionRunner:
     def schema(self, request: RecallCompletionRequest) -> dict:
         return SYNTHESIS_SCHEMA
 
-    def model(self) -> str | None:
-        """A model of this caller's own; None is the maintenance model and its backup."""
+    def model(self, bot_id: str | None) -> str | None:
+        """A model of this caller's own; None is what does the bot's background jobs."""
         return None
 
     def _complete(self, request: RecallCompletionRequest) -> dict[str, str]:
         response = complete_utility(
             RawCompletionRequest(prompt=request.prompt, system=request.system,
-                                 max_tokens=request.max_tokens, temperature=0.0, model=self.model()),
+                                 max_tokens=request.max_tokens, temperature=0.0, model=self.model(request.usage_bot_id)),
             timeout_seconds=COMPLETION_TIMEOUT_SECONDS, caller=self.caller, bot_id=request.usage_bot_id,
             response_schema=self.schema(request),
         )

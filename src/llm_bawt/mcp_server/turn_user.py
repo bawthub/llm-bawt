@@ -21,6 +21,15 @@ def current_user_id() -> str:
     return (caller.user_id if caller else None) or default_user_id()
 
 
+def current_bot_id() -> str | None:
+    """The verified calling bot, if there is one."""
+    try:
+        caller = matching_caller()
+    except BotAccessError:
+        return None
+    return caller.bot_id if caller else None
+
+
 def current_private_session() -> str | None:
     """The private session the calling turn runs in, whose files must end with
     it (TASK-4167). None for an ordinary turn or a client without one. Raises

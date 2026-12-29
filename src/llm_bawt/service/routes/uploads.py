@@ -451,6 +451,7 @@ async def upload_asset(
                 filename=filename,
                 kind=kind,
                 private_bot_id=private_bot_id,
+                for_bot=target_bot or maker or None,
                 private_session=private_session,
             )
     except ValueError as e:

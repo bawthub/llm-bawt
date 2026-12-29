@@ -143,7 +143,7 @@ def _cached(key: str) -> dict[str, Any] | None:
 def _store_result(result: dict[str, Any], *, key: str, filename: str, owner: str | None) -> dict[str, Any]:
     from llm_bawt.media import get_media_store
 
-    from .turn_user import current_private_session
+    from .turn_user import current_bot_id, current_private_session
 
     store = get_media_store()
     private_session = current_private_session()
@@ -152,7 +152,7 @@ def _store_result(result: dict[str, Any], *, key: str, filename: str, owner: str
         entry: dict[str, Any] = {"index": index, "page": figure.get("page"), "caption": figure.get("caption")}
         if figure.get("png_base64"):
             asset = store.upload(base64.b64decode(figure["png_base64"]), "image/png", _SOURCE, owner,
-                                 private_session=private_session)
+                                 private_session=private_session, for_bot=current_bot_id())
             entry.update(_links(asset.id, "image"))
         figures.append(entry)
 

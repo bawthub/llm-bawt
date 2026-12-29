@@ -12,6 +12,7 @@ from ..models.message import Message
 from ..profiles import EntityType
 from ..runtime_settings import resolve_job_model
 from .dependencies import get_profile_manager
+from .jobs.job_model import own_choice
 from .logging import get_service_logger
 from .schemas import ProfileSummaryRegenerated
 from .state_events import PROFILE_SUMMARY, mark
@@ -62,14 +63,15 @@ def regenerate_summary(service, entity_type: EntityType, entity_id: str) -> Prof
         facts = manager.get_profile_summary(entity_type, snapshot.entity_id, use_summary=False)
         if not facts:
             raise HTTPException(409, "There are no saved profile details to summarize yet.")
-        requested_model = resolve_job_model(service.config, "profile_maintenance_model") or resolve_job_model(
-            service.config, "maintenance_model"
-        )
+        bot_id = snapshot.entity_id if entity_type == EntityType.BOT else None
+        requested_model = (own_choice(service.config, bot_id)
+                           or resolve_job_model(service.config, "profile_maintenance_model")
+                           or resolve_job_model(service.config, "maintenance_model"))
         if not requested_model:
             raise HTTPException(503, "No profile summary model is configured.")
         client, _ = service._get_background_client(
             model_override=requested_model, job="profile_summary", allow_fallback=True,
-            bot_id=snapshot.entity_id if entity_type == EntityType.BOT else None,
+            bot_id=bot_id,
         )
         if client is None:
             raise HTTPException(503, "The configured profile summary model is unavailable.")

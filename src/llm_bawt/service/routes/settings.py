@@ -33,6 +33,8 @@ from ...bot_create_transaction import BotCreateTransaction
 from ...setting_definitions import (
     AGENT_COMPACT_SIZE,
     AGENT_COMPACT_SIZE_MIN,
+    JOB_MODEL_OWN,
+    JOB_MODEL_SOURCE,
     SETTING_DEFINITIONS,
     STORAGE_RUNTIME_SETTING,
 )
@@ -188,6 +190,19 @@ def _refuse_compact_size(engine, scope_type: str, slug: str, value: object, conn
             f"Compact size can't be more than {model.size:,} tokens: that is all {model.name} can hold."))
 
 
+def _refuse_job_model_source(scope_type: str, slug: str, value: object) -> None:
+    """Refuse running a bot's background jobs on its own model when that model can't do them."""
+    from ..jobs.job_model import bot_model, own_model_problem
+
+    if scope_type != "bot":
+        raise HTTPException(status_code=400, detail=(
+            "This is set per bot. The shared job model is maintenance_model."))
+    config = get_service().config
+    # A bot being created isn't readable yet; a model that can't do jobs shows on its health row.
+    if value == JOB_MODEL_OWN and bot_model(config, slug)[0] and (problem := own_model_problem(config, slug)):
+        raise HTTPException(status_code=400, detail=f"{problem}. Keep the shared job model, or change the bot's model.")
+
+
 def _validate_setting_writes(engine, writes: list[tuple[str, str, str, object]], *, conn=None) -> None:
     """Refuse a setting write that a feature gate forbids, before anything is stored.
 
@@ -206,6 +221,8 @@ def _validate_setting_writes(engine, writes: list[tuple[str, str, str, object]],
     for scope_type, scope_id, key, value in writes:
         if key == AGENT_COMPACT_SIZE:
             _refuse_compact_size(engine, scope_type, scope_id, value, conn)
+        if key == JOB_MODEL_SOURCE:
+            _refuse_job_model_source(scope_type, scope_id, value)
         if key in RETIRED_BALANCE_SETTINGS:
             # One writer for API credit: the per-provider counter (TASK-1461).
             raise HTTPException(status_code=400, detail="Set API balances with PUT /v1/usage/{provider}/balance")

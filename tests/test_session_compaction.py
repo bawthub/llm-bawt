@@ -209,17 +209,17 @@ def test_only_compacting_chat_bots_leave_live_threads_to_turn_end(monkeypatch):
     import llm_bawt.memory.session_compaction as sc
 
     config = SimpleNamespace(resolve_context_budget=lambda ref: (0, 0, 100_000))
-    monkeypatch.setattr(sc, "compaction_model_configured", lambda cfg: True)
+    monkeypatch.setattr(sc, "compaction_model_configured", lambda cfg, bot: True)
     monkeypatch.setattr(sc, "live_thread_ids", lambda engine, bot: {"live"})
     summarizer = SimpleNamespace(_backend=SimpleNamespace(engine=None), bot_id="sample")
-    chat = SimpleNamespace(bot_type="chat", endpoint_id=None, default_model="m")
-    agent = SimpleNamespace(bot_type="agent", endpoint_id=None, default_model="m")
+    chat = SimpleNamespace(slug="sample", bot_type="chat", endpoint_id=None, default_model="m")
+    agent = SimpleNamespace(slug="sample", bot_type="agent", endpoint_id=None, default_model="m")
 
     assert bot_compacts(config, chat, _settings())
     assert job_skipped_threads(config, chat, _settings(), summarizer) == {"live"}
     assert job_skipped_threads(config, agent, _settings(), summarizer) == set()
     assert job_skipped_threads(config, chat, _settings(threshold=0), summarizer) == set()
-    monkeypatch.setattr(sc, "compaction_model_configured", lambda cfg: False)
+    monkeypatch.setattr(sc, "compaction_model_configured", lambda cfg, bot: False)
     assert job_skipped_threads(config, chat, _settings(), summarizer) == set()
 
 

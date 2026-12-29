@@ -253,6 +253,7 @@ class MediaStore:
         replace_key: str | None = None,
         private_bot_id: str | None = None,
         private_session: str | None = None,
+        for_bot: str | None = None,
     ) -> MediaAsset:
         """Prepare, deduplicate, and persist an upload of any kind.
 
@@ -266,6 +267,8 @@ class MediaStore:
         ``private_bot_id`` keeps a private bot's picture to that bot: its own
         row and blobs, whoever else stored the same bytes. With both, the
         picture is that bot's and still ends with the session.
+
+        ``for_bot`` is the bot that sees the picture; it decides whether one is captioned.
 
         ``kind`` defaults to :func:`kind_for_mime` — the four Pillow-safe
         image MIMEs take the normalising image pipeline, everything else is
@@ -299,7 +302,7 @@ class MediaStore:
             return self._store_own_copy(
                 prepared, strategy, original_mime, f"{PRIVATE_PREFIX}{private_session}/",
                 source=source, owner_user_id=owner_user_id, filename=filename, expires_at=expires_at,
-                private_bot_id=private_bot_id)
+                private_bot_id=private_bot_id, for_bot=for_bot)
         if replace_key is not None:
             # Internal opt-in, never accepted from the public upload route.
             # Namespace prevents overwriting immutable content-addressed blobs.
@@ -390,6 +393,7 @@ class MediaStore:
                 kind=strategy.name,
                 filename=filename,
                 private_bot_id=private_bot_id,
+                for_bot=for_bot,
             )
             return _row_to_asset(row)
 
