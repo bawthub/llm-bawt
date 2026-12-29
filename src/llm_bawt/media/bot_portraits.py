@@ -19,10 +19,19 @@ from .asset_kinds import model_image
 MIME = "image/webp"
 
 
+def version_tag(sha256: str) -> str:
+    return sha256[:12]
+
+
 @dataclass(frozen=True)
 class BotPortrait:
     image: bytes
     sha256: str
+
+    @property
+    def version(self) -> str:
+        """The short tag the bot list carries; it changes with the picture."""
+        return version_tag(self.sha256)
 
     def data_url(self) -> str:
         return f"data:{MIME};base64,{base64.b64encode(self.image).decode('ascii')}"
@@ -52,15 +61,17 @@ class BotPortraitStore:
             """), {"bot": bot_id, "image": image, "sha": portrait.sha256})
         return portrait
 
-    def undo(self, bot_id: str) -> bool:
-        """Swap back to the portrait the current one replaced; False when there is none."""
+    def undo(self, bot_id: str) -> str | None:
+        """Swap back to the portrait the current one replaced and return its version; None when there is none."""
         with self.engine.begin() as conn:
-            return conn.execute(text("""
+            sha256 = conn.execute(text("""
                 UPDATE bot_portraits
                 SET image = previous_image, sha256 = previous_sha256,
                     previous_image = image, previous_sha256 = sha256, updated_at = CURRENT_TIMESTAMP
                 WHERE bot_id = :bot AND previous_image IS NOT NULL
-            """), {"bot": bot_id}).rowcount > 0
+                RETURNING sha256
+            """), {"bot": bot_id}).scalar()
+        return version_tag(sha256) if sha256 else None
 
     def get(self, bot_id: str) -> BotPortrait | None:
         with self.engine.connect() as conn:
@@ -76,7 +87,7 @@ class BotPortraitStore:
     def versions(self) -> dict[str, str]:
         """Every bot that has a portrait, with a short tag that changes with the picture."""
         with self.engine.connect() as conn:
-            return {row.bot_id: row.sha256[:12]
+            return {row.bot_id: version_tag(row.sha256)
                     for row in conn.execute(text("SELECT bot_id, sha256 FROM bot_portraits"))}
 
     def saved_at(self, bot_id: str) -> float | None:

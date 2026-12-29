@@ -105,17 +105,19 @@ def _data_url(raw, mime="image/png"):
 def test_the_profile_page_can_set_see_and_remove_it(api):
     url = "/v1/profiles/bot/Pixel/portrait"
     assert api.get(url).status_code == 404
-    assert api.put(url, json=_data_url(picture())).status_code == 200
+    saved = api.put(url, json=_data_url(picture())).json()
+    assert saved["ok"] and saved["portrait"]
     seen = api.get(url)
     assert seen.headers["content-type"] == "image/webp" and seen.headers["cache-control"] == "no-store"
     assert api.post(f"{url}/undo").status_code == 409
-    api.put(url, json=_data_url(picture("blue")))
-    assert api.post(f"{url}/undo").json() == {"ok": True}
+    blue = api.put(url, json=_data_url(picture("blue"))).json()["portrait"]
+    assert api.post(f"{url}/undo").json() == saved
     assert api.get(url).content == seen.content
-    assert api.delete(url).json() == {"ok": True}
+    assert api.delete(url).json() == {"ok": True, "portrait": None}
     assert api.get(url).status_code == 404
-    # Two saves, an undo and a removal: every open window hears of each.
-    assert [call.args[1] for call in api.told.await_args_list] == ["pixel"] * 4
+    # Two saves, an undo and a removal: every open window is given the version of each.
+    assert [(call.args[1], call.kwargs) for call in api.told.await_args_list] == [
+        ("pixel", {"portrait": version}) for version in (saved["portrait"], blue, saved["portrait"], None)]
 
 
 def test_what_is_not_a_picture_or_a_bot_is_refused(api, monkeypatch):

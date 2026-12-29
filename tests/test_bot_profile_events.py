@@ -71,3 +71,12 @@ def test_committed_profile_write_does_not_fail_when_event_transport_does(failure
         publish_global_config_event=AsyncMock(side_effect=failure)
     )
     asyncio.run(settings._publish_bot_profile_changed(SimpleNamespace(_redis_subscriber=sub), "al"))
+
+
+@pytest.mark.parametrize("portrait", ["abc123", None])
+def test_a_portrait_change_carries_its_version_and_a_removal_says_so(monkeypatch, portrait):
+    monkeypatch.setattr(settings, "_identity_for_event", lambda *_: None)
+    sub = SimpleNamespace(publish_global_config_event=AsyncMock(return_value="1-0"))
+    asyncio.run(settings._publish_bot_profile_changed(SimpleNamespace(_redis_subscriber=sub), "al", portrait=portrait))
+    sub.publish_global_config_event.assert_awaited_once_with(
+        {"_type": "bot_profile_changed", "bot_id": "al", "portrait": portrait})

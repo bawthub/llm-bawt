@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timezone
+from types import EllipsisType
 
 from sqlalchemy import func, or_, text
 from sqlmodel import Session, select
@@ -363,13 +364,16 @@ def _identity_for_event(service, slug: str) -> dict[str, object] | None:
 
 
 async def _publish_bot_profile_changed(service, slug: str, runtime: dict[str, object] | None = None,
-                                       *, renamed_from: str | None = None) -> None:
+                                       *, renamed_from: str | None = None,
+                                       portrait: str | None | EllipsisType = ...) -> None:
     """Notify open UI windows after the database write and cache reload succeed.
 
     ``runtime`` is how the bot now runs (:func:`runtime_snapshot`), sent by a
     profile save so an open bot editor follows it without a refetch.
     ``renamed_from`` is the ID the bot had until now (TASK-4564); ``identity`` is
-    its name, voice and coming ID, for an open editor. A person who can't see
+    its name, voice and coming ID, for an open editor. ``portrait`` is sent when
+    only the portrait changed: its new version, None once removed, so windows
+    update the bot list without reading it again. A person who can't see
     the bot gets none of this event (``viewer/projection.py``).
     """
     subscriber = service._redis_subscriber
@@ -383,6 +387,7 @@ async def _publish_bot_profile_changed(service, slug: str, runtime: dict[str, ob
             **({"identity": identity} if identity else {}),
             **({"runtime": runtime} if runtime is not None else {}),
             **({"renamed_from": renamed_from} if renamed_from else {}),
+            **({"portrait": portrait} if portrait is not ... else {}),
         })
         if stream_id is None:
             logger.warning("Bot profile changed for %s but the event was not published", slug)

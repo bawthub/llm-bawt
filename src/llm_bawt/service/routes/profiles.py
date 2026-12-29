@@ -349,12 +349,12 @@ def put_bot_portrait(slug: str, body: PortraitUpload, request: Request, after: B
     if len(raw) > MAX_RAW_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Pick a picture under 15 MB.")
     try:
-        portrait_store(get_service().config).save(bot_id, raw)
+        version = portrait_store(get_service().config).save(bot_id, raw).version
     except ValueError as e:
         raise HTTPException(status_code=415, detail="That file isn't a picture we can read. "
                                                     "Use a JPEG, PNG, GIF or WebP.") from e
-    after.add_task(_publish_bot_profile_changed, get_service(), bot_id)
-    return {"ok": True}
+    after.add_task(_publish_bot_profile_changed, get_service(), bot_id, portrait=version)
+    return {"ok": True, "portrait": version}
 
 
 @router.post("/v1/profiles/bot/{slug}/portrait/undo", tags=["Profiles"])
@@ -363,10 +363,11 @@ def undo_bot_portrait(slug: str, request: Request, after: BackgroundTasks):
     from ...media.bot_portraits import portrait_store
 
     bot_id = _portrait_bot(slug, request)
-    if not portrait_store(get_service().config).undo(bot_id):
+    version = portrait_store(get_service().config).undo(bot_id)
+    if version is None:
         raise HTTPException(status_code=409, detail="There is no earlier portrait to go back to")
-    after.add_task(_publish_bot_profile_changed, get_service(), bot_id)
-    return {"ok": True}
+    after.add_task(_publish_bot_profile_changed, get_service(), bot_id, portrait=version)
+    return {"ok": True, "portrait": version}
 
 
 @router.delete("/v1/profiles/bot/{slug}/portrait", tags=["Profiles"])
@@ -376,8 +377,8 @@ def delete_bot_portrait(slug: str, request: Request, after: BackgroundTasks):
 
     bot_id = _portrait_bot(slug, request)
     removed = portrait_store(get_service().config).delete(bot_id)
-    after.add_task(_publish_bot_profile_changed, get_service(), bot_id)
-    return {"ok": removed}
+    after.add_task(_publish_bot_profile_changed, get_service(), bot_id, portrait=None)
+    return {"ok": removed, "portrait": None}
 
 
 @router.patch("/v1/profiles/attribute/{attribute_id}", response_model=UserProfileAttribute, tags=["Profiles"])
