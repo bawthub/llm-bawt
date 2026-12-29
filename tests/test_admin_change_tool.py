@@ -12,6 +12,7 @@ from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY, mint_mcp_call_co
 from cryptography.fernet import Fernet
 
 from llm_bawt import task_turn_context as turn_codec
+from llm_bawt.approvals.gated_titles import gated_effect
 from llm_bawt.mcp_server import admin_change_tools as tools
 from llm_bawt.mcp_server import task_association
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP, ApprovedCallerContext
@@ -170,6 +171,44 @@ def test_calls_that_differ_never_read_the_same():
               card({'value: "x"\nbody b': 1}), card({"value": "x", "b": 1})]
     assert len(set(cards)) == len(cards)
     assert "body value: null\n" in cards[0] and 'body value: "null"\n' in cards[1]
+
+
+def test_a_card_says_what_cannot_be_undone(desk):
+    path = "/v1/history?bot_id=openbot&user_id=exampleuser"
+    # The route acts on the bot in the query, so one in the body can't rename the card.
+    card = desk.ask({"method": "DELETE", "path": path, "body": {"bot_id": "otherbot"}})
+    kept = desk.store.rows[-1][1]
+    assert card["status"] == "approval_required" and kept["subject"] == "Delete all chat messages with openbot"
+    assert "\nThis can't be undone. Your whole chat with openbot: Every message" in kept["prompt"]
+    assert gated_effect("admin_change", kept["tool_arguments"])["action"] == "Delete messages"
+
+
+@pytest.mark.parametrize("method, path, kind", [
+    ("GET", "/api/clog", "read"),
+    ("DELETE", "/api/clog", "irreversible"),
+    ("DELETE", "/v1/history/m1?bot_id=openbot", "change"),
+    ("DELETE", "/v1/memory/companion/moments/m1?bot_id=openbot", "change"),
+    ("POST", "/v1/turn-logs/t1/wipe", "irreversible"),
+    ("POST", "/v1/memory/companion/update/u1/discard?bot_id=openbot", "irreversible"),
+    ("POST", "/v1/memory/companion/update/u1/apply?bot_id=openbot", "change"),
+    ("DELETE", "/api/v1/tts/admin/voices/pocket/v1", "irreversible"),
+    ("DELETE", "/api/v1/tts/admin/voices/other/v1", "change"),
+    ("PUT", "/api/v1/tts/admin/voices/pocket/v1", "change"),
+    ("PUT", "/api/preferences/slash-commands/c1", "change"),
+    ("DELETE", "/api/preferences/slash-commands/c1", "irreversible"),
+    ("POST", "/api/system/name-service/names/i1/release", "irreversible"),
+    ("DELETE", "/api/system/name-service/names/i1", "irreversible"),
+])
+def test_each_call_is_a_read_a_change_or_irreversible(method, path, kind):
+    effect = gated_effect("admin_change", {"method": method, "path": path})
+    assert effect["kind"] == kind
+    assert "?" not in "".join(effect.values())
+    assert (set(effect) == {"kind", "action", "target", "consequence"}) == (kind == "irreversible")
+
+
+def test_a_call_it_cannot_describe_is_never_called_safe():
+    assert gated_effect("admin_change", {"method": "PUT", "path": "/v1/not-open"}) is None
+    assert gated_effect("admin_change", {"method": "GET", "path": "//example.org/x"}) is None
 
 
 @pytest.mark.parametrize("reply, status", [

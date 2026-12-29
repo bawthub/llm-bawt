@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any, Literal
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
@@ -72,19 +72,33 @@ def _fields(source: str, fields: Iterable[tuple[str, Any]]) -> list[str]:
     return [f"{source} {named(name)}: {_shown(value)}" for name, value in fields]
 
 
-def title(arguments: dict[str, Any]) -> str:
+def _described(describe: Callable[[str, str, dict[str, Any]], Any], arguments: dict[str, Any]) -> Any:
+    """``describe`` the call; None when its path can't be read."""
     try:
         path, query = _split(str(arguments.get("path") or ""))
     except ValueError:
-        return ""
+        return None
     body = arguments.get("body")
-    return bot_admin_access.title_for(str(arguments.get("method") or ""), path,
-                                      {**dict(query), **(body if isinstance(body, dict) else {})})
+    fields = {**dict(query), **(body if isinstance(body, dict) else {})}
+    # Routes that act on a bot read it from the query, so a bot_id in the body must not name another.
+    fields |= {name: value for name, value in query if name == "bot_id"}
+    return describe(str(arguments.get("method") or ""), path, fields)
+
+
+def title(arguments: dict[str, Any]) -> str:
+    return _described(bot_admin_access.title_for, arguments) or ""
+
+
+def effect(arguments: dict[str, Any]) -> dict[str, str] | None:
+    return _described(bot_admin_access.effect_for, arguments)
 
 
 def prompt(arguments: dict[str, Any]) -> str:
     path, query = _split(arguments["path"])
     lines = [f"{title(arguments)}?"]
+    does = effect(arguments) or {}
+    if does.get("kind") == "irreversible":
+        lines.append(f"This can't be undone. {does['target']}: {does['consequence']}")
     body = arguments["body"]
     lines += _fields("query", query)
     lines += ["body: {}"] if body == {} else _fields("body", (body or {}).items())

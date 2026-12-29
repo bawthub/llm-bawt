@@ -54,6 +54,20 @@ SEG = "[^/]+"
 
 
 @dataclass(frozen=True)
+class Loss:
+    """What a call destroys or gives away for good, in the approval card's words.
+
+    For things people made or said that BawtHub keeps no copy of, and names others
+    can take. A setting that can be entered again is an ordinary change.
+    """
+    #: The approve button: what happens, not "Approve".
+    action: str
+    #: Exactly what it happens to. Slots are filled as in ``Rule.titles``.
+    target: str
+    consequence: str
+
+
+@dataclass(frozen=True)
 class Rule:
     methods: tuple[str, ...]
     pattern: re.Pattern[str]
@@ -72,6 +86,9 @@ class Rule:
     user_in: str | None = None
     #: The body is a file upload, so its fields aren't checked.
     upload: bool = False
+    #: Set when the call can't be undone. Read the handler before deciding:
+    #: some DELETEs keep a copy and some POSTs don't.
+    loss: Loss | None = None
 
 
 def _rule(methods: str, path: str, titles: str, **options) -> Rule:
@@ -131,7 +148,10 @@ RULES: tuple[Rule, ...] = (
           "Change access to computer {computer}|Remove access to computer {computer}"),
     _rule("POST", f"/v1/ops/host-access/{_seg('computer')}/confirm-host-key", "Trust the key of computer {computer}"),
     # Messages, memory, summaries and turn wipe.
-    _rule("DELETE", "/v1/history", "Delete all chat messages with {bot_id}", scope="bot", user_in="query"),
+    _rule("DELETE", "/v1/history", "Delete all chat messages with {bot_id}", scope="bot", user_in="query",
+          loss=Loss("Delete messages", "Your whole chat with {bot_id}",
+                    "Every message and summary in it is deleted for good. If {bot_id} is private, "
+                    "the pictures it made for you also leave Studio.")),
     _rule("DELETE", f"/v1/history/{SEG}", "Delete one chat message with {bot_id}", scope="bot", user_in="query"),
     _rule("POST", "/v1/memory/forget", "Make {bot_id} forget messages", scope="bot", user_in="body"),
     _rule("POST", "/v1/memory/restore", "Bring back messages {bot_id} forgot", scope="bot", user_in="query"),
@@ -140,8 +160,10 @@ RULES: tuple[Rule, ...] = (
     _rule("POST", "/v1/memory/companion/update", "Update {bot_id}'s memories", scope="bot", user_in="query"),
     _rule("POST", f"/v1/memory/companion/update/{SEG}/apply", "Keep the update to {bot_id}'s memories",
           scope="bot", user_in="query"),
-    _rule("POST", f"/v1/memory/companion/update/{SEG}/discard", "Throw away the update to {bot_id}'s memories",
-          scope="bot", user_in="query"),
+    _rule("POST", f"/v1/memory/companion/update/{_seg('update')}/discard", "Throw away the update to {bot_id}'s memories",
+          scope="bot", user_in="query",
+          loss=Loss("Discard update", "Memory update {update} of {bot_id}",
+                    "The memory changes waiting in it are dropped, and those messages aren't read for memories again.")),
     _rule("POST", f"/v1/memory/companion/moments/{SEG}/(?:restore|revert)", "Bring back one of {bot_id}'s memories",
           scope="bot", user_in="query"),
     # Deleting a memory for good stays with the person.
@@ -149,7 +171,10 @@ RULES: tuple[Rule, ...] = (
     _rule("POST", "/v1/history/summarize", "Summarize the chat with {bot_id}", scope="bot"),
     _rule("POST", "/v1/history/summarize/rebuild", "Rebuild the chat summaries of {bot_id}", scope="bot"),
     _rule("DELETE", f"/v1/history/summary/{SEG}", "Delete one chat summary of {bot_id}", scope="bot"),
-    _rule("POST", f"/v1/turn-logs/{_seg('turn')}/wipe", "Wipe one turn from a chat", scope="turn"),
+    _rule("POST", f"/v1/turn-logs/{_seg('turn')}/wipe", "Wipe one turn from a chat", scope="turn",
+          loss=Loss("Wipe turn", "Turn {turn}",
+                    "Its messages, reply and tool calls are deleted for good, with the summaries and memories "
+                    "made from them.")),
     # Names of bot secrets, never their values.
     _rule("GET", "/v1/internal/bot-secrets", "See the names of saved secrets, not the secrets"),
     # The user's own preferences, per-chat voice picks included.
@@ -168,7 +193,9 @@ RULES: tuple[Rule, ...] = (
     _rule("GET", "/api/preferences/look-at", "See your Look at list"),
     _rule("POST", f"/api/preferences/look-at/{SEG}/dismiss", "Change one item on your Look at list"),
     _rule("GET POST", "/api/preferences/slash-commands", "See your slash commands|Add a slash command"),
-    _rule("PUT DELETE", f"/api/preferences/slash-commands/{SEG}", "Change a slash command|Remove a slash command"),
+    _rule("PUT", f"/api/preferences/slash-commands/{SEG}", "Change a slash command"),
+    _rule("DELETE", f"/api/preferences/slash-commands/{_seg('command')}", "Remove a slash command",
+          loss=Loss("Delete command", "Slash command {command}", "Its text is deleted and BawtHub keeps no copy.")),
     # What a saved avatar outfit is described as. Bots choose outfits by it
     # (TASK-3891); how the outfit looks stays with a person.
     _rule("GET", "/api/avatar/presets", "See your saved avatar outfits"),
@@ -176,6 +203,11 @@ RULES: tuple[Rule, ...] = (
     # Voice server settings and the voice list.
     _rule("GET", "/api/v1/tts/admin/(?:capabilities|config)", "See the voice settings"),
     _rule("PATCH", f"/api/v1/tts/admin/settings/{_seg('engine')}", 'Change the settings of the voice engine "{engine}"'),
+    # A Pocket voice is a copied recording; other engines' voices can be added again.
+    _rule("DELETE", f"/api/v1/tts/admin/voices/(?P<engine>pocket)/{_seg('voice')}",
+          'Remove the {engine} voice "{voice}"',
+          loss=Loss("Delete voice", 'The copied voice "{voice}"',
+                    "Its recording is deleted for good, unless another saved voice uses the same one.")),
     _rule("PUT DELETE", f"/api/v1/tts/admin/voices/{_seg('engine')}/{_seg('voice')}",
           'Save the {engine} voice "{voice}"|Remove the {engine} voice "{voice}"'),
     _rule("GET", "/api/v1/tts/admin/pocket/voices", "See the copied voices"),
@@ -193,10 +225,16 @@ RULES: tuple[Rule, ...] = (
     _rule("POST", f"/api/system/name-service/names/{_seg('address')}/suspend", 'Suspend the address "{address}"'),
     _rule("POST", f"/api/system/name-service/names/{_seg('address')}/restore", 'Bring back the address "{address}"'),
     _rule("POST", f"/api/system/name-service/names/{_seg('address')}/release",
-          'Free the address "{address}" for anyone to take'),
-    _rule("DELETE", f"/api/system/name-service/names/{_seg('address')}", 'Delete the address "{address}"'),
+          'Free the address "{address}" for anyone to take',
+          loss=Loss("Release address", "Address {address}",
+                    "It stops working now, and someone else can claim it.")),
+    _rule("DELETE", f"/api/system/name-service/names/{_seg('address')}", 'Delete the address "{address}"',
+          loss=Loss("Delete address", "Address {address}",
+                    "It stops working now and can't be brought back.")),
     # Browser logs, house previews and the freeze.
-    _rule("GET DELETE", "/api/clog", "Read the browser logs|Clear the browser logs"),
+    _rule("GET", "/api/clog", "Read the browser logs"),
+    _rule("DELETE", "/api/clog", "Clear the browser logs",
+          loss=Loss("Clear logs", "All browser logs", "The logs collected so far are deleted for good.")),
     _rule("GET", f"/api/campus/houses/{_seg('house')}/preview", 'Open the preview of "{house}"'),
     _rule("GET POST", "/api/system/freeze", "See whether bots are paused|Pause the bots"),
     _rule("POST", f"/api/system/freeze/{SEG}/thaw", "Let paused bots work again"),
@@ -269,16 +307,35 @@ def title_for(method: str, path: str, fields: Mapping[str, object]) -> str:
     if found is None:
         return ""
     rule, match = found
-    known = {**fields, **match.groupdict()}
+    return _filled(rule.titles[rule.methods.index(method.upper())], {**fields, **match.groupdict()}, 60)
 
+
+def effect_for(method: str, path: str, fields: Mapping[str, object]) -> dict[str, str] | None:
+    """What the call does to the install, for the approval card; None when bots can't make it.
+
+    ``kind`` is "read", "change" or "irreversible"; the last also says what the
+    button does (``action``), to exactly what (``target``) and the ``consequence``.
+    """
+    found = find_rule(method, path)
+    if found is None:
+        return None
+    rule, match = found
+    if rule.loss is None:
+        return {"kind": "read" if method.upper() in SAFE_METHODS else "change"}
+    known = {**fields, **match.groupdict()}
+    return {"kind": "irreversible", "action": rule.loss.action, "target": _filled(rule.loss.target, known),
+            "consequence": _filled(rule.loss.consequence, known)}
+
+
+def _filled(words: str, known: Mapping[str, object], longest: int | None = None) -> str:
     def fill(slot: re.Match[str]) -> str:
         value = known.get(slot[1])
         shown = str(value) if isinstance(value, (str, int, float)) else "?"
         # Quotes and invisible characters could make the line read differently.
         shown = "".join(c for c in shown if c.isprintable()).replace('"', "'")
-        return shown if len(shown) <= 60 else shown[:59] + "…"
+        return shown if longest is None or len(shown) <= longest else shown[:longest - 1] + "…"
 
-    return re.sub(r"\{(\w+)\}", fill, rule.titles[rule.methods.index(method.upper())])
+    return re.sub(r"\{(\w+)\}", fill, words)
 
 
 def ask_first(method: str, path: str) -> HTTPException | None:
@@ -381,5 +438,5 @@ def authorize(turn: TaskTurnContext, method: str, path: str,
         record_call(bot_id=turn.bot_id, user_id=turn.user_id, turn_id=turn.turn_id, method=method, path=path)
 
 
-__all__ = ["RULES", "SETTING_KEY", "ask_first", "authorize", "check", "find_rule", "is_enabled", "recent_calls",
+__all__ = ["RULES", "SETTING_KEY", "ask_first", "authorize", "check", "effect_for", "find_rule", "is_enabled", "recent_calls",
            "record_call", "set_enabled", "title_for"]

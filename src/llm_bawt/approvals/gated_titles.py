@@ -67,4 +67,16 @@ def gated_title(tool_name: str, arguments: Any) -> str:
     return title if len(title) <= _MAX else title[:_MAX - 1] + "…"
 
 
-__all__ = ["gated_title"]
+def gated_effect(tool_name: str, arguments: Any) -> dict[str, str] | None:
+    """Whether an ``admin_change`` call reads, changes or can't be undone (``effect_for``).
+
+    None for any other tool, and for a call that can't be described: not known, never "safe".
+    """
+    if tool_name != "admin_change" or not isinstance(arguments, dict):
+        return None
+    from ..mcp_server.admin_change_tools import effect
+
+    return effect(arguments)
+
+
+__all__ = ["gated_effect", "gated_title"]

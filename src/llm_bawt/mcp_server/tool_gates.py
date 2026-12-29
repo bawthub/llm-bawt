@@ -16,7 +16,7 @@ from typing import Any
 
 from agent_bridge.mcp_call_context import canonical_invocation_hash
 
-from ..approvals.gated_titles import gated_title
+from ..approvals.gated_titles import gated_effect, gated_title
 
 
 class GateRefused(Exception):
@@ -192,7 +192,7 @@ def record_gate(store, name: str, arguments: dict[str, Any], caller_context: dic
             "tool_use_id": row.tool_use_id, "turn_id": row.turn_id,
             "trigger_message_id": row.trigger_message_id, "bot_id": row.bot_id,
             "user_id": row.user_id, "tool_name": name, "arguments": arguments,
-            "subject": row.subject, "label": title, "prompt": row.prompt,
+            "subject": row.subject, "label": title, "effect": gated_effect(name, arguments), "prompt": row.prompt,
             "severity": row.severity, "policy_id": None, "session_key": row.session_key or "",
             "provider": row.backend, "request_kind": "mcp",
             "continuation_capable": bool(row.continuation_capable), "delegated": False,
