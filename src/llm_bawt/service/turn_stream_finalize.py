@@ -271,6 +271,12 @@ class TurnStreamFinalizer:
             )
         except Exception:
             log.exception("After-turn work failed for %s", ctx.turn_log_id)
+        try:
+            from .ollama.keep_loaded import after_turn
+
+            after_turn(ctx.llm_bawt)
+        except Exception:
+            log.debug("Ollama keep-loaded check failed for %s", ctx.turn_log_id, exc_info=True)
 
     def _project_protocol_result(self, result) -> None:
         from .turn_terminal_finalize import project_execution_terminal_from_worker
