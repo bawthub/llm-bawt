@@ -74,8 +74,8 @@ def give_back(request: str) -> None:
     description=(
         "Add, replace, rename or remove a provider's API key (Settings > Models) with a key you already have. "
         "secret: the name of a stored secret, never the key; from a vault, run command | bawt-secret --share. "
-        "Asked by an admin in this very message, an add is done at once; anything else puts an Approve card in "
-        "their chat. You don't have the key? secret_request with provider."
+        "Asked by an admin in this very message, an add is done at once; anything else shows an Approve card. "
+        "You don't have the key? secret_request with provider."
     ),
 )
 async def provider_key(

@@ -29,7 +29,7 @@ _QUOTED = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`|^[ \t]*>.*$", re.DOTALL | re.M
 _KEY = re.compile(r"\b(?:key|keys|secret|token|credential|credentials)\b")
 _VERB = r"(?:add|put|set|use|save|store|enter|connect|update|insert|paste|install|plug|stick|drop)"
 _ADD = re.compile(rf"\b{_VERB}\b")
-_NOT_ADD = re.compile(rf"\b(?:don't|dont|do not|never|not|without|stop|shouldn't|can't|cannot)\s+(?:\w+\s+){{0,3}}?{_VERB}\b")
+_NOT_ADD = re.compile(rf"\b(?:\w+n't|dont|cannot|never|not|without|stop)\s+(?:\w+\s+){{0,3}}?{_VERB}\b")
 # Names people use for the same provider.
 _SAME = ({"anthropic", "claude"}, {"openai", "chatgpt", "codex"}, {"xai", "grok"}, {"kimi", "moonshot"},
          {"zai", "glm"}, {"openrouter"}, {"brave"}, {"tavily"}, {"gemini", "google"})

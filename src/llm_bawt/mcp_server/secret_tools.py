@@ -49,9 +49,12 @@ class SecretRequestResult(BaseModel):
     provider_id: str | None = None
     provider: str | None = None
     key_name: str | None = None
+    # The key the form replaces, so it can say which and notice when that one is gone.
+    replaces_last4: str | None = None
+    replaces_since: str | None = None
 
 
-def _provider_form(provider: str, key_name: str) -> dict[str, str]:
+def _provider_form(provider: str, key_name: str) -> dict[str, str | None]:
     """Which provider and key the form is for, or ``KeyChangeError``."""
     from ..providers import key_changes
 
@@ -68,7 +71,9 @@ def _provider_form(provider: str, key_name: str) -> dict[str, str]:
                 config, engine, action="replace", provider=adapter.id, key_name=key_name, secret=None)
         except key_changes.KeyChangeError:
             raise taken from None
-    return {name: planned[name] for name in ("provider_id", "provider", "key_name")}
+    now = planned.get("now") or {}
+    return {**{name: planned[name] for name in ("provider_id", "provider", "key_name")},
+            "replaces_last4": now.get("last4"), "replaces_since": now.get("connected_at")}
 
 
 def _stored(name: str) -> tuple[bool, str | None] | None:
@@ -90,8 +95,8 @@ def _stored(name: str) -> tuple[bool, str | None] | None:
         "Ask the user for a password/API key via a form in their chat; the value goes to the "
         "encrypted store, never to you or the chat. End your turn and wait for their saved "
         "message, then read it in a command: X=$(bawt-secret NAME). Never print it or ask "
-        "for it in chat. expires preselects the form's expiry. To connect a provider's API key "
-        "(Settings > Models), give provider and key_name: saving adds it there, not for you."
+        "for it in chat. expires preselects the expiry. provider + key_name: saving "
+        "connects it in Settings > Models instead."
     ),
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
 )

@@ -134,7 +134,7 @@ def test_these_words_ask_for_a_key(said):
 
 
 @pytest.mark.parametrize("said", [
-    "Don't add the key yet", "never store that key", "How are the keys doing?", "Add a card for this",
+    "Don't add the key yet", "You couldn't add the key", "I won't put a key there", "never store that key", "How are the keys doing?", "Add a card for this",
     "Saved secret `add-key`.", "> add the key\nwhat does this mean?", "```\nadd the key\n```",
     "add the key " + "x" * key_consent.MAX_WORDS_CHARS,
 ])
@@ -312,9 +312,13 @@ def _form(desk, **asked):
 def test_the_form_knows_which_key_it_is_for(desk):
     form = _form(desk, provider="Anthropic", key_name="Account 1")
     assert (form.status, form.provider_id, form.key_name) == ("requested", BASE, "Account 1")
+    assert form.replaces_since is None
     assert form.read_with is None  # it goes to the provider, not to the bot
     _add(desk.rig, BASE, "Account 1", SECOND)
-    assert _form(desk, provider="anthropic", key_name="account 1").key_name == "Account 1"  # replaces it
+    replacing = _form(desk, provider="anthropic", key_name="account 1")
+    shown = next(p for p in desk.rig.api.get("/v1/providers").json()["providers"] if p["id"] == BASE)
+    assert (replacing.key_name, replacing.replaces_last4) == ("Account 1", "2222")
+    assert replacing.replaces_since == shown["connection"]["connected_at"]  # how the form knows it is still that key
     assert _form(desk, provider="nobody").status == "invalid_provider"
 
 
