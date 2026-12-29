@@ -92,6 +92,8 @@ class HistoryMessage(BaseModel):
     # TASK-1501: account quota cached when the turn ended (fetched_at may predate it).
     quota_snapshot: dict | None = None
     completed_at: float | None = None
+    # When the user sent this row, if it then waited (TASK-4807); timestamp places it.
+    sent_at: float | None = None
     # Mid-turn steering anchor for user rows. Both fields are populated together.
     interrupt_source_message_id: str | None = None
     interrupt_content_offset: int | None = None

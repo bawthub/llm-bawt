@@ -67,6 +67,22 @@ def voice_steer_target_ready(conn, active, *, bot_id: str, user_id: str, session
                    "ids": [active["id"]], "storage_bots": [sanitize_table_name(bot_id)]}).mappings())
 
 
+def run_still_starting(target, user_id: str | None) -> bool:
+    """Whether the bot's one open turn is this user's and has no run bound yet.
+
+    Such a turn may take a steer a moment later, so a message that wants to
+    steer waits for the bind (which wakes the dispatcher) instead of being
+    written off to a turn of its own (TASK-4807).
+    """
+    from .turn_admission import RESERVED
+
+    if len(target.rows) != 1:
+        return False
+    row = target.rows[0]
+    return (row["user_id"] == user_id and not row["agent_request_id"]
+            and (row["status"] == RESERVED or row["status"] in TURN_RUNNING))
+
+
 def _waits_out_reset(request, turn) -> bool:
     """A send while the conversation is being refreshed takes ordinary admission.
 

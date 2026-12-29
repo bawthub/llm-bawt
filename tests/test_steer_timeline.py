@@ -120,7 +120,21 @@ def test_publishes_canonical_message_to_recipient_not_sender(timeline, monkeypat
         "turn_id": "turn-live", "message_id": "message-steer", "session_id": "session-target",
         "content": "Message from bot sender: ready", "author": author,
         "interrupt_source_message_id": "trigger", "interrupt_content_offset": 12, "ts": 123.0,
+        "sent_at": None,
     })
+
+
+def test_the_users_words_carry_when_they_were_said(timeline, monkeypatch):
+    """TASK-4807"""
+    persist(timeline)
+    with timeline.engine.begin() as conn:
+        conn.exec_driver_sql("UPDATE messages SET author_entity_type='user', author_entity_id='operator'")
+    monkeypatch.setattr(EntityPresentationResolver, "resolve_many_safe", lambda *_: {("user", "operator"): {}})
+    monkeypatch.setattr("llm_bawt.delivery.sent_times.sent_times", lambda engine, ids: dict.fromkeys(ids, 99.5))
+    subscriber = SimpleNamespace(publish_tool_event=AsyncMock(return_value="stream-id"))
+    asyncio.run(timeline.publish(subscriber))
+    event = subscriber.publish_tool_event.await_args.args[2]
+    assert (event["ts"], event["sent_at"]) == (123.0, 99.5)
 
 
 def test_publish_failure_does_not_undo_persisted_message(timeline, monkeypatch):

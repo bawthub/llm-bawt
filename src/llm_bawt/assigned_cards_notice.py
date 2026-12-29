@@ -36,6 +36,8 @@ FLEET_CAPABILITY = "coordinate"
 STATUS_ORDER = ("IN_PROGRESS", "WAITING", "BLOCKED", "REVIEW", "NEEDS_USER", "QUEUED", "PLANNING", "REFINED", "BUG")
 MAX_LINES = 12
 TITLE_CHARS = 90
+QUEUED_SHOWN = 3  # the user's waiting messages quoted in full view, each up to QUEUED_CHARS
+QUEUED_CHARS = 500
 BOARD_TTL_SECONDS = 10.0
 BOARD_TIMEOUT_SECONDS = 3.0
 FRESH_BOARD_TIMEOUT_SECONDS = 10.0
@@ -334,7 +336,8 @@ def render_block(bot_id: str, cards: str, fleet: str) -> str:
 
 
 def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
-                          decision: Any, eligible: bool = True, tz_name: str | None = None) -> str | None:
+                          decision: Any, eligible: bool = True, tz_name: str | None = None,
+                          user_id: str | None = None) -> str | None:
     """The block for this turn, or None. Never raises."""
     if engine is None or not bot_id or not session_id or not eligible or decision is None:
         return None
@@ -349,7 +352,7 @@ def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
         activity = fleet_activity(engine, rows, roster) if coordinator else None
         jobs = fleet_jobs(engine) if coordinator else None
         cards, fleet = render(rows, bot_id, coordinator, activity=activity, roster=roster, jobs=jobs)
-        waiting = user_queue_line(engine, bot_id)
+        waiting = user_queue_line(engine, bot_id, user_id)
         from .service.task_session_route import side_work_lines
 
         side = side_work_lines(engine, bot_id=bot_id, session_id=session_id)
@@ -360,30 +363,51 @@ def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
         return None
 
 
-def user_queue_line(engine, bot_id: str) -> str:
+def user_queue_line(engine, bot_id: str, user_id: str | None = None) -> str:
     """``[User messages queued for you: N, oldest Xs ...]`` or empty (TASK-3257).
 
     After a restart the user's messages waited minutes behind bot deliveries
-    while the bot, on a delivery turn, couldn't see anyone was waiting.
+    while the bot, on a delivery turn, couldn't see anyone was waiting. The
+    first few from ``user_id``, whose turn this is, follow in their own words
+    (TASK-4807); a private message or another person's is only counted.
     """
+    from .retrieval.tool_call_scrub import clip
+    from .sessions.private_prompts import PROMPT_KEY, session_is_private
+
     try:
         with engine.connect() as conn:
-            row = conn.execute(text("""
-                SELECT count(*) AS n, min(created_at) AS oldest FROM inter_bot_deliveries
+            rows = conn.execute(text("""
+                SELECT created_at, message, author_entity_id, payload_json->>:private AS private,
+                       payload_json->>'session_id' AS session_id
+                FROM inter_bot_deliveries
                 WHERE target_bot_id=:bot AND lane='normal' AND status='QUEUED'
                   AND author_entity_type='user'
                   AND metadata_json->'ordinary_chat' IS NOT NULL
-            """), {"bot": bot_id}).mappings().first()
+                ORDER BY ordinal
+            """), {"bot": bot_id, "private": PROMPT_KEY}).mappings().all()
+            shown = []
+            for row in rows:
+                if len(shown) == QUEUED_SHOWN:
+                    break
+                # The session decides, not the marker: older private rows lack it.
+                if (user_id and row["author_entity_id"] == user_id and (row["message"] or "").strip()
+                        and not row["private"] and not session_is_private(conn, row["session_id"])):
+                    shown.append(row)
     except Exception:
         logger.debug("user queue count failed for %s", bot_id, exc_info=True)
         return ""
-    if not row or not row["n"]:
+    if not rows:
         return ""
-    oldest = row["oldest"]
-    if oldest.tzinfo is None:
-        oldest = oldest.replace(tzinfo=timezone.utc)
-    age = max(0, int((datetime.now(timezone.utc) - oldest).total_seconds()))
-    return prompt_text("chat.queued_user_messages", variables={"count": row["n"], "oldest": age}) + "\n"
+
+    def age(row) -> int:
+        at = row["created_at"]
+        at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+        return max(0, int((datetime.now(timezone.utc) - at).total_seconds()))
+
+    line = prompt_text("chat.queued_user_messages",
+                       variables={"count": len(rows), "oldest": max(map(age, rows))})
+    said = [f"- {age(row)}s ago: {clip(' '.join(row['message'].split()), QUEUED_CHARS)}" for row in shown]
+    return "\n".join([line, *said]) + "\n"
 
 
 def apply_assigned_cards(ctx: Any, messages: list, decision: Any) -> list:
@@ -398,6 +422,7 @@ def apply_assigned_cards(ctx: Any, messages: list, decision: Any) -> list:
         decision=decision,
         eligible=not is_maintenance_command(ctx.user_prompt) and scheduler_turn(ctx.svc, ctx.request) is False,
         tz_name=user_time_zone(ctx.svc.config, ctx.user_id),
+        user_id=ctx.user_id,
     )
     return append_to_last_user(messages, block) if block else messages
 
