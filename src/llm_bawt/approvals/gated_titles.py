@@ -44,10 +44,17 @@ def _provider_key(arguments: dict[str, Any]) -> str:
     return f"{title} ({'new key ' if action == 'replace' else ''}ends {last4})"
 
 
+def _admin_change(arguments: dict[str, Any]) -> str:
+    from ..mcp_server.admin_change_tools import title
+
+    return title(arguments) or "Change a BawtHub setting"
+
+
 _TITLES: dict[str, Callable[[dict[str, Any]], str]] = {
     "email_send": _email,
     "youtube_delete_video": _youtube_delete,
     "provider_key": _provider_key,
+    "admin_change": _admin_change,
 }
 
 

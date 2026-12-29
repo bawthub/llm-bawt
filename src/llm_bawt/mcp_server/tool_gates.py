@@ -4,7 +4,7 @@ Unlike ``ops_run`` (cards created by the ops catalog), these tools have a fixed
 gate: every call becomes the existing durable, continuation-capable MCP card,
 and Approve runs the exact stored call through ``call_approved_tool``. The card
 goes to the person, never to an approver bot. The one exception is a tool in
-``CONSENTED``, whose call may run at once on the person's own request.
+``CONSENTED``, whose call may run at once on the person's own request or setting.
 """
 from __future__ import annotations
 
@@ -112,16 +112,38 @@ def _provider_key_consent(arguments: dict[str, Any], caller_context: dict[str, A
     return functools.partial(give_back, request) if request else None
 
 
+def _admin_change_prompt(arguments: dict[str, Any]) -> str:
+    from .admin_change_tools import prompt
+
+    return prompt(arguments)
+
+
+def _bind_admin_change(arguments: dict[str, Any]) -> dict[str, Any]:
+    from .admin_change_tools import bind
+
+    return bind(arguments)
+
+
+def _admin_change_consent(_arguments: dict[str, Any], _caller_context: dict[str, Any]) -> Callable[[], None] | None:
+    """With "Let bots change admin settings" on, the person has already said yes."""
+    from ..service.bot_admin_access import is_enabled
+
+    return (lambda: None) if is_enabled() else None
+
+
 # tool name -> (severity, prompt builder, argument binder); its title is in approvals.gated_titles
 GATED_TOOLS: dict[str, tuple[str, Any, Any]] = {
     "email_send": ("high", _email_prompt, _bind_email),
     "youtube_delete_video": ("high", _youtube_delete_prompt, _bind_youtube_delete),
     "provider_key": ("high", _provider_key_prompt, _bind_provider_key),
+    "admin_change": ("high", _admin_change_prompt, _bind_admin_change),
 }
-# Tools that skip the card when the person's own message asked for exactly this.
+# Tools that skip the card when the person has already said yes: in their own
+# message, or with a setting.
 # Each returns None, or what to call if the tool then fails.
 CONSENTED: dict[str, Callable[[dict[str, Any], dict[str, Any]], Callable[[], None] | None]] = {
     "provider_key": _provider_key_consent,
+    "admin_change": _admin_change_consent,
 }
 
 

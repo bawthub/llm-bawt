@@ -364,10 +364,11 @@ def test_only_a_message_bawthub_vouches_for_is_kept(desk, monkeypatch, request_,
         assert conn.execute(text("SELECT count(*) FROM key_add_requests")).scalar() == kept
 
 
-def test_only_an_admin_may_approve(monkeypatch):
+@pytest.mark.parametrize("tool", ["provider_key", "admin_change"])
+def test_only_an_admin_may_approve(monkeypatch, tool):
     from llm_bawt.service.routes import approval_policies as routes
 
-    row = SimpleNamespace(id="r", tool_name="provider_key", bot_id=BOT, user_id=ADMIN, status="pending")
+    row = SimpleNamespace(id="r", tool_name=tool, bot_id=BOT, user_id=ADMIN, status="pending")
     monkeypatch.setattr(routes, "_store", lambda: SimpleNamespace(
         requests=SimpleNamespace(get_request=lambda _id: row)))
     with pytest.raises(HTTPException) as refused:

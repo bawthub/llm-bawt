@@ -89,7 +89,8 @@ async def require_service_token(request: Request, authorization: str | None = He
     """BawtHub's service bearer, or a bot's signed turn on a route opened to bots.
 
     The second caller exists only while the ``bot_admin_access`` setting is on
-    (TASK-3840); ``service/bot_admin_access.py`` lists its routes.
+    (TASK-3840); ``service/bot_admin_access.py`` lists its routes. With the
+    setting off, those routes tell the bot how to ask for the one change.
     """
     capability = request.headers.get(TASK_TURN_CONTEXT_HEADER)
     if authorization is None and capability and await _bot_admitted(request, capability):
@@ -103,6 +104,8 @@ async def _bot_admitted(request: Request, capability: str) -> bool:
     except TaskTurnContextError:
         return False
     if not await run_in_threadpool(bot_admin_access.is_enabled):
+        if ask := bot_admin_access.ask_first(request.method, request.scope["path"]):
+            raise ask
         return False
     await run_in_threadpool(bot_admin_access.authorize, turn, request.method, request.scope["path"],
                             request.query_params.multi_items(), await request.body())

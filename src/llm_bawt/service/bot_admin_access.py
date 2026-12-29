@@ -17,7 +17,10 @@ that isn't in it stays closed. Deliberately absent, and to be kept so:
 
 ``/v1`` rules are applied by ``routes/service_auth.py``; ``/api`` rules by the
 BawtHub relay (``routes/bawthub_relay.py``), which then vouches for the turn's
-user. The setting is off by default. Off, every route answers as it always has.
+user. The setting is off by default. Off, a listed route tells the bot to ask for
+this one change with the ``admin_change`` tool (TASK-4792), which puts it to the
+person as an approval card and applies the same checks; any other route answers
+as it always has.
 
 A bot acts only for its turn's user, never names another actor, and can't
 touch a private bot's history or memory other than its own. Every write is
@@ -28,7 +31,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -54,6 +57,9 @@ SEG = "[^/]+"
 class Rule:
     methods: tuple[str, ...]
     pattern: re.Pattern[str]
+    #: What each method does, in the words the approval card uses. ``{name}`` is
+    #: a named group of the path, else a body or query field.
+    titles: tuple[str, ...]
     #: Body fields a bot may not set on this route.
     closed_fields: frozenset[str] = frozenset()
     #: The only body fields a bot may set on this route, when given.
@@ -68,94 +74,132 @@ class Rule:
     upload: bool = False
 
 
-def _rule(methods: str, path: str, **options) -> Rule:
-    return Rule(tuple(methods.split()), re.compile(path), **options)
+def _rule(methods: str, path: str, titles: str, **options) -> Rule:
+    """``titles`` has one title per method, split by ``|``."""
+    named, worded = tuple(methods.split()), tuple(titles.split("|"))
+    if len(named) != len(worded):
+        raise ValueError(f"{path} needs one title per method")
+    return Rule(named, re.compile(path), worded, **options)
+
+
+def _seg(name: str) -> str:
+    return f"(?P<{name}>{SEG})"
 
 
 RULES: tuple[Rule, ...] = (
     # Models, endpoints and Ollama.
-    _rule("PUT DELETE", f"/v1/models/catalog/models/{SEG}"),
-    _rule("PUT PATCH", f"/v1/models/catalog/endpoints/{SEG}/{SEG}"),
-    _rule("DELETE", f"/v1/models/catalog/endpoints/{SEG}"),
-    _rule("GET", "/v1/media/models/available"),
-    _rule("POST", "/v1/media/models(?:/test)?"),
-    _rule("PATCH DELETE", f"/v1/media/models/{SEG}"),
-    _rule("POST", "/v1/models/ollama/pulls"),
-    _rule("DELETE", f"/v1/models/ollama/pulls/{SEG}"),
-    _rule("POST", "/v1/models/ollama/context(?:/try)?"),
+    _rule("PUT DELETE", f"/v1/models/catalog/models/{_seg('model')}",
+          'Save the model "{model}"|Remove the model "{model}"'),
+    _rule("PUT PATCH", f"/v1/models/catalog/endpoints/{_seg('model')}/{_seg('access')}",
+          'Save how "{model}" connects through "{access}"|Change how "{model}" connects through "{access}"'),
+    _rule("DELETE", f"/v1/models/catalog/endpoints/{_seg('endpoint')}", "Remove model connection {endpoint}"),
+    _rule("GET", "/v1/media/models/available", "List the picture and video models it could add"),
+    _rule("POST", "/v1/media/models", "Add a picture or video model"),
+    _rule("POST", "/v1/media/models/test", "Test a picture or video model"),
+    _rule("PATCH DELETE", f"/v1/media/models/{_seg('model')}",
+          'Change the picture or video model "{model}"|Remove the picture or video model "{model}"'),
+    _rule("POST", "/v1/models/ollama/pulls", 'Download the model "{model}" to Ollama'),
+    _rule("DELETE", f"/v1/models/ollama/pulls/{SEG}", "Stop a model download"),
+    _rule("POST", "/v1/models/ollama/context", 'Set how much "{model}" can read at once to {context_length} tokens'),
+    _rule("POST", "/v1/models/ollama/context/try", 'Try "{model}" with {context_length} tokens at once'),
     # Integration and tool-server settings that hold no credential.
-    _rule("PUT", "/v1/integrations/home-assistant/speakers"),
-    _rule("PUT", "/v1/search/settings"),
-    _rule("POST", f"/v1/search/providers/{SEG}/test"),
-    _rule("POST", "/v1/integrations/email/test"),
-    _rule("POST", "/v1/integrations/mcp-servers", closed_fields=frozenset({"bearer_token"})),
-    _rule("PATCH", f"/v1/integrations/mcp-servers/{SEG}"),
-    _rule("PUT", f"/v1/integrations/mcp-servers/{SEG}/grants"),
-    _rule("POST", f"/v1/integrations/mcp-servers/{SEG}/tools"),
+    _rule("PUT", "/v1/integrations/home-assistant/speakers", "Change the Home Assistant speakers"),
+    _rule("PUT", "/v1/search/settings", "Change the web search settings"),
+    _rule("POST", f"/v1/search/providers/{_seg('provider')}/test", 'Test the search service "{provider}"'),
+    _rule("POST", "/v1/integrations/email/test", "Test the email connection"),
+    _rule("POST", "/v1/integrations/mcp-servers", 'Add the MCP server "{name}" at {url}',
+          closed_fields=frozenset({"bearer_token"})),
+    _rule("PATCH", f"/v1/integrations/mcp-servers/{_seg('server')}", 'Change the MCP server "{server}"'),
+    _rule("PUT", f"/v1/integrations/mcp-servers/{_seg('server')}/grants",
+          'Choose which bots may use the MCP server "{server}"'),
+    _rule("POST", f"/v1/integrations/mcp-servers/{_seg('server')}/tools", 'Load the tools of the MCP server "{server}"'),
     # Skill sources.
-    _rule("POST", "/v1/skills/sources"),
-    _rule("POST", f"/v1/skills/sources/{SEG}/(?:check|update|rollback)"),
-    _rule("DELETE", f"/v1/skills/sources/{SEG}"),
+    _rule("POST", "/v1/skills/sources", 'Add the skill source "{label}" from {url}'),
+    _rule("POST", f"/v1/skills/sources/{_seg('source')}/check", 'Check the skill source "{source}" for updates'),
+    _rule("POST", f"/v1/skills/sources/{_seg('source')}/update", 'Update the skill source "{source}"'),
+    _rule("POST", f"/v1/skills/sources/{_seg('source')}/rollback", 'Roll back the skill source "{source}"'),
+    _rule("DELETE", f"/v1/skills/sources/{_seg('source')}", 'Remove the skill source "{source}"'),
     # Job list, job cancel and server access.
-    _rule("POST", "/v1/ops/operations", closed_fields=APPROVAL_FIELDS),
-    _rule("PATCH", f"/v1/ops/operations/(?P<job>{SEG})",
+    _rule("POST", "/v1/ops/operations", 'Add the job "{slug}"', closed_fields=APPROVAL_FIELDS),
+    _rule("PATCH", f"/v1/ops/operations/{_seg('job')}", 'Change the job "{job}"',
           closed_fields=APPROVAL_FIELDS | {"slug"}, scope="job"),
-    _rule("POST", f"/v1/ops/operations/(?P<job>{SEG})/(?:soft-delete|enable)", scope="job"),
-    _rule("POST", f"/v1/ops/jobs/{SEG}/cancel"),
-    _rule("POST", "/v1/ops/host-access"),
-    _rule("PATCH DELETE", f"/v1/ops/host-access/{SEG}"),
-    _rule("POST", f"/v1/ops/host-access/{SEG}/confirm-host-key"),
+    _rule("POST", f"/v1/ops/operations/{_seg('job')}/soft-delete", 'Remove the job "{job}"', scope="job"),
+    _rule("POST", f"/v1/ops/operations/{_seg('job')}/enable", 'Turn on the job "{job}"', scope="job"),
+    _rule("POST", f"/v1/ops/jobs/{_seg('run')}/cancel", "Cancel job run {run}"),
+    _rule("POST", "/v1/ops/host-access", 'Add the computer "{label}" ({login_user} at {host})'),
+    _rule("PATCH DELETE", f"/v1/ops/host-access/{_seg('computer')}",
+          "Change access to computer {computer}|Remove access to computer {computer}"),
+    _rule("POST", f"/v1/ops/host-access/{_seg('computer')}/confirm-host-key", "Trust the key of computer {computer}"),
     # Messages, memory, summaries and turn wipe.
-    _rule("DELETE", f"/v1/history(?:/{SEG})?", scope="bot", user_in="query"),
-    _rule("POST", "/v1/memory/forget", scope="bot", user_in="body"),
-    _rule("POST", "/v1/memory/restore", scope="bot", user_in="query"),
-    _rule("PATCH DELETE", f"/v1/memory/companion/moments/{SEG}", scope="bot", user_in="query"),
-    _rule("POST", f"/v1/memory/companion/(?:update(?:/{SEG}/(?:apply|discard))?|moments/{SEG}/(?:restore|revert))",
+    _rule("DELETE", "/v1/history", "Delete all chat messages with {bot_id}", scope="bot", user_in="query"),
+    _rule("DELETE", f"/v1/history/{SEG}", "Delete one chat message with {bot_id}", scope="bot", user_in="query"),
+    _rule("POST", "/v1/memory/forget", "Make {bot_id} forget messages", scope="bot", user_in="body"),
+    _rule("POST", "/v1/memory/restore", "Bring back messages {bot_id} forgot", scope="bot", user_in="query"),
+    _rule("PATCH DELETE", f"/v1/memory/companion/moments/{SEG}",
+          "Change one of {bot_id}'s memories|Remove one of {bot_id}'s memories", scope="bot", user_in="query"),
+    _rule("POST", "/v1/memory/companion/update", "Update {bot_id}'s memories", scope="bot", user_in="query"),
+    _rule("POST", f"/v1/memory/companion/update/{SEG}/apply", "Keep the update to {bot_id}'s memories",
+          scope="bot", user_in="query"),
+    _rule("POST", f"/v1/memory/companion/update/{SEG}/discard", "Throw away the update to {bot_id}'s memories",
+          scope="bot", user_in="query"),
+    _rule("POST", f"/v1/memory/companion/moments/{SEG}/(?:restore|revert)", "Bring back one of {bot_id}'s memories",
           scope="bot", user_in="query"),
     # Deleting a memory for good stays with the person.
-    _rule("PUT", "/v1/memory/companion/switch", scope="bot", user_in="query"),
-    _rule("POST", "/v1/history/summarize(?:/rebuild)?", scope="bot"),
-    _rule("DELETE", f"/v1/history/summary/{SEG}", scope="bot"),
-    _rule("POST", f"/v1/turn-logs/(?P<turn>{SEG})/wipe", scope="turn"),
+    _rule("PUT", "/v1/memory/companion/switch", "Turn {bot_id}'s memory on or off", scope="bot", user_in="query"),
+    _rule("POST", "/v1/history/summarize", "Summarize the chat with {bot_id}", scope="bot"),
+    _rule("POST", "/v1/history/summarize/rebuild", "Rebuild the chat summaries of {bot_id}", scope="bot"),
+    _rule("DELETE", f"/v1/history/summary/{SEG}", "Delete one chat summary of {bot_id}", scope="bot"),
+    _rule("POST", f"/v1/turn-logs/{_seg('turn')}/wipe", "Wipe one turn from a chat", scope="turn"),
     # Names of bot secrets, never their values.
-    _rule("GET", "/v1/internal/bot-secrets"),
+    _rule("GET", "/v1/internal/bot-secrets", "See the names of saved secrets, not the secrets"),
     # The user's own preferences, per-chat voice picks included.
-    _rule("GET PUT DELETE", "/api/preferences"),
-    _rule("PATCH", "/api/preferences/entry"),
-    _rule("GET PUT", "/api/preferences/(?:tool-chip-colors|tool-header-outline)"),
-    _rule("GET", "/api/preferences/navigation(?:/revisions)?"),
-    _rule("PUT", f"/api/preferences/navigation/(?:menus/{SEG}|favorites|shortcuts)"),
-    _rule("POST", f"/api/preferences/navigation/(?:reset|revisions/{SEG}/restore)"),
-    _rule("GET", "/api/preferences/look-at"),
-    _rule("POST", f"/api/preferences/look-at/{SEG}/dismiss"),
-    _rule("GET POST", "/api/preferences/slash-commands"),
-    _rule("PUT DELETE", f"/api/preferences/slash-commands/{SEG}"),
+    _rule("GET PUT DELETE", "/api/preferences",
+          "See your preferences|Change your preferences|Delete your preferences"),
+    _rule("PATCH", "/api/preferences/entry", 'Change your preference "{key}"'),
+    _rule("GET PUT", "/api/preferences/tool-chip-colors", "See your tool colors|Change your tool colors"),
+    _rule("GET PUT", "/api/preferences/tool-header-outline",
+          "See your tool outline setting|Change your tool outline setting"),
+    _rule("GET", "/api/preferences/navigation(?:/revisions)?", "See your menu setup"),
+    _rule("PUT", f"/api/preferences/navigation/menus/{SEG}", "Change your menu"),
+    _rule("PUT", "/api/preferences/navigation/favorites", "Change your favorites"),
+    _rule("PUT", "/api/preferences/navigation/shortcuts", "Change your shortcuts"),
+    _rule("POST", "/api/preferences/navigation/reset", "Reset your menu"),
+    _rule("POST", f"/api/preferences/navigation/revisions/{SEG}/restore", "Bring back an earlier menu"),
+    _rule("GET", "/api/preferences/look-at", "See your Look at list"),
+    _rule("POST", f"/api/preferences/look-at/{SEG}/dismiss", "Change one item on your Look at list"),
+    _rule("GET POST", "/api/preferences/slash-commands", "See your slash commands|Add a slash command"),
+    _rule("PUT DELETE", f"/api/preferences/slash-commands/{SEG}", "Change a slash command|Remove a slash command"),
     # What a saved avatar outfit is described as. Bots choose outfits by it
     # (TASK-3891); how the outfit looks stays with a person.
-    _rule("GET", "/api/avatar/presets"),
-    _rule("PUT", f"/api/avatar/presets/{SEG}", only_fields=frozenset({"description"})),
+    _rule("GET", "/api/avatar/presets", "See your saved avatar outfits"),
+    _rule("PUT", f"/api/avatar/presets/{SEG}", "Describe a saved avatar outfit", only_fields=frozenset({"description"})),
     # Voice server settings and the voice list.
-    _rule("GET", "/api/v1/tts/admin/(?:capabilities|config)"),
-    _rule("PATCH", f"/api/v1/tts/admin/settings/{SEG}"),
-    _rule("PUT DELETE", f"/api/v1/tts/admin/voices/{SEG}/{SEG}"),
-    _rule("GET", "/api/v1/tts/admin/pocket/voices"),
-    _rule("POST", "/api/v1/tts/admin/pocket/voices", upload=True),
-    _rule("POST", "/api/v1/tts/admin/pocket/standins"),
+    _rule("GET", "/api/v1/tts/admin/(?:capabilities|config)", "See the voice settings"),
+    _rule("PATCH", f"/api/v1/tts/admin/settings/{_seg('engine')}", 'Change the settings of the voice engine "{engine}"'),
+    _rule("PUT DELETE", f"/api/v1/tts/admin/voices/{_seg('engine')}/{_seg('voice')}",
+          'Save the {engine} voice "{voice}"|Remove the {engine} voice "{voice}"'),
+    _rule("GET", "/api/v1/tts/admin/pocket/voices", "See the copied voices"),
+    _rule("POST", "/api/v1/tts/admin/pocket/voices", "Copy a voice from a recording", upload=True),
+    _rule("POST", "/api/v1/tts/admin/pocket/standins", "Make stand-in voices"),
     # Updates and channel, this install's address, the address service.
-    _rule("GET", "/api/system/updates"),
-    _rule("POST", "/api/system/updates/(?:check|upgrade)"),
-    _rule("PUT", "/api/system/updates/channel"),
-    _rule("GET", "/api/system/address/name"),
-    _rule("POST", "/api/system/address/rename"),
-    _rule("GET", "/api/system/name-service"),
-    _rule("PUT", "/api/system/name-service/policy"),
-    _rule("POST", f"/api/system/name-service/names/{SEG}/(?:suspend|restore|release)"),
-    _rule("DELETE", f"/api/system/name-service/names/{SEG}"),
+    _rule("GET", "/api/system/updates", "See whether BawtHub has an update"),
+    _rule("POST", "/api/system/updates/check", "Check for a BawtHub update"),
+    _rule("POST", "/api/system/updates/upgrade", "Update BawtHub"),
+    _rule("PUT", "/api/system/updates/channel", 'Switch BawtHub updates to "{channel}"'),
+    _rule("GET", "/api/system/address/name", "See this BawtHub's address"),
+    _rule("POST", "/api/system/address/rename", 'Change this BawtHub\'s address to "{label}"'),
+    _rule("GET", "/api/system/name-service", "See the address service"),
+    _rule("PUT", "/api/system/name-service/policy", "Change the rules of the address service"),
+    _rule("POST", f"/api/system/name-service/names/{_seg('address')}/suspend", 'Suspend the address "{address}"'),
+    _rule("POST", f"/api/system/name-service/names/{_seg('address')}/restore", 'Bring back the address "{address}"'),
+    _rule("POST", f"/api/system/name-service/names/{_seg('address')}/release",
+          'Free the address "{address}" for anyone to take'),
+    _rule("DELETE", f"/api/system/name-service/names/{_seg('address')}", 'Delete the address "{address}"'),
     # Browser logs, house previews and the freeze.
-    _rule("GET DELETE", "/api/clog"),
-    _rule("GET", f"/api/campus/houses/{SEG}/preview"),
-    _rule("GET POST", "/api/system/freeze"),
-    _rule("POST", f"/api/system/freeze/{SEG}/thaw"),
+    _rule("GET DELETE", "/api/clog", "Read the browser logs|Clear the browser logs"),
+    _rule("GET", f"/api/campus/houses/{_seg('house')}/preview", 'Open the preview of "{house}"'),
+    _rule("GET POST", "/api/system/freeze", "See whether bots are paused|Pause the bots"),
+    _rule("POST", f"/api/system/freeze/{SEG}/thaw", "Let paused bots work again"),
 )
 
 
@@ -216,6 +260,39 @@ def find_rule(method: str, path: str) -> tuple[Rule, re.Match[str]] | None:
     return None
 
 
+def title_for(method: str, path: str, fields: Mapping[str, object]) -> str:
+    """What this call does, in one plain line; "" when bots can't make it.
+
+    ``path`` is decoded. ``fields`` are the call's query and body fields.
+    """
+    found = find_rule(method, path)
+    if found is None:
+        return ""
+    rule, match = found
+    known = {**fields, **match.groupdict()}
+
+    def fill(slot: re.Match[str]) -> str:
+        value = known.get(slot[1])
+        shown = str(value) if isinstance(value, (str, int, float)) else "?"
+        # Quotes and invisible characters could make the line read differently.
+        shown = "".join(c for c in shown if c.isprintable()).replace('"', "'")
+        return shown if len(shown) <= 60 else shown[:59] + "…"
+
+    return re.sub(r"\{(\w+)\}", fill, rule.titles[rule.methods.index(method.upper())])
+
+
+def ask_first(method: str, path: str) -> HTTPException | None:
+    """While the setting is off: how the bot gets this one call approved, or None for a closed route."""
+    found = find_rule(method, path)
+    if found is None:
+        return None
+    if found[0].upload:
+        return _refuse("needs_approval: a bot can't send a file here while \"Let bots change admin settings\" "
+                       "is off; ask the person to add it in BawtHub")
+    return _refuse("needs_approval: call the admin_change tool with this same method, path and body. "
+                   "The person gets an Approve card for this one change, and you're woken with the result")
+
+
 def _refuse(message: str, status: int = 403) -> HTTPException:
     return HTTPException(status, message, headers=NO_STORE)
 
@@ -267,9 +344,9 @@ def _check_scope(rule: Rule, match: re.Match[str], turn: TaskTurnContext,
                           "propose the edit with ops_catalog_edit")
 
 
-def authorize(turn: TaskTurnContext, method: str, path: str,
-              query: Sequence[tuple[str, str]], body: bytes) -> None:
-    """Allow and record this call, or raise. The caller has checked ``is_enabled``."""
+def check(turn: TaskTurnContext, method: str, path: str,
+          query: Sequence[tuple[str, str]], body: bytes) -> None:
+    """Raise unless a bot may make this call for its turn's user. Records nothing."""
     found = find_rule(method, path)
     if found is None:
         raise _refuse("bots can't use this route; a person must do this in BawtHub")
@@ -293,9 +370,16 @@ def authorize(turn: TaskTurnContext, method: str, path: str,
     if engine is None:
         raise _refuse("storage unavailable", 503)
     _check_scope(rule, match, turn, query, engine)
-    if writes:
+
+
+def authorize(turn: TaskTurnContext, method: str, path: str,
+              query: Sequence[tuple[str, str]], body: bytes) -> None:
+    """Allow and record this call, or raise. The caller has checked that the
+    setting is on, or that the person approved exactly this call."""
+    check(turn, method, path, query, body)
+    if method.upper() not in SAFE_METHODS:
         record_call(bot_id=turn.bot_id, user_id=turn.user_id, turn_id=turn.turn_id, method=method, path=path)
 
 
-__all__ = ["RULES", "SETTING_KEY", "authorize", "find_rule", "is_enabled", "recent_calls", "record_call",
-           "set_enabled"]
+__all__ = ["RULES", "SETTING_KEY", "ask_first", "authorize", "check", "find_rule", "is_enabled", "recent_calls",
+           "record_call", "set_enabled", "title_for"]

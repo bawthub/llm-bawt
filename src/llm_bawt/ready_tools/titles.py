@@ -6,6 +6,7 @@ a row here: ``(title, what it does)``; tests/test_ready_tools_api.py checks it.
 from __future__ import annotations
 
 TOOL_TITLES: dict[str, tuple[str, str]] = {
+    "admin_change": ("Change a BawtHub setting", "After you approve that one change"),
     "activity_get": ("Read activity", "What changed on a task or project"),
     "agent_context_compact": ("Shrink a chat's memory", "Sum up a long chat so it takes less room"),
     "agent_context_health": ("Check room left in a chat", "How full a bot's memory of the chat is"),

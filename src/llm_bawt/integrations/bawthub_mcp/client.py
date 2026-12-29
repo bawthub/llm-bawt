@@ -66,6 +66,7 @@ TOOL_TIMEOUT_SECONDS = {
     "topic_report": 150.0,  # 120 s: every source is searched more than once
     "dreams": 165.0,  # 150 s: several calls to the bot's own model
     "monitors_test": 45.0,  # 35 s
+    "admin_change": 75.0,  # 65 s: the change itself, 60 s through the relay
     "provider_key": 60.0,  # 50 s: the provider checks the key
     "web_fetch": 40.0,  # 30 s
     # One slow answer from the outside service takes these to 20-30 s.
