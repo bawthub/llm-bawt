@@ -34,7 +34,7 @@ def test_mailbox_search_and_trash_purge_on_postgres(pg, tmp_path):
     first, second = _send(pg), _send(pg)
     _, token = pg.open(first["id"], "u")
     pg.open(first["id"], "u")
-    assert pg.store.viewable(first["id"], "u", token) is None  # reopen mints a new token
+    assert pg.store.viewable(first["id"], "u", token) is not None  # an earlier window still reads it
     assert public_view(pg.store.get(first["id"], "u"))["status"] == "opened"
     assert (tmp_path / first["blob_key"]).exists()
     assert [r["id"] for r in pg.store.list("u", query="T")] == [second["id"], first["id"]]

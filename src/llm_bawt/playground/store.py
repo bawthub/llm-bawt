@@ -31,7 +31,6 @@ grace period.
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import logging
@@ -83,6 +82,8 @@ artifacts = Table(
     Column("size_bytes", BigInteger, nullable=False),
     Column("blob_key", String(80)),
     Column("inline_content", Text),
+    #: The view token itself, despite its older name: every open hands out the
+    #: same one, so no window cancels another's link (TASK-4731).
     Column("view_token_hash", String(64)),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("opened_at", DateTime(timezone=True)),
@@ -134,7 +135,7 @@ versions = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 
-#: Columns safe to return to any reader: never content or the token hash.
+#: Columns safe to return to any reader: never content or the view token.
 PUBLIC_COLUMNS = (
     "id", "user_id", "sender_bot_id", "title", "note", "kind", "mime", "filename",
     "size_bytes", "created_at", "opened_at", "expired_at", "archived_at", "trashed_at",
@@ -159,10 +160,6 @@ def new_artifact_id() -> str:
 
 def blob_key_for(artifact_id: str) -> str:
     return f"{BLOB_PREFIX}{artifact_id}"
-
-
-def hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def status_of(row: dict[str, Any]) -> str:
@@ -318,12 +315,12 @@ class PlaygroundStore:
             conn.execute(retired_blobs.delete().where(retired_blobs.c.blob_key == blob_key))
 
     def open(self, artifact_id: str, user_id: str) -> tuple[dict[str, Any], str]:
-        """Open (or reopen) a live artifact and mint a view token (TASK-2195).
+        """Open (or reopen) a live artifact; returns it and its view token.
 
-        The first open sets ``opened_at`` (new -> seen); later opens keep it.
+        The first open sets ``opened_at`` (new -> seen) and the token; later
+        opens keep both, so windows that already show it can still read it.
         A deleted artifact raises ``OpenRefused("expired")``.
         """
-        token = secrets.token_urlsafe(32)
         mine = and_(artifacts.c.id == artifact_id, artifacts.c.user_id == user_id)
         with self.engine.begin() as conn:
             notify_in_transaction(conn)  # TASK-1184: open mailboxes refresh (topic ``playground``)
@@ -331,11 +328,11 @@ class PlaygroundStore:
                 update(artifacts)
                 .where(mine, artifacts.c.expired_at.is_(None))
                 .values(opened_at=func.coalesce(artifacts.c.opened_at, _now()),
-                        view_token_hash=hash_token(token))
+                        view_token_hash=func.coalesce(artifacts.c.view_token_hash, secrets.token_hex(32)))
                 .returning(*artifacts.c)
             ).mappings().first()
         if row is not None:
-            return dict(row), token
+            return dict(row), row["view_token_hash"]
         if self.get(artifact_id, user_id) is None:
             raise OpenRefused("not_found")
         raise OpenRefused("expired")
@@ -498,7 +495,7 @@ class PlaygroundStore:
         row = self.get(artifact_id, user_id)
         if row is None or row["expired_at"] is not None or not row["view_token_hash"]:
             return None
-        if not hmac.compare_digest(row["view_token_hash"], hash_token(token or "")):
+        if not hmac.compare_digest(row["view_token_hash"].encode(), (token or "").encode()):
             return None
         return row
 

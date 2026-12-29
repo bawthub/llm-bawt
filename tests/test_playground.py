@@ -70,6 +70,8 @@ def test_open_marks_read_and_keeps_the_artifact_for_reopening(pg):
     again, token2 = pg.open(row["id"], USER)
     assert again["opened_at"] == first_read and path.exists()
     assert pg.store.viewable(row["id"], USER, token2) is not None
+    # TASK-4731: a second window opening it must not blank the first.
+    assert pg.store.viewable(row["id"], USER, token) is not None
 
 
 def test_mailbox_actions_move_between_views(pg):
