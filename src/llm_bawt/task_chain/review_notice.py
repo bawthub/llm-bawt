@@ -34,7 +34,7 @@ from ..turn_task import _TASK_TOOL_SQL, resolve_turn_tasks
 from . import prompts
 from .event_notices import cancel_untouched, read_facts, untouched_rows
 from .evidence import RESULT_KIND, REVIEW_KIND
-from .rules import card_key, card_refs, coordinator, owner
+from .rules import card_key, card_refs, coordinator_of, owner
 
 logger = logging.getLogger(__name__)
 
@@ -223,7 +223,7 @@ class ReviewNotices:
                 "since": since, "kind": REVIEW_KIND, "refs": [card_key(c) for c in cards]}).mappings()}
         found = []
         for card in cards:
-            base = f"task-review:{card_key(card)}:{card.get('statusSince') or ''}:{coordinator(card)}"
+            base = f"task-review:{card_key(card)}:{card.get('statusSince') or ''}:{coordinator_of(card)}"
             dropped, key = 0, base
             while sent.get(key):
                 dropped += 1
@@ -239,11 +239,11 @@ class ReviewNotices:
         with the same coordinator that ``key`` names; if not, the next pass sends.
         """
         full = self.fetch(card_key(card))
-        if (not full or full.get("status") != "REVIEW" or coordinator(full) != coordinator(card)
+        if (not full or full.get("status") != "REVIEW" or coordinator_of(full) != coordinator_of(card)
                 or full.get("statusSince") != card.get("statusSince")):
             return None
         waiting = person_waiting(self.store.engine, full, self.protected)
-        return self._send(coordinator(card), prompts.REVIEW_KEY, _facts(full, waiting, self.reviews(card_key(card))),
+        return self._send(coordinator_of(card), prompts.REVIEW_KEY, _facts(full, waiting, self.reviews(card_key(card))),
                           waiting, key=key, kind=REVIEW_KIND, entry=full.get("statusSince"))
 
     def finished(self, card: dict | None, ref: str, bot: str, holders: list[str],
@@ -265,7 +265,7 @@ class ReviewNotices:
             return None
         if not holders:
             return self.tell_asked(full, waiting)
-        target = next((b for b in (waiting.asked, coordinator(full)) if b in holders), None) or pick(holders)
+        target = next((b for b in (waiting.asked, coordinator_of(full)) if b in holders), None) or pick(holders)
         return self._send(target, prompts.REVIEW_KEY, _facts(full, waiting, self.reviews(card_key(full))), waiting,
                           key=f"handoff-result:{waiting.handoff}", kind=REVIEW_KIND)
 
@@ -288,7 +288,7 @@ def _stale_reason(card: dict | None, bot: str, facts: Mapping[str, Any], entry: 
     """Why ``bot`` no longer needs the notice; None to keep it, or when the card can't be read."""
     if card is None or facts.get("status") != "REVIEW":
         return None
-    ref, status, now = card_key(card), card.get("status"), coordinator(card)
+    ref, status, now = card_key(card), card.get("status"), coordinator_of(card)
     if card.get("archivedAt"):
         return f"{ref} is archived"
     if status == "REVIEW":

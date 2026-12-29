@@ -69,7 +69,7 @@ def owner(card: dict) -> str | None:
     return _bot(card, "agentBotId")
 
 
-def coordinator(card: dict) -> str | None:
+def coordinator_of(card: dict) -> str | None:
     """The bot that checks the card's finished work, when one is set."""
     return _bot(card, "coordinatorBotId")
 
@@ -119,5 +119,5 @@ def missing(card: dict) -> str:
 
 
 __all__ = ["CHECKED_STATUSES", "Evidence", "NAMED_WAITS", "TRACKED_WAITS", "card_key", "card_refs",
-           "coordinator", "is_checked", "missing", "next_event", "owner", "running",
+           "coordinator_of", "is_checked", "missing", "next_event", "owner", "running",
            "waits_on"]

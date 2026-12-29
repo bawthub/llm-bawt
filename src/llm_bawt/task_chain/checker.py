@@ -53,7 +53,7 @@ from . import prompts
 from .event_notices import wake_owner
 from .evidence import ESCALATION_KIND, OWNER_KIND, gather
 from .review_notice import ReviewNotices
-from .rules import card_key, card_refs, coordinator, is_checked, missing, next_event, owner, running, waits_on
+from .rules import card_key, card_refs, coordinator_of, is_checked, missing, next_event, owner, running, waits_on
 from .schema import EPOCH_EVENT
 from .wakeup_staleness import fetch_reviews, fetch_task
 
@@ -272,7 +272,7 @@ class ChainChecker:
         """
         notices = ReviewNotices(self.deliveries, fetch=self.fetch, reviews=self.reviews,
                                 protected=self.protected, announce=self.on_enqueued)
-        load = Counter(coordinator(card) for card in board)
+        load = Counter(coordinator_of(card) for card in board)
         ready = []
         for card in board:
             # A turn still on the card may be adding its answer; its end checks again.
@@ -283,7 +283,7 @@ class ChainChecker:
                 if not holders:
                     self._leave_to_user(card, notices)
                     continue
-                if coordinator(card) not in holders:
+                if coordinator_of(card) not in holders:
                     seen, picked = card.get("coordinatorBotId"), self._pick(holders, evidence, load)
                     if not self.patch(card_key(card), {"coordinatorBotId": picked},
                                       {"status": "REVIEW", "coordinatorBotId": seen}):
@@ -296,7 +296,7 @@ class ChainChecker:
             try:
                 notices.review(card, key)
             except Exception:
-                logger.exception("telling %s that %s is in REVIEW failed", coordinator(card), card_key(card))
+                logger.exception("telling %s that %s is in REVIEW failed", coordinator_of(card), card_key(card))
         untold = []
         for turn in worked:
             try:
@@ -399,7 +399,7 @@ class ChainChecker:
 
     def _escalate(self, card: dict, brk: dict, evidence) -> None:
         holders = self._coordinators(brk["bot_id"])
-        target = coordinator(card) if coordinator(card) in holders else self._pick(holders, evidence)
+        target = coordinator_of(card) if coordinator_of(card) in holders else self._pick(holders, evidence)
         delivery_id = None
         if target is not None:
             facts = self._facts(card, brk)
