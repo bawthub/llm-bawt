@@ -171,16 +171,6 @@ def allowed_companies(config: Any, bot: Any, *, private: bool = False) -> frozen
     return frozenset()
 
 
-def _is_own_pick(config: Any, ref: str) -> bool:
-    """Whether ``ref`` is the job model BawtHub picked, rather than one the user chose."""
-    from ..runtime_settings import RuntimeSettingsStore, chosen_key
-    from .maintenance_default import SETTING_KEY
-
-    store = RuntimeSettingsStore(config)
-    return (store.get_value("global", "*", SETTING_KEY) == ref
-            and store.get_value("global", "*", chosen_key(SETTING_KEY)) is not True)
-
-
 def _candidates(config: Any, own: str | None, others: list[Any], companies: frozenset[str]) -> Iterator[str]:
     """The bot's own model, the same model on another route, a small model from a company
     that already has its chats, local models other bots run, then any other local model."""
@@ -233,11 +223,13 @@ def job_model(config: Any, ref: str, bot_id: str | None) -> JobModel:
     A job about no particular bot can hold any bot's chats, so one local bot is enough
     to keep it local. Private bots don't count there: those jobs leave their chats out.
     """
+    from ..runtime_settings import AutoPick
     from .health.maintenance import maintenance_health
     from .maintenance_default import _candidate_bots
 
-    if not _is_own_pick(config, ref):
-        return JobModel(ref)
+    if not isinstance(ref, AutoPick):
+        return JobModel(ref)  # the user chose it, or the caller named it
+    ref = str(ref)
     bots = _candidate_bots(config)
     own = next((bot for bot in bots if bot_id and bot.slug == bot_id), None)
     row = f"{HEALTH_ROW}:{own.slug}" if own is not None else HEALTH_ROW

@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import create_engine
 
 from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
-from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
+from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore, resolve_job_model
 from llm_bawt.service import job_model as jm
 from llm_bawt.service import maintenance_default as md
 from llm_bawt.service.background_service import BackgroundService
@@ -64,11 +64,14 @@ class World:
 
     def picked(self, ref="flash@router"):
         self.store.set_value_if_unset("global", "*", "maintenance_model", ref)
-        return ref
+        return self.setting()
 
     def chosen(self, ref="flash@router"):
         self.store.set_value("global", "*", "maintenance_model", ref)
-        return ref
+        return self.setting() if ref else ""
+
+    def setting(self):
+        return resolve_job_model(self.config, "maintenance_model")
 
     def serve(self, ref, bot_id):
         return jm.job_model(self.config, ref, bot_id)
@@ -97,7 +100,7 @@ def test_an_online_bot_keeps_the_picked_model(world):
 def test_jobs_about_no_bot_stay_local_once_one_bot_is_local(world):
     assert world.serve(world.picked(), None).ref == "qwen@ollama-messages"
     world.bots = [CLOUD_BOT]
-    assert world.serve("flash@router", None) == jm.JobModel("flash@router")
+    assert world.serve(world.setting(), None) == jm.JobModel("flash@router")
 
 
 def test_another_local_model_steps_in_and_never_ollamas_cloud(world):
@@ -112,7 +115,7 @@ def test_without_a_working_local_model_the_job_is_skipped_with_its_reason(world)
     assert "Sam runs on a local model" in world.rows()["job_model:sam"]
     world.down = set()
     jm.reset_cache()
-    assert world.serve("flash@router", "sam").ref == "qwen@ollama-messages"
+    assert world.serve(world.setting(), "sam").ref == "qwen@ollama-messages"
     assert world.rows() == {}
 
 
@@ -139,6 +142,32 @@ def test_a_model_set_for_one_job_is_respected(world):
     assert world.serve("haiku@anthropic-api", "sam") == jm.JobModel("haiku@anthropic-api")
 
 
+def test_a_job_keeps_what_was_known_about_its_model_when_the_setting_changes(world):
+    before = world.picked()
+    after = world.chosen("haiku@anthropic-api")
+    assert world.serve(before, "sam") == jm.JobModel("qwen@ollama-messages", guarded=True)
+    assert world.serve(after, "sam") == jm.JobModel("haiku@anthropic-api")
+
+
+def test_a_pick_that_could_not_be_saved_is_still_only_a_pick(world, monkeypatch):
+    def fail(*_args):
+        raise RuntimeError("read-only")
+
+    monkeypatch.setattr(world.store, "set_value_if_unset", fail)
+    ref = world.setting()
+    assert ref == "flash@router" and world.store.get_scope_settings("global", "*") == {}
+    assert world.serve(ref, "sam").guarded
+
+
+def test_a_model_chosen_while_bawthub_was_picking_wins(world, monkeypatch):
+    def choose_first(*_args):
+        world.store.set_value("global", "*", "maintenance_model", "haiku@anthropic-api")
+        return "haiku@anthropic-api"
+
+    monkeypatch.setattr(world.store, "set_value_if_unset", choose_first)
+    assert world.serve(world.setting(), "sam") == jm.JobModel("haiku@anthropic-api")
+
+
 def test_a_private_bot_stays_with_the_company_that_has_its_chats(world):
     world.bots, world.private = [CLOUD_BOT, CLAUDE_BOT], {"kit"}
     assert world.serve(world.picked(), "kit") == jm.JobModel("haiku@anthropic-api", guarded=True)
@@ -150,7 +179,7 @@ def test_a_private_bot_may_use_a_local_model_or_nothing(world):
     assert world.serve(world.picked(), "kit").ref == "tiny@ollama"
     world.refs.pop()
     jm.reset_cache()
-    assert world.serve("flash@router", "kit").ref is None
+    assert world.serve(world.setting(), "kit").ref is None
     assert "Kit is private" in world.rows()["job_model:kit"]
 
 
@@ -164,7 +193,7 @@ def test_a_bot_whose_model_is_gone_counts_as_local(world):
     assert world.serve(world.picked(), "sam").ref == "qwen@ollama"
     world.refs = ["flash@router"]
     jm.reset_cache()
-    assert world.serve("flash@router", "sam") == jm.JobModel("flash@router")
+    assert world.serve(world.setting(), "sam") == jm.JobModel("flash@router")
 
 
 def test_nothing_online_is_picked_when_every_bot_is_local(world):

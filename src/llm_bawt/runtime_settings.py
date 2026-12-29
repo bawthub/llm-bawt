@@ -608,6 +608,14 @@ def chosen_key(key: str) -> str:
     return f"{key}.chosen"
 
 
+class AutoPick(str):
+    """A job model nobody is known to have chosen: ``job_model`` limits whose chats it gets.
+
+    It travels with the model's ref, so a setting saved while a job runs can't change
+    what is known about the model that job already holds.
+    """
+
+
 class RuntimeSettingsStore(DatabaseStore):
     """Low-level DB access for runtime settings."""
 
@@ -887,12 +895,33 @@ def resolve_job_model(config: Config, key: str) -> str | None:
     Returns the alias string, or ``None`` (empty string normalized to None) so
     an unset key falls through a caller's ``or`` cascade.
     """
+    if key in AUTO_FILLED_KEYS:
+        return _resolve_auto_filled(config, key)
     from .runtime_setting_resolution import resolve_global_runtime_setting
 
-    value = resolve_global_runtime_setting(config, key)
-    if not value and key == "maintenance_model":
-        # TASK-3161: an unset default job model is filled from the first bot
-        # whose model background jobs can serve (API key or no auth).
-        from .service.maintenance_default import ensure_default_maintenance_model
-        value = ensure_default_maintenance_model(config)
-    return value or None
+    return resolve_global_runtime_setting(config, key) or None
+
+
+def _resolve_auto_filled(config: Config, key: str) -> str | None:
+    """The default job model, as an ``AutoPick`` unless the user chose it.
+
+    An unset one is filled from the first bot whose model background jobs can
+    serve (API key or no auth, TASK-3161).
+    """
+    from .service.maintenance_default import ensure_default_maintenance_model
+
+    def stored() -> str | None:
+        # One read, so the model and whether it was chosen belong together.
+        rows = RuntimeSettingsStore(config).get_scope_settings("global", "*")
+        value = usable_value(key, rows.get(key))
+        if value:
+            return value if rows.get(chosen_key(key)) is True else AutoPick(value)
+        default = configured_default(config, key)[0]
+        return AutoPick(default) if default else None
+
+    held = stored()
+    if held:
+        return held
+    filled = ensure_default_maintenance_model(config)
+    # Read again: someone may have chosen one meanwhile, or the fill wasn't saved.
+    return (stored() or AutoPick(filled)) if filled else None
