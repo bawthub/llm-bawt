@@ -52,7 +52,7 @@ FREE_MCP_TOOLS = frozenset("""
     monitors_mute notifications_list notify_user ops_approval_withdraw ops_approvals_get
     ops_approvals_list ops_job_cancel ops_job_status ops_list_operations ops_quiesce_ack pdf_convert
     playground_read playground_send profile projects_create projects_delete projects_get
-    projects_get_context projects_list projects_update schedule_wakeup secret_request secret_show
+    projects_get_context projects_list projects_update provider_key schedule_wakeup secret_request secret_show
     self_house self_model self_system_prompt self_tail sessions_close sessions_get sessions_get_active
     sessions_list sessions_rotate speech_generate steps_add steps_delete steps_reorder steps_set
     steps_update system_stats tasks_add_dependency tasks_associate_current tasks_board tasks_create

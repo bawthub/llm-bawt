@@ -9,7 +9,9 @@ that isn't in it stays closed. Deliberately absent, and to be kept so:
 * sign-in: login providers, home network, accounts, personal tokens, apps;
 * writing or deleting saved credentials: providers, integration credentials,
   tool-server sign-in, bot secrets (their names are readable;
-  the reveal route is for a person's browser only), GitHub app;
+  the reveal route is for a person's browser only), GitHub app. A bot changes a
+  provider's API key only through the ``provider_key`` tool (TASK-4695), which
+  needs an admin's own request or tap;
 * access paths: they decide which host a provider's saved key is sent to;
 * the setting itself.
 
@@ -158,7 +160,7 @@ RULES: tuple[Rule, ...] = (
 
 
 class BotAdminCall(SQLModel, table=True):
-    """One write a bot made through this access, recorded before it ran."""
+    """One write made by a bot, or by a person in a form a bot asked for, recorded before it ran."""
     __tablename__ = "bot_admin_calls"
     id: str = Field(default_factory=lambda: uuid.uuid4().hex, primary_key=True)
     bot_id: str = Field(index=True)
@@ -194,6 +196,16 @@ def recent_calls(limit: int = 50) -> list[dict[str, str]]:
             select(BotAdminCall).order_by(BotAdminCall.created_at.desc()).limit(limit)).all()
         return [{"bot_id": r.bot_id, "user_id": r.user_id, "turn_id": r.turn_id, "method": r.method,
                  "path": r.path, "created_at": r.created_at.isoformat()} for r in rows]
+
+
+def record_call(*, bot_id: str, user_id: str, turn_id: str, method: str, path: str) -> None:
+    engine = _store().engine
+    if engine is None:
+        raise _refuse("storage unavailable", 503)
+    with Session(engine) as session:
+        session.add(BotAdminCall(bot_id=bot_id, user_id=user_id, turn_id=turn_id,
+                                 method=method.upper(), path=path[:500]))
+        session.commit()
 
 
 def find_rule(method: str, path: str) -> tuple[Rule, re.Match[str]] | None:
@@ -282,10 +294,8 @@ def authorize(turn: TaskTurnContext, method: str, path: str,
         raise _refuse("storage unavailable", 503)
     _check_scope(rule, match, turn, query, engine)
     if writes:
-        with Session(engine) as session:
-            session.add(BotAdminCall(bot_id=turn.bot_id, user_id=turn.user_id, turn_id=turn.turn_id,
-                                     method=method.upper(), path=path[:500]))
-            session.commit()
+        record_call(bot_id=turn.bot_id, user_id=turn.user_id, turn_id=turn.turn_id, method=method, path=path)
 
 
-__all__ = ["RULES", "SETTING_KEY", "authorize", "find_rule", "is_enabled", "recent_calls", "set_enabled"]
+__all__ = ["RULES", "SETTING_KEY", "authorize", "find_rule", "is_enabled", "recent_calls", "record_call",
+           "set_enabled"]

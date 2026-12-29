@@ -25,6 +25,7 @@ from ...task_turn_context import (
     open_task_turn_context,
 )
 from .. import bridge_gate
+from ..bot_admin_access import record_call
 from ..dependencies import get_service
 from ...utils.health_changes import health_changes, publish
 from ..http_errors import internal_error
@@ -40,7 +41,7 @@ from ...providers.base import (
 from ...providers.ollama import AUTH_ENDPOINT
 from ...providers.github import GitHubAdapter, GitHubConfigError, GitHubNotConnectedError, parse_repository
 from ...providers.registry import all_adapters, get_adapter
-from .service_auth import LimitedTo, refuse_non_admin, require_service_token
+from .service_auth import WEB_USER_HEADER, LimitedTo, refuse_non_admin, require_service_token
 
 logger = logging.getLogger(__name__)
 
@@ -296,11 +297,12 @@ async def browser_login_cancel(provider_id: str, body: BrowserLoginRequest):
 
 # --- API-key connect (openrouter, any future AUTH_API_KEY adapter) ----------
 @router.post("/v1/providers/{provider_id}/connect/api-key", dependencies=_SERVICE)
-async def connect_api_key(provider_id: str, request: Request, response: Response):
+async def connect_api_key(provider_id: str, request: Request, response: Response, bot_id: str | None = None):
     """Validate and persist an API key for a key-auth provider.
 
     The adapter probes the key upstream before saving; a bad key never lands
     in the CredentialStore. The key is encrypted at rest and never echoed back.
+    ``bot_id`` names the bot whose form asked for it, for the record.
     """
     adapter = _adapter_or_404(provider_id)
     if not adapter.supports(AUTH_API_KEY):
@@ -314,9 +316,23 @@ async def connect_api_key(provider_id: str, request: Request, response: Response
         raise HTTPException(
             status_code=400, detail="Invalid provider credential", headers={"Cache-Control": "no-store"},
         ) from None
+    await run_in_threadpool(log_for_bot, request, bot_id)
+    return await save_api_key(provider_id, body.api_key.get_secret_value())
+
+
+def log_for_bot(request: Request, bot_id: str | None) -> None:
+    """Record a key a person saved in the form a bot put in their chat (TASK-4695)."""
+    if bot_id:
+        record_call(bot_id=bot_id[:128], user_id=",".join(request.headers.getlist(WEB_USER_HEADER)) or "unknown",
+                    turn_id="", method=request.method, path=request.url.path)
+
+
+async def save_api_key(provider_id: str, key: str) -> dict:
+    """Check a key with its provider and connect it, in place of any it had."""
+    adapter = _adapter_or_404(provider_id)
     previous = await run_in_threadpool(_stored_secret, adapter, provider_id)
     try:
-        result = await run_in_threadpool(adapter.set_api_key, body.api_key.get_secret_value())
+        result = await run_in_threadpool(adapter.set_api_key, key)
     except Exception:  # noqa: BLE001 — storage/upstream errors may contain credentials
         logger.warning("api-key connect failed for %s", provider_id)
         raise HTTPException(status_code=502, detail="provider error")

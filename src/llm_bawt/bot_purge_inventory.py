@@ -83,6 +83,7 @@ DELETED = (
                   (("agent_content_turns", ("id", "bot_id")),)),
     owned("agent_content_turns"), owned("agent_content_write_decisions"),
     owned("chat_pending_questions"), owned("computer_access_requests"),
+    owned("key_add_requests"),
     # Spoken-reply audio rows (TASK-3321); their media assets lose their last
     # reference and the media GC collects them after its grace period.
     owned("response_audio"),

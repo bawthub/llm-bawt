@@ -15,7 +15,7 @@ from ..logging import get_service_logger, request_summary
 from ..http_errors import internal_error
 from ..schemas import ChatCompletionRequest
 from .bot_visibility import current_view
-from .service_auth import LimitedTo
+from .service_auth import LimitedTo, limited_to, web_user
 from ...sessions.chat_pending_questions import UNANSWERED
 from ...user_time_zone import save_user_time_zone
 from ..steer_turn import ChatSteerRequest, ChatSteerResponse, _run_steer_caps, steer_active_turn
@@ -40,6 +40,33 @@ def _internal_inter_bot_sender(http_request: Request) -> str | None:
             detail="internal inter-bot sender requires loopback",
         )
     return sender
+
+
+async def _note_key_request(http_request: Request, service, *, message_id: str | None, bot_id: str | None,
+                            user_id: str | None, said: str) -> None:
+    """Keep a signed-in admin's own message that asks for an API key to be added (TASK-4695)."""
+    from ...providers.key_consent import asks_to_add_key, note_message
+    from ..dependencies import get_effective_bot_id
+
+    if not asks_to_add_key(said):
+        return
+    person = web_user(http_request)
+    if person is None or limited_to(http_request) is not None:
+        return
+    owner = await request_user_id(service.config, (user_id or "").strip())
+    if person.lower() == owner.lower():
+        await asyncio.to_thread(note_message, service._turn_log_store.engine, message_id=message_id,
+                                bot_id=get_effective_bot_id(bot_id), user_id=owner, said=said)
+
+
+def _typed_words(request: ChatCompletionRequest) -> str:
+    """The text of the message this request sends."""
+    last = request.messages[-1] if request.messages else None
+    if last is None or last.role != "user":
+        return ""
+    if isinstance(last.content, list):
+        return "\n".join(str(part.get("text") or "") for part in last.content if part.get("type") == "text")
+    return last.content or ""
 
 
 class ChatAbortRequest(BaseModel):
@@ -102,12 +129,14 @@ async def _queue_hold_summary(engine, bot_id: str | None, source: str) -> dict |
 
 
 @router.post("/v1/chat/steer", tags=["Agent Backends"])
-async def chat_steer(request: ChatSteerRequest) -> ChatSteerResponse:
+async def chat_steer(request: ChatSteerRequest, http_request: Request) -> ChatSteerResponse:
     """Interrupt and redirect one active Claude SDK run in place.
 
     This is deliberately not another chat completion: the existing bridge
     subprocess, response stream, assistant bubble, and turn log remain active.
     """
+    await _note_key_request(http_request, get_service(), message_id=request.message_id, bot_id=request.bot_id,
+                            user_id=request.user_id, said=request.message)
     return await steer_active_turn(get_service(), request)
 
 
@@ -816,6 +845,11 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         if not apply_ticket(request, bot_id=get_effective_bot_id(request.bot_id),
                             user_id=await request_user_id(service.config, request.user)):
             raise HTTPException(status_code=400, detail="call_handover_invalid")
+
+    if not (request.answered_question_id or request.parent_turn_id or internal_sender
+            or request.inter_bot_delivery_id):
+        await _note_key_request(http_request, service, message_id=request.user_message_id, bot_id=request.bot_id,
+                                user_id=request.user, said=_typed_words(request))
 
     if request.time_zone:
         await asyncio.to_thread(save_user_time_zone, service.config,

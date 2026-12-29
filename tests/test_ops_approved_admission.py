@@ -327,6 +327,8 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     # the resolve route and the continuation outbox), and nothing more.
     from agent_bridge.mcp_call_context import canonical_invocation_hash
     from llm_bawt.approvals.policy_store import ToolApprovalPolicyStore
+    from fastapi import Request
+
     from llm_bawt.approvals.models import ToolApprovalPolicy, ToolApprovalRequest
     from llm_bawt.approvals.models import REQ_APPROVED
     from llm_bawt.utils.config import Config
@@ -383,7 +385,8 @@ _IMPORT_INVARIANT = textwrap.dedent('''
     routes._store = lambda: approvals
     routes.get_turn_log_store = approval_resolution.get_turn_log_store = lambda: SimpleNamespace(engine=engine)
     for row in (ok, missing, ok):
-        asyncio.run(routes.resolve_approval(row.id, routes.ResolveRequest(decision="approve", user_id="user")))
+        asyncio.run(routes.resolve_approval(row.id, routes.ResolveRequest(decision="approve", user_id="user"),
+                                            Request({"type": "http", "headers": []})))
     # Reconciler: one tick admits both (one job, one dispatch failure).
     OpsReconciler(service, admission=ApprovedOpsAdmission(approvals, service)).tick()
     assert approvals.requests.get_request(ok.id).result_json and approvals.requests.get_request(missing.id).result_json

@@ -12,7 +12,7 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 from agent_bridge.approval import _tool_tail, derive_subject, evaluate
@@ -29,7 +29,7 @@ from ..approval_continuations import (
     build_respond_prompt,
 )
 from .bot_visibility import current_view
-from .service_auth import LimitedTo, require_service_token
+from .service_auth import LimitedTo, change_limited_to, require_service_token
 from ..dependencies import (
     get_service,
     get_tool_approval_policy_store,
@@ -314,7 +314,7 @@ def request_result(request_id: str, user_id: str | None = None):
 
 
 @router.post("/v1/chat/approvals/{request_id}/resolve", tags=["Approval Policies"], dependencies=_SERVICE)
-async def resolve_approval(request_id: str, body: ResolveRequest):
+async def resolve_approval(request_id: str, body: ResolveRequest, request: Request):
     """Approve, deny, cancel, or respond to a pending gated tool call.
 
     On approve: record it, grant the bridge a one-shot allow keyed by the
@@ -363,6 +363,10 @@ async def resolve_approval(request_id: str, body: ResolveRequest):
             detail="decision must be 'approve', 'deny', 'cancel', or 'respond'",
         )
     approved = outcome == "approve"
+    if approved and row.tool_name == "provider_key" and change_limited_to(request) is not None:
+        # TASK-4695: the whole install shares these keys, so who may add one in Settings decides here too.
+        raise HTTPException(status_code=403, detail={
+            "code": "admin_required", "message": "Only an admin can change API keys. Ask one to do it."})
 
     bot_id = row.bot_id
     user_id = row.user_id

@@ -65,6 +65,7 @@ TOOL_TIMEOUT_SECONDS = {
     "context_recall": 40.0,  # 30 s
     "dreams": 165.0,  # 150 s: several calls to the bot's own model
     "monitors_test": 45.0,  # 35 s
+    "provider_key": 60.0,  # 50 s: the provider checks the key
     "web_fetch": 40.0,  # 30 s
     # One slow answer from the outside service takes these to 20-30 s.
     **dict.fromkeys(("email_search", "email_read", "email_draft", "email_send"), 60.0),

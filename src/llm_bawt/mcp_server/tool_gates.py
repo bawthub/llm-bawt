@@ -3,12 +3,15 @@
 Unlike ``ops_run`` (cards created by the ops catalog), these tools have a fixed
 gate: every call becomes the existing durable, continuation-capable MCP card,
 and Approve runs the exact stored call through ``call_approved_tool``. The card
-goes to the person, never to an approver bot.
+goes to the person, never to an approver bot. The one exception is a tool in
+``CONSENTED``, whose call may run at once on the person's own request.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
+from collections.abc import Callable
 from typing import Any
 
 from agent_bridge.approval import derive_subject
@@ -89,10 +92,35 @@ def _bind_youtube_delete(arguments: dict[str, Any]) -> dict[str, Any]:
     return {"video_id": video["id"], "approved_title": video.get("snippet", {}).get("title") or "(untitled)"}
 
 
+def _provider_key_prompt(arguments: dict[str, Any]) -> str:
+    from .provider_key_tools import prompt
+
+    return prompt(arguments)
+
+
+def _bind_provider_key(arguments: dict[str, Any]) -> dict[str, Any]:
+    from .provider_key_tools import bind
+
+    return bind(arguments)
+
+
+def _provider_key_consent(arguments: dict[str, Any], caller_context: dict[str, Any]) -> Callable[[], None] | None:
+    from .provider_key_tools import consent, give_back
+
+    request = consent(arguments, caller_context)
+    return functools.partial(give_back, request) if request else None
+
+
 # tool name -> (label, severity, prompt builder, argument binder)
 GATED_TOOLS: dict[str, tuple[str, str, Any, Any]] = {
     "email_send": ("Send email", "high", _email_prompt, _bind_email),
     "youtube_delete_video": ("Delete YouTube video", "high", _youtube_delete_prompt, _bind_youtube_delete),
+    "provider_key": ("Change an API key", "high", _provider_key_prompt, _bind_provider_key),
+}
+# Tools that skip the card when the person's own message asked for exactly this.
+# Each returns None, or what to call if the tool then fails.
+CONSENTED: dict[str, Callable[[dict[str, Any], dict[str, Any]], Callable[[], None] | None]] = {
+    "provider_key": _provider_key_consent,
 }
 
 
@@ -102,17 +130,20 @@ def request_id(backend: str, tool_use_id: str, invocation_hash: str) -> str:
     return "mcp-appr-" + hashlib.sha256(identity.encode()).hexdigest()[:40]
 
 
-def record_gate(store, name: str, received: dict[str, Any], caller_context: dict[str, Any]) -> dict[str, Any]:
-    """Commit the card row and return the interceptor's outcome with its card.
-
-    The binder adds server-owned facts (the sending mailbox) to the stored
-    arguments, so the approved replay is the exact call the person saw.
-    """
-    label, severity, prompt_for, bind = GATED_TOOLS[name]
+def bound_arguments(name: str, received: dict[str, Any], caller_context: dict[str, Any]) -> dict[str, Any]:
+    """The call with server-owned facts added (the sending mailbox), as the person sees it."""
     # The card and the signature name the sender: never take another bot's word for it.
     if "bot_id" in received and str(received["bot_id"] or "").strip().lower() != caller_context["bot_id"]:
         raise GateRefused("caller_mismatch: bot_id must be your own bot slug")
-    arguments = bind(dict(received))
+    return GATED_TOOLS[name][3](dict(received))
+
+
+def record_gate(store, name: str, arguments: dict[str, Any], caller_context: dict[str, Any]) -> dict[str, Any]:
+    """Commit the card row for a bound call and return the interceptor's outcome with its card.
+
+    The approved replay is then the exact call the person saw.
+    """
+    label, severity, prompt_for, _bind = GATED_TOOLS[name]
     invocation_hash = canonical_invocation_hash(name, arguments)
     row, created = store.mcp.record_mcp_request(
         request_id=request_id(caller_context["backend"], caller_context["tool_use_id"], invocation_hash),

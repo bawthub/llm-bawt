@@ -324,7 +324,7 @@ class ApprovalAwareFastMCP(MCPServer):
             bind_log_context(req=call_context.agent_request_id, bot=turn_context.bot_id,
                              session=call_context.session_key, tool_use=call_context.tool_use_id)
 
-        from .tool_gates import GATED_TOOLS, GateRefused, record_gate
+        from .tool_gates import CONSENTED, GATED_TOOLS, GateRefused, bound_arguments, record_gate
 
         if name != "ops_run" and name not in GATED_TOOLS:
             # Ordinary tools are neither policy-evaluated nor recorded.
@@ -372,11 +372,16 @@ class ApprovalAwareFastMCP(MCPServer):
         }
         if name in GATED_TOOLS:
             try:
+                bound = await asyncio.to_thread(bound_arguments, name, received, caller_context)
+                consent = CONSENTED.get(name)
+                on_failure = await asyncio.to_thread(consent, bound, caller_context) if consent else None
+                if on_failure is not None:
+                    return await self._run_consented(name, bound, context, on_failure)
                 outcome = await asyncio.to_thread(
-                    record_gate, self._approval_store(), name, received, caller_context)
+                    record_gate, self._approval_store(), name, bound, caller_context)
             except GateRefused as refused:
                 return {"status": "refused", "tool": name, "is_error": True,
-                        "message": f"[{refused}] No approval was created and nothing was sent."}
+                        "message": f"[{refused}] No approval was created and nothing was done."}
             except Exception:
                 logger.exception("Could not record the approval card for %s", name)
                 return {"status": "approval_unavailable", "tool": name, "is_error": True,
@@ -427,6 +432,17 @@ class ApprovalAwareFastMCP(MCPServer):
                                      outcome["approval_request_id"])
             await self._publish_approval_required(outcome["card"])
         return self._approval_required_reply(name, outcome)
+
+    async def _run_consented(self, name: str, arguments: dict[str, Any], context: Context | None,
+                             on_failure: Callable[[], None]):
+        """Run a gated call the person's own message asked for."""
+        from ..service.approval_resolution import _mcp_result_is_error, _normalize_mcp_result
+
+        result = await super().call_tool(name, arguments, context)
+        # An exception leaves the request spent: the change may have happened.
+        if _mcp_result_is_error(result) or _mcp_result_is_error(_normalize_mcp_result(result)):
+            await asyncio.to_thread(on_failure)
+        return result
 
     @staticmethod
     def _approval_required_reply(name: str, outcome: dict[str, Any]) -> dict[str, Any]:

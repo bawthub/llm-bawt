@@ -12,7 +12,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from llm_bawt.delivery.control_lane import DeliveryControlGrant
 from llm_bawt.service import quiesce_control as qc
@@ -153,7 +153,7 @@ def test_the_public_route_carries_no_grant(monkeypatch, bridge, steer_store_fact
                         lambda *_a: SimpleNamespace(get_bot=lambda _b: SimpleNamespace(agent_backend="claude-code")))
     service, _ = _service(steer_store_factory)
     monkeypatch.setattr(chat, "get_service", lambda: service)
-    asyncio.run(chat.chat_steer(_request()))
+    asyncio.run(chat.chat_steer(_request(), Request({"type": "http", "headers": []})))
     assert asked == ["turn"]
     assert (bridge.sent[0]["session_key"], bridge.sent[0]["origin"]) == ("sess-current", "user")
 

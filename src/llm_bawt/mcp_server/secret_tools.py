@@ -12,6 +12,10 @@ form; the user's value goes from that form through BawtHub's server straight
 into the encrypted secret store as ``bot/<name>``. It never passes through
 this tool, the chat, message history or the bot's context: the bot learns
 only the name and reads the value in a script with ``bawt-secret <name>``.
+
+With ``provider`` (TASK-4695) the form is for a provider's API key instead: an
+admin's Save there connects it, as in Settings > Models, and nothing is stored
+for the bot.
 """
 from __future__ import annotations
 
@@ -35,12 +39,36 @@ ExpiryChoice = Literal["1h", "1d", "7d", "30d", "never"]
 
 
 class SecretRequestResult(BaseModel):
-    status: Literal["requested", "invalid_name", "unauthorized", "unavailable"]
+    status: Literal["requested", "invalid_name", "invalid_provider", "unauthorized", "unavailable"]
     name: str
     already_stored: bool = False
     expires_at: str | None = None
     read_with: str | None = None
     next_step: str | None = None
+    # A provider's API key: where the form saves it.
+    provider_id: str | None = None
+    provider: str | None = None
+    key_name: str | None = None
+
+
+def _provider_form(provider: str, key_name: str) -> dict[str, str]:
+    """Which provider and key the form is for, or ``KeyChangeError``."""
+    from ..providers import key_changes
+
+    config = Config()
+    engine = get_shared_engine(config)
+    if engine is None:
+        raise key_changes.KeyChangeError("The key store is unavailable")
+    adapter = key_changes.find_provider(config, provider)
+    try:
+        planned = key_changes.plan(config, engine, action="add", provider=adapter.id, key_name=key_name, secret=None)
+    except key_changes.KeyChangeError as taken:
+        try:  # a name in use: the form replaces that key, and says so
+            planned = key_changes.plan(
+                config, engine, action="replace", provider=adapter.id, key_name=key_name, secret=None)
+        except key_changes.KeyChangeError:
+            raise taken from None
+    return {name: planned[name] for name in ("provider_id", "provider", "key_name")}
 
 
 def _stored(name: str) -> tuple[bool, str | None] | None:
@@ -62,11 +90,13 @@ def _stored(name: str) -> tuple[bool, str | None] | None:
         "Ask the user for a password/API key via a form in their chat; the value goes to the "
         "encrypted store, never to you or the chat. End your turn and wait for their saved "
         "message, then read it in a command: X=$(bawt-secret NAME). Never print it or ask "
-        "for it in chat. expires preselects the form's expiry."
+        "for it in chat. expires preselects the form's expiry. To connect a provider's API key "
+        "(Settings > Models), give provider and key_name: saving adds it there, not for you."
     ),
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
 )
-async def secret_request(name: str, purpose: str, expires: ExpiryChoice = "never") -> SecretRequestResult:
+async def secret_request(name: str, purpose: str, expires: ExpiryChoice = "never", provider: str = "",
+                         key_name: str = "") -> SecretRequestResult:
     """Ask the user for a password/API key via a form in chat.
 
     The value goes to the encrypted store, never to you or the chat. End your
@@ -74,6 +104,8 @@ async def secret_request(name: str, purpose: str, expires: ExpiryChoice = "never
     ``X=$(bawt-secret NAME)``. Never print it or ask for it in chat.
     name: lowercase letters, digits, _ . - (e.g. github-token). Reusing a name
     lets the user replace it. purpose: one line shown on the form.
+    provider: e.g. anthropic. key_name: the key's name there, e.g. Account 1;
+    a name in use replaces that key, and the form says so.
     """
     try:
         caller = trusted_caller()
@@ -85,6 +117,16 @@ async def secret_request(name: str, purpose: str, expires: ExpiryChoice = "never
         return SecretRequestResult(
             status="invalid_name", name=name,
             next_step="Use 1-63 lowercase letters, digits, '_', '.' or '-', starting with a letter or digit.")
+    if provider:
+        from ..providers.key_changes import KeyChangeError
+
+        try:
+            form = await asyncio.to_thread(_provider_form, provider, key_name)
+        except KeyChangeError as error:
+            return SecretRequestResult(status="invalid_provider", name=name, next_step=str(error))
+        return SecretRequestResult(
+            status="requested", name=name, **form,
+            next_step="The form is in the user's chat. End your turn; their next message says whether it was added.")
     stored = await asyncio.to_thread(_stored, name)
     if stored is None:
         return SecretRequestResult(status="unavailable", name=name)

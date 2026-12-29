@@ -88,6 +88,7 @@ TOOL_TITLES: dict[str, tuple[str, str]] = {
     "projects_get_context": ("Read a project's instructions", "Without its tasks"),
     "projects_list": ("List projects", "All of them, with task counts"),
     "projects_update": ("Change a project", "Edit its name or instructions"),
+    "provider_key": ("Add or change an API key", "When you ask, or you approve it"),
     "schedule_wakeup": ("Set a reminder", "Come back to something later"),
     "secret_request": ("Ask for a password", "Opens a safe form, never typed in chat"),
     "secret_show": ("Show you a password", "On a private card"),

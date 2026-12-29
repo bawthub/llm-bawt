@@ -101,8 +101,8 @@ def test_a_bot_signs_mail_only_as_itself(casey_turn, monkeypatch):
 def test_an_approval_card_never_names_another_bot():
     store = MagicMock()
     with pytest.raises(tool_gates.GateRefused, match="caller_mismatch"):
-        tool_gates.record_gate(store, "email_send", {"bot_id": "other", "to": ["friend@example.org"], "body": "b"},
-                               {"bot_id": "helper"})
+        tool_gates.bound_arguments("email_send", {"bot_id": "other", "to": ["friend@example.org"], "body": "b"},
+                                   {"bot_id": "helper"})
     store.mcp.record_mcp_request.assert_not_called()
 
 

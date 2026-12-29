@@ -61,10 +61,14 @@ def removed_record(provider_id: str, record: ConnectionRecord | None) -> Connect
     return ConnectionRecord(provider=provider_id, meta={**name_meta(record), _REMOVED: True})
 
 
-def last4(record: ConnectionRecord | None) -> str | None:
-    """The end of a connected key, enough to tell two apart; None for a short one."""
-    key = record.secret.get("api_key") if record is not None and record.status == STATUS_CONNECTED else None
+def ending(key: Any) -> str | None:
+    """The end of a key, enough to tell two apart; None for a short one."""
     return key[-4:] if isinstance(key, str) and len(key) >= 16 else None
+
+
+def last4(record: ConnectionRecord | None) -> str | None:
+    """:func:`ending` of a connected key."""
+    return ending(record.secret.get("api_key")) if record is not None and record.status == STATUS_CONNECTED else None
 
 
 def described(provider_id: str, record: ConnectionRecord | None) -> dict[str, Any]:

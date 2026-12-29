@@ -31,7 +31,7 @@ TABLES = set("""
     entity_profiles forgotten_messages gate_escalations gate_members gpu_handoff_plans
     gpu_handoff_resolved_video_jobs gpu_handoff_state gpu_handoff_video_jobs gpu_video_calibrations
     guidance_proposals guidance_run_receipts history_read_cursors
-    home_audio_jobs home_audio_lane house_retirements inter_bot_deliveries job_runs
+    home_audio_jobs home_audio_lane house_retirements inter_bot_deliveries job_runs key_add_requests
     llm_response_records mcp_server_grants mcp_servers media_assets media_generations media_models memory_ownership_activations messages
     message_route_eligibility message_routes recall_evidence_ledgers remote_installs remote_outbox
     model_endpoints models new_session_event_outbox notify_log ops_bell_outbox ops_catalog_proposals ops_host_access ops_jobs ops_operation_revisions
