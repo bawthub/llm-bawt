@@ -47,6 +47,16 @@ def _client(config: Any, ref: str) -> Any:
     return kept[1]
 
 
+def is_connected(config: Any, ref: str) -> bool:
+    """Whether a call could use ``ref`` now: it exists and its account still has a key."""
+    try:
+        _client(config, ref)
+    except Exception as error:  # noqa: BLE001 - whatever stops a call here is the answer
+        log.info("Narrator model %s can't be used: %s", ref, type(error).__name__)
+        return False
+    return True
+
+
 def can_narrate(route: Mapping[str, Any]) -> bool:
     """Whether a catalog endpoint can do this job. One that always thinks first starts talking too late."""
     from ...shared.reasoning_effort import published_efforts
@@ -100,9 +110,9 @@ class Inherited:
     """What Narrator uses for a bot that has no model of its own."""
 
     model: str | None
-    #: "setting" (someone chose it for every bot) or "haiku" (nobody chose, so BawtHub did).
+    #: "own" (the bot's), "setting" (someone chose it for every bot) or "haiku" (nobody chose, so BawtHub did).
     source: str | None = None
-    #: Without a model: "private", "local" or "no_haiku".
+    #: Without a model: "private", "local", "no_haiku", or "disconnected" (the chosen one can't be used now).
     why_none: str | None = None
 
 
@@ -131,7 +141,8 @@ def inherited_model(service: Any, bot_id: str | None) -> Inherited:
     if bot_id and _is_private(service, bot_id):
         return Inherited(None, why_none="private")
     if chosen := str(RuntimeSettingsStore(config).get_value("global", "*", MODEL_KEY) or "").strip():
-        return Inherited(chosen, "setting")
+        # Never another model in its place: the user chose who gets these chats.
+        return Inherited(chosen, "setting") if is_connected(config, chosen) else Inherited(None, why_none="disconnected")
     if bot_id and allowed_companies(config, BotManager(config).get_bot(bot_id)) is not None:
         return Inherited(None, why_none="local")
     haiku = _haiku(config)

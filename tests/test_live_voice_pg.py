@@ -485,13 +485,21 @@ def models(env, monkeypatch):
     from llm_bawt.service import maintenance_default
     from llm_bawt.service.jobs import job_model
 
-    state = SimpleNamespace(private=False, companies=None, working={"claude-haiku-9@second", "tiny-mini@hosted"},
+    from llm_bawt.service.calls import narration
+
+    state = SimpleNamespace(private=False, companies=None, working={"claude-haiku-9@second", "tiny-mini@hosted", "shared-model"},
                             settings=RuntimeSettingsStore(env.config))
     monkeypatch.setattr(bot_tags.BotTags, "has", lambda *_, **__: state.private)
     monkeypatch.setattr(job_model, "allowed_companies", lambda *_, **__: state.companies)
     monkeypatch.setattr(maintenance_default, "small_models_anywhere",
                         lambda _config: ["claude-haiku-9@first", "claude-haiku-9@second", "tiny-mini@hosted"])
     monkeypatch.setattr(maintenance_default, "_usable", lambda _config, ref, _label: ref in state.working)
+
+    def client(_config, ref):
+        if ref not in state.working:
+            raise LookupError(ref)
+
+    monkeypatch.setattr(narration, "_client", client)
     return state
 
 
@@ -509,6 +517,22 @@ def test_with_no_model_chosen_narrator_uses_haiku_and_names_the_account(env, mod
     assert inherited(env) == {"model": None, "source": None, "why_none": "no_haiku"}
     models.settings.set_value("global", "*", narration.MODEL_KEY, "tiny-mini@hosted")
     assert inherited(env) == {"model": "tiny-mini@hosted", "source": "setting", "why_none": None}
+
+
+def test_a_chosen_model_whose_account_is_gone_is_not_offered_or_replaced(env, models):
+    from llm_bawt.service.calls import narration
+
+    gone = {"model": None, "source": None, "why_none": "disconnected"}
+    models.settings.set_value("global", "*", narration.MODEL_KEY, "tiny-mini@hosted")
+    models.working = {"claude-haiku-9@second"}
+    assert inherited(env) == inherited(env, None) == gone  # not Haiku: someone chose who gets the chats
+    assert narration._model_for(route.get_service(), BOT) is None
+
+    def own(ref):
+        return env.client.get("/v1/narrator-model", params={"bot_id": BOT, "model": ref}).json()
+
+    assert own("tiny-mini@hosted") == gone
+    assert own("claude-haiku-9@second") == {"model": "claude-haiku-9@second", "source": "own", "why_none": None}
 
 
 def test_a_private_bots_chat_goes_only_to_a_model_chosen_for_it(env, models):

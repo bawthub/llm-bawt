@@ -29,7 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from llm_bawt.calls import handover, live_voice, live_voices, progress, screen
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.service.dependencies import get_service, require_known_bot
-from llm_bawt.service.calls.narration import answer_once, inherited_model
+from llm_bawt.service.calls.narration import Inherited, answer_once, inherited_model, is_connected
 from llm_bawt.service.usage.live_voice import ACCESS_PATH, USD_PER_MINUTE, charge_call
 from llm_bawt.sessions.persistence import persistence_for_session
 from llm_bawt.sessions.private_streams import NotListed, writing_turn
@@ -60,11 +60,14 @@ async def options():
 
 
 @options_router.get("/v1/narrator-model")
-def narrator_model(bot_id: str | None = None):
-    """``model`` names its account too; ``why_none`` says why there is none."""
+def narrator_model(bot_id: str | None = None, model: str | None = None):
+    """What Narrator would use for the bot, or for all: its own ``model``, else the inherited one.
+    ``model`` names its account too; ``why_none`` says why there is none."""
     service = get_service()
     slug = (bot_id or "").strip().lower() or None
     require_known_bot(slug, service.config)
+    if model:
+        return asdict(Inherited(model, "own") if is_connected(service.config, model) else Inherited(None, why_none="disconnected"))
     return asdict(inherited_model(service, slug))
 
 
