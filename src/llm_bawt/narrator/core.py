@@ -8,8 +8,10 @@ is; otherwise the caller streams the model's answer to it, and :meth:`Narrator.w
 turns that answer into what is said. The caller then asks :meth:`Narrator.wanted`
 and calls :meth:`Narrator.spoke`, :meth:`Narrator.drop` or :meth:`Narrator.failed`.
 
-Silence is the fault to avoid: the user always hears something after speaking, and
-cues fill the time a bot works. Only a line of the reply may be left out.
+Narrator is somebody reading the chat along with the user, never the bot. It puts what
+the bot writes in its own words; the bot's words are read out only while the model fails,
+and then said to be the bot's. Until the bot does or writes something there is nothing to
+tell, so a silence gets only a short stock line.
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ from dataclasses import dataclass, field
 from agent_bridge.secret_scrub import MASK, scrub_log, scrub_text
 
 from .events import Event, TextDelta, TurnEnded, UserSaid
-from .steps import MAX_STEPS, THINKING, Step, follow, lines, unnumbered
+from .steps import MAX_STEPS, Step, follow, lines, unnumbered
 
 HEARD, PROGRESS, REPLY = "heard", "progress", "reply"
 QUIET = "-"
@@ -35,28 +37,26 @@ QUIET_GAPS_SEC = (4.0, 5.0, 7.0, 10.0, 14.0, 18.0)
 REPEAT_SEC = 90.0
 #: A cue that took longer than this to come is about something past.
 STALE_SEC = 3.0
-#: The first words after the user spoke wait this long for the model, no longer.
-HEARD_WAIT_SEC = 0.9
-#: Said when the model has nothing usable. True whatever is going on.
-HEARD_CUES = ("One sec.", "Okay, hang on.", "Right, one moment.", "Hm, give me a second.")
-WAIT_CUES = ("Bear with me.", "Still on it.", "One sec.", "Hang on.", "Mm, give me a moment.", "Not there yet.")
+#: The bot gets this long to start writing after the user spoke, before a stock line.
+HEARD_WAIT_SEC = 2.0
+#: Stock lines, true whatever is going on. ``{bot}`` is the bot's name.
+HEARD_CUES = ("One sec.", "Just a moment.", "One moment.")
+WAIT_CUES = ("{bot} is still on it.", "Nothing new yet.", "{bot} is still working.", "Still going.",
+             "Nothing more from {bot} yet.")
 #: The same, while a failed step hasn't been told of.
-FAILED_CUES = ("Ah, that didn't go through.", "Hm, that one didn't work.", "That one failed.")
+FAILED_CUES = ("One of {bot}'s steps failed.", "That step didn't work.", "That one failed.")
 #: Lines back whose first word the next one should not start with.
 OPENERS_BACK = 3
 #: Ask for the next line this long before the last one has been said.
-LEAD_SEC = 0.8
+LEAD_SEC = 1.2
 #: Longest pause after a failed model call.
 MAX_HOLD_SEC = 16.0
 #: Characters of ordinary speech in a second.
 SPEECH_CPS = 15.0
 
-#: Words a line may have. A reply's grows with what there is to tell.
-HEARD_WORDS, PROGRESS_WORDS = 10, 12
-_REPLY_WORDS = (12, 35)
-_REPLY_SHARE = 0.4
-#: A part of the reply this short is said in the bot's own words: nothing is
-#: faster, and a model given so little to go on makes something up.
+#: Words a line may have.
+PROGRESS_WORDS = 14
+#: While the model fails, a part of the reply this short is read out.
 OWN_WORDS = 28
 _SAID_CHARS = 1500
 _SENTENCE = re.compile(r"(?s).*(?:(?:(?<!\s\d)(?<!\s\d\d)[.!?]|:(?=\n))[\"')\]*`]*(?=\s)|\n\n)")
@@ -89,6 +89,7 @@ class Ask:
 
 @dataclass
 class Narrator:
+    bot: str = "The bot"  # its name, as the user knows it
     history: list[dict[str, str]] = field(default_factory=list)
     _said: list[str] = field(default_factory=list)
     _reply: str = ""
@@ -96,8 +97,8 @@ class Narrator:
     _over: bool = False
     _out: Ask | None = None
     _heard_due: bool = False
-    _opened: bool = False  # some of the reply to the last message was said
-    _retold: bool = False  # the same, once it really was
+    _heard_at: float = 0.0
+    _retold: bool = False  # some of the reply to the last message was said
     told: int = 0  # characters of the reply that need no more telling
     _progress_run: int = 0  # cues since the last reply or message
     _wait_run: int = 0  # of those, the ones since a step was last new
@@ -112,8 +113,8 @@ class Narrator:
             if not event.text.strip():
                 return
             self._said.append(event.text.strip())
-            self._opened = self._retold = False
-            self._heard_due, self._over = True, False
+            self._retold = self._over = False
+            self._heard_due, self._heard_at = True, now
             self._quiet_from = min(self._quiet_from, now)  # the user talks: we stop
         elif isinstance(event, TextDelta):
             self._reply += event.text
@@ -124,14 +125,15 @@ class Narrator:
 
     # -- what to say now ---------------------------------------------------
     def poll(self, now: float) -> Ask | None:
-        """The line to ask the model for at ``now``, if any."""
+        """The next line, or what to ask the model for it, if one is due at ``now``."""
         if self._out is not None:
             return None
         if self._heard_due and not self._ready_reply():
-            return self._ask(HEARD, now)
+            waited = now - self._heard_at >= HEARD_WAIT_SEC
+            return self._ask(HEARD, now) if waited and not self._over else None
         if self._quiet_from - now > LEAD_SEC:
             return None
-        if (reply := self._ready_reply()) and (now >= self._hold_until or self._own_line(reply)[0]):
+        if (reply := self._ready_reply()) and (now >= self._hold_until or self._own_part(reply)[0]):
             return self._ask(REPLY, now)
         if not self._over and self._cue_due(now):
             return self._ask(PROGRESS, now)
@@ -151,8 +153,6 @@ class Narrator:
         line = spoken_line(ask.kind, answer)
         if ask.kind == REPLY and line == QUIET and not (self._retold and answer.strip() == QUIET):
             return None
-        if ask.kind == HEARD and line == QUIET:
-            return self._cue(HEARD_CUES)
         if ask.kind == PROGRESS and (line == QUIET or self._repeats(line, ask.at)):
             return self._cue(self._wait_cues(ask.steps))
         return line
@@ -187,32 +187,28 @@ class Narrator:
 
     def drop(self) -> None:
         """The line came too late: whatever it was about is still untold."""
-        ask, self._out = self._out, None
-        if ask is not None and ask.kind == HEARD:
-            self._heard_due = self._heard_due and len(self._said) > ask.said
+        self._out = None
 
     def failed(self, now: float) -> None:
         """The model gave no answer: try later, longer after each failure in a row.
 
         Until then stock cues and the reply's own sentences keep the silence away.
         """
-        heard = self._out is not None and self._out.kind == HEARD
         self.drop()
-        self._heard_due = self._heard_due or heard
         self._failures += 1
         self._hold_until = now + min(MAX_HOLD_SEC, 2.0 ** (self._failures - 1))
 
     @property
     def finished(self) -> bool:
         """Nothing is left to say of what has happened so far."""
-        return self._out is None and not self._heard_due and not self._ready_reply()
+        return self._out is None and not self._ready_reply()
 
     def rest(self) -> str:
         """What is still untold of a finished reply, as written, for a model that stays away."""
         text = plain(self._ready_reply()).strip()
         self.told += len(self._reply)
         self._reply, self._heard_due = "", False
-        return text
+        return text and self._quoted(text)
 
     @property
     def free_at(self) -> float:
@@ -223,6 +219,12 @@ class Narrator:
     def _settle(self, line: str) -> Ask:
         ask, self._out = self._out, None
         assert ask is not None
+        if ask.line is not None and ask.kind != REPLY:  # a stock line told nothing of what is new
+            self._heard_due = len(self._said) > ask.said
+            for id_ in ask.steps:
+                step = self._steps[id_]
+                step.told_at, step.reported = ask.at, step.reported or step.error is not None
+            return ask
         self.history = [*ask.messages, {"role": "assistant", "content": line}]
         self._said = self._said[ask.said:]
         self._heard_due = bool(self._said)
@@ -231,10 +233,13 @@ class Narrator:
         for id_ in ask.steps:
             self._steps[id_].told_at = ask.at
         for step in self._steps.values():
-            if step.ended is not None and step.ended <= ask.at and ask.kind != HEARD:
+            if step.ended is not None and step.ended <= ask.at:
                 # A reply tells what the steps before it came to.
                 step.reported, step.told_at = True, step.told_at or ask.at
         return ask
+
+    def _quoted(self, line: str) -> str:
+        return f"{self.bot} says: {line}"
 
     def _ready_reply(self) -> str:
         """The part of the reply that can be told: whole sentences, or all of it
@@ -267,6 +272,7 @@ class Narrator:
 
     def _cue(self, cues: tuple[str, ...]) -> str:
         """The cue not heard for the longest."""
+        cues = tuple(cue.format(bot=self.bot) for cue in cues)
         said = [line for _, line in self._lines]
         return min(cues, key=lambda cue: max((i for i, line in enumerate(said) if line == cue), default=-1))
 
@@ -277,45 +283,55 @@ class Narrator:
             words.append("any other -ing word")
         return list(dict.fromkeys(words))
 
-    def _own_line(self, reply: str) -> tuple[str | None, str]:
-        """The bot's own words to say now, if they will do, and the part of the reply they cover."""
-        failing = self._failures > 0  # then own words beat waiting for the model
-        line, first = own_words(reply), _SENTENCES.match(reply)
-        if line is None and first and (failing or not self._opened) and (line := own_words(first.group(0))):
+    def _own_part(self, reply: str) -> tuple[str | None, str]:
+        """The start of ``reply`` that can be read out as written, and the part it covers."""
+        first = _SENTENCES.match(reply)
+        if (line := own_words(reply)) is None and first and (line := own_words(first.group(0))):
             reply = first.group(0)
-        if line and self._opened and not failing and _opener(line) in self._openers():
-            line = None  # "I'll check. I'll compare. I'll measure." is retold instead
         return line, reply
 
     def _ask(self, kind: str, now: float) -> Ask:
-        parts = [f"<said>\n{plain(scrub_text(text))[:_SAID_CHARS]}\n</said>" for text in self._said]
+        held = now < self._hold_until  # the model just failed
         steps: tuple[str, ...] = ()
-        if kind == PROGRESS:
-            steps = tuple(i for i, s in self._steps.items() if not s.reported)[-MAX_STEPS:]
-            told = lines((self._steps[i] for i in steps), now)
-            parts.append("<steps>\n" + "\n".join(told or [THINKING]) + "\n</steps>")
         reply = self._ready_reply() if kind == REPLY else ""
         line = None
-        if reply:
-            line, reply = self._own_line(reply)
-            self._opened = True
-        elif now < self._hold_until:
-            line = self._cue(HEARD_CUES if kind == HEARD else self._wait_cues(steps))
-        if reply:
-            parts.append(f"<reply>\n{plain(reply).strip()}\n</reply>")
-        low, high = _REPLY_WORDS
-        words = {HEARD: HEARD_WORDS, PROGRESS: PROGRESS_WORDS}.get(
-            kind, min(high, max(low, int(len(reply.split()) * _REPLY_SHARE))))
-        openers = self._openers()
-        parts.append(f"SAY: {kind}, {words} words at most" + (", only what <reply> says" if reply else "")
-                     + (", and what it asks them or tells them to do must be in it"
-                        if reply and (self._over or _ASKS.search(reply)) else "")
-                     + (". Don't start with " + ", ".join(openers) if openers else ""))
-        messages = [*self.history, {"role": "user", "content": "\n".join(parts)}]
         if kind == HEARD:
-            self._heard_due = False
+            line, self._heard_due = self._cue(HEARD_CUES), False
+        elif kind == PROGRESS:
+            steps = tuple(i for i, s in self._steps.items() if not s.reported)[-MAX_STEPS:]
+            if held or not steps:
+                line = self._cue(self._wait_cues(steps))
+        elif held:
+            line, reply = self._own_part(reply)
+            line = line and self._quoted(line)
+        content = self._told(kind, steps, reply, now)
+        messages = [*self.history, {"role": "user", "content": content}]
         self._out = Ask(kind, messages, now, steps, len(reply), len(self._said), line)
         return self._out
+
+    def _told(self, kind: str, steps: tuple[str, ...], reply: str, now: float) -> str:
+        """What is new, and what to say of it."""
+        parts = [f"<said>\n{plain(scrub_text(text))[:_SAID_CHARS]}\n</said>" for text in self._said]
+        openers = self._openers()
+        if kind == REPLY:
+            parts.append(f"<reply>\n{plain(reply).strip()}\n</reply>")
+            say = f"SAY: reply, {reply_words(reply)} words at most, only what <reply> says"
+            if not self._retold:  # who is talking comes first, whatever the last lines began with
+                say += f", crediting {self.bot} by name"
+                openers = [word for word in openers if word.split("'")[0] != _opener(self.bot)]
+            if self._over or _ASKS.search(reply):
+                say += ", and what it asks them or tells them to do must be in it"
+        else:
+            parts.append("<steps>\n" + "\n".join(lines((self._steps[i] for i in steps), now)) + "\n</steps>")
+            say = f"SAY: {kind}, {PROGRESS_WORDS} words at most"
+        parts.append(say + (". Don't start with " + ", ".join(openers) if openers else ""))
+        return "\n".join(parts)
+
+
+def reply_words(reply: str) -> int:
+    """Words a part of the reply may take: no more than it has when it is short, all its points when it is long."""
+    count = len(reply.split())
+    return max(min(count + 6, 22), min(80, int(count * 0.35)))
 
 
 def _opener(line: str) -> str:
@@ -354,5 +370,11 @@ def plain(text: str) -> str:
     text = _CODE.sub("the command on screen", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"https?://\S+", "the link", text)
-    text = _FILE.sub("the file", _PATH.sub("the path on screen", text))
+    text = _FILE.sub("the file", _PATH.sub(_spoken_path, text))
     return unnumbered(text)
+
+
+def _spoken_path(match: re.Match[str]) -> str:
+    """"/usr/lib" is easily said; anything longer or odder is for the eye."""
+    names = match.group(0).strip("/").split("/")
+    return " ".join(names) if len(names) <= 2 and all(name.isalpha() for name in names) else "the path on screen"
