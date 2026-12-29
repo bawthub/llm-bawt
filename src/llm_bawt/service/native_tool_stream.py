@@ -158,7 +158,6 @@ class NativeToolStream:
         log.info(f"📋 {len(tools_schema)} tools in schema ({len(ha_tools)} HA: {', '.join(ha_tools[:5])}{'...' if len(ha_tools) > 5 else ''})")
 
         executor = ToolExecutor(
-            search_client=llm_bawt.search_client,
             ha_native_client=llm_bawt.ha_native_client,
             model_lifecycle=llm_bawt.model_lifecycle,
             config=llm_bawt.config,

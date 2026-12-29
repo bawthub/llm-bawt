@@ -13,7 +13,7 @@ import threading
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from .base import SearchClient, SearchError, SearchResult, SearchProvider
+from .base import SearchError, SearchResult, SearchProvider, WebSearchClient
 from .recency import read_date
 
 if TYPE_CHECKING:
@@ -77,7 +77,7 @@ def is_ddgs_available() -> bool:
         return False
 
 
-class DuckDuckGoClient(SearchClient):
+class DuckDuckGoClient(WebSearchClient):
     """DuckDuckGo search via ddgs library.
     
     Free, no API key required. Good for development and light use.
@@ -110,6 +110,7 @@ class DuckDuckGoClient(SearchClient):
         query: str,
         max_results: int | None = None,
         region: str | None = None,
+        time_range: str | None = None,
     ) -> list[SearchResult]:
         """Perform a DuckDuckGo web search.
         
@@ -117,6 +118,7 @@ class DuckDuckGoClient(SearchClient):
             query: Search query
             max_results: Max results (default: self.max_results)
             region: Region code like 'us-en', 'uk-en', etc.
+            time_range: 'd', 'w', 'm' or 'y'
             
         Returns:
             List of SearchResult objects; empty only when the search found nothing.
@@ -126,7 +128,7 @@ class DuckDuckGoClient(SearchClient):
                 timeout, network), so a failure never reads as "no results".
         """
         # Worldwide by default
-        return self._run("text", "search", query, max_results, region=region or "wt-wt")
+        return self._run("text", "search", query, max_results, region=region or "wt-wt", timelimit=time_range)
 
     def _run(self, method: str, what: str, query: str, max_results: int | None, **options) -> list[SearchResult]:
         """Call ddgs ``method`` and convert its rows; ``what`` names the search in errors."""

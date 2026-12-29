@@ -81,12 +81,11 @@ class ApiKeyAdapter(ProviderAdapter):
         self._relist_tools()
         return removed
 
-    @staticmethod
-    def _relist_tools() -> None:
+    def _relist_tools(self) -> None:
         """Tools that need this key appear or go on each bot's next turn (TASK-4501)."""
-        from ..integrations.bawthub_mcp.client import forget_catalogs  # noqa: PLC0415 — keep adapter imports light
+        from ..search.settings import sources_changed  # noqa: PLC0415 — keep adapter imports light
 
-        forget_catalogs()
+        sources_changed(self.config, self.id)
 
     def health(self) -> dict:
         if not self.keeps_disconnected_record:

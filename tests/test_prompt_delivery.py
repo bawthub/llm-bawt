@@ -971,7 +971,7 @@ def test_prompt_instance_uses_override_without_personal_model_or_client_mutation
         value._bot_config = {}
         return value
     monkeypatch.setattr(PromptLLMBawt, "_initialize_client", client)
-    for name in ("_init_memory", "_init_search", "_init_home_assistant", "_init_web_fetch", "_init_system_prompt"):
+    for name in ("_init_memory", "_init_home_assistant", "_init_web_fetch", "_init_system_prompt"):
         monkeypatch.setattr(PromptLLMBawt, name, lambda *a: None)
     def history(self):
         self.history_manager = SimpleNamespace(_db_backend=SimpleNamespace(get_session=lambda sid: {

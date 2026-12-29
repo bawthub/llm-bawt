@@ -11,6 +11,7 @@ from llm_bawt.integrations.connections import IntegrationConnections, Integratio
 from llm_bawt.integrations.credential_integrations import CREDENTIAL_INTEGRATIONS, CredentialIntegrations
 from llm_bawt.integrations.ha_credentials import INTEGRATION_ID as HOME_ASSISTANT
 from llm_bawt.providers.base import without_account
+from llm_bawt.search.settings import sources_changed
 from ..dependencies import get_service
 from .service_auth import LimitedTo, refuse_non_admin, require_service_token
 
@@ -124,6 +125,7 @@ async def configure_credentials(integration_id: str, request: Request):
     if integration_id == HOME_ASSISTANT:
         await run_in_threadpool(home_audio.remember_home, get_service().config)
     result = await call(service.configure, integration_id, values)
+    await run_in_threadpool(sources_changed, get_service().config, integration_id)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
@@ -196,7 +198,9 @@ async def disconnect(integration_id: str):
     if integration_id == HOME_ASSISTANT:
         await run_in_threadpool(home_audio.remember_home, get_service().config)
     if integration_id in CREDENTIAL_INTEGRATIONS:
-        return {"disconnected": await call(credential_manager(integration_id).disconnect, integration_id)}
+        removed = await call(credential_manager(integration_id).disconnect, integration_id)
+        await run_in_threadpool(sources_changed, get_service().config, integration_id)
+        return {"disconnected": removed}
     return {"disconnected": await call(manager(integration_id).disconnect, integration_id)}
 
 

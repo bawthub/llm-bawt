@@ -3,17 +3,31 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 
 from .base import SearchClient, SearchError, SearchProvider, SearchResult
+from .sources import Filters
 
 logger = logging.getLogger(__name__)
 
 REDDIT_AUTH_URL = "https://www.reddit.com/api/v1/access_token"
 REDDIT_API_BASE = "https://oauth.reddit.com"
+
+
+_SORTS = {"newest": "new", "popular": "top"}
+_TIMES = {"d": "day", "w": "week", "m": "month", "y": "year"}
+
+
+def subreddit_name(said: str) -> str:
+    """``r/sewing`` or its address as ``sewing``."""
+    found = re.search(r"(?:^|/)r/([A-Za-z0-9_]+)", said) or re.fullmatch(r"\s*([A-Za-z0-9_]+)\s*", said)
+    if not found:
+        raise SearchError(SearchProvider.REDDIT, f"{said[:40]!r} isn't a subreddit name.")
+    return found[1]
 
 
 def is_reddit_available() -> bool:
@@ -98,22 +112,11 @@ class RedditSearchClient(SearchClient):
         except httpx.HTTPStatusError as e:
             status = e.response.status_code
             logger.error("Reddit authentication failed (HTTP %s)", status)
-            raise SearchError(self.PROVIDER, f"Reddit authentication failed (HTTP {status}).", status) from None
+            raise SearchError(self.PROVIDER, f"Reddit authentication failed (HTTP {status}).", status,
+                              rejected=status == 401) from None
         except Exception as e:
             logger.error("Reddit authentication failed (%s)", type(e).__name__)
             raise SearchError(self.PROVIDER, f"Reddit authentication failed ({type(e).__name__}).") from None
-
-    def _map_time_range(self, time_range: str | None) -> timedelta | None:
-        """Map tool time range to relative cutoff window."""
-        if not time_range:
-            return None
-        mapping = {
-            "d": timedelta(days=1),
-            "w": timedelta(weeks=1),
-            "m": timedelta(days=30),
-            "y": timedelta(days=365),
-        }
-        return mapping.get(str(time_range).strip().lower())
 
     def _build_result(self, raw: dict[str, Any]) -> SearchResult:
         """Convert Reddit listing child.data into SearchResult."""
@@ -152,97 +155,47 @@ class RedditSearchClient(SearchClient):
             source=self.PROVIDER,
             raw=raw,
             published=published,
+            author=f"u/{raw['author']}" if raw.get("author") else None,
+            popularity=score if isinstance(score, int) else None,
         )
 
-    def search(
-        self,
-        query: str,
-        max_results: int | None = None,
-        region: str | None = None,
-    ) -> list[SearchResult]:
-        """Perform a Reddit search."""
-        del region  # Reddit search does not support region.
-        return self.search_reddit(query=query, max_results=max_results)
-
-    def search_news(
-        self,
-        query: str,
-        max_results: int | None = None,
-        time_range: str | None = None,
-    ) -> list[SearchResult]:
-        """Reddit has no news of its own: recent posts are its news."""
-        return self.search_reddit(query=query, max_results=max_results, time_range=time_range)
-
-    def search_reddit(
-        self,
-        query: str,
-        max_results: int | None = None,
-        time_range: str | None = None,
-    ) -> list[SearchResult]:
-        """Search Reddit posts/threads via OAuth API."""
+    def find(self, query: str, *, max_results: int | None = None, time_range: str | None = None,
+             filters: Filters = Filters()) -> list[SearchResult]:
+        """Search Reddit posts, all of them or one subreddit's."""
         if not query.strip():
             return []
         self._ensure_token()
-
         max_results = max_results or self.max_results
-
+        subreddit = subreddit_name(filters.within) if filters.within else None
         try:
-            client = self._get_client()
-            headers = {
-                "Authorization": f"Bearer {self._access_token}",
-                "User-Agent": self._user_agent,
-            }
-
-            # Ask for more than needed when time filtering so we can post-filter by created_utc.
-            fetch_limit = max(max_results, 25)
-            if time_range:
-                fetch_limit = max(fetch_limit, 50)
-            fetch_limit = min(fetch_limit, 100)
-
-            response = client.get(
-                f"{REDDIT_API_BASE}/search",
+            response = self._get_client().get(
+                f"{REDDIT_API_BASE}{f'/r/{subreddit}' if subreddit else ''}/search",
                 params={
                     "q": query,
-                    "sort": "new" if time_range else "relevance",
-                    "limit": fetch_limit,
+                    "sort": _SORTS.get(filters.sort or "", "relevance"),
+                    "t": _TIMES.get(time_range or "", "all"),
+                    # The caller drops posts with too few upvotes.
+                    "limit": 100 if filters.min_popularity else min(max(max_results, 25), 100),
                     "raw_json": 1,
-                    "restrict_sr": "false",
+                    "restrict_sr": "true" if subreddit else "false",
                     "type": "link",
                 },
-                headers=headers,
+                headers={"Authorization": f"Bearer {self._access_token}", "User-Agent": self._user_agent},
             )
             response.raise_for_status()
-            data = response.json()
-            children = data.get("data", {}).get("children", [])
-
-            cutoff: datetime | None = None
-            window = self._map_time_range(time_range)
-            if window is not None:
-                cutoff = datetime.now(UTC) - window
-
-            results: list[SearchResult] = []
-            for child in children:
-                raw = child.get("data", {})
-                if cutoff is not None:
-                    try:
-                        created = datetime.fromtimestamp(float(raw.get("created_utc", 0)), tz=UTC)
-                        if created < cutoff:
-                            continue
-                    except Exception:
-                        continue
-                results.append(self._build_result(raw))
-                if len(results) >= max_results:
-                    break
-
-            return results
-
+            posts = [child.get("data", {}) for child in response.json().get("data", {}).get("children", [])]
         except httpx.HTTPStatusError as e:
             status = e.response.status_code
             logger.error("Reddit search failed (HTTP %s)", status)
+            if subreddit and status in (301, 302, 403, 404):
+                raise SearchError(self.PROVIDER, f"r/{subreddit} doesn't exist or is private.", status) from None
             raise SearchError(self.PROVIDER, f"Reddit search failed (HTTP {status}).", status) from None
         except Exception as e:
             logger.error("Reddit search failed (%s)", type(e).__name__)
             raise SearchError(self.PROVIDER, f"Reddit search failed ({type(e).__name__}).") from None
+        if filters.min_popularity:
+            posts = [post for post in posts if (post.get("score") or 0) >= filters.min_popularity]
+        return [self._build_result(post) for post in posts[:max_results]]
 
     def is_available(self) -> bool:
         """Check if Reddit search is configured and available."""

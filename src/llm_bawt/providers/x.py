@@ -15,7 +15,7 @@ class XAdapter(ApiKeyAdapter):
             "category": "search",
             "credential_label": "Bearer token",
             "setup_url": "https://console.x.com/",
-            "description": "Optional, read-only search of public X posts from the last seven days. Separate from xAI/Grok. Searches spend X API credits; automatic web search does not call X.",
+            "description": "Optional, read-only search of public X posts from the last seven days. Separate from xAI/Grok. Searches spend X API credits; the web search settings decide when bots may use it.",
             "credential_help": "Generate an app-only Bearer Token in the X Developer Console. Set a spending limit and fund API credits. Connection checks usage access without searching posts; search access also depends on your X plan and credit balance.",
         }
 

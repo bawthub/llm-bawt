@@ -1,16 +1,14 @@
-"""Base search client interface.
+"""The search clients' shared interface: one ``find`` for every provider."""
 
-Defines the abstract SearchClient that all providers must implement.
-"""
-
-import logging
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any
+from urllib.parse import urlsplit
 
-logger = logging.getLogger(__name__)
+from .sources import SOURCES, Filters
 
 
 class SearchProvider(str, Enum):
@@ -21,6 +19,7 @@ class SearchProvider(str, Enum):
     REDDIT = "reddit"
     FEEDS = "feeds"
     X = "x"
+    YOUTUBE = "youtube"
 
 
 class SearchError(Exception):
@@ -31,24 +30,22 @@ class SearchError(Exception):
     never contains the API key.
     """
 
-    def __init__(self, provider: SearchProvider, message: str, status_code: int | None = None):
+    def __init__(self, provider: SearchProvider, message: str, status_code: int | None = None, *,
+                 rejected: bool = False):
         super().__init__(message)
         self.provider = provider
         self.status_code = status_code
+        #: The key itself was refused, so nothing works until it is replaced.
+        self.rejected = rejected
 
 
 @dataclass
 class SearchResult:
     """A single search result.
-    
-    Attributes:
-        title: Page title
-        url: Full URL to the page
-        snippet: Text snippet/description from the result
-        score: Optional relevance score (0.0-1.0) if provider supports it
-        source: Which search provider returned this result
-        raw: Optional raw data from the provider for debugging
-        published: When the page or post was published, if the provider says
+
+    ``source`` is the provider that found it, and ``kind`` the source a bot
+    picks (``sources.SOURCES``). ``published``, ``author`` and ``popularity``
+    are there when the provider says.
     """
     title: str
     url: str
@@ -57,131 +54,107 @@ class SearchResult:
     source: SearchProvider | None = None
     raw: dict[str, Any] | None = field(default=None, repr=False)
     published: datetime | None = None
+    kind: str | None = None
+    author: str | None = None
+    popularity: int | None = None
+    #: What the reader must know about this result, such as a video without a transcript.
+    note: str | None = None
 
     def to_dict(self, *, dated: bool = False) -> dict[str, Any]:
-        """Convert to dictionary for serialization; ``dated`` marks a result without a date "undated"."""
-        published = self.published_text(dated=dated)
-        return {
+        """What a bot reads, the same for every source; ``dated`` marks a result without a date "undated"."""
+        said = {
             "title": self.title,
             "url": self.url,
             "snippet": self.snippet,
-            "score": self.score,
-            "source": self.source.value if self.source else None,
-            **({"published": published} if published else {}),
+            "source": self.kind or (self.source.value if self.source else None),
+            "author": self.author,
+            "published": self.published_text(dated=dated),
+            "popularity": self.popularity_text(),
+            "note": self.note,
         }
+        return {name: value for name, value in said.items() if value is not None}
 
     def published_text(self, *, dated: bool = False) -> str | None:
         if self.published is None:
             return "undated" if dated else None
         return self.published.isoformat(timespec="minutes")
 
+    def popularity_text(self) -> str | None:
+        if self.popularity is None:
+            return None
+        unit = SOURCES[self.kind].popularity if self.kind in SOURCES else ""
+        return f"{self.popularity} {unit}".strip()
+
 
 class SearchClient(ABC):
-    """Abstract base class for search clients.
-    
-    Implementations must provide:
-    - search(): Perform a web search
-    - search_news(): Search for news articles (optional, can fall back to search)
-    """
-    
-    # Provider identifier
+    """One provider's searches."""
+
     PROVIDER: SearchProvider
-    
-    # Whether this provider requires an API key
+
+    #: Whether this provider requires an API key.
     REQUIRES_API_KEY: bool = False
-    
+
     def __init__(self, max_results: int = 5):
-        """Initialize search client.
-        
-        Args:
-            max_results: Default maximum results to return per search
-        """
+        """``max_results``: the default for one search."""
         self.max_results = max_results
-    
+
     @abstractmethod
-    def search(
-        self, 
-        query: str, 
-        max_results: int | None = None,
-        region: str | None = None,
-    ) -> list[SearchResult]:
-        """Perform a web search.
-        
-        Args:
-            query: Search query string
-            max_results: Override default max results
-            region: Optional region code (e.g., 'us-en', 'uk-en')
-            
-        Returns:
-            List of SearchResult objects
+    def find(self, query: str, *, max_results: int | None = None, time_range: str | None = None,
+             filters: Filters = Filters()) -> list[SearchResult]:
+        """Search as ``filters`` say. ``time_range`` is a ``recency.WINDOWS`` letter.
+
+        The caller drops what falls outside the window or under ``min_popularity``
+        and sorts; a client passes on what its provider can do itself.
         """
-        pass
-    
-    def search_news(
-        self,
-        query: str,
-        max_results: int | None = None,
-        time_range: str | None = None,
-    ) -> list[SearchResult]:
-        """Search for news articles.
-        
-        Default implementation falls back to regular search.
-        Providers can override for specialized news search.
-        
-        Args:
-            query: Search query string
-            max_results: Override default max results
-            time_range: Time filter - 'd' (day), 'w' (week), 'm' (month)
-            
-        Returns:
-            List of SearchResult objects
-        """
-        # Default: just do a regular search with "news" appended
-        return self.search(f"{query} news", max_results=max_results)
 
-    def search_reddit(
-        self,
-        query: str,
-        max_results: int | None = None,
-        time_range: str | None = None,
-    ) -> list[SearchResult]:
-        """Search Reddit posts/threads.
-
-        Default implementation uses a site-filtered web query.
-        Providers can override for better freshness/filtering support.
-
-        Args:
-            query: Search query string
-            max_results: Override default max results
-            time_range: Optional freshness filter - 'd', 'w', 'm', 'y'
-
-        Returns:
-            List of SearchResult objects
-        """
-        del time_range  # Not used by the default implementation
-        return self.search(f"site:reddit.com {query}".strip(), max_results=max_results)
-    
     def is_available(self) -> bool:
-        """Check if this search client is properly configured and available.
-        
-        Default implementation returns True for clients that don't require setup.
-        Override for clients that need API keys or other configuration.
-        """
+        """Whether this client has what it needs to search."""
         return True
 
 
-def format_results_for_llm(results: list[SearchResult], *, dated: bool = False) -> str:
-    """Search results as the numbered text a tool result carries."""
-    if not results:
-        return "No results found for your search query."
-    lines = [f"Found {len(results)} results:\n"]
-    for i, result in enumerate(results, 1):
-        lines.append(f"{i}. **{result.title}**")
-        lines.append(f"   {result.snippet}")
-        lines.append(f"   Source: {result.url}")
-        if published := result.published_text(dated=dated):
-            lines.append(f"   Published: {published}")
-        if result.score is not None:
-            lines.append(f"   Relevance: {result.score:.2f}")
-        lines.append("")  # Blank line between results
-    return "\n".join(lines)
+class WebSearchClient(SearchClient):
+    """A general search engine: web pages and news."""
+
+    @abstractmethod
+    def search(self, query: str, max_results: int | None = None, region: str | None = None,
+               time_range: str | None = None) -> list[SearchResult]:
+        """Search web pages. ``region``: a code such as 'us-en'."""
+
+    @abstractmethod
+    def search_news(self, query: str, max_results: int | None = None,
+                    time_range: str | None = None) -> list[SearchResult]:
+        """Search news stories."""
+
+    def find(self, query: str, *, max_results: int | None = None, time_range: str | None = None,
+             filters: Filters = Filters()) -> list[SearchResult]:
+        # With nothing named, a window means news: a web page's date says little.
+        news = filters.source == "news" or filters.source is None and time_range is not None
+        if not filters.within:
+            search = self.search_news if news else self.search
+            return search(query, max_results=max_results, time_range=time_range)
+        # News searches ignore "site:", so one site's stories come from its dated pages.
+        site = site_name(filters.within)
+        found = self.search_site(site, query, max_results, time_range or ("m" if news else None))
+        return on_site(found, site)
+
+    def search_site(self, site: str, query: str, max_results: int | None,
+                    time_range: str | None) -> list[SearchResult]:
+        """Search one site's pages."""
+        return self.search(f"site:{site} {query}", max_results=max_results, time_range=time_range)
+
+
+def site_name(said: str) -> str:
+    """``https://www.bbc.co.uk/news`` as ``bbc.co.uk``."""
+    said = said.strip().lower().removeprefix("site:")
+    return re.split(r"[/?#:]", said.split("://", 1)[-1], maxsplit=1)[0].removeprefix("www.")
+
+
+def on_site(results: list[SearchResult], site: str) -> list[SearchResult]:
+    """The results from ``site`` or its subdomains."""
+    def host(result: SearchResult) -> str:
+        try:
+            return (urlsplit(result.url).hostname or "").removeprefix("www.")
+        except ValueError:
+            return ""
+
+    return [result for result in results if (name := host(result)) == site or name.endswith(f".{site}")]

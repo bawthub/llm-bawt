@@ -1,60 +1,35 @@
-"""Parallel multi-provider web search fan-out.
+"""One search, sent to every provider that can answer it.
 
-The single-provider ``factory.get_search_client`` picks exactly one backend by
-priority. This module fans a query out to *every configured* provider at once
-(Brave + Reddit + Tavily as available), runs their blocking ``search()`` calls
-in parallel threads, and merges the results — tagged by source and deduped by
-URL — so a caller with no provider preference gets coverage from all of them in
-one shot.
-
-DuckDuckGo is treated as a keyless *fallback*: it only joins the fan-out when no
-keyed web provider (Brave/Tavily) is available, so we don't return redundant
-web results alongside Brave.
+A search names a source, such as Reddit, or none for all of them. The providers
+run at the same time, and their results are merged, tagged and deduplicated.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
 from .base import SearchClient, SearchError, SearchProvider, SearchResult
 from . import recency
-from .factory import PROVIDERS, get_search_client, get_search_unavailable_reason, is_search_available, usable
+from .factory import (
+    KEYED_WEB,
+    PROVIDERS,
+    general_providers,
+    get_search_client,
+    get_search_unavailable_reason,
+    is_search_available,
+    source_providers,
+)
 from .settings import note_outcome, search_settings
+from .sources import Filters
 
 if TYPE_CHECKING:
     from ..utils.config import Config
 
 logger = logging.getLogger(__name__)
-
-# Keyed web providers — if any of these is configured, DuckDuckGo stays on the
-# bench (it'd just duplicate general web coverage).
-_KEYED_WEB = (SearchProvider.BRAVE, SearchProvider.TAVILY)
-
-
-def available_providers(config: "Config") -> list[SearchProvider]:
-    """Resolve the set of providers to fan out to, in a stable order.
-
-    Only the general ones that are switched on, connected and installed.
-    DuckDuckGo is appended only when no keyed web provider is available, so it
-    acts as a fallback rather than a redundant second web source. Its switch
-    doesn't stop that: something has to answer.
-    """
-    provs = [p for p, about in PROVIDERS.items() if about.credentials and about.general and usable(config, p)]
-    if not any(p in _KEYED_WEB for p in provs) and is_search_available(SearchProvider.DUCKDUCKGO):
-        provs.append(SearchProvider.DUCKDUCKGO)
-    return provs
-
-
-def news_only(config: "Config") -> list[SearchProvider]:
-    """The usable sources only the deep search asks. X isn't one: it is paid, and asked by its own rule."""
-    return [p for p, about in PROVIDERS.items()
-            if not about.general and p != SearchProvider.X and usable(config, p)]
-
 
 def duckduckgo_on(config: "Config") -> bool:
     """Whether DuckDuckGo may join in beside other web searches, not just stand in for them."""
@@ -127,89 +102,70 @@ async def search_all_detailed(
     query: str,
     *,
     max_results: int = 5,
-    providers: list[SearchProvider | str] | None = None,
+    providers: list[SearchProvider] | None = None,
     time_range: str | None = None,
+    filters: Filters = Filters(),
 ) -> SearchOutcome:
-    """Fan ``query`` out to every configured provider in parallel and merge.
+    """Send ``query`` to every provider of ``filters.source``, or of all the general ones, and merge.
 
     Args:
-        config: Application config (source of API keys / provider selection).
-        query: The search query.
-        max_results: Max results requested **per provider**.
-        providers: Optional explicit provider list; defaults to
-            ``available_providers(config)``. A named provider is never
-            replaced by another: one that can't be used is reported in
-            ``errors`` rather than answered by DuckDuckGo under its name.
-            Without a list, if every keyed web provider fails (e.g. Brave's
-            429), DuckDuckGo runs as a fallback: it answers under its own
-            name, the failures stay in ``errors`` and ``fallbacks`` records
-            what it stood in for.
-        time_range: ``d``, ``w``, ``m`` or ``y`` asks each provider for news from
-            that window instead, drops what is dated outside it and sorts newest
-            first, undated last.
+        max_results: How many are wanted **from each provider**.
+        providers: Ask exactly these instead. A named provider is never replaced
+            by another: one that can't be used is reported in ``errors``. Without
+            a list, DuckDuckGo stands in when every connected web search fails:
+            it answers under its own name, the failures stay in ``errors`` and
+            ``fallbacks`` records what it stood in for.
+        time_range: A ``recency.WINDOWS`` letter. What is dated outside it is dropped.
+        filters: Which source, and how it is narrowed and sorted.
 
     Returns:
-        A :class:`SearchOutcome`. Results are interleaved round-robin across
-        providers (so every provider is represented), deduped by URL, each
-        tagged with its ``source``.
+        A :class:`SearchOutcome`. Unless a sort is asked for, news comes newest first
+        and the rest is interleaved, so every provider is represented.
     """
     outcome = SearchOutcome()
-    if time_range:
-        query = recency.news_words(recency.topic_words(query, time_range))
-    if providers is None:
-        provider_list = await asyncio.to_thread(available_providers, config)
+    if providers is not None:
+        provider_list = providers
+    elif filters.source:
+        provider_list = await asyncio.to_thread(source_providers, config, filters.source)
     else:
-        provider_list = []
-        for p in providers:
-            try:
-                provider_list.append(p if isinstance(p, SearchProvider) else SearchProvider(str(p).lower()))
-            except ValueError:
-                logger.warning("Ignoring an unknown search provider (%d chars)", len(str(p)))
-                outcome.errors[str(p)] = (
-                    f"Unknown search provider {str(p)[:32]!r}. "
-                    f"Use one of: {', '.join(s.value for s in SearchProvider)}."
-                )
+        provider_list = await asyncio.to_thread(general_providers, config)
 
     clients = await asyncio.to_thread(_open_clients, config, provider_list, max_results, outcome.errors)
 
-    # No early return when nothing resolved: a default search whose keyed web
+    # No early return when nothing resolved: a search whose connected web
     # providers became unusable must still reach the fallback below.
 
-    async def _run(prov: SearchProvider, client) -> list[SearchResult] | None:
+    async def _run(prov: SearchProvider, client: SearchClient) -> list[SearchResult] | None:
+        # X bills each post, so it is never asked for spares.
+        spares = (time_range or filters.sort) and prov != SearchProvider.X
         try:
-            # search() is blocking (httpx sync / ddgs) — offload to a thread so
-            # all providers run concurrently.
-            if time_range:
-                found = await asyncio.to_thread(client.search_news, query, time_range=time_range,
-                                                max_results=max(max_results, recency.FETCH))
-                results = recency.within(found, time_range)[:max_results]
-            else:
-                results = await asyncio.to_thread(client.search, query, max_results=max_results)
-        except SearchError as e:
-            outcome.errors[prov.value] = str(e)
-            await asyncio.to_thread(note_outcome, config, prov.value, str(e))
-            return None
+            # find() is blocking, so each provider gets a thread and they run together.
+            found = await asyncio.to_thread(
+                client.find, _words(prov, query, time_range, filters), time_range=time_range, filters=filters,
+                max_results=max(max_results, recency.FETCH) if spares else max_results)
         except Exception as e:  # noqa: BLE001 — one provider failing must not sink the rest
-            logger.warning("Search provider %s failed (%s)", prov.value, type(e).__name__)
-            outcome.errors[prov.value] = f"{prov.value} search failed ({type(e).__name__})."
-            await asyncio.to_thread(note_outcome, config, prov.value, outcome.errors[prov.value])
+            rejected = isinstance(e, SearchError) and e.rejected
+            if isinstance(e, SearchError):
+                outcome.errors[prov.value] = str(e)
+            else:
+                logger.warning("Search provider %s failed (%s)", prov.value, type(e).__name__)
+                outcome.errors[prov.value] = f"{prov.value} search failed ({type(e).__name__})."
+            await asyncio.to_thread(note_outcome, config, prov.value, outcome.errors[prov.value], rejected=rejected)
             return None
         await asyncio.to_thread(note_outcome, config, prov.value, None)
-        # Backfill source in case a client left it unset.
-        for r in results:
-            if r.source is None:
-                r.source = prov
-        return results
+        for result in found:
+            result.source, result.kind = prov, _kind(prov, time_range, filters)
+        return _narrowed(found, time_range, filters)[:max_results]
 
     answers = await asyncio.gather(*[_run(prov, client) for prov, client in clients])
     outcome.providers = [prov.value for (prov, _), got in zip(clients, answers) if got is not None]
     grouped = [got for got in answers if got]
 
-    # Default fan-out only: keyed web providers bench DuckDuckGo, so when all
-    # of them fail there'd be no web results at all. Run it as the fallback.
-    failed_web = [p.value for p in provider_list if p in _KEYED_WEB and p.value in outcome.errors]
+    # A connected web search benches DuckDuckGo, so when all of them fail
+    # there'd be no web results at all. Run it as the fallback.
+    failed_web = [p.value for p in provider_list if p in KEYED_WEB and p.value in outcome.errors]
     if (providers is None and failed_web
-            and not any(p.value in outcome.providers for p in _KEYED_WEB)
+            and not any(p.value in outcome.providers for p in KEYED_WEB)
             and SearchProvider.DUCKDUCKGO not in provider_list
             and is_search_available(SearchProvider.DUCKDUCKGO)):
         for prov, ddg in await asyncio.to_thread(
@@ -221,30 +177,59 @@ async def search_all_detailed(
                 if got:
                     grouped.append(got)
 
-    # Round-robin interleave (rank 0 of every provider, then rank 1, …) so every
-    # provider is represented even after dedup; drop cross-provider URL
-    # duplicates, first occurrence wins.
-    merged: list[SearchResult] = []
-    seen: set[str] = set()
-    max_len = max((len(g) for g in grouped), default=0)
-    for i in range(max_len):
-        for g in grouped:
-            if i >= len(g):
-                continue
-            r = g[i]
-            key = dedupe_key(r.url)
-            if key and key not in seen:
-                seen.add(key)
-                merged.append(r)
-
-    outcome.results = recency.newest_first(merged) if time_range else merged
+    merged = _merged(grouped)
+    if filters.sort:
+        merged = in_order(merged, filters.sort)
+    elif time_range and filters.source in (None, "news"):
+        merged = recency.newest_first(merged)
+    outcome.results = merged
     if time_range and outcome.providers and not merged:
         outcome.empty_window = time_range
     return outcome
 
 
-def search_all(config: "Config", query: str, *, max_results: int, time_range: str | None = None) -> SearchOutcome:
-    """:func:`search_all_detailed` for a synchronous caller, on its own loop's thread."""
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(asyncio.run, search_all_detailed(
-            config, query, max_results=max_results, time_range=time_range)).result()
+def _words(provider: SearchProvider, query: str, time_range: str | None, filters: Filters) -> str:
+    """The query without its words for time, which a window already covers.
+
+    A search of X alone goes as written, operators and all.
+    """
+    if not time_range or filters.source == "x":
+        return query
+    query = recency.topic_words(query, time_range)
+    finds_news = filters.source == "news" or filters.source is None and "news" in PROVIDERS[provider].sources
+    return recency.news_words(query) if finds_news else query
+
+
+def _kind(provider: SearchProvider, time_range: str | None, filters: Filters) -> str:
+    """The source a result came from, in the bots' words."""
+    sources = PROVIDERS[provider].sources
+    if filters.source in sources:
+        return filters.source
+    return "news" if time_range and "news" in sources and not filters.within else sources[0]
+
+
+def _narrowed(results: list[SearchResult], time_range: str | None, filters: Filters) -> list[SearchResult]:
+    """What the search asked for, checked here too: a provider's own filters let some through."""
+    if time_range:
+        results = recency.within(results, time_range)
+    if filters.min_popularity:
+        results = [result for result in results if (result.popularity or 0) >= filters.min_popularity]
+    return in_order(results, filters.sort)
+
+
+def in_order(results: list[SearchResult], sort: str | None) -> list[SearchResult]:
+    if sort == "newest":
+        return recency.newest_first(results)
+    if sort == "popular":
+        return sorted(results, key=lambda result: -(result.popularity or 0))
+    return results
+
+
+def _merged(groups: list[list[SearchResult]]) -> list[SearchResult]:
+    """Every provider's best, then every provider's second best, each address once."""
+    merged: dict[str, SearchResult] = {}
+    for rank in range(max((len(group) for group in groups), default=0)):
+        for group in groups:
+            if rank < len(group) and (key := dedupe_key(group[rank].url)):
+                merged.setdefault(key, group[rank])
+    return list(merged.values())

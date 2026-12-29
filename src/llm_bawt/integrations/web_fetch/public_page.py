@@ -18,6 +18,7 @@ from urllib.parse import urljoin
 import httpx
 
 from ...search.recency import read_date
+from ...search.youtube_client import is_youtube_available, read_video, video_id
 from ...utils.public_http import Deadline, PrivateDestination, PublicIPv4Backend, final_response, public_transport
 from .client import DEFAULT_MAX_CONTENT_CHARS, WebFetchError, _bound_output
 
@@ -76,6 +77,8 @@ class PublicPage:
     #: The page's own publish date as it wrote it, or empty.
     published: str = ""
     notes: tuple[str, ...] = ()
+    #: Whether ``text`` is what was said in a video.
+    transcript: bool = False
 
     @property
     def sparse(self) -> bool:
@@ -97,8 +100,13 @@ def read_public_page(url: str) -> str:
 
 
 def open_public_page(url: str) -> PublicPage:
-    """The page at ``url`` in its parts. Raises :class:`WebFetchError`, whose message is for the bot."""
+    """The page at ``url`` in its parts, or a YouTube video's transcript.
+
+    Raises :class:`WebFetchError`, whose message is for the bot.
+    """
     url = (url or "").strip()
+    if (video := video_id(url)) and is_youtube_available():
+        return read_video(video)
     if not url.lower().startswith(("http://", "https://")):
         raise WebFetchError(f"Invalid URL: {url}")
     deadline = Deadline(TOTAL_SECONDS)

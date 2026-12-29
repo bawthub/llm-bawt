@@ -16,7 +16,6 @@ from ..adapters import ModelAdapter, DefaultAdapter
 
 if TYPE_CHECKING:
     from ..models.message import Message
-    from ..search.base import SearchClient
     from ..integrations.ha_mcp.client import HomeAssistantNativeClient
     from ..core.model_lifecycle import ModelLifecycleManager
     from ..utils.config import Config
@@ -34,7 +33,6 @@ DEFAULT_MAX_ITERATIONS = 20
 def stream_with_tools(
     messages: list["Message"],
     stream_fn: Callable[[list["Message"], list[str] | None], Iterator[str]],
-    search_client: "SearchClient | None" = None,
     ha_native_client: "HomeAssistantNativeClient | None" = None,
     model_lifecycle: "ModelLifecycleManager | None" = None,
     config: "Config | None" = None,
@@ -68,9 +66,8 @@ def stream_with_tools(
     Args:
         messages: Initial conversation messages.
         stream_fn: Function to stream from LLM. Signature: (messages, stop_sequences) -> Iterator[str]
-        search_client: Search client for web search tools.
         model_lifecycle: Model lifecycle manager for model switching tools.
-        config: Application config (used for lazy search setup).
+        config: Application config (used for tool limits and settings).
         user_id: Current user ID (required).
         bot_id: Current bot ID.
         max_iterations: Max tool iterations per turn.
@@ -123,7 +120,6 @@ def stream_with_tools(
     log.info(f"🛑 Tool streaming with {len(stop_sequences)} stop sequences")
 
     executor = ToolExecutor(
-        search_client=search_client,
         ha_native_client=ha_native_client,
         model_lifecycle=model_lifecycle,
         config=config,

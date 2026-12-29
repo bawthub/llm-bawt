@@ -16,17 +16,19 @@ import time
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlsplit
 
 from ..recall.budgets import clip, compact_json, tokens
 from ..recall.contracts import RecallError
 from ..recall.grounding import cap_span, ground_quote
 from . import recency
-from .base import SearchProvider, SearchResult, format_results_for_llm
-from .factory import PROVIDERS, usable
-from .multi import SearchOutcome, available_providers, dedupe_key, duckduckgo_on, news_only, search_all_detailed
+from .base import SearchProvider, SearchResult
+from .factory import PROVIDERS, WEB, able_providers, always_paid, general_providers, source_providers
+from .multi import SearchOutcome, dedupe_key, duckduckgo_on, in_order, search_all_detailed
 from .settings import SearchSettings, search_settings
+from .sources import SOURCES, Filters
+from .youtube_client import video_id
 
 if TYPE_CHECKING:
     from ..utils.config import Config
@@ -57,9 +59,11 @@ PLAN_S, SEARCH_S, READ_S, SORT_S = 5.0, 8.0, 5.0, 15.0
 
 _GAP = "[...]"
 _NO_PREVIEW = "site owner hides the web page description"
-_NO_READING = ("reddit.com", "x.com", "twitter.com", "youtube.com")
+_NO_READING = ("reddit.com", "x.com", "twitter.com")
+_NOT_HEARD = "from the video's description, not what is said in it"
 _ASKS_X = re.compile(r"(?i:\b(?:twitter|tweets?|tweeted|x\.com)\b)|\b(?:on|from) X\b|\bX (?:posts?|users?|accounts?)\b")
-_WHERE = ("web", "news", "reddit")
+#: Where a planned search may go. Never a source that charges for every search.
+_WHERE = tuple(source for source in SOURCES if not always_paid(source))
 
 SCHEMAS: dict[str, dict[str, Any]] = {
     "plan": {
@@ -89,6 +93,8 @@ class Candidate:
     score: float = 0.0
     #: The passages of the opened page, or empty when only the preview is known.
     page: str = ""
+    #: Whether the page is what was said in a video.
+    heard: bool = False
 
     @property
     def site(self) -> str:
@@ -136,24 +142,12 @@ class DeepOutcome:
         return {
             "query": question, "depth": "deep", "providers": list(self.sources),
             "count": len(self.results), "pages_read": self.pages_read,
-            "results": [{name: value for name, value in result.to_dict(dated=dated).items() if value is not None}
-                        for result in self.results],
+            "results": [result.to_dict(dated=dated) for result in self.results],
             **({"not_found": self.missing} if self.missing else {}),
             **({"errors": self.errors} if self.errors else {}),
             **({"note": self.note} if self.note else {}),
             **({"error": self.problem} if self.problem else {}),
         }
-
-    def to_text(self) -> str:
-        """The same for a tool whose result is plain text."""
-        said = [f"Note: {self.note}"] if self.note else []
-        if self.results or not said:
-            said.append(format_results_for_llm(self.results, dated=bool(self.window)))
-        if self.missing:
-            said.append(f"Not found: {'; '.join(self.missing)}")
-        if self.errors:
-            said.append(f"Couldn't be searched: {' '.join(self.errors.values())}")
-        return "\n\n".join(said)
 
 
 def http_complete(config: "Config", bot_id: str | None = None) -> Complete:
@@ -168,45 +162,34 @@ def http_complete(config: "Config", bot_id: str | None = None) -> Complete:
     return complete
 
 
-async def deep_search(config: "Config", question: str, *, window: str | None = None,
-                      bot_id: str | None = None, complete: Complete | None = None) -> DeepOutcome:
-    """Search for ``question`` everywhere and keep what answers it. ``window`` is a ``recency`` letter."""
+async def deep_search(config: "Config", question: str, *, window: str | None = None, filters: Filters = Filters(),
+                      max_results: int = MAX_FINDINGS, bot_id: str | None = None,
+                      complete: Complete | None = None) -> DeepOutcome:
+    """Search for ``question`` and keep what answers it: everywhere, or in the source ``filters`` name.
+
+    ``window`` is a ``recency`` letter.
+    """
     began = time.monotonic()
     complete = complete or http_complete(config, bot_id)
-    window = window or recency.asked_for(question)
+    if not filters.source:
+        window = window or recency.asked_for(question)
     outcome = DeepOutcome(window=window)
     settings = await asyncio.to_thread(search_settings, config)
 
-    lists, queries = await _search(config, settings, question, window, bot_id, complete, outcome)
+    lists, queries = await _search(config, settings, question, window, filters, bot_id, complete, outcome)
     ranked = rank(lists, window)
     searched = time.monotonic()
-    ranked = await _read(ranked, " ".join([question, *queries]), window, outcome)
+    ranked = await _read(ranked, " ".join([question, *queries]), window, filters, outcome)
     read = time.monotonic()
     used = 0
     if ranked:
         used = await _sort(ranked, question, window, bot_id, complete, outcome)
+        outcome.results = in_order(outcome.results[:max_results], filters.sort)
     logger.info("Deep search: %d searches, %d results from %s, %d pages, %d tokens sorted into %d findings; "
                 "%.1fs search, %.1fs reading, %.1fs sorting", len(queries) + 1, sum(outcome.sources.values()),
                 ",".join(outcome.sources) or "nothing", outcome.pages_read, used, len(outcome.results),
                 searched - began, read - searched, time.monotonic() - read)
     return outcome
-
-
-def deep_search_sync(config: "Config", question: str, *, window: str | None = None,
-                     bot_id: str | None = None) -> DeepOutcome:
-    """:func:`deep_search` for a synchronous caller, on its own loop's thread."""
-    from concurrent.futures import ThreadPoolExecutor
-
-    def run() -> DeepOutcome:
-        # Not asyncio.run: it would wait for the slow pages this search left behind.
-        loop = asyncio.new_event_loop()
-        try:
-            return loop.run_until_complete(deep_search(config, question, window=window, bot_id=bot_id))
-        finally:
-            loop.close()
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(run).result()
 
 
 # ---- searching -----------------------------------------------------------------
@@ -225,21 +208,24 @@ async def _in_time(work: dict[Any, Coroutine], seconds: float) -> tuple[dict[Any
     return {tasks[task]: task.exception() or task.result() for task in done}, [tasks[task] for task in late]
 
 
-async def _search(config, settings: SearchSettings, question: str, window: str | None, bot_id: str | None,
-                  complete: Complete, outcome: DeepOutcome) -> tuple[list[list[SearchResult]], list[str]]:
+async def _search(config, settings: SearchSettings, question: str, window: str | None, filters: Filters,
+                  bot_id: str | None, complete: Complete, outcome: DeepOutcome) -> tuple[list[list[SearchResult]], list[str]]:
     """The result lists of the question and the planned searches, and the planned words.
 
     The question's own search starts at once, so planning costs no extra time.
     """
     first = asyncio.ensure_future(_ask(config, await asyncio.to_thread(
-        _first_searches, config, settings, question, window), window))
-    planned = await _plan(question, window, bot_id, complete)
-    more = asyncio.ensure_future(_ask(config, await asyncio.to_thread(_planned_searches, config, planned), window))
+        _first_searches, config, settings, question, window, filters), window))
+    where = await asyncio.to_thread(_plannable, config, filters)
+    planned = await _plan(question, window, where, bot_id, complete) if where else []
+    more = asyncio.ensure_future(_ask(config, await asyncio.to_thread(
+        _planned_searches, config, planned, filters), window))
     answers = [answer for part in (first, more) for answer in await part]
 
-    if not any(found.results for _, found in answers) and not any(
+    if filters.source in (None, *WEB) and not any(found.results for _, found in answers) and not any(
             provider is SearchProvider.DUCKDUCKGO for provider, _ in answers):
-        answers += await _ask(config, [(SearchProvider.DUCKDUCKGO, question, bool(window))], window)
+        answers += await _ask(config, [Search(SearchProvider.DUCKDUCKGO, question, _news(window, filters), filters)],
+                              window)
     for provider, found in answers:
         if provider.value in found.providers:
             outcome.sources[provider.value] = outcome.sources.get(provider.value, 0) + len(found.results)
@@ -249,52 +235,66 @@ async def _search(config, settings: SearchSettings, question: str, window: str |
     return [found.results for _, found in answers if found.results], [query for query, _ in planned]
 
 
-#: A provider, the words to search, and whether to search news.
-Search = tuple[SearchProvider, str, bool]
+class Search(NamedTuple):
+    provider: SearchProvider
+    query: str
+    #: Whether to search news, which means dated stories only.
+    news: bool = False
+    filters: Filters = Filters()
 
 
-def _first_searches(config, settings: SearchSettings, question: str, window: str | None) -> list[Search]:
-    news = bool(window)
-    providers = available_providers(config)
-    if SearchProvider.DUCKDUCKGO not in providers and duckduckgo_on(config):
+def _news(window: str | None, filters: Filters) -> bool:
+    return filters.source == "news" or filters.source is None and bool(window)
+
+
+def _first_searches(config, settings: SearchSettings, question: str, window: str | None,
+                    filters: Filters) -> list[Search]:
+    news = _news(window, filters)
+    providers = source_providers(config, filters.source) if filters.source else general_providers(config)
+    if (filters.source in (None, *WEB) and SearchProvider.DUCKDUCKGO not in providers and duckduckgo_on(config)):
         providers.append(SearchProvider.DUCKDUCKGO)
-    if news:
-        providers += news_only(config)
-    asked = settings.x_mode != "off" and _ASKS_X.search(question)
-    if (asked or news and settings.x_mode == "news") and usable(config, SearchProvider.X):
-        providers.append(SearchProvider.X)
-    return [(provider, question[:MAX_QUERY_CHARS], news) for provider in providers]
+    if not filters.source:
+        asked = settings.x_mode != "off" and _ASKS_X.search(question)
+        with_x = asked or news and settings.x_mode == "news"
+        providers += [provider for provider in able_providers(config) if not PROVIDERS[provider].general
+                      and (with_x if provider is SearchProvider.X else news)]
+    return [Search(provider, question[:MAX_QUERY_CHARS], news, filters) for provider in providers]
 
 
-def _planned_searches(config, planned: list[tuple[str, str]]) -> list[Search]:
-    general = available_providers(config)
-    web = [provider for provider in general if provider is not SearchProvider.REDDIT]
+def _plannable(config, filters: Filters) -> list[str]:
+    """Where planned searches may go."""
+    if filters.source:
+        return [filters.source] if filters.source in _WHERE else []
+    # Without a Reddit key, web search still finds its threads.
+    return [where for where in _WHERE if where == "reddit" or source_providers(config, where)]
+
+
+def _planned_searches(config, planned: list[tuple[str, str]], filters: Filters) -> list[Search]:
     searches: list[Search] = []
     for query, where in planned:
-        if where == "reddit":
-            searches += ([(SearchProvider.REDDIT, query, False)] if SearchProvider.REDDIT in general
-                         else [(provider, f"site:reddit.com {query}", False) for provider in web[:1]])
+        providers = source_providers(config, where)
+        if where == "reddit" and not providers:
+            searches += [Search(provider, query, filters=Filters(within="reddit.com"))
+                         for provider in source_providers(config, "web")[:1]]
         else:
-            searches += [(provider, query, where == "news") for provider in web]
-            if where == "news":
-                searches += [(provider, query, True) for provider in news_only(config)]
+            searches += [Search(provider, query, where == "news", filters) for provider in providers]
     return searches
 
 
 async def _ask(config, searches: list[Search], window: str | None) -> list[tuple[SearchProvider, SearchOutcome]]:
     """Each search by itself, so a slow source can't hold up a quick one."""
     found, late = await _in_time({search: search_all_detailed(
-        config, search[1], providers=[search[0]], max_results=RESULTS_EACH,
+        config, search.query, providers=[search.provider], max_results=RESULTS_EACH, filters=search.filters,
         # Older than the window is never wanted; without one, news means the last month.
-        time_range=window or ("m" if search[2] else None)) for search in searches}, SEARCH_S)
+        time_range=window or ("m" if search.news else None)) for search in searches}, SEARCH_S)
     answers = []
-    for (provider, _, _), answer in found.items():
+    for (provider, *_), answer in found.items():
         if isinstance(answer, BaseException):
             logger.warning("Deep search source %s failed: %s", provider.value, type(answer).__name__)
             answer = SearchOutcome(errors={provider.value: f"{PROVIDERS[provider].label} failed."})
         answers.append((provider, answer))
     answers += [(provider, SearchOutcome(errors={provider.value: f"{PROVIDERS[provider].label} took too long."}))
-                for provider, _, _ in late]
+                for provider, *_ in late]
     return answers
 
 
@@ -321,12 +321,12 @@ def _asked(question: str, window: str | None) -> dict[str, Any]:
             **({"only_from_the_past": recency.WINDOWS[window][0]} if window else {})}
 
 
-async def _plan(question: str, window: str | None, bot_id: str | None,
+async def _plan(question: str, window: str | None, sources: list[str], bot_id: str | None,
                 complete: Complete) -> list[tuple[str, str]]:
     """Up to :data:`MAX_PLANNED` more ``(query, where)``. None when the model fails: the question was asked anyway."""
     try:
-        reply = await _model(complete, "plan", PLAN_PROMPT_KEY, bot_id, _asked(question, window),
-                             max_tokens=300, seconds=PLAN_S)
+        reply = await _model(complete, "plan", PLAN_PROMPT_KEY, bot_id,
+                             {**_asked(question, window), "sources": sources}, max_tokens=300, seconds=PLAN_S)
     except RecallError as error:
         logger.warning("Deep search planning failed: %s", error.code)
         return []
@@ -336,7 +336,7 @@ async def _plan(question: str, window: str | None, bot_id: str | None,
             continue
         query, where = " ".join(item["query"].split())[:MAX_QUERY_CHARS], item.get("where")
         if query and query.casefold() != question.casefold():
-            planned.setdefault(query.casefold(), (query, where if where in _WHERE else "web"))
+            planned.setdefault(query.casefold(), (query, where if where in sources else sources[0]))
     return list(planned.values())[:MAX_PLANNED]
 
 
@@ -364,14 +364,16 @@ def rank(lists: list[list[SearchResult]], window: str | None) -> list[Candidate]
     return sorted(found.values(), key=lambda candidate: -candidate.score)
 
 
-def _to_read(ranked: list[Candidate]) -> list[Candidate]:
+def _to_read(ranked: list[Candidate], filters: Filters) -> list[Candidate]:
     from ..topic_reports.packet import same_story
 
+    # A search of one site, or of YouTube, is all from one site.
+    each = MAX_PAGES if filters.within or filters.source == "youtube" else MAX_PAGES_PER_SITE
     chosen: list[Candidate] = []
     for candidate in ranked:
         site = candidate.site
         if (any(site == name or site.endswith(f".{name}") for name in _NO_READING)
-                or sum(other.site == site for other in chosen) >= MAX_PAGES_PER_SITE
+                or sum(other.site == site for other in chosen) >= each
                 or any(same_story(candidate.result.title, other.result.title) for other in chosen)):
             continue
         chosen.append(candidate)
@@ -380,11 +382,12 @@ def _to_read(ranked: list[Candidate]) -> list[Candidate]:
     return chosen
 
 
-async def _read(ranked: list[Candidate], topic: str, window: str | None, outcome: DeepOutcome) -> list[Candidate]:
+async def _read(ranked: list[Candidate], topic: str, window: str | None, filters: Filters,
+                outcome: DeepOutcome) -> list[Candidate]:
     """Open the best pages. Returns the candidates to sort, the opened ones first."""
     from ..integrations.web_fetch.public_page import open_public_page
 
-    chosen = _to_read(ranked)
+    chosen = _to_read(ranked, filters)
     opened, _late = await _in_time({index: asyncio.to_thread(open_public_page, candidate.result.url)
                                     for index, candidate in enumerate(chosen)}, READ_S)
     for index, page in opened.items():
@@ -392,9 +395,13 @@ async def _read(ranked: list[Candidate], topic: str, window: str | None, outcome
             continue  # its preview still counts
         candidate = chosen[index]
         candidate.page = await asyncio.to_thread(passages, page.text, topic)
+        candidate.heard = page.transcript
         outcome.pages_read += 1
         if published := recency.read_date(page.published):
             candidate.result = replace(candidate.result, published=published)
+    for candidate in ranked:
+        if video_id(candidate.result.url) and not candidate.heard:
+            candidate.result = replace(candidate.result, note=_NOT_HEARD)
     if window:
         # The page's own date can show a story is older than the search said.
         kept = {id(result) for result in recency.within([candidate.result for candidate in ranked], window)}
@@ -402,6 +409,8 @@ async def _read(ranked: list[Candidate], topic: str, window: str | None, outcome
     read = [candidate for candidate in ranked if candidate.page]
     previews = [candidate for candidate in ranked if not candidate.page and candidate.result.snippet.strip()
                 and _NO_PREVIEW not in candidate.result.snippet]
+    if filters.source:
+        return (read + previews)[:MAX_PAGES + MAX_PREVIEWS]
     reddit = [candidate for candidate in previews if candidate.site.endswith("reddit.com")][:MAX_REDDIT]
     others = [candidate for candidate in previews if not candidate.site.endswith("reddit.com")]
     return read + reddit + others[:MAX_PREVIEWS - len(reddit)]

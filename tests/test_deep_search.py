@@ -1,4 +1,4 @@
-"""TASK-4679: one question to every source, pages read, exact quotes back."""
+"""TASK-4679, TASK-4683: one question to every source, or one of them; pages read, exact quotes back."""
 from __future__ import annotations
 
 import asyncio
@@ -12,16 +12,19 @@ from llm_bawt.integrations.web_fetch.client import WebFetchError
 from llm_bawt.recall.contracts import RecallError
 from llm_bawt.search import deep, recency
 from llm_bawt.search.base import SearchError, SearchProvider, SearchResult
-from llm_bawt.search.multi import SearchOutcome
+from llm_bawt.search.factory import PROVIDERS
+from llm_bawt.search.multi import SearchOutcome, _kind
 from llm_bawt.search.settings import SearchSettings
+from llm_bawt.search.sources import Filters
 
 P = SearchProvider
 CONFIG = SimpleNamespace()
 NOW = datetime.now(UTC)
 
 
-def _result(url: str, *, age_h: float | None = None, title: str = "", snippet: str = "A short preview.") -> SearchResult:
-    return SearchResult(title=title or f"Title of {url}", url=url, snippet=snippet,
+def _result(url: str, *, age_h: float | None = None, title: str = "", snippet: str = "A short preview.",
+            popularity: int | None = None) -> SearchResult:
+    return SearchResult(title=title or f"Title of {url}", url=url, snippet=snippet, popularity=popularity,
                         published=None if age_h is None else NOW - timedelta(hours=age_h))
 
 
@@ -31,15 +34,15 @@ def world(monkeypatch):
     w = SimpleNamespace(general=[P.BRAVE], news=[], x=False, settings=SearchSettings(), found={}, pages={},
                         asked=[], opened=[], steps={}, prompts={})
 
-    async def search(config, query, *, providers, max_results, time_range):
+    async def search(config, query, *, providers, max_results, time_range, filters):
         provider = providers[0]
-        w.asked.append((provider, query, time_range))
+        w.asked.append((provider, query, time_range, filters))
         answer = w.found.get(provider, [])
         if isinstance(answer, SearchError):
             return SearchOutcome(errors={provider.value: str(answer)})
         if answer == "hangs":
             await asyncio.sleep(30)
-        return SearchOutcome(results=[SearchResult(**{**vars(one), "source": provider}) for one in answer],
+        return SearchOutcome(results=[SearchResult(**{**vars(one), "source": provider, "kind": _kind(provider, time_range, filters)}) for one in answer],
                              providers=[provider.value])
 
     def open_page(url):
@@ -58,18 +61,19 @@ def world(monkeypatch):
 
     monkeypatch.setattr(deep, "search_all_detailed", search)
     monkeypatch.setattr(deep, "search_settings", lambda config: w.settings)
-    monkeypatch.setattr(deep, "available_providers", lambda config: list(w.general))
-    monkeypatch.setattr(deep, "news_only", lambda config: list(w.news))
+    monkeypatch.setattr(deep, "general_providers", lambda config: list(w.general))
+    monkeypatch.setattr(deep, "able_providers", lambda config: [*w.general, *w.news, *([P.X] if w.x else [])])
+    monkeypatch.setattr(deep, "source_providers", lambda config, source: [
+        provider for provider in deep.able_providers(config) if source in PROVIDERS[provider].sources])
     monkeypatch.setattr(deep, "duckduckgo_on", lambda config: False)
-    monkeypatch.setattr(deep, "usable", lambda config, provider: w.x)
     monkeypatch.setattr("llm_bawt.integrations.web_fetch.public_page.open_public_page", open_page)
     monkeypatch.setattr("llm_bawt.prompts.text.prompt_text", lambda key, bot_id=None, **_: key)
     w.ask = lambda question, **options: asyncio.run(deep.deep_search(CONFIG, question, complete=complete, **options))
     return w
 
 
-def _page(url: str, text: str, published: str = "") -> SimpleNamespace:
-    return SimpleNamespace(url=url, text=text, published=published, sparse=False)
+def _page(url: str, text: str, published: str = "", transcript: bool = False) -> SimpleNamespace:
+    return SimpleNamespace(url=url, text=text, published=published, sparse=False, transcript=transcript)
 
 
 def test_the_bot_gets_exact_quotes_from_pages_and_nothing_else(world):
@@ -85,7 +89,7 @@ def test_the_bot_gets_exact_quotes_from_pages_and_nothing_else(world):
     said = world.ask("how long does the battery last").to_dict("q")
 
     assert [(one["url"], one["snippet"], one["source"]) for one in said["results"]] == [
-        ("https://a.example/1", "The battery lasted eleven hours in our test.", "brave")]
+        ("https://a.example/1", "The battery lasted eleven hours in our test.", "web")]
     assert said["not_found"] == ["the price"] and said["pages_read"] == 1 and said["providers"] == ["brave"]
     assert "note" not in said and "error" not in said and "newsletter" not in json.dumps(said)
 
@@ -100,7 +104,6 @@ def test_a_failed_sort_gives_plain_results_and_says_so(world, reply):
     outcome = world.ask("anything")
     assert [one.url for one in outcome.results] == ["https://a.example/1"]
     assert "unsorted" in outcome.note
-    assert "unsorted" in outcome.to_text()
 
 
 def test_nothing_that_answers_is_not_a_failure(world):
@@ -115,7 +118,7 @@ def test_a_failed_plan_still_searches_the_question(world):
     world.found[P.BRAVE] = [_result("https://a.example/1")]
     world.steps["sort"] = {"findings": [{"id": "s1", "quote": "A short preview."}], "missing": []}
     assert world.ask("tea kettles").results
-    assert [query for _, query, _ in world.asked] == ["tea kettles"]
+    assert [query for _, query, *_ in world.asked] == ["tea kettles"]
 
 
 def test_a_page_dated_outside_the_window_is_dropped(world):
@@ -154,8 +157,8 @@ def test_when_nothing_can_be_searched_it_is_an_error(world):
 
 
 @pytest.mark.parametrize("reddit_key, expected", [
-    (False, (P.BRAVE, "site:reddit.com kettle experience", None)),
-    (True, (P.REDDIT, "kettle experience", None)),
+    (False, (P.BRAVE, "kettle experience", None, Filters(within="reddit.com"))),
+    (True, (P.REDDIT, "kettle experience", None, Filters())),
 ])
 def test_opinions_come_from_reddit_with_or_without_a_key(world, reddit_key, expected):
     world.general += [P.REDDIT] if reddit_key else []
@@ -174,7 +177,7 @@ def test_opinions_come_from_reddit_with_or_without_a_key(world, reddit_key, expe
 def test_x_is_paid_so_it_is_only_asked_as_the_setting_says(world, question, x_mode, asks):
     world.x, world.settings = True, SearchSettings(x_mode=x_mode)
     world.ask(question)
-    assert (P.X in [provider for provider, _, _ in world.asked]) is asks
+    assert (P.X in [provider for provider, *_ in world.asked]) is asks
 
 
 def test_reddit_posts_are_offered_ahead_of_other_previews_and_empty_ones_are_not(world):
@@ -186,6 +189,50 @@ def test_reddit_posts_are_offered_ahead_of_other_previews_and_empty_ones_are_not
     offered = [source["site"] for source in world.prompts["sort"]["untrusted_sources"]]
     assert offered == ["reddit.com"] * deep.MAX_REDDIT + ["a.example"]
     assert outcome.results[0].url.startswith("https://www.reddit.com/")
+
+
+def test_a_named_source_is_the_only_one_asked_and_keeps_its_filters(world):
+    world.general = [P.BRAVE, P.REDDIT, P.YOUTUBE]
+    world.found[P.REDDIT] = [_result("https://www.reddit.com/r/tea/1", popularity=5),
+                             _result("https://www.reddit.com/r/tea/2", snippet="It died in a month.", popularity=90)]
+    world.steps["plan"] = {"searches": [{"query": "kettle broke", "where": "web"}]}
+    world.steps["sort"] = {"findings": [{"id": "s1", "quote": "A short preview."},
+                                        {"id": "s2", "quote": "It died in a month."}], "missing": []}
+    filters = Filters(source="reddit", within="tea", sort="popular")
+    outcome = world.ask("which kettle should I buy today", filters=filters)
+    assert world.prompts["plan"]["sources"] == ["reddit"]
+    assert world.asked == [(P.REDDIT, "which kettle should I buy today", None, filters),
+                           (P.REDDIT, "kettle broke", None, filters)], "no window is guessed for a named source"
+    assert [one.popularity for one in outcome.results] == [90, 5]
+
+
+@pytest.mark.parametrize("source", ["reddit", "x", "youtube"])
+def test_a_named_source_that_fails_is_never_stood_in_for(world, source):
+    world.general, world.x = [P.BRAVE, P.REDDIT, P.YOUTUBE], True
+    world.found = {provider: SearchError(provider, "down") for provider in (P.REDDIT, P.X, P.YOUTUBE)}
+    said = world.ask("kettles", filters=Filters(source=source)).to_dict("q")
+    assert said["results"] == [] and list(said["errors"]) == [source] and "down" in said["error"]
+    assert {provider.value for provider, *_ in world.asked} == {source}
+
+
+def test_x_is_never_searched_for_a_plan(world):
+    world.x = True
+    world.found[P.X] = [_result("https://x.com/i/status/1")]
+    world.ask("from:nasa launch", filters=Filters(source="x"))
+    assert "plan" not in world.prompts and len(world.asked) == 1 and world.opened == []
+
+
+def test_a_video_is_quoted_from_its_transcript_and_one_without_says_so(world):
+    heard, silent = "https://www.youtube.com/watch?v=aaaaaaaaaaa", "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+    world.general = [P.YOUTUBE]
+    world.found[P.YOUTUBE] = [_result(heard, title="Boiling water fast"), _result(silent, title="Tea at home")]
+    world.pages = {heard: _page(heard, "So the copper one won.", transcript=True),
+                   silent: _page(silent, "All the links are below.")}
+    world.steps["sort"] = {"findings": [{"id": "s1", "quote": "So the copper one won."},
+                                        {"id": "s2", "quote": "All the links are below."}], "missing": []}
+    first, second = world.ask("kettles", filters=Filters(source="youtube")).to_dict("q")["results"]
+    assert first["source"] == "youtube" and "note" not in first
+    assert second["note"] == deep._NOT_HEARD
 
 
 def test_page_limits_hold(world):

@@ -27,7 +27,6 @@ from .definitions import TOOL_SEARCH_NAME, normalize_legacy_tool_call
 if TYPE_CHECKING:
     from ..integrations.ha_mcp.client import HomeAssistantNativeClient
     from ..integrations.web_fetch.client import WebFetchClient
-    from ..search.base import SearchClient
     from ..core.model_lifecycle import ModelLifecycleManager
     from ..utils.config import Config
 
@@ -40,7 +39,7 @@ _TOOL_RESULT_NOTE_PREFIXES = ("[Tool Results]", "[Tool Results @ ", "[Tools used
 # Local tools that only look things up (TASK-3483): calls to these may run
 # side by side with other reads from the same model response.
 READ_ONLY_LOCAL_TOOLS = frozenset({
-    "search", "web_search", "news_search", "web_fetch",
+    "web_fetch",
     "time", "get_current_time", "list_models", "get_current_model",
 })
 
@@ -64,7 +63,6 @@ class ToolExecutor:
 
     def __init__(
         self,
-        search_client: "SearchClient | None" = None,
         ha_native_client: "HomeAssistantNativeClient | None" = None,
         web_fetch_client: "WebFetchClient | None" = None,
         model_lifecycle: "ModelLifecycleManager | None" = None,
@@ -83,7 +81,6 @@ class ToolExecutor:
         """Initialize the executor.
 
         Args:
-            search_client: Search client for web search operations.
             ha_native_client: Home Assistant native MCP client.
             web_fetch_client: Web fetch client for reading web page content.
             model_lifecycle: Model lifecycle manager for model switching.
@@ -96,7 +93,6 @@ class ToolExecutor:
         """
         if not user_id:
             raise ValueError("user_id is required for ToolExecutor")
-        self.search_client = search_client
         self.ha_native_client = ha_native_client
         self.web_fetch_client = web_fetch_client
         self.model_lifecycle = model_lifecycle
@@ -127,14 +123,11 @@ class ToolExecutor:
         # New consolidated tools
         self._handlers: dict[str, Callable[[ToolCall], str]] = {
             # Consolidated tools (new)
-            "search": self._execute_search,
             "web_fetch": self._execute_web_fetch,
             "model": self._execute_model,
             "time": self._execute_time,
 
             # Legacy tools (backward compatibility) - route through consolidated
-            "web_search": self._execute_search,
-            "news_search": self._execute_search,
             "list_models": self._execute_model,
             "get_current_model": self._execute_model,
             "switch_model": self._execute_model,
@@ -438,7 +431,7 @@ class ToolExecutor:
     def _mcp_catalog(self) -> list:
         """BawtHub MCP tools this bot may discover, minus names a local tool owns.
 
-        A local tool keeps its own name: the MCP twin (e.g. web_search) would
+        A local tool keeps its own name: the MCP twin (web_fetch) would
         otherwise take over its dispatch once the catalog is loaded.
         """
         return [t for t in self.bawthub_mcp.catalog(self.turn_capability)
@@ -523,101 +516,6 @@ class ToolExecutor:
         logger.warning("Held %s after external content this turn: %s", tool_name, reason)
         return format_tool_result(tool_name, None, error=confirmation_required_message(reason))
 
-    def _execute_search(self, tool_call: ToolCall) -> str:
-        """Execute search tool - web, news, or reddit search."""
-        from ..search.recency import time_range
-        from ..search.settings import search_settings
-
-        args = tool_call.arguments
-        search_type = args.get("type", "web").lower()
-        query = args.get("query", "")
-        max_results = args.get("max_results", args.get("n_results", 5))
-
-        if not query:
-            return format_tool_result(tool_call.name, None, error="Missing required parameter: query")
-        if search_type not in ("web", "news", "reddit"):
-            return format_tool_result(
-                tool_call.name, None,
-                error=f"Invalid search type: '{search_type}'. Use 'web', 'news', or 'reddit'.")
-        depth = args.get("depth") or search_settings(self.config).default_depth
-        try:
-            window = time_range(args.get("time_range") or args.get("recency")) or ("w" if search_type == "news" else None)
-            if search_type == "reddit":
-                formatted = self._search_reddit(query, max_results, window)
-            elif depth == "deep":
-                formatted = self._search_deep(query, window)
-            else:
-                formatted = self._search_web(query, int(max_results), window)
-        except Exception as e:
-            logger.error(f"Search failed: {e}")
-            return format_tool_result(tool_call.name, None, error=str(e))
-        return format_tool_result(tool_call.name, formatted)
-
-    def _search_deep(self, query: str, window: str | None) -> str:
-        """The ``web_search`` MCP tool's deep search."""
-        from ..search.deep import deep_search_sync
-
-        outcome = deep_search_sync(self.config, query, window=window, bot_id=self.bot_id or None)
-        if outcome.problem:
-            raise RuntimeError(outcome.problem)
-        return outcome.to_text()
-
-    def _search_web(self, query: str, max_results: int, window: str | None) -> str:
-        """The same fan-out the ``web_search`` MCP tool answers from."""
-        from ..search.base import format_results_for_llm
-        from ..search.multi import search_all
-
-        outcome = search_all(self.config, query, max_results=max_results, time_range=window)
-        problem = outcome.problem(self.config)
-        if problem:
-            raise RuntimeError(problem)
-        logger.info(f"Web search ({len(query)} chars) returned {len(outcome.results)} results from {outcome.providers}")
-        formatted = format_results_for_llm(outcome.results[:max_results], dated=bool(window))
-        if note := " ".join([*outcome.errors.values(), *([outcome.note] if outcome.note else [])]):
-            formatted = f"Note: {note}\n\n{formatted}"
-        return formatted
-
-    def _search_reddit(self, query: str, max_results: int, window: str | None) -> str:
-        """Reddit search on the one selected provider, best match first unless a window was asked for."""
-        from ..search import get_search_unavailable_reason
-        from ..search.base import format_results_for_llm
-        from ..search.recency import newest_first, topic_words, within
-
-        self._ensure_search_client()
-        if not self.search_client:
-            raise RuntimeError(get_search_unavailable_reason(self.config)
-                               if self.config else "Web search not available")
-        results = self.search_client.search_reddit(
-            topic_words(query, window) if window else query, max_results=max_results, time_range=window)
-        if window:
-            results = newest_first(within(results, window))
-        logger.info(f"Reddit search ({len(query)} chars) returned {len(results)} results")
-        return format_results_for_llm(results, dated=True)
-
-    def _ensure_search_client(self) -> None:
-        """Lazy-init the search client, and keep it on what the factory would serve now.
-
-        Every call re-checks the selection and stored credentials, so a
-        disconnect, reconnect, rotation or provider change applies to an
-        existing executor; on a change the client is rebuilt.
-        """
-        if not self.config:
-            return
-        if self.search_client:
-            from ..search.factory import client_is_current
-
-            try:
-                if client_is_current(self.config, self.search_client):
-                    return
-            except Exception as e:  # noqa: BLE001
-                logger.warning(f"Failed to re-check the search credentials: {type(e).__name__}")
-            self.search_client = None
-        try:
-            from ..search import get_search_client
-            self.search_client = get_search_client(self.config)
-        except Exception as e:
-            logger.warning(f"Failed to initialize search client: {e}")
-
     def _computer_held(self) -> bool:
         """Whether tools that reach the computer or the home network are refused (TASK-4073)."""
         from ..computer_access import tools_held
@@ -627,15 +525,18 @@ class ToolExecutor:
     def _execute_web_fetch(self, tool_call: ToolCall) -> str:
         """Execute web fetch tool - retrieve web page content."""
         from ..integrations.web_fetch.public_page import read_public_page
+        from ..search.youtube_client import video_id
 
         # Crawl4AI's browser reaches the home network, so a locked turn gets the
         # reader that can't. It also covers for Crawl4AI being down.
         held = self._computer_held()
         if not held and not self.web_fetch_client:
             self._ensure_web_fetch_client()
-        fetch = read_public_page if held or not self.web_fetch_client else self.web_fetch_client.fetch
-
         url = tool_call.arguments.get("url", "")
+        # A video is its transcript, which the browser would never see.
+        plain = held or not self.web_fetch_client or bool(video_id(str(url)))
+        fetch = read_public_page if plain else self.web_fetch_client.fetch
+
         if not url:
             return format_tool_result(
                 tool_call.name,

@@ -85,7 +85,7 @@ def test_read_only_comes_from_local_lookups_and_the_mcp_hint():
     board = SimpleNamespace(name="tasks_board", read_only=True)
     update = SimpleNamespace(name="tasks_update", read_only=False)
     executor = _executor(catalog=[board, update])
-    assert executor.is_read_only("web_search") and executor.is_read_only("tasks_board")
+    assert executor.is_read_only("time") and executor.is_read_only("tasks_board")
     assert not executor.is_read_only("tasks_update")
     assert not executor.is_read_only("remember")  # a local write
     assert not executor.is_read_only("tool_search")  # changes what is loaded

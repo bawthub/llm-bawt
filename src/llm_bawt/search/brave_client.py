@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from .base import SearchClient, SearchError, SearchProvider, SearchResult
+from .base import SearchError, SearchProvider, SearchResult, WebSearchClient
 from .recency import read_date
 from llm_bawt.settings_locations import INTEGRATIONS_SETTINGS
 
@@ -237,7 +237,7 @@ class _Pacer:
 _PACER = _Pacer()  # Redis resolved lazily on first call
 
 
-class BraveSearchClient(SearchClient):
+class BraveSearchClient(WebSearchClient):
     """Brave Search API client.
 
     An upstream failure (rejected key, rate limit, outage) raises
@@ -348,10 +348,11 @@ class BraveSearchClient(SearchClient):
         query: str,
         max_results: int | None = None,
         region: str | None = None,
+        time_range: str | None = None,
     ) -> list[SearchResult]:
         """Perform a Brave web search."""
         max_results = max_results or self.max_results
-        params = self._params(query, max_results)
+        params = self._params(query, max_results, time_range)
         if region:
             params["country"] = region
         if self._include_summary:
@@ -382,17 +383,6 @@ class BraveSearchClient(SearchClient):
             ))
         return results[:max_results]
 
-    def search_reddit(
-        self,
-        query: str,
-        max_results: int | None = None,
-        time_range: str | None = None,
-    ) -> list[SearchResult]:
-        """Search Reddit content via Brave web search."""
-        max_results = max_results or self.max_results
-        params = self._params(f"site:reddit.com {query}".strip(), max_results, time_range)
-        return self._web_results(self._get_json("/web/search", params))[:max_results]
-
     def _normalize_score(self, raw: dict) -> float | None:
         """Return no score: Brave does not expose a comparable relevance score."""
         return None
@@ -408,8 +398,9 @@ class BraveSearchClient(SearchClient):
 
 
 def _text(value: str | None) -> str:
-    """Brave marks the matched words with ``<strong>`` and escapes the rest."""
-    return html.unescape(re.sub(r"</?(?:strong|b|em)>", "", value or ""))
+    """Brave marks the matched words with ``<strong>`` and escapes the rest. Pages' own comments leak in too."""
+    text = html.unescape(re.sub(r"</?(?:strong|b|em)>", "", value or ""))
+    return re.sub(r"\s*<!--.*?(?:-->|$)\s*", " ", text, flags=re.DOTALL).strip()
 
 
 def _published(raw: dict[str, Any]) -> datetime | None:
@@ -433,7 +424,8 @@ def _status_error(response: httpx.Response) -> SearchError:
         pass
     detail = f"HTTP {status}" + (f", {code}" if code else "")
 
-    if status in (401, 403) or code == "SUBSCRIPTION_TOKEN_INVALID":
+    refused = status in (401, 403) or code == "SUBSCRIPTION_TOKEN_INVALID"
+    if refused:
         logger.error("Brave rejected the API key (%s)", detail)
         message = f"Brave Search rejected the API key ({detail}). Reconnect it in {INTEGRATIONS_SETTINGS}."
     elif status == 429:
@@ -442,7 +434,7 @@ def _status_error(response: httpx.Response) -> SearchError:
     else:
         logger.error("Brave search HTTP error (%s)", detail)
         message = f"Brave Search failed ({detail})."
-    return SearchError(SearchProvider.BRAVE, message, status_code=status)
+    return SearchError(SearchProvider.BRAVE, message, status_code=status, rejected=refused)
 
 
 def _quota_error(limits: _RateLimits) -> SearchError:

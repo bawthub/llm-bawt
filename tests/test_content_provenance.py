@@ -45,7 +45,7 @@ def test_reads_and_retired_tools_are_not_writes():
 
 
 def test_source_names_are_dispatcher_scoped():
-    assert external_source("search", native=True) == "native:search"
+    assert external_source("web_fetch", native=True) == "native:web_fetch"
     assert external_source("mcp__playwright__browser_snapshot")
     assert external_source("mcp__crawl4ai__md")
     assert external_source("mcp__bawthub__media_queue") == "bawthub:media_queue"

@@ -192,14 +192,14 @@ def test_no_allowlist_unknown_name_stays_unknown(full_client):
 
 
 def test_local_tool_keeps_its_name_over_an_mcp_twin(full_client, monkeypatch):
-    twin = mcp_types.Tool(name="web_search", description="Search the web", input_schema=_EMPTY)
+    twin = mcp_types.Tool(name="web_fetch", description="Read a web page", input_schema=_EMPTY)
     full_client._catalog = []
     monkeypatch.setattr(BawtHubMcpClient, "_list_async",
                         lambda self, headers: _async_value([*CATALOG, twin]))
     executor = _executor(full_client)
-    found = executor.execute(ToolCall(name="tool_search", arguments={"query": "web search"}, raw_text=""))
-    assert "web_search" not in strip_tool_result_tags(found)
-    assert not executor._mcp_offers("web_search")
+    found = executor.execute(ToolCall(name="tool_search", arguments={"query": "web page"}, raw_text=""))
+    assert "web_fetch" not in strip_tool_result_tags(found)
+    assert not executor._mcp_offers("web_fetch")
 
 
 async def _async_value(value):
@@ -348,9 +348,9 @@ def test_server_error_and_unavailable_server_are_error_results(client, monkeypat
 def test_mcp_tool_search_replaces_local_memory_history_and_profile_tools(client):
     from llm_bawt.core.base import BaseLLMBawt
 
-    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None,
-                          memory=object(), bawthub_mcp=client)
+                          memory=object(), bawthub_mcp=client, _web_search_on=lambda: False)
     names = {t.name for t in BaseLLMBawt._get_tool_definitions(bot)}
     assert "tool_search" in names and not names & {"memory", "history", "profile", "self"}
     assert "time" in names  # Local tools without an MCP equivalent stay.
@@ -361,9 +361,9 @@ def test_tool_search_lists_the_bots_tool_names_once_the_catalog_is_warm(client):
     # bots_send_message existed; tool_search now names every offered tool.
     from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
 
-    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None,
-                          memory=object(), bawthub_mcp=client)
+                          memory=object(), bawthub_mcp=client, _web_search_on=lambda: False)
 
     def description():
         return next(t.description for t in BaseLLMBawt._get_tool_definitions(bot)
@@ -394,9 +394,9 @@ def test_chat_core_memory_tools_are_real_definitions_from_turn_one(client):
     client._allowlist = frozenset({"memory_search", "messages_find", "context_recall"})
     client.catalog("turn-token")
     client._catalog.append(RECALL)
-    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None,
-                          memory=object(), bawthub_mcp=client)
+                          memory=object(), bawthub_mcp=client, _web_search_on=lambda: False)
     warm_mcp_catalog(bot, "turn-token")
     tools = BaseLLMBawt._get_tool_definitions(bot)
     recall = next(t for t in tools if t.name == "context_recall")
@@ -430,7 +430,7 @@ def test_memory_tools_are_offered_only_with_their_setting_on(setting, gated, mon
     monkeypatch.setattr(BawtHubMcpClient, "_list_async", lambda self, headers: _async_value(
         [mcp_types.Tool(name=n, description=n, input_schema=_EMPTY) for n in names]))
     on = [False]
-    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None, bot_id="fixture-bot",
                           model_definition={}, _resolve_setting=settings_reader(),
                           bot=SimpleNamespace(uses_tools=True), tool_format="native",
@@ -463,13 +463,26 @@ def test_memory_tools_are_offered_only_with_their_setting_on(setting, gated, mon
     assert offered() == []
 
 
+def test_a_bot_that_may_search_has_web_search_from_turn_one(client):
+    from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
+
+    client._allowlist = None
+    client.catalog("turn-token")
+    client._catalog.append(mcp_types.Tool(name="web_search", description="Search the web.", input_schema=_EMPTY))
+    bot = SimpleNamespace(web_fetch_client=None, model_lifecycle=None, ha_native_client=None,
+                          memory=None, bawthub_mcp=client, _web_search_on=lambda: on[0])
+    warm_mcp_catalog(bot, "turn-token")
+    for on in ([True], [False]):
+        assert ("web_search" in {t.name for t in BaseLLMBawt._get_tool_definitions(bot)}) is on[0]
+
+
 def test_warm_catalog_failure_leaves_tool_search_without_names(client, monkeypatch):
     from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
 
     monkeypatch.setattr(mcp_client, "run_bounded", Mock(side_effect=OSError("refused")))
-    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None,
-                          memory=object(), bawthub_mcp=client)
+                          memory=object(), bawthub_mcp=client, _web_search_on=lambda: False)
     warm_mcp_catalog(bot, "turn-token")
     tool = next(t for t in BaseLLMBawt._get_tool_definitions(bot) if t.name == "tool_search")
     assert "Available tools" not in tool.description
@@ -516,9 +529,9 @@ def test_every_tool_path_prompt_offers_discovery(client):
     from llm_bawt.core.base import BaseLLMBawt
     from llm_bawt.core.prompt_sections import PromptSectionsMixin
 
-    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None,
-                          memory=object(), bawthub_mcp=client,
+                          memory=object(), bawthub_mcp=client, _web_search_on=lambda: False,
                           bot=SimpleNamespace(uses_tools=True))
     bot._get_tool_definitions = lambda: BaseLLMBawt._get_tool_definitions(bot)
     for tool_format in ("native", "react"):

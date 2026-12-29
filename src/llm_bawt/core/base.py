@@ -130,7 +130,7 @@ def uses_tool_loop(bot, *, is_agent_backend: bool) -> bool:
         return False
     return bool(has_mcp_discovery(bot) or any(
         getattr(bot, name, None) for name in (
-            "memory", "search_client", "web_fetch_client",
+            "memory", "web_fetch_client",
             "ha_native_client", "model_lifecycle",
         )
     ))
@@ -378,7 +378,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                     c is not None
                     for c in (
                         self.ha_native_client,
-                        getattr(self, "search_client", None),
                         getattr(self, "web_fetch_client", None),
                     )
                 )
@@ -396,7 +395,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                     assistant_response, tool_context, tool_call_details = query_with_tools(
                         messages=context_messages,
                         client=self.client,
-                        search_client=self.search_client,
                         ha_native_client=self.ha_native_client,
                         web_fetch_client=self.web_fetch_client,
                         model_lifecycle=self.model_lifecycle,
@@ -881,7 +879,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         Memory, history and profiles come only from BawtHub MCP, loaded on
         demand through tool_search, on every tool loop.
         """
-        include_search = self.search_client is not None
         include_web_fetch = self.web_fetch_client is not None
         include_models = self.model_lifecycle is not None
 
@@ -892,7 +889,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             ha_native_tools = ha_tools_to_tool_definitions(self.ha_native_client.tools)
 
         tools = get_tools_list(
-            include_search_tools=include_search,
             include_web_fetch_tools=include_web_fetch,
             include_model_tools=include_models,
             ha_native_tools=ha_native_tools,
@@ -912,6 +908,8 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             catalog = [t for t in mcp.cached_catalog() if t.name not in local] if mcp is not None else []
             if any(t.name == "generate_image" for t in catalog) and self._has_portrait():
                 ready = (*ready, "generate_image")  # its selfies (TASK-4121)
+            if self._web_search_on():
+                ready = (*ready, "web_search")
             core = sorted((t for t in catalog if t.name in ready), key=lambda t: t.name)
             remote = getattr(self, "remote_mcp", None)
             if remote is not None:

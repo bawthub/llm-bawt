@@ -385,8 +385,8 @@ class TestMultiFormatParsing:
         assert len(calls) == 1
         # Should normalize tool name
         assert calls[0].name == "web_search"
-        # Should normalize argument name
-        assert calls[0].arguments == {"n_results": 10}
+        # The arguments are the MCP tool's own
+        assert calls[0].arguments == {"num_results": 10}
 
     def test_parse_alt_tool_format_with_code_block(self, handler):
         """Parse Dolphin-style format inside code block."""
@@ -405,7 +405,7 @@ Here's what I found.'''
         
         assert len(calls) == 1
         assert calls[0].name == "web_search"
-        assert calls[0].arguments == {"n_results": 10}
+        assert calls[0].arguments == {"num_results": 10}
 
     def test_parse_json_code_block_format(self, handler):
         """Parse JSON code block with name/arguments keys."""
@@ -444,14 +444,13 @@ Here's what I found.'''
     def test_argument_normalization(self, handler):
         """Various argument name variations should normalize."""
         test_cases = [
-            ("num_results", "n_results"),
-            ("max_results", "n_results"),
-            ("search_query", "query"),
-            ("q", "query"),
+            ("text", "content"),
+            ("message", "content"),
+            ("URL", "url"),
         ]
         
         for input_arg, expected_arg in test_cases:
-            response = f'''Action: search
+            response = f'''Action: web_fetch
 Action Input: {{"{input_arg}": 10}}'''
             
             calls, _ = handler.parse_response(response)
@@ -460,7 +459,7 @@ Action Input: {{"{input_arg}": 10}}'''
 
     def test_mcp_tool_arguments_are_never_renamed(self, handler):
         """Discovered MCP tools keep their server-defined argument names."""
-        for name in ("tool_search", "memory_search", "messages_find"):
+        for name in ("tool_search", "memory_search", "web_search"):
             response = f'''Action: {name}
 Action Input: {{"query": "tea", "max_results": 3, "text": "x"}}'''
             calls, _ = handler.parse_response(response)

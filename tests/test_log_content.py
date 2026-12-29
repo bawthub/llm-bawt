@@ -79,14 +79,17 @@ def test_a_web_search_logs_neither_a_bad_provider_name_nor_the_error_text(caplog
     from llm_bawt.search import multi
     from llm_bawt.search.base import SearchProvider
 
+    monkeypatch.setattr("llm_bawt.search.tool.connected_sources", lambda config: ("web",))
+    monkeypatch.setattr(multi, "source_providers", lambda config, source: [SearchProvider.BRAVE])
+
     class Broken:
-        def search(self, query, max_results):
+        def find(self, query, **_):
             raise RuntimeError(f"GET https://search.example/?q={query}")
 
     monkeypatch.setattr(multi, "_open_clients", lambda config, provs, n, errors: [(p, Broken()) for p in provs])
     caplog.set_level(logging.INFO)
-    bad = asyncio.run(web_search("private words", provider="pasted secret"))
-    failed = asyncio.run(web_search("private words", provider=SearchProvider.BRAVE.value))
+    bad = asyncio.run(web_search("private words", source="pasted secret"))
+    failed = asyncio.run(web_search("private words", source="web", depth="quick"))
 
     assert "pasted secret" in bad["error"] and failed["errors"]
     assert "web_search" in caplog.text

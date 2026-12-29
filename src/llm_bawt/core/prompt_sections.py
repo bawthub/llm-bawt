@@ -170,6 +170,9 @@ class PromptSectionsMixin:
     def _companion_memory_on(self) -> bool:
         return bool(self.bot.requires_memory) and self._resolve_setting("companion_memory") is True
 
+    def _web_search_on(self) -> bool:
+        return bool(self.bot.uses_search)
+
     def _companion_style_on(self) -> bool:
         return self._resolve_setting("companion_style") is True
 

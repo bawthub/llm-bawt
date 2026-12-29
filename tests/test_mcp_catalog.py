@@ -34,8 +34,10 @@ def anyio_backend():
 
 
 @pytest.mark.anyio
-async def test_catalog_covers_every_registered_tool_without_changing_validation():
+async def test_catalog_covers_every_registered_tool_without_changing_validation(monkeypatch):
     registered = await FastMCP.list_tools(mcp)
+    # A tool listed by what is connected now has its own tests (test_one_search_tool).
+    monkeypatch.setattr(mcp, "listings", {})
     compact = await mcp.list_tools()
     assert [tool.name for tool in registered] == [tool.name for tool in compact]
     for before, after in zip(registered, compact, strict=True):

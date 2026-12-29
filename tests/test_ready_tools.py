@@ -77,17 +77,17 @@ def test_only_well_formed_values_can_be_saved():
 async def test_a_claude_bots_own_list_reaches_the_catalog(monkeypatch):
     import llm_bawt.runtime_setting_resolution as rsr
 
-    monkeypatch.setattr(rsr, "resolve_global_runtime_setting", lambda _c, _k: {"default": ["tasks_board"], "coder": ["x_search"]})
+    monkeypatch.setattr(rsr, "resolve_global_runtime_setting", lambda _c, _k: {"default": ["tasks_board"], "coder": ["media_queue"]})
     monkeypatch.setattr(rsr, "resolve_bot_runtime_setting",
                         lambda _c, bot, _k: {"add": ["web_search"]} if bot == "fixture-bot" else None)
     monkeypatch.setattr("llm_bawt.bot_tags.facade.BotTags.snapshot", lambda _self: SimpleNamespace(
         available=True, tags={"fixture-bot": frozenset({"coder"})}))
     preload._last_resolved.clear()
-    assert await preload.resolve_always_loaded("fixture-bot") == {"tasks_board", "web_search", "x_search"}
+    assert await preload.resolve_always_loaded("fixture-bot") == {"tasks_board", "web_search", "media_queue"}
     monkeypatch.setattr(catalog, "_caller_bot", lambda: "fixture-bot")
     ready = {t.name for t in await catalog.CatalogFastMCP.list_tools(_registry())
              if (t.meta or {}).get(preload.ALWAYS_LOAD_META)}
-    assert ready == {"tasks_board", "web_search", "x_search"}
+    assert ready == {"tasks_board", "web_search", "media_queue"}
     preload._last_resolved.clear()
 
 
@@ -116,7 +116,7 @@ def _chat_bot(picks, *names, remote=None, tags=()):
     settings = {SHARED_KEY: {"coder": ["web_search"]}, OWN_KEY: picks}
     return SimpleNamespace(
         bot=SimpleNamespace(tags=list(tags)),
-        search_client=None, web_fetch_client=None, model_lifecycle=None,
+        _web_search_on=lambda: False, web_fetch_client=None, model_lifecycle=None,
         ha_native_client=None, bawthub_mcp=_Mcp(*names), remote_mcp=remote,
         _resolve_setting=settings.get)
 

@@ -28,7 +28,6 @@ if TYPE_CHECKING:
     from ..clients import LLMClient
     from ..integrations.ha_mcp.client import HomeAssistantNativeClient
     from ..integrations.web_fetch.client import WebFetchClient
-    from ..search.base import SearchClient
     from ..core.model_lifecycle import ModelLifecycleManager
     from ..utils.config import Config
     from ..adapters import ModelAdapter
@@ -41,7 +40,6 @@ class ToolLoop:
     
     def __init__(
         self,
-        search_client: "SearchClient | None" = None,
         ha_native_client: "HomeAssistantNativeClient | None" = None,
         web_fetch_client: "WebFetchClient | None" = None,
         model_lifecycle: "ModelLifecycleManager | None" = None,
@@ -62,11 +60,10 @@ class ToolLoop:
     ):
         """
         Args:
-            search_client: Client for web search operations.
             ha_native_client: Home Assistant native MCP client.
             web_fetch_client: Web fetch client for reading web pages.
             model_lifecycle: Manager for model lifecycle operations.
-            config: Application config (used for lazy search setup).
+            config: Application config (used for tool limits and settings).
             user_id: Current user ID (required).
             bot_id: Current bot ID.
             max_iterations: Maximum tool call iterations per turn (None = use config default).
@@ -82,7 +79,6 @@ class ToolLoop:
             raise ValueError("user_id is required for ToolLoop")
         self._trigger_message_id = trigger_message_id
         self.executor = ToolExecutor(
-            search_client=search_client,
             ha_native_client=ha_native_client,
             web_fetch_client=web_fetch_client,
             model_lifecycle=model_lifecycle,
@@ -465,7 +461,6 @@ class ToolLoop:
 def query_with_tools(
     messages: list["Message"],
     client: "LLMClient",
-    search_client: "SearchClient | None" = None,
     ha_native_client: "HomeAssistantNativeClient | None" = None,
     web_fetch_client: "WebFetchClient | None" = None,
     model_lifecycle: "ModelLifecycleManager | None" = None,
@@ -490,11 +485,10 @@ def query_with_tools(
     Args:
         messages: Conversation messages.
         client: LLM client instance.
-        search_client: Search client for web search tools.
         ha_native_client: Home Assistant native MCP client.
         web_fetch_client: Web fetch client for reading web pages.
         model_lifecycle: Model lifecycle manager for model switching tools.
-        config: Application config (used for lazy search setup).
+        config: Application config (used for tool limits and settings).
         user_id: Current user ID (required).
         bot_id: Current bot ID.
         max_iterations: Max tool iterations.
@@ -514,7 +508,6 @@ def query_with_tools(
     if not user_id:
         raise ValueError("user_id is required for query_with_tools")
     loop = ToolLoop(
-        search_client=search_client,
         ha_native_client=ha_native_client,
         web_fetch_client=web_fetch_client,
         model_lifecycle=model_lifecycle,

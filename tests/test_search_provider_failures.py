@@ -10,8 +10,6 @@ import pytest
 from llm_bawt.search import ddgs_client, multi, tavily_client
 from llm_bawt.search.base import SearchError, SearchProvider, SearchResult
 from llm_bawt.search.reddit_client import RedditSearchClient
-from llm_bawt.tools.executor import ToolExecutor
-from llm_bawt.tools.parser import ToolCall
 
 PRIVATE = "FAKE-SECRET-MUST-NOT-APPEAR"
 
@@ -80,7 +78,7 @@ def test_reddit_http_failure_is_sanitized_and_retains_status(reddit, stage, stat
     getattr(reddit._client, stage).return_value.raise_for_status.side_effect = httpx.HTTPStatusError(
         PRIVATE, request=request, response=response)
     with pytest.raises(SearchError) as caught:
-        reddit.search("query")
+        reddit.find("query")
     assert caught.value.provider is SearchProvider.REDDIT
     assert caught.value.status_code == status
     assert f"HTTP {status}" in str(caught.value)
@@ -94,27 +92,27 @@ def test_reddit_http_failure_is_sanitized_and_retains_status(reddit, stage, stat
 def test_reddit_request_and_decode_failures_are_not_empty(reddit, stage, error, caplog):
     getattr(reddit._client, stage).side_effect = error
     with pytest.raises(SearchError, match="failed") as caught:
-        reddit.search_reddit("query")
+        reddit.find("query")
     assert PRIVATE not in str(caught.value) + caplog.text
 
 
 def test_reddit_missing_credentials_or_token_is_not_empty(reddit):
     reddit._client_secret = ""
     with pytest.raises(SearchError, match="credentials"):
-        reddit.search("query")
+        reddit.find("query")
     reddit._client.post.assert_not_called()
     reddit._client_secret = PRIVATE
     reddit._client.post.return_value.json.return_value = {}
     with pytest.raises(SearchError, match="no access token"):
-        reddit.search("query")
+        reddit.find("query")
     reddit._client.get.assert_not_called()
 
 
 def test_reddit_blank_query_and_genuine_empty_remain_empty(reddit):
-    assert reddit.search("   ") == []
+    assert reddit.find("   ") == []
     reddit._client.post.assert_not_called()
-    assert reddit.search("query") == []
-    assert reddit.search("query again") == []
+    assert reddit.find("query") == []
+    assert reddit.find("query again") == []
     reddit._client.post.assert_called_once()
     assert reddit._client.get.call_count == 2
 
@@ -184,12 +182,12 @@ def test_real_tavily_failure_allows_default_fallback_but_empty_answer_does_not(
     tavily, monkeypatch, failed,
 ):
     fallback = Mock()
-    fallback.search.return_value = [
+    fallback.find.return_value = [
         SearchResult("Fallback", "https://example.invalid/", "snippet", source=SearchProvider.DUCKDUCKGO)]
     clients = {SearchProvider.TAVILY: tavily, SearchProvider.DUCKDUCKGO: fallback}
     if failed:
         tavily._client.search.side_effect = RuntimeError(PRIVATE)
-    monkeypatch.setattr(multi, "available_providers", lambda config: [SearchProvider.TAVILY])
+    monkeypatch.setattr(multi, "general_providers", lambda config: [SearchProvider.TAVILY])
     monkeypatch.setattr(multi, "is_search_available", lambda provider=None: True)
     monkeypatch.setattr(multi, "get_search_client", lambda config, provider, **kwargs: clients[provider])
     outcome = asyncio.run(multi.search_all_detailed(SimpleNamespace(), "query"))
@@ -198,11 +196,11 @@ def test_real_tavily_failure_allows_default_fallback_but_empty_answer_does_not(
         assert set(outcome.errors) == {"tavily"}
         assert outcome.fallbacks == {"duckduckgo": ["tavily"]}
         assert len(outcome.results) == 1
-        fallback.search.assert_called_once()
+        fallback.find.assert_called_once()
     else:
         assert outcome.providers == ["tavily"] and outcome.results == []
         assert not outcome.errors and not outcome.fallbacks
-        fallback.search.assert_not_called()
+        fallback.find.assert_not_called()
 
 
 def test_real_reddit_failure_is_not_an_answer_in_mcp(reddit, monkeypatch):
@@ -210,32 +208,12 @@ def test_real_reddit_failure_is_not_an_answer_in_mcp(reddit, monkeypatch):
 
     reddit._client.post.side_effect = RuntimeError(PRIVATE)
     monkeypatch.setattr(multi, "get_search_client", lambda *args, **kwargs: reddit)
-    response = asyncio.run(web_search("query", provider="reddit"))
+    monkeypatch.setattr(multi, "source_providers", lambda config, source: [SearchProvider.REDDIT])
+    monkeypatch.setattr("llm_bawt.search.tool.refusal", lambda *args, **kwargs: None)
+    response = asyncio.run(web_search("query", source="reddit", depth="quick"))
     assert response["providers"] == [] and response["results"] == []
     assert set(response["errors"]) == {"reddit"} and "error" in response
     assert PRIVATE not in str(response)
-
-
-@pytest.mark.parametrize("provider,kind", [("tavily", "web"), ("tavily", "news"),
-                                          ("reddit", "reddit"), ("ddg", "news")])
-def test_real_provider_failures_reach_direct_tool_as_errors(request, monkeypatch, provider, kind):
-    client = request.getfixturevalue(provider)
-    if provider == "tavily":
-        client._client.search.side_effect = RuntimeError(PRIVATE)
-    elif provider == "reddit":
-        client._client.post.side_effect = RuntimeError(PRIVATE)
-    else:
-        client._client.news.side_effect = RuntimeError(PRIVATE)
-    # The web type opens its own clients; news and reddit use the executor's.
-    monkeypatch.setattr(multi, "available_providers", lambda config: [client.PROVIDER])
-    monkeypatch.setattr(multi, "is_search_available", lambda provider=None: False)
-    monkeypatch.setattr(multi, "get_search_client", lambda *args, **kwargs: client)
-    executor = ToolExecutor(user_id="test-user", search_client=client)
-    response = executor.execute(ToolCall(
-        name="search", arguments={"type": kind, "query": "query", "depth": "quick"}, raw_text=""))
-    assert 'status="error"' in response
-    assert "failed" in response and "No results found" not in response
-    assert PRIVATE not in response
 
 
 def test_ddgs_calls_are_serialized_across_threads():

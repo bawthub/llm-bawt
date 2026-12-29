@@ -3,8 +3,11 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
-from llm_bawt.search.base import SearchProvider
-from llm_bawt.search.reddit_client import RedditSearchClient, is_reddit_available
+import pytest
+
+from llm_bawt.search.base import SearchError, SearchProvider
+from llm_bawt.search.reddit_client import RedditSearchClient, is_reddit_available, subreddit_name
+from llm_bawt.search.sources import Filters
 
 
 class TestRedditSearchClient:
@@ -21,8 +24,8 @@ class TestRedditSearchClient:
         assert client.is_available() is False
 
     @patch("llm_bawt.search.reddit_client.httpx.Client")
-    def test_search_reddit_success_and_time_filter(self, mock_client_class):
-        """Search should authenticate and return only results within time window."""
+    def test_one_subreddits_posts_with_enough_upvotes(self, mock_client_class):
+        """Search should authenticate, and ask Reddit for the subreddit, window and order."""
         now_ts = datetime.now(UTC).timestamp()
         old_ts = (datetime.now(UTC) - timedelta(days=14)).timestamp()
 
@@ -44,6 +47,7 @@ class TestRedditSearchClient:
                             "permalink": "/r/test/comments/abc/fresh/",
                             "created_utc": now_ts,
                             "subreddit_name_prefixed": "r/test",
+                            "author": "someone",
                             "score": 42,
                             "num_comments": 7,
                         }
@@ -72,14 +76,19 @@ class TestRedditSearchClient:
             client_secret="csecret",
             user_agent="llm-bawt-test/1.0",
         )
-        results = client.search_reddit("python tooling", max_results=5, time_range="w")
+        results = client.find("python tooling", max_results=5, time_range="w",
+                              filters=Filters(source="reddit", within="r/test", sort="popular", min_popularity=10))
 
         assert len(results) == 1
         assert results[0].title == "Fresh post"
         assert results[0].url.startswith("https://www.reddit.com/r/test/comments/abc/fresh/")
+        assert (results[0].author, results[0].popularity) == ("u/someone", 42)
 
         mock_client.post.assert_called_once()
         mock_client.get.assert_called_once()
+        assert mock_client.get.call_args.args[0].endswith("/r/test/search")
+        asked = mock_client.get.call_args.kwargs["params"]
+        assert (asked["restrict_sr"], asked["sort"], asked["t"], asked["limit"]) == ("true", "top", "week", 100)
 
     @patch("llm_bawt.search.reddit_client.httpx.Client")
     def test_search_reuses_cached_token(self, mock_client_class):
@@ -101,11 +110,22 @@ class TestRedditSearchClient:
         mock_client_class.return_value = mock_client
 
         client = RedditSearchClient(client_id="cid", client_secret="csecret")
-        _ = client.search("query one")
-        _ = client.search("query two")
+        _ = client.find("query one")
+        _ = client.find("query two")
 
         assert mock_client.post.call_count == 1
         assert mock_client.get.call_count == 2
+
+
+@pytest.mark.parametrize("said, name", [
+    ("sewing", "sewing"), ("r/sewing", "sewing"), ("/r/sewing/", "sewing"),
+    ("https://www.reddit.com/r/sewing/top", "sewing"), ("not a name", None)])
+def test_a_subreddit_is_known_by_name_or_address(said, name):
+    if name is None:
+        with pytest.raises(SearchError, match="isn't a subreddit name"):
+            subreddit_name(said)
+    else:
+        assert subreddit_name(said) == name
 
 
 class TestRedditAvailability:

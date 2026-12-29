@@ -122,7 +122,7 @@ def test_testing_a_source_runs_one_search_and_records_how_it_went(api, monkeypat
     failing = [True]
 
     class Client:
-        def search(self, query, max_results):
+        def find(self, query, **_):
             if failing[0]:
                 raise RuntimeError("private detail")
             return [SearchResult(title="t", url="https://example.com", snippet="s")]

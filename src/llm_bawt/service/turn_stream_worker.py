@@ -342,7 +342,6 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     stream_iter = stream_with_tools(
                         messages=messages,
                         stream_fn=stream_fn,
-                        search_client=llm_bawt.search_client,
                         ha_native_client=llm_bawt.ha_native_client,
                         model_lifecycle=llm_bawt.model_lifecycle,
                         config=llm_bawt.config,

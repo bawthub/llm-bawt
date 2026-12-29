@@ -76,18 +76,20 @@ def search_settings(config: Any) -> SearchSettings:
         return SearchSettings()
 
 
-def note_outcome(config: Any, provider: str, error: str | None) -> None:
-    """Remember whether a provider's last search worked. Never fails the search."""
+def note_outcome(config: Any, provider: str, error: str | None, *, rejected: bool = False) -> None:
+    """Remember whether a provider's last search worked, and if its key was refused. Never fails the search."""
     now = time.monotonic()
     with _noted_lock:
         before = _noted.get(provider)
-        if before is not None and before[0] == error and now - before[1] < STATUS_KEEP_S:
+        # A refused key is always written: the row may have been cleared for a new key that is refused too.
+        if not rejected and before is not None and before[0] == error and now - before[1] < STATUS_KEEP_S:
             return
         _noted[provider] = (error, now)
     try:
         if store := _store(config):
             store.set_value("global", "*", f"{_STATUS_PREFIX}{provider}",
-                            {"error": error, "at": datetime.now(UTC).isoformat(timespec="seconds")})
+                            {"error": error, "at": datetime.now(UTC).isoformat(timespec="seconds"),
+                             **({"rejected": True} if rejected else {})})
     except Exception as problem:  # noqa: BLE001
         logger.warning("Search provider status not saved: %s", type(problem).__name__)
 
@@ -98,9 +100,35 @@ def forget_outcome(provider: str) -> None:
         _noted.pop(provider, None)
 
 
+def rejected(config: Any) -> frozenset[str]:
+    """The providers whose key was refused last time, so they count as not connected."""
+    try:
+        return frozenset(name for name, last in outcomes(config).items() if last.get("rejected"))
+    except Exception as error:  # noqa: BLE001 - then the search itself finds out
+        logger.warning("Search provider status unavailable: %s", type(error).__name__)
+        return frozenset()
+
+
+def sources_changed(config: Any, provider: str | None = None) -> None:
+    """A key or a search setting changed: bots list ``web_search`` again on their next turn.
+
+    ``provider`` is the one whose key changed, so what happened with the old key no longer counts.
+    """
+    from ..integrations.bawthub_mcp.client import forget_catalogs
+
+    if provider is not None:
+        forget_outcome(provider)
+        try:
+            if (store := _store(config)) and outcomes(config).get(provider, {}).get("rejected"):
+                store.set_value("global", "*", f"{_STATUS_PREFIX}{provider}", {})
+        except Exception as problem:  # noqa: BLE001 - the next search corrects it
+            logger.warning("Search provider status not cleared: %s", type(problem).__name__)
+    forget_catalogs()
+
+
 def outcomes(config: Any) -> dict[str, dict[str, Any]]:
     """``{provider: {"error", "at"}}`` for every provider that has been tried."""
     store = _store(config)
     rows = store.get_scope_settings("global", "*") if store else {}
     return {key.removeprefix(_STATUS_PREFIX): value for key, value in rows.items()
-            if key.startswith(_STATUS_PREFIX) and isinstance(value, dict)}
+            if key.startswith(_STATUS_PREFIX) and isinstance(value, dict) and value}

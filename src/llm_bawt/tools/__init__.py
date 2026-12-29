@@ -1,6 +1,6 @@
 """Tool calling support for LLMs.
 
-Local tools: search (web/news), home (Home Assistant), model (list/switch)
+Local tools: home (Home Assistant), web_fetch, model (list/switch)
 and time. Memory, message history, profiles and bot traits come from BawtHub
 MCP through deferred discovery (``tool_search``), as do tools from connected
 MCP servers.
@@ -8,12 +8,10 @@ MCP servers.
 
 from .definitions import (
     # Tool instances
-    SEARCH_TOOL,
     MODEL_TOOL,
     TIME_TOOL,
     # Tool categories
     CORE_TOOLS,
-    SEARCH_TOOLS,
     MODEL_TOOLS,
     ALL_TOOLS,
     # Legacy mapping
@@ -33,12 +31,10 @@ from .streaming import stream_with_tools
 
 __all__ = [
     # Tool instances
-    "SEARCH_TOOL",
     "MODEL_TOOL",
     "TIME_TOOL",
     # Tool categories
     "CORE_TOOLS",
-    "SEARCH_TOOLS",
     "MODEL_TOOLS",
     "ALL_TOOLS",
     # Legacy mapping

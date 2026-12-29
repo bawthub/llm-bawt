@@ -804,15 +804,16 @@
     {
       "agent": [
         {
-          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:web_search\",\"data\":\"{\\\"query\\\":\\\"widget guide\\\",\\\"providers\\\":[\\\"brave\\\"],\\\"count\\\":1,\\\"results\\\":[{\\\"title\\\":\\\"Widget guide\\\",\\\"url\\\":\\\"https://example.test/guide\\\",\\\"snippet\\\":\\\"Installing a widget\\\",\\\"score\\\":0.9,\\\"source\\\":\\\"brave\\\"}]}\"}",
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:web_search\",\"data\":\"{\\\"query\\\":\\\"widget guide\\\",\\\"providers\\\":[\\\"brave\\\"],\\\"count\\\":1,\\\"results\\\":[{\\\"title\\\":\\\"Widget guide\\\",\\\"url\\\":\\\"https://example.test/guide\\\",\\\"snippet\\\":\\\"Installing a widget\\\",\\\"source\\\":\\\"web\\\"}]}\"}",
           "type": "text"
         }
       ],
       "args": {
-        "provider": "brave",
-        "query": "widget guide"
+        "depth": "quick",
+        "query": "widget guide",
+        "source": "web"
       },
-      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:web_search\",\"data\":\"{\\\"query\\\":\\\"widget guide\\\",\\\"providers\\\":[\\\"brave\\\"],\\\"count\\\":1,\\\"results\\\":[{\\\"title\\\":\\\"Widget guide\\\",\\\"url\\\":\\\"https://example.test/guide\\\",\\\"snippet\\\":\\\"Installing a widget\\\",\\\"score\\\":0.9,\\\"source\\\":\\\"brave\\\"}]}\"}",
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:web_search\",\"data\":\"{\\\"query\\\":\\\"widget guide\\\",\\\"providers\\\":[\\\"brave\\\"],\\\"count\\\":1,\\\"results\\\":[{\\\"title\\\":\\\"Widget guide\\\",\\\"url\\\":\\\"https://example.test/guide\\\",\\\"snippet\\\":\\\"Installing a widget\\\",\\\"source\\\":\\\"web\\\"}]}\"}",
       "tool": "web_search"
     },
     {

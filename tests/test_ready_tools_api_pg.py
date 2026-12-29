@@ -128,23 +128,23 @@ def test_a_bots_picks_and_switches_and_reset(env):
 def test_a_tags_list_reaches_every_bot_with_it_and_keeps_their_picks(env):
     env.patch("nova", add=["web_search"])
     env.published.clear()
-    lists = env.http.put("/v1/ready-tools/tags/coder", json={"tools": ["x_search", "docs__search_docs"]}).json()
-    assert lists["tags"] == {"coder": ["docs__search_docs", "x_search"]}
-    assert env.on("nova")["x_search"] == ["tag:coder"] and env.on("nova")["web_search"] == ["bot"]
+    lists = env.http.put("/v1/ready-tools/tags/coder", json={"tools": ["media_queue", "docs__search_docs"]}).json()
+    assert lists["tags"] == {"coder": ["docs__search_docs", "media_queue"]}
+    assert env.on("nova")["media_queue"] == ["tag:coder"] and env.on("nova")["web_search"] == ["bot"]
     assert set(CLAUDE_DEFAULT) <= set(env.on("nova"))
     assert env.published == ["nova"]  # not the local-model bot, which tag lists don't reach
     with env.engine.begin() as conn:
         tag(conn, "chatty", "coder")
-    assert env.on("chatty")["x_search"] == ["tag:coder"]  # chat bots too
+    assert env.on("chatty")["media_queue"] == ["tag:coder"]  # chat bots too
     env.tags.rename_role("coder", "builder")
-    assert env.on("nova")["x_search"] == ["tag:builder"]
-    assert env.http.patch("/v1/ready-tools/tags/builder", json={"remove": ["x_search", "docs__search_docs"]}
+    assert env.on("nova")["media_queue"] == ["tag:builder"]
+    assert env.http.patch("/v1/ready-tools/tags/builder", json={"remove": ["media_queue", "docs__search_docs"]}
                           ).json()["tags"] == {}
 
 
 def test_deleting_a_tag_drops_its_list(env):
     env.tags.create_role("spare", "Spare")
-    env.http.put("/v1/ready-tools/tags/spare", json={"tools": ["x_search"]})
+    env.http.put("/v1/ready-tools/tags/spare", json={"tools": ["media_queue"]})
     env.tags.delete_role("spare")
     env.tags.create_role("spare", "Spare")
     assert env.http.get("/v1/ready-tools").json()["tags"] == {}

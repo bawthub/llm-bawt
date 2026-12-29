@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -117,25 +116,23 @@ def test_search_single_page_recency_fields_and_time_filters(monkeypatch):
     calls = []
     data = {"data": [{"id": "1234", "text": "Server down", "author_id": "42", "created_at": "2026-09-21T23:00:00Z"}], "meta": {"result_count": 1, "next_token": "next-page"}}
     monkeypatch.setattr(x_api.httpx, "get", lambda url, **kw: calls.append((url, kw)) or response(data=data))
-    start = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
-    end = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-    result = x_api.recent_search(SimpleNamespace(), "from:BlizzardCS -is:retweet", max_results=10, start_time=start, end_time=end, next_token="prior-page")
+    since = datetime.now(timezone.utc) - timedelta(hours=2)
+    result = x_api.recent_search(SimpleNamespace(), "from:BlizzardCS -is:retweet", max_results=10, since=since)
     assert len(calls) == 1
     url, kw = calls[0]
     assert url.endswith("/tweets/search/recent")
     assert kw["params"]["sort_order"] == "recency"
-    assert kw["params"]["next_token"] == "prior-page"
+    assert "next_token" not in kw["params"]
     assert kw["params"]["max_results"] == 10
     assert "expansions" not in kw["params"]  # no extra paid user resources
     assert kw["params"]["start_time"].endswith("Z")
     assert kw["follow_redirects"] is False
-    assert result["next_token"] == "next-page"
-    assert result["results"][0]["url"] == "https://x.com/i/status/1234"
-    assert result["results"][0]["created_at"] == "2026-09-21T23:00:00Z"
+    assert result[0]["url"] == "https://x.com/i/status/1234"
+    assert result[0]["created_at"] == "2026-09-21T23:00:00Z"
     assert "stored-token" not in str(result)
 
 
-@pytest.mark.parametrize("kwargs", [{"query": ""}, {"query": "a" * 513}, {"max_results": 5}, {"max_results": 101}, {"max_results": True}, {"start_time": "nonsense"}, {"start_time": "2020-01-01T00:00:00Z"}, {"start_time": "2026-01-01T00:00:00"}, {"next_token": " "}])
+@pytest.mark.parametrize("kwargs", [{"query": ""}, {"query": "a" * 513}, {"max_results": 5}, {"max_results": 101}, {"max_results": True}])
 def test_invalid_inputs_never_make_paid_request(monkeypatch, kwargs):
     def fail(*a, **kw):
         pytest.fail("must reject before API call")
@@ -156,27 +153,15 @@ def test_missing_credentials_never_fall_back(monkeypatch):
 def test_empty_search_is_distinct_from_failure(monkeypatch):
     monkeypatch.setattr("llm_bawt.providers.api_key.resolve_api_key", lambda *a: "token")
     monkeypatch.setattr(x_api.httpx, "get", lambda *a, **kw: response(data={"meta": {"result_count": 0}}))
-    result = x_api.recent_search(SimpleNamespace(), "outage")
-    assert result["count"] == 0
-    assert "error" not in result
-
-
-def test_mcp_error_is_structured(monkeypatch):
-    from llm_bawt.mcp_server.search_tools import x_search
-    def fail(*a, **kw):
-        raise x_api.XApiError("credits_required", "Add X credits")
-    monkeypatch.setattr(x_api, "recent_search", fail)
-    result = asyncio.run(x_search("outage"))
-    assert result["error_code"] == "credits_required"
-    assert result["results"] == []
+    assert x_api.recent_search(SimpleNamespace(), "outage") == []
 
 
 def test_x_not_a_first_bot_provider_or_automatic_search_target(store):
-    from llm_bawt.search.multi import available_providers
+    from llm_bawt.search.factory import general_providers
     from llm_bawt.providers.x import XAdapter
     # The first bot runs on an access path; X authorizes none, so it can't back one.
     assert XAdapter.access_path_keys == ()
-    assert "x" not in [p.value for p in available_providers(SimpleNamespace())]
+    assert "x" not in [p.value for p in general_providers(SimpleNamespace())]
 
 
 def test_search_relevancy_metrics_and_opt_in_authors(monkeypatch):
@@ -196,12 +181,11 @@ def test_search_relevancy_metrics_and_opt_in_authors(monkeypatch):
     assert params["sort_order"] == "relevancy"
     assert params["expansions"] == "author_id"
     assert "public_metrics" in params["tweet.fields"]
-    first, second = result["results"]
+    first, second = result
     assert (first["likes"], first["reposts"], first["replies"]) == (9, 3, 1)
     assert first["author"]["username"] == "Reuters" and first["author"]["followers"] == 25000000
     assert first["url"] == "https://x.com/Reuters/status/1"
     assert "author" not in second and second["url"] == "https://x.com/i/status/2"
-    assert result["sort_order"] == "relevancy"
 
 
 def test_counts_buckets_peaks_and_params(monkeypatch):
@@ -222,7 +206,6 @@ def test_counts_buckets_peaks_and_params(monkeypatch):
     lambda: x_api.recent_search(SimpleNamespace(), "q", sort_order="popular"),
     lambda: x_api.recent_counts(SimpleNamespace(), "q", granularity="week"),
     lambda: x_api.recent_counts(SimpleNamespace(), ""),
-    lambda: x_api.recent_counts(SimpleNamespace(), "q", start_time="2020-01-01T00:00:00Z"),
 ])
 def test_invalid_choices_never_make_paid_request(monkeypatch, call):
     monkeypatch.setattr(x_api.httpx, "get", lambda *a, **kw: pytest.fail("must reject before API call"))
@@ -231,8 +214,3 @@ def test_invalid_choices_never_make_paid_request(monkeypatch, call):
     assert err.value.code == "invalid_request"
 
 
-def test_mcp_counts_error_is_structured(monkeypatch):
-    from llm_bawt.mcp_server.search_tools import x_counts
-    monkeypatch.setattr(x_api, "recent_counts", lambda *a, **kw: (_ for _ in ()).throw(x_api.XApiError("rate_limited", "wait")))
-    result = asyncio.run(x_counts("outage"))
-    assert result["error_code"] == "rate_limited"

@@ -52,7 +52,8 @@ UNTRUSTED_WARNING = ("Its tool descriptions come from outside, so while one of t
 #: Tools that refuse every bot without this standing, so they aren't offered to it.
 APPROVER_TOOLS = frozenset({"ops_approvals_list", "ops_approvals_get", "ops_approval_resolve"})
 GATE_REASONS = {"_companion_memory_on": "Memory is off for this bot.",
-                "_chat_working_memory_on": "Working memory is off for this bot."}
+                "_chat_working_memory_on": "Working memory is off for this bot.",
+                "_web_search_on": "Web search is off for this bot."}
 LOOKUP_DAYS = 30
 _SENTENCE = re.compile(r"(?<=[.!?])\s")
 
@@ -307,6 +308,7 @@ class ReadyToolsAdmin:
             "_companion_memory_on": lambda: bool(profile.requires_memory) and resolve_bot_runtime_setting(
                 self.config, profile.slug, "companion_memory") is True,
             "_chat_working_memory_on": lambda: WorkingMemoryPolicy(self.engine).describe(profile.slug).tools_allowed,
+            "_web_search_on": lambda: bool(profile.uses_search),
         }
         return {name: GATE_REASONS[gate] for gate, gated in SETTING_GATED_TOOLS.items()
                 if not on[gate]() for name in gated}

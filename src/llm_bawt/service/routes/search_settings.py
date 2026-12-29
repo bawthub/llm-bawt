@@ -15,7 +15,7 @@ from ...runtime_settings import RuntimeSettingsStore, resolve_job_model
 from ...search.base import SearchProvider
 from ...search.factory import PROVIDERS, get_search_unavailable_reason, provider_credentials, usable
 from ...search.multi import search_all_detailed
-from ...search.settings import MODEL_KEY, SETTING_KEY, forget_outcome, outcomes, search_settings
+from ...search.settings import MODEL_KEY, SETTING_KEY, forget_outcome, outcomes, search_settings, sources_changed
 from ..background_clients import resolve_background_model
 from ..dependencies import get_service
 from .service_auth import NO_STORE, read_body, require_service_token
@@ -85,6 +85,7 @@ def _save(config: Any, change: SettingsWrite) -> dict[str, Any]:
     if change.sort_model is not None:
         writes.append(("global", "*", MODEL_KEY, model))
     RuntimeSettingsStore(config).set_values(writes)
+    sources_changed(config)
     return _view(config)
 
 

@@ -36,15 +36,15 @@ def test_factory_returns_reddit_client_when_explicit_and_configured():
     assert client.PROVIDER == SearchProvider.REDDIT
 
 
-def test_factory_auto_selects_reddit_when_other_keys_missing():
+def test_reddit_never_stands_in_for_web_search(monkeypatch):
+    monkeypatch.setattr(factory, "is_search_available", lambda provider=None: True)
     config = _Config(
         REDDIT_CLIENT_ID="cid",
         REDDIT_CLIENT_SECRET="csecret",
     )
-    client = get_search_client(config)
-
-    assert client is not None
-    assert client.PROVIDER == SearchProvider.REDDIT
+    assert factory.default_provider(config) == SearchProvider.DUCKDUCKGO
+    assert factory.source_providers(config, "web") == [SearchProvider.DUCKDUCKGO]
+    assert factory.source_providers(config, "reddit") == [SearchProvider.REDDIT]
 
 
 @pytest.mark.parametrize("creds", [RedditCredentials(), RedditCredentials(problem="not_connected")],

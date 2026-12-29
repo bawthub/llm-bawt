@@ -16,7 +16,8 @@ from .credentials import (
     search_key,
     unusable_reason,
 )
-from .settings import search_settings
+from .settings import rejected, search_settings
+from .sources import SOURCES
 
 if TYPE_CHECKING:
     from ..utils.config import Config
@@ -61,6 +62,9 @@ def is_search_available(provider: SearchProvider | str | None = None) -> bool:
     elif provider == SearchProvider.REDDIT:
         from .reddit_client import is_reddit_available
         return is_reddit_available()
+    elif provider == SearchProvider.YOUTUBE:
+        from .youtube_client import is_youtube_available
+        return is_youtube_available()
 
     return True  # the feeds and X need nothing beyond httpx
 
@@ -93,6 +97,8 @@ class Provider(NamedTuple):
     label: str  # names the credential ("The stored Brave Search key ...")
     search: str  # names the search itself ("Tavily search requires ...")
     description: str
+    #: What a bot can ask it for (``sources.SOURCES``).
+    sources: tuple[str, ...]
     build: Callable[["Config", Credentials | None, int], SearchClient]
     library: str = "httpx"
     install: str = "This should be installed by default. Try: pip install httpx"
@@ -102,11 +108,12 @@ class Provider(NamedTuple):
     check: str = " Check your API key and network."  # what to check when it is set up and still fails
     paid: bool = False
     setup_url: str = ""
-    #: Asked by every search. The others are for the deep search's news and X questions.
+    #: Asked by every search. The others are for news and X questions, and for a search that names them.
     general: bool = True
 
 
 _WITH_EXTRA = "Install with: uv sync --extra search"
+WEB = ("web", "news")
 
 
 def _timeout(config: "Config") -> int:
@@ -166,6 +173,12 @@ def _x(config, creds, max_results):
     return XSearchClient(config, max_results=max_results)
 
 
+def _youtube(config, creds, max_results):
+    from .youtube_client import YouTubeSearchClient
+
+    return YouTubeSearchClient(max_results=max_results)
+
+
 def _x_key(config: "Config") -> SearchKey:
     from ..providers.api_key import resolve_api_key
 
@@ -175,36 +188,43 @@ def _x_key(config: "Config") -> SearchKey:
 #: Every source. The keyed general ones come first, in auto-select order.
 PROVIDERS: dict[SearchProvider, Provider] = {
     SearchProvider.TAVILY: Provider(
-        "Tavily", "Tavily search", "Web search made for AI. Paid after its free monthly searches.", _tavily,
+        "Tavily", "Tavily search", "Web search made for AI. Paid after its free monthly searches.",
+        WEB, _tavily,
         "tavily-python", _WITH_EXTRA, credentials=lambda config: search_key(config, SearchProvider.TAVILY),
         needs=f"Tavily needs an API key. Connect it in {INTEGRATIONS_SETTINGS}.",
         paid=True, setup_url="https://app.tavily.com/"),
     SearchProvider.BRAVE: Provider(
-        "Brave Search", "Brave Search", "Web and news search from Brave's own index. Paid per search.", _brave,
+        "Brave Search", "Brave Search", "Web and news search from Brave's own index. Paid per search.",
+        WEB, _brave,
         credentials=lambda config: search_key(config, SearchProvider.BRAVE),
         needs=f"Brave Search needs an API key. Connect it in {INTEGRATIONS_SETTINGS} "
               "(get one at https://api.search.brave.com/).",
         paid=True, setup_url="https://api-dashboard.search.brave.com/app/keys"),
     SearchProvider.REDDIT: Provider(
         "Reddit", "Reddit search", "Threads from Reddit itself. Without a key, web search still finds them.",
-        _reddit, credentials=lambda config: reddit_credentials(config),
+        ("reddit",), _reddit, credentials=lambda config: reddit_credentials(config),
         needs="Reddit search isn't connected. Use normal web search with site:reddit.com to find Reddit threads. "
               "Reddit no longer gives out new API keys. Public API access ends in March 2027. "
               f"Only use {INTEGRATIONS_SETTINGS} if you already have a Reddit client ID and client secret.",
         check=" Check credentials and network."),
     SearchProvider.DUCKDUCKGO: Provider(
         "DuckDuckGo", "DuckDuckGo search",
-        "Free web and news search, no key. Always the fallback when nothing else can answer.", _duckduckgo,
-        "the ddgs package", _WITH_EXTRA, check=""),
+        "Free web and news search, no key. Always the fallback when nothing else can answer.",
+        WEB, _duckduckgo, "the ddgs package", _WITH_EXTRA, check=""),
     SearchProvider.FEEDS: Provider(
         "News feeds", "News feeds", "Headlines straight from about 30 publishers, such as the BBC and NPR. Free, no key.",
-        _feeds, check=" Check the network.", general=False),
+        ("news",), _feeds, check=" Check the network.", general=False),
     SearchProvider.X: Provider(
-        "X (Twitter)", "X search", "Public posts from the last seven days. Every search spends X API credits.", _x,
+        "X (Twitter)", "X search", "Public posts from the last seven days. Every search spends X API credits.",
+        ("x",), _x,
         credentials=_x_key, needs=f"X needs a bearer token. Connect it in {INTEGRATIONS_SETTINGS}.",
         check=" Check your X plan and credits.", paid=True, setup_url="https://console.x.com/", general=False),
+    SearchProvider.YOUTUBE: Provider(
+        "YouTube", "YouTube search", "Videos, and what is said in them, read from their captions. Free, no key.",
+        ("youtube",), _youtube, "yt-dlp", _WITH_EXTRA, check=" Check the network."),
 }
-_KEYED = tuple(p for p, about in PROVIDERS.items() if about.credentials and about.general)
+#: The connected web searches, in auto-select order. DuckDuckGo stands in when none can answer.
+KEYED_WEB = tuple(p for p, about in PROVIDERS.items() if about.credentials and "web" in about.sources)
 
 
 def provider_credentials(config: "Config", provider: SearchProvider) -> Credentials | None:
@@ -233,7 +253,7 @@ def _select(config: "Config", provider: SearchProvider | str | None,
     if chosen is not None:
         return chosen, provider_credentials(config, chosen)
     settings = search_settings(config)
-    for keyed in _KEYED:
+    for keyed in KEYED_WEB:
         if not settings.on(keyed.value):
             continue
         creds = provider_credentials(config, keyed)
@@ -272,26 +292,44 @@ def usable(config: "Config", provider: SearchProvider) -> bool:
     return _unusable(config, provider, provider_credentials(config, provider)) is None
 
 
-def client_is_current(config: "Config", client: object) -> bool:
-    """Whether a cached default client is what ``get_search_client(config)`` would serve now.
+def able_providers(config: "Config") -> list[SearchProvider]:
+    """The usable providers whose key hasn't been refused, in the order of :data:`PROVIDERS`."""
+    refused = rejected(config)
+    return [p for p in PROVIDERS if p.value not in refused and usable(config, p)]
 
-    False when the provider that would serve changed (its switch, a first or
-    restored connection, a disconnect) or its credentials rotated, so
-    a long-lived holder rebuilds it. That includes a DuckDuckGo stand-in once
-    the provider it replaced is usable again.
+
+def _with_fallback(found: list[SearchProvider]) -> list[SearchProvider]:
+    """DuckDuckGo only when no connected web search is there: it would repeat what they find.
+
+    Its switch doesn't stop that: something has to answer.
     """
-    selected = _select(config, None)
-    if selected is None:
-        return False
-    provider, creds = selected
-    if getattr(client, "PROVIDER", None) != provider:
-        return False
-    if isinstance(creds, RedditCredentials):
-        return (creds.client_id, creds.client_secret) == (
-            getattr(client, "_client_id", None), getattr(client, "_client_secret", None))
-    if isinstance(creds, SearchKey):
-        return creds.value == getattr(client, "_api_key", None)
-    return True
+    found = [p for p in found if p != SearchProvider.DUCKDUCKGO]
+    if not any(p in KEYED_WEB for p in found) and is_search_available(SearchProvider.DUCKDUCKGO):
+        found.append(SearchProvider.DUCKDUCKGO)
+    return found
+
+
+def source_providers(config: "Config", source: str, able: list[SearchProvider] | None = None) -> list[SearchProvider]:
+    """The providers that can search ``source`` now, or none."""
+    able = able_providers(config) if able is None else able
+    found = [p for p in able if source in PROVIDERS[p].sources]
+    return _with_fallback(found) if source in PROVIDERS[SearchProvider.DUCKDUCKGO].sources else found
+
+
+def general_providers(config: "Config") -> list[SearchProvider]:
+    """What a search that names no source asks."""
+    return _with_fallback([p for p in able_providers(config) if PROVIDERS[p].general])
+
+
+def connected_sources(config: "Config") -> tuple[str, ...]:
+    """What a bot can pick right now, in :data:`SOURCES` order."""
+    able = able_providers(config)
+    return tuple(source for source in SOURCES if source_providers(config, source, able))
+
+
+def always_paid(source: str) -> bool:
+    """Whether every search of ``source`` costs money. The web's cost is the admin's choice of provider."""
+    return all(about.paid for about in PROVIDERS.values() if source in about.sources)
 
 
 def get_search_client(
@@ -305,7 +343,7 @@ def get_search_client(
 
     Provider selection priority:
     1. Explicit provider argument
-    2. Tavily, Brave or Reddit, the first one connected and switched on
+    2. Tavily or Brave, the first one connected and switched on
     3. DuckDuckGo (free fallback)
 
     Args:
@@ -352,7 +390,7 @@ def get_search_unavailable_reason(
     chosen = _as_provider(provider, "Unknown search provider: %s")
     if chosen is None:
         # Nothing named: the first provider with credentials is the one to fix.
-        chosen = next((p for p in _KEYED if provider_credentials(config, p)), SearchProvider.DUCKDUCKGO)
+        chosen = next((p for p in KEYED_WEB if provider_credentials(config, p)), SearchProvider.DUCKDUCKGO)
     about = PROVIDERS[chosen]
     return (_unusable(config, chosen, provider_credentials(config, chosen))
             or f"{about.search} is configured but unavailable.{about.check}")

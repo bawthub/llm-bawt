@@ -735,7 +735,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         category="agent_execution",
         metadata={"notes": (
             "System prompt for the first model step of a deep web_search. The user prompt is "
-            "JSON {question, today, only_from_the_past?}; used verbatim. Must keep the JSON "
+            "JSON {question, today, sources, only_from_the_past?}; used verbatim. Must keep the JSON "
             "searches contract. At most 4,000 characters. When it fails, only the question "
             "itself is searched."
         )},

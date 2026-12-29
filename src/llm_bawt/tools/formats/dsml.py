@@ -3,9 +3,9 @@
 DeepSeek models write tool calls in their own markup::
 
     <｜DSML｜function_calls>
-    <｜DSML｜invoke name="x_search">
+    <｜DSML｜invoke name="web_search">
     <｜DSML｜parameter name="query" string="true">some text</｜DSML｜parameter>
-    <｜DSML｜parameter name="limit" string="false">10</｜DSML｜parameter>
+    <｜DSML｜parameter name="max_results" string="false">10</｜DSML｜parameter>
     </｜DSML｜invoke>
     </｜DSML｜function_calls>
 

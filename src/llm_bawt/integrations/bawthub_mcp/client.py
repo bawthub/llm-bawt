@@ -68,7 +68,7 @@ TOOL_TIMEOUT_SECONDS = {
     "web_fetch": 40.0,  # 30 s
     # One slow answer from the outside service takes these to 20-30 s.
     **dict.fromkeys(("email_search", "email_read", "email_draft", "email_send"), 60.0),
-    **dict.fromkeys(("x_search", "x_counts"), 40.0),
+    "web_search": 45.0,  # plan 5 s, search 8 + 8 s, read 5 s, sort 15 s
 }
 # A send that waits for the other bot's reply takes as long as it asked to.
 SEND_WAIT_DEFAULT_SECONDS = 300.0

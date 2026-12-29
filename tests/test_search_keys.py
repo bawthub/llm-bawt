@@ -26,7 +26,6 @@ from llm_bawt.providers.search_keys import (
     TavilySearchKeyAdapter,
 )
 from tests.stored_provider_keys import real_credential_store, stub_stored_keys
-from tests.content_admission_fixtures import _content_store, _native_admission  # noqa: F401
 
 _ENV_NAMES = [name for cls in SEARCH_KEY_ADAPTERS for name in cls.env_vars]
 
@@ -156,15 +155,14 @@ def test_a_real_store_disconnect_or_root_rotation_turns_the_key_off(monkeypatch)
 
 @pytest.mark.parametrize("code", ["not_connected", "unreadable", "store_unavailable"])
 def test_web_search_skips_a_provider_whose_record_is_unusable(monkeypatch, code):
-    from llm_bawt.search import factory, multi
+    from llm_bawt.search import factory
     from llm_bawt.search.brave_client import BraveSearchClient
 
-    monkeypatch.setattr(multi, "is_search_available", lambda provider=None: True)
-    monkeypatch.setattr(factory, "is_search_available", lambda provider=None: True)
+    _every_search_available(monkeypatch)
     stub_stored_keys(monkeypatch, {"brave": ConnectionUnavailable(code), "tavily": None})
     config = _config(BRAVE_API_KEY="config-key")
 
-    providers = multi.available_providers(config)
+    providers = factory.general_providers(config)
     client = factory.get_search_client(config, provider=SearchProvider.BRAVE)
     reason = factory.get_search_unavailable_reason(config, provider=SearchProvider.BRAVE)
 
@@ -176,12 +174,13 @@ def test_web_search_skips_a_provider_whose_record_is_unusable(monkeypatch, code)
 
 
 def test_web_search_uses_a_stored_key(monkeypatch):
-    from llm_bawt.search import multi
+    from llm_bawt.search import factory
 
-    monkeypatch.setattr(multi, "is_search_available", lambda provider=None: True)
+    _every_search_available(monkeypatch)
     stub_stored_keys(monkeypatch, {"tavily": "stored-key"})
 
-    assert multi.available_providers(_config()) == [SearchProvider.TAVILY]
+    assert factory.general_providers(_config()) == [SearchProvider.TAVILY, SearchProvider.YOUTUBE]
+    assert factory.source_providers(_config(), "web") == [SearchProvider.TAVILY]
 
 
 # --- key probes ----------------------------------------------------------------
@@ -236,44 +235,6 @@ def test_probe_accepts_a_good_key_and_reports_outages(monkeypatch, real_store, c
     assert "unreachable" in cls(SimpleNamespace())._probe("synthetic-key")[1]
 
 
-def test_an_existing_executor_follows_a_disconnect_or_rotation(monkeypatch, native_admission):
-    # Codex r1 Blocker: a cached keyed client kept sending a disconnected key.
-    from llm_bawt.search.brave_client import BraveSearchClient
-    from llm_bawt.search.ddgs_client import DuckDuckGoClient
-    from llm_bawt.search.factory import get_search_client
-    from llm_bawt.tools.executor import ToolExecutor
-    from llm_bawt.tools.parser import ToolCall
-
-    outcomes = {"brave": "stored-key"}
-    stub_stored_keys(monkeypatch, outcomes)
-    config = _config()
-    calls = []
-    monkeypatch.setattr(BraveSearchClient, "search",
-                        lambda self, query, **_kw: calls.append(self._api_key) or [])
-    monkeypatch.setattr(DuckDuckGoClient, "search", lambda self, query, **_kw: calls.append("ddg") or [])
-    executor = ToolExecutor(user_id="synthetic", config=config,
-                            search_client=get_search_client(config, provider=SearchProvider.BRAVE),
-                            **native_admission)
-
-    def search():
-        executor.execute(ToolCall(name="search", arguments={"query": "q", "depth": "quick"}, raw_text=""))
-
-    search()
-    outcomes["brave"] = "rotated-key"
-    search()
-    outcomes["brave"] = ConnectionUnavailable("not_connected")
-    search()
-
-    assert calls == ["stored-key", "rotated-key", "ddg"]
-
-    # TASK-1476 Loopy r1 B1: reconnecting must bring Brave back, not leave the
-    # DuckDuckGo stand-in cached for the executor's lifetime.
-    outcomes["brave"] = "reconnected-key"
-    search()
-
-    assert calls == ["stored-key", "rotated-key", "ddg", "reconnected-key"]
-
-
 # --- a named provider never hides its failure (TASK-1562) -----------------------
 
 
@@ -283,7 +244,7 @@ def _web_search(monkeypatch, config, **kwargs) -> dict:
     from llm_bawt.mcp_server.search_tools import web_search
 
     monkeypatch.setattr("llm_bawt.utils.config.config", config)
-    return asyncio.run(web_search("q", **kwargs))
+    return asyncio.run(web_search("q", depth="quick", **kwargs))
 
 
 def _every_search_available(monkeypatch):
@@ -293,29 +254,20 @@ def _every_search_available(monkeypatch):
     monkeypatch.setattr(factory, "is_search_available", lambda provider=None: True)
 
 
+def _duckduckgo_down(monkeypatch):
+    from llm_bawt.search.base import SearchError
+    from llm_bawt.search.ddgs_client import DuckDuckGoClient
+
+    def down(self, *a, **kw):
+        raise SearchError(SearchProvider.DUCKDUCKGO, "DuckDuckGo is down.")
+
+    monkeypatch.setattr(DuckDuckGoClient, "search", down)
+
+
 def _result(url: str, source: SearchProvider):
     from llm_bawt.search.base import SearchResult
 
     return SearchResult(title="t", url=url, snippet="s", source=source)
-
-
-@pytest.mark.parametrize("code", ["not_connected", "unreadable", "store_unavailable"])
-def test_web_search_for_an_unusable_brave_says_why_and_never_serves_ddg(monkeypatch, code):
-    from llm_bawt.search.ddgs_client import DuckDuckGoClient
-
-    _every_search_available(monkeypatch)
-    stub_stored_keys(monkeypatch, {"brave": ConnectionUnavailable(code)})
-    ddg = []
-    monkeypatch.setattr(DuckDuckGoClient, "search", lambda self, q, *a, **kw: ddg.append(q) or [])
-
-    result = _web_search(monkeypatch, _config(BRAVE_API_KEY="config-key"), provider="brave")
-
-    assert ddg == []
-    assert result["providers"] == [] and result["count"] == 0
-    assert set(result["errors"]) == {"brave"}
-    assert result["error"] == result["errors"]["brave"]
-    assert "Settings → Integrations (/settings/integrations)" in result["error"] or "credential store" in result["error"]
-    assert "config-key" not in str(result)
 
 
 def test_web_search_reports_brave_rejecting_the_key(monkeypatch):
@@ -327,9 +279,10 @@ def test_web_search_reports_brave_rejecting_the_key(monkeypatch):
     monkeypatch.setattr("llm_bawt.search.brave_client.httpx.Client",
                         lambda **kw: real_client(**kw, transport=httpx.MockTransport(handler)))
     _every_search_available(monkeypatch)
+    _duckduckgo_down(monkeypatch)
     stub_stored_keys(monkeypatch, {"brave": "stored-key"})
 
-    result = _web_search(monkeypatch, _config(), provider="brave")
+    result = _web_search(monkeypatch, _config(), source="web")
 
     assert result["providers"] == [] and result["results"] == []
     assert "rejected the API key (HTTP 422, SUBSCRIPTION_TOKEN_INVALID)" in result["error"]
@@ -351,7 +304,7 @@ def test_a_fan_out_lists_only_the_providers_that_answered(monkeypatch):
     monkeypatch.setattr(TavilyClient, "search",
                         lambda self, q, *a, **kw: [_result("https://a.example", SearchProvider.TAVILY)])
 
-    result = _web_search(monkeypatch, _config())
+    result = _web_search(monkeypatch, _config(), source="web")
 
     assert result["providers"] == ["tavily"]
     assert result["count"] == 1
@@ -366,7 +319,7 @@ def test_a_provider_that_answers_empty_is_not_an_error(monkeypatch):
     stub_stored_keys(monkeypatch, {"brave": "b-key"})
     monkeypatch.setattr(BraveSearchClient, "search", lambda self, q, *a, **kw: [])
 
-    result = _web_search(monkeypatch, _config(), provider="brave")
+    result = _web_search(monkeypatch, _config(), source="web")
 
     assert result["providers"] == ["brave"] and result["count"] == 0
     assert "errors" not in result and "error" not in result
@@ -382,17 +335,11 @@ def test_an_unexpected_client_crash_is_named_without_its_text(monkeypatch):
         raise RuntimeError("internal detail b-key")
 
     monkeypatch.setattr(BraveSearchClient, "search", crash)
-    result = _web_search(monkeypatch, _config(), provider="brave")
+    _duckduckgo_down(monkeypatch)
+    result = _web_search(monkeypatch, _config(), source="web")
 
-    assert result["errors"] == {"brave": "brave search failed (RuntimeError)."}
+    assert result["errors"]["brave"] == "brave search failed (RuntimeError)."
     assert "b-key" not in str(result)
-
-
-def test_an_unknown_provider_is_an_error(monkeypatch):
-    result = _web_search(monkeypatch, _config(), provider="bing")
-
-    assert result["providers"] == []
-    assert "Unknown search provider 'bing'" in result["error"]
 
 
 def test_get_search_client_without_fallback_returns_none(monkeypatch):

@@ -59,7 +59,7 @@ FREE_MCP_TOOLS = frozenset("""
     tasks_delete tasks_get tasks_get_context tasks_list tasks_remove_dependency tasks_reviews_add
     tasks_reviews_list tasks_reviews_resolve_finding tasks_search_semantic tasks_update tool_calls topic_report
     ui_navigate usage_utility_rollup web_fetch web_search working_memory_create working_memory_list
-    working_memory_update x_counts x_search youtube_analytics youtube_channel youtube_comments
+    working_memory_update youtube_analytics youtube_channel youtube_comments
     youtube_delete_video youtube_update_video youtube_upload youtube_videos
 """.split())
 

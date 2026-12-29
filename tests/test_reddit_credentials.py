@@ -17,7 +17,6 @@ from llm_bawt.search.base import SearchProvider
 from llm_bawt.providers import connection_secrets
 from llm_bawt.providers.connection_secrets import ConnectionSecret, ConnectionUnavailable
 from tests.stored_provider_keys import real_credential_store
-from tests.content_admission_fixtures import _content_store, _native_admission  # noqa: F401
 
 CLIENT_SECRET = "reddit-secret-do-not-echo"
 STORED_REDDIT = {"client_id": "stored-id", "client_secret": CLIENT_SECRET}
@@ -164,7 +163,7 @@ def test_reddit_without_database_credentials_reads_only_legacy(monkeypatch):
 
 
 def test_search_uses_a_stored_reddit_record(monkeypatch):
-    from llm_bawt.search import factory, multi
+    from llm_bawt.search import factory
     from llm_bawt.search.reddit_client import RedditSearchClient
 
     _every_search_available(monkeypatch)
@@ -172,140 +171,50 @@ def test_search_uses_a_stored_reddit_record(monkeypatch):
     config = _config()
 
     explicit = factory.get_search_client(config, provider=SearchProvider.REDDIT, fallback=False)
-    auto = factory.get_search_client(config)
 
-    assert isinstance(explicit, RedditSearchClient) and isinstance(auto, RedditSearchClient)
+    assert isinstance(explicit, RedditSearchClient)
     assert (explicit._client_id, explicit._client_secret) == ("stored-id", CLIENT_SECRET)
-    assert SearchProvider.REDDIT in multi.available_providers(config)
+    assert SearchProvider.REDDIT in factory.general_providers(config)
 
 
 @pytest.mark.parametrize("code", CODES)
 def test_search_skips_reddit_whose_record_is_unusable(monkeypatch, code):
-    from llm_bawt.search import factory, multi
-    from llm_bawt.search.reddit_client import RedditSearchClient
+    from llm_bawt.search import factory
 
     _every_search_available(monkeypatch)
     stub_integrations(monkeypatch, {"reddit": ConnectionUnavailable(code)})
     config = _config(REDDIT_CLIENT_ID="legacy-id", REDDIT_CLIENT_SECRET="legacy-secret")
 
     explicit = factory.get_search_client(config, provider=SearchProvider.REDDIT, fallback=False)
-    auto = factory.get_search_client(config)
     reason = factory.get_search_unavailable_reason(config, provider=SearchProvider.REDDIT)
 
-    assert explicit is None and not isinstance(auto, RedditSearchClient)
-    assert SearchProvider.REDDIT not in multi.available_providers(config)
+    assert explicit is None and "reddit" not in factory.connected_sources(config)
+    assert SearchProvider.REDDIT not in factory.general_providers(config)
     assert "Settings → Integrations" in reason or "credential store" in reason
     assert "legacy-secret" not in reason
 
 
-def test_an_existing_executor_follows_a_reddit_disconnect_or_rotation(monkeypatch, native_admission):
-    # The Brave/Tavily slice's Codex r1 Blocker, for Reddit: a cached client
-    # must not keep using credentials that were rotated or disconnected.
-    from llm_bawt.search.ddgs_client import DuckDuckGoClient
-    from llm_bawt.search.factory import get_search_client
-    from llm_bawt.search.reddit_client import RedditSearchClient
-    from llm_bawt.tools.executor import ToolExecutor
-    from llm_bawt.tools.parser import ToolCall
-
-    _every_search_available(monkeypatch)
-    outcomes: dict[str, object] = {"reddit": STORED_REDDIT}
-    stub_integrations(monkeypatch, outcomes)
-    config = _config()
-    calls = []
-    monkeypatch.setattr(RedditSearchClient, "search",
-                        lambda self, query, **_kw: calls.append(self._client_secret) or [])
-    monkeypatch.setattr(DuckDuckGoClient, "search", lambda self, query, **_kw: calls.append("ddg") or [])
-    executor = ToolExecutor(user_id="synthetic", config=config,
-                            search_client=get_search_client(config, provider=SearchProvider.REDDIT),
-                            **native_admission)
-
-    def search():
-        executor.execute(ToolCall(name="search", arguments={"query": "q", "depth": "quick"}, raw_text=""))
-
-    search()
-    outcomes["reddit"] = {"client_id": "stored-id", "client_secret": "rotated-secret"}
-    search()
-    outcomes["reddit"] = ConnectionUnavailable("not_connected")
-    search()
-
-    assert [call for call in calls if call != "ddg"] == [CLIENT_SECRET, "rotated-secret"]
-    assert calls[-1] == "ddg"
-
-
-def _executor_searches(monkeypatch, config, initial, admission):
-    """An executor holding ``initial`` for Reddit; returns ``search()`` and the list of who served."""
-    from llm_bawt.search.ddgs_client import DuckDuckGoClient
-    from llm_bawt.search.reddit_client import RedditSearchClient
-    from llm_bawt.tools.executor import ToolExecutor
-    from llm_bawt.tools.parser import ToolCall
-
-    calls: list[str] = []
-    monkeypatch.setattr(RedditSearchClient, "search_reddit",
-                        lambda self, query, **_kw: calls.append(self._client_secret) or [])
-    monkeypatch.setattr(DuckDuckGoClient, "search_reddit", lambda self, query, **_kw: calls.append("ddg") or [])
-    executor = ToolExecutor(user_id="synthetic", config=config, search_client=initial, **admission)
-
-    def search():
-        executor.execute(ToolCall(name="search", arguments={"type": "reddit", "query": "q"}, raw_text=""))
-
-    return search, calls
-
-
-def test_an_existing_executor_returns_to_reddit_when_it_is_reconnected(monkeypatch, native_admission):
-    # Loopy r1 B1: the DuckDuckGo stand-in was "always current", so a long-lived
-    # executor kept serving DuckDuckGo after Reddit was connected again.
-    from llm_bawt.search.factory import get_search_client
-
-    _every_search_available(monkeypatch)
-    outcomes: dict[str, object] = {"reddit": STORED_REDDIT}
-    stub_integrations(monkeypatch, outcomes)
-    config = _config()
-    search, calls = _executor_searches(monkeypatch, config, get_search_client(config), native_admission)
-
-    search()
-    outcomes["reddit"] = ConnectionUnavailable("not_connected")
-    search()
-    outcomes["reddit"] = STORED_REDDIT
-    search()
-
-    assert calls == [CLIENT_SECRET, "ddg", CLIENT_SECRET]
-
-
-def test_an_existing_executor_picks_up_a_first_reddit_connection(monkeypatch, native_admission):
-    from llm_bawt.search.factory import get_search_client
+def test_the_sources_offered_follow_the_key_and_the_switch(monkeypatch):
+    from llm_bawt.search import factory
+    from llm_bawt.search.settings import SearchSettings
 
     _every_search_available(monkeypatch)
     outcomes: dict[str, object] = {}
     stub_integrations(monkeypatch, outcomes)
-    config = _config()
-    search, calls = _executor_searches(monkeypatch, config, get_search_client(config), native_admission)
-
-    search()
-    outcomes["reddit"] = STORED_REDDIT
-    search()
-
-    assert calls == ["ddg", CLIENT_SECRET]
-
-
-def test_an_existing_executor_follows_the_source_switches(monkeypatch, native_admission):
-    from llm_bawt.search import factory
-    from llm_bawt.search.factory import get_search_client
-    from llm_bawt.search.settings import SearchSettings
-
-    _every_search_available(monkeypatch)
-    stub_integrations(monkeypatch, {"reddit": STORED_REDDIT})
     off: set[str] = set()
     monkeypatch.setattr(factory, "search_settings", lambda config: SearchSettings(off=frozenset(off)))
-    config = _config()
-    search, calls = _executor_searches(monkeypatch, config, get_search_client(config), native_admission)
 
-    search()
+    def offered() -> bool:
+        return "reddit" in factory.connected_sources(_config())
+
+    assert not offered()
+    outcomes["reddit"] = STORED_REDDIT
+    assert offered()
     off.add("reddit")
-    search()
+    assert not offered()
     off.clear()
-    search()
-
-    assert calls == [CLIENT_SECRET, "ddg", CLIENT_SECRET]
+    outcomes["reddit"] = ConnectionUnavailable("not_connected")
+    assert not offered()
 
 
 def test_a_real_reddit_record_is_read_and_a_disconnect_turns_it_off(monkeypatch):

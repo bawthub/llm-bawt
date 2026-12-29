@@ -13,7 +13,7 @@ newline and indent is a model token: the same payload costs ~45% more.
 import asyncio
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from typing import Any
 
@@ -40,7 +40,7 @@ REFERENCE_GROUPS: dict[str, tuple[str, ...]] = {
     "tasks": ("tasks_", "steps_", "projects_", "activity_", "initiative_", "inspect_bawthub_"),
     "memory-history": ("messages_", "context_", "system_", "profile", "working_memory_", "tool_calls", "companion_", "dreams"),
     "sessions-delivery": ("sessions_", "bots_", "agent_", "self_", "schedule_", "topic_", "call_"),
-    "ops-media": ("email_", "youtube_", "ops_", "host_access_", "secret_","monitors_", "media_", "generate_", "web_", "x_", "speech_", "home_audio_", "home_look_at", "avatar_preset", "notify_", "notifications_", "browser_", "attachment_", "pdf_", "usage_", "playground_", "ui_", "computer_"),
+    "ops-media": ("email_", "youtube_", "ops_", "host_access_", "secret_","monitors_", "media_", "generate_", "web_", "speech_", "home_audio_", "home_look_at", "avatar_preset", "notify_", "notifications_", "browser_", "attachment_", "pdf_", "usage_", "playground_", "ui_", "computer_"),
 }
 
 
@@ -228,6 +228,10 @@ def label_external_result(result: Any, source: str | None) -> Any:
     })
 
 
+#: The description and fields to publish now; None leaves the tool out.
+Listing = Callable[[], "tuple[str, dict[str, Any]] | None"]
+
+
 class CatalogFastMCP(ApprovalAwareFastMCP):
     """Approval-aware server with a compact, skill-linked discovery catalog."""
 
@@ -236,6 +240,8 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         self.bot_access = ToolBotAccess(bot_policy_resolver)
         self.content_provenance = ToolContentProvenance(content_store_provider)
         self.published_fields: dict[str, frozenset[str]] = {}
+        self.listings: dict[str, Listing] = {}
+        self._last_listed: dict[str, tuple[str, dict[str, Any]] | None] = {}
 
     def end_listen_streams(self) -> None:
         """End every open ``subscriptions/listen`` stream, for a server stop.
@@ -248,7 +254,7 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
             entry.handler.close()
 
     def add_tool(self, fn, name=None, *, access: Access, description: str | None = None,
-                 published_fields: Iterable[str] | None = None, **kwargs):
+                 published_fields: Iterable[str] | None = None, listing: Listing | None = None, **kwargs):
         """Register one tool with everything the server needs to know about it.
 
         ``description`` is what bots read (at most 100 tokens; the docstring is
@@ -257,6 +263,9 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         ``published_fields``: the heavy tools publish only the fields bots
         actually use. Hidden fields stay registered and accepted, so a pinned
         session that still sends one keeps working (TASK-2973).
+        ``listing``: for a tool whose choices depend on what is connected. It is
+        asked at every listing for the description and fields to publish, or None
+        to leave the tool out. Calls are still checked against ``fn``.
         Names and fields are contracts: approval policies and saved calls use
         them. See docs/MCP_TOOL_DESIGN.md.
         """
@@ -268,6 +277,8 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         super().add_tool(wrapped, name, description=description, **kwargs)
         if published_fields is not None:
             self.published_fields[name] = frozenset(published_fields)
+        if listing is not None:
+            self.listings[name] = listing
 
     def tool(self, name: str | None = None, *, access: Access, **kwargs):
         """Decorator form of ``add_tool``."""
@@ -296,8 +307,28 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         result = finished_call_result(await super().call_approved_tool(name, arguments, **kwargs))
         return label_external_result(result, external_source(name))
 
+    async def _listed_now(self, tool: Tool) -> Tool | None:
+        """The tool as its ``listing`` has it now, or as last known when that can't be read."""
+        if (listing := self.listings.get(tool.name)) is None:
+            return tool
+        try:
+            now = await asyncio.wait_for(asyncio.to_thread(listing), SETUP_CHECK_TIMEOUT)
+            self._last_listed[tool.name] = now
+        except Exception as exc:
+            logger.warning("Listing for %s failed (%s); using the last one", tool.name, type(exc).__name__)
+            if tool.name not in self._last_listed:
+                return tool
+            now = self._last_listed[tool.name]
+        if now is None:
+            return None
+        description, fields = now
+        return tool.model_copy(update={
+            "description": f"{description} Details: {tool_reference(tool.name)}.",
+            "input_schema": {**tool.input_schema, "properties": fields}})
+
     async def list_tools(self) -> list[Tool]:
-        tools = await super().list_tools()
+        listed = await asyncio.gather(*(self._listed_now(tool) for tool in await super().list_tools()))
+        tools = [tool for tool in listed if tool is not None]
         unset = await unavailable_setup_tools()
         if unset:
             tools = [tool for tool in tools if tool.name not in unset]

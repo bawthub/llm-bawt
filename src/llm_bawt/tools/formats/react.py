@@ -408,11 +408,6 @@ class ReActFormatHandler(ToolFormatHandler):
 
         # Generic aliases (applied if no tool-specific mapping)
         GENERIC_ARG_ALIASES = {
-            "num_results": "n_results",
-            "number_of_results": "n_results",
-            "max_results": "n_results",
-            "search_query": "query",
-            "q": "query",
             "text": "content",
             "message": "content",
         }

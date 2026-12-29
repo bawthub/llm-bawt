@@ -10,8 +10,6 @@ import pytest
 
 from llm_bawt.search import multi, recency
 from llm_bawt.search.base import SearchError, SearchProvider, SearchResult
-from llm_bawt.tools.executor import ToolExecutor
-from llm_bawt.tools.parser import ToolCall
 
 NOW = datetime(2026, 3, 10, 1, 0, tzinfo=UTC)
 
@@ -88,16 +86,13 @@ def found(monkeypatch):
         def __init__(self, provider):
             self.provider = provider
 
-        def search(self, query, max_results):
-            raise AssertionError("a window needs the news search")
-
-        def search_news(self, query, max_results, time_range):
+        def find(self, query, *, max_results, time_range, filters):
             asked.append((self.provider, query, time_range, max_results))
             if isinstance(news[self.provider], Exception):
                 raise news[self.provider]
             return news[self.provider]
 
-    monkeypatch.setattr(multi, "available_providers",
+    monkeypatch.setattr(multi, "general_providers",
                         lambda config: [p for p in news if p is not SearchProvider.DUCKDUCKGO] or list(news))
     monkeypatch.setattr(multi, "is_search_available", lambda provider=None: provider in news)
     monkeypatch.setattr(multi, "get_search_client", lambda config, provider, **_: Client(provider))
@@ -143,29 +138,3 @@ def test_the_keyless_search_stands_in_for_a_failed_one(found):
     assert "brave failed" in answer["note"]
 
 
-@pytest.mark.parametrize("arguments,window", [
-    ({"type": "web", "time_range": "d"}, "d"), ({"type": "news"}, "w"), ({"type": "web", "recency": "day"}, "d")])
-def test_the_chat_bots_own_search_has_the_same_window(found, arguments, window):
-    found.news[SearchProvider.BRAVE] = [story("ancient", 24 * 40), story("fresh", 2), story("undated", None)]
-    result = ToolExecutor(user_id="u", config=SimpleNamespace()).execute(
-        ToolCall(name="search", arguments={"query": "AI news today", "depth": "quick", **arguments}, raw_text=""))
-
-    assert "fresh.example" in result and "ancient" not in result
-    assert "Published: 20" in result and "Published: undated" in result
-    assert found.asked == [(SearchProvider.BRAVE, "AI news", window, recency.FETCH)]
-
-
-def test_the_chat_bots_own_search_says_when_nothing_is_recent(found):
-    found.news[SearchProvider.BRAVE] = [story("old", 30)]
-    result = ToolExecutor(user_id="u", config=SimpleNamespace()).execute(
-        ToolCall(name="search", arguments={"query": "AI", "type": "news", "time_range": "d", "depth": "quick"}, raw_text=""))
-    assert "Nothing from the past day" in result and "old.example" not in result
-
-
-def test_reddit_news_is_its_recent_posts(monkeypatch):
-    from llm_bawt.search.reddit_client import RedditSearchClient
-
-    client, asked = RedditSearchClient("id", "secret"), []
-    monkeypatch.setattr(client, "search_reddit", lambda **kw: asked.append(kw) or [])
-    client.search_news("AI", max_results=3, time_range="d")
-    assert asked == [{"query": "AI", "max_results": 3, "time_range": "d"}]

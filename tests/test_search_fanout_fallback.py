@@ -25,7 +25,7 @@ class _Client:
         self.status = status
         self.calls = 0
 
-    def search(self, query, max_results):
+    def find(self, query, **_):
         self.calls += 1
         if self.fail:
             raise SearchError(self.provider, self.fail, status_code=self.status)
@@ -39,7 +39,7 @@ def clients(monkeypatch):
         SearchProvider.BRAVE: _Client(SearchProvider.BRAVE, fail=BRAVE_429, status=429),
         SearchProvider.DUCKDUCKGO: _Client(SearchProvider.DUCKDUCKGO),
     }
-    monkeypatch.setattr(multi, "available_providers", lambda config: [SearchProvider.BRAVE])
+    monkeypatch.setattr(multi, "general_providers", lambda config: [SearchProvider.BRAVE])
     monkeypatch.setattr(multi, "is_search_available", lambda provider=None: True)
     monkeypatch.setattr(multi, "get_search_client",
                         lambda config, provider, max_results, fallback: made.get(provider))
@@ -60,7 +60,7 @@ def test_default_fanout_falls_back_to_duckduckgo_on_brave_429(clients):
 
 
 def test_named_provider_is_never_swapped(clients):
-    out = _search(providers=["brave"])
+    out = _search(providers=[SearchProvider.BRAVE])
     assert out.providers == [] and out.results == []
     assert out.errors == {"brave": BRAVE_429}
     assert out.fallbacks == {}
@@ -76,7 +76,7 @@ def test_no_fallback_when_brave_answers(clients):
 
 def test_no_fallback_while_another_keyed_web_provider_answers(clients, monkeypatch):
     clients[SearchProvider.TAVILY] = _Client(SearchProvider.TAVILY)
-    monkeypatch.setattr(multi, "available_providers", lambda config: [SearchProvider.BRAVE, SearchProvider.TAVILY])
+    monkeypatch.setattr(multi, "general_providers", lambda config: [SearchProvider.BRAVE, SearchProvider.TAVILY])
     out = _search()
     assert out.providers == ["tavily"]
     assert out.errors == {"brave": BRAVE_429} and out.fallbacks == {}
@@ -117,7 +117,7 @@ def test_real_duckduckgo_rate_limit_is_a_failure_not_an_answer(clients):
 
 def test_real_duckduckgo_other_failure_is_reported(clients):
     clients[SearchProvider.DUCKDUCKGO] = _real_ddg(_raise(RuntimeError("connection reset")))
-    out = _search(providers=["duckduckgo"])
+    out = _search(providers=[SearchProvider.DUCKDUCKGO])
     assert out.providers == []
     assert out.errors == {"duckduckgo": "DuckDuckGo search failed (RuntimeError)."}
 
@@ -149,7 +149,7 @@ def test_fallback_runs_when_the_keyed_client_cannot_be_built(clients):
 
 def test_named_provider_that_cannot_be_built_is_not_swapped(clients):
     del clients[SearchProvider.BRAVE]
-    out = _search(providers=["brave"])
+    out = _search(providers=[SearchProvider.BRAVE])
     assert out.providers == [] and out.fallbacks == {}
     assert clients[SearchProvider.DUCKDUCKGO].calls == 0
 
@@ -168,6 +168,5 @@ def test_mcp_web_search_reports_the_fallback(clients):
     res = asyncio.run(web_search("q", depth="quick"))
     assert res["providers"] == ["duckduckgo"] and res["count"] == 1
     assert res["errors"] == {"brave": BRAVE_429}
-    assert res["fallbacks"] == {"duckduckgo": ["brave"]}
     assert "brave failed" in res["note"] and "duckduckgo" in res["note"]
     assert "error" not in res

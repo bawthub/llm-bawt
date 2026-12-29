@@ -1,11 +1,8 @@
 """Web search and page reading MCP tools (registered via import side-effect from server.py).
 
-Exposes ``web_search`` to every agent bot on the bawthub MCP server. This is the
-local replacement for the Claude CLI's Anthropic *server-side* ``WebSearch``
-tool, which only works against api.anthropic.com and hangs on the proxy path
-(grok / openai bots). With no provider specified it fans the query out to every
-configured provider in parallel (Brave + Reddit + Tavily as available) and
-returns the merged, source-tagged results.
+``web_search`` is the only search tool, for chat bots and agent bots alike
+(TASK-4683). It replaces the Claude CLI's Anthropic *server-side* ``WebSearch``,
+which only works against api.anthropic.com and hangs on the proxy path.
 
 ``web_fetch`` opens one public page. It works while computer access is off, when
 the crawl4ai server is gone because its browser can reach the home network.
@@ -13,6 +10,7 @@ the crawl4ai server is gone because its browser can reach the home network.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Literal
 
@@ -22,90 +20,6 @@ from .registry import mcp
 from .tool_access import Access
 
 logger = logging.getLogger(__name__)
-
-
-def _x_error(query: str, exc: Exception) -> dict:
-    from llm_bawt.integrations.x_api import XApiError
-
-    if isinstance(exc, XApiError):
-        return {"provider": "x", "query": query, "count": 0, "results": [],
-                "error_code": exc.code, "error": str(exc)}
-    logger.warning("X request failed unexpectedly")
-    return {"provider": "x", "query": query, "count": 0, "results": [],
-            "error_code": "internal_error", "error": "X request failed unexpectedly; check service health."}
-
-
-@mcp.tool(
-    name="x_search",
-    access=Access.NOT_HISTORY,
-    description=(
-        "Paid X search, last 7 days, 10–100 posts/page. sort_order=relevancy for summaries; "
-        "min_likes:/min_reposts: (not min_faves). include_authors adds handles at extra cost."
-    ),
-    annotations=ToolAnnotations(readOnlyHint=True),
-)
-async def x_search(
-    query: str,
-    max_results: int = 10,
-    start_time: str | None = None,
-    end_time: str | None = None,
-    next_token: str | None = None,
-    sort_order: str = "recency",
-    include_authors: bool = False,
-) -> dict:
-    """Search public X posts from the last seven days (paid, one page per call).
-
-    sort_order: recency (newest first) or relevancy (X-ranked; best for summaries).
-    Operators: from:, -is:retweet, -is:reply, lang:en, has:links, is:verified,
-    min_likes:N, min_reposts:N (API names; min_faves/min_retweets are rejected).
-    Results carry like/repost/reply/quote counts. include_authors adds usernames
-    and follower counts (extra billed user reads). Never falls back to web search.
-    """
-    import asyncio
-
-    from llm_bawt.integrations import x_api
-    from llm_bawt.utils.config import config
-
-    try:
-        return await asyncio.to_thread(
-            x_api.recent_search, config, query, max_results=max_results,
-            start_time=start_time, end_time=end_time, next_token=next_token,
-            sort_order=sort_order, include_authors=include_authors,
-        )
-    except Exception as exc:  # noqa: BLE001 - mapped to a structured, token-free error
-        return _x_error(query, exc)
-
-
-@mcp.tool(
-    name="x_counts",
-    access=Access.NOT_HISTORY,
-    description="Paid X post counts per minute|hour|day, last 7 days. Find peaks, then x_search them.",
-    annotations=ToolAnnotations(readOnlyHint=True),
-)
-async def x_counts(
-    query: str,
-    granularity: str = "hour",
-    start_time: str | None = None,
-    end_time: str | None = None,
-    next_token: str | None = None,
-) -> dict:
-    """Count X posts matching a query per minute|hour|day over the last seven days.
-
-    Returns no posts: use it to size a topic and find peaks, then x_search those
-    windows with sort_order=relevancy. Same operators and time rules as x_search.
-    """
-    import asyncio
-
-    from llm_bawt.integrations import x_api
-    from llm_bawt.utils.config import config
-
-    try:
-        return await asyncio.to_thread(
-            x_api.recent_counts, config, query, granularity=granularity,
-            start_time=start_time, end_time=end_time, next_token=next_token,
-        )
-    except Exception as exc:  # noqa: BLE001
-        return _x_error(query, exc)
 
 
 def _caller_bot() -> str | None:
@@ -119,90 +33,97 @@ def _caller_bot() -> str | None:
     return (caller.bot_id or None) if caller else None
 
 
+def _listing():
+    from llm_bawt.search.tool import listing
+    from llm_bawt.utils.config import config
+
+    return listing(config)
+
+
 # Allow clients to dispatch independent calls together; providers still enforce pacing.
 @mcp.tool(
     name="web_search",
     access=Access.NOT_HISTORY,
-    description=(
-        "Search the web. depth=deep: ask one full question; every source is searched, pages read "
-        "and the best exact quotes returned, in several seconds. depth=quick: snippets, for one simple fact; "
-        "provider (brave|reddit|tavily|duckduckgo) and max_results are quick only. "
-        "Set recency for any news/today/latest/past 24 hours request. None found: say so."
-    ),
+    # Bots see ``search.tool.listing`` instead: only the sources connected now, and their options.
+    description="Search the web.",
+    listing=_listing,
     annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def web_search(
     query: str,
-    max_results: int = 5,
-    provider: str | None = None,
+    source: str | None = None,
+    within: str | None = None,
     recency: Literal["day", "week", "month"] | None = None,
+    sort: Literal["relevance", "newest", "popular"] | None = None,
+    min_popularity: int | None = None,
     depth: Literal["deep", "quick"] | None = None,
+    max_results: int | None = None,
+    output: Literal["results", "counts"] | None = None,
 ) -> dict:
-    """Search the live web, deeply (``search/deep.py``) or for quick snippets.
-
-    A quick search with no ``provider`` fans the query out to every configured provider in
-    parallel and merges the results, each tagged with its source. Use this for
-    current events, docs, or anything outside the model's training data. For
-    a page's contents, use ``web_fetch``.
+    """Search every connected source, or one, deeply (``search/deep.py``) or for plain results.
 
     Args:
-        query: The search query.
-        max_results: Max results to request per provider (default 5).
-        provider: Optional single provider to restrict to — one of
-            ``brave``, ``reddit``, ``tavily``, ``duckduckgo``. Omit to fan out
-            to all configured providers.
-        recency: Only news from the past ``day``, ``week`` or ``month``, newest
-            first. Each result's ``published`` is its UTC time or "undated".
-        depth: Left out, it is the installation's own choice; naming a provider means quick.
+        query: The question, or keywords. X operators work when ``source`` is ``x``.
+        source: One of ``search.sources.SOURCES``; left out, all of them are searched.
+        within: One site, subreddit, account or channel of that source.
+        recency: Only what the past ``day``, ``week`` or ``month`` brought. Each
+            result's ``published`` is its UTC time or "undated".
+        sort: ``popular`` only where a source counts upvotes, likes or views.
+        min_popularity: At least this many of those.
+        depth: Left out, it is the installation's own choice.
+        max_results: 5 when quick, 10 when deep. Without a source, quick means from each.
+        output: ``counts`` gives posts over time instead of posts.
 
     Returns:
-        Dict with ``query``, ``providers`` (the providers that answered),
-        ``count``, and ``results`` (list of ``{title, url, snippet, score,
-        source}``, plus ``published`` when known). A named provider is never stood in for by another.
-        ``errors`` maps each provider that couldn't be used or failed
-        upstream (rejected key, rate limit, outage) to the reason; when
-        nothing came back, ``error`` says why. With no ``provider``, if every
-        keyed web provider fails, DuckDuckGo answers under its own name and
-        ``fallbacks``/``note`` say what it stood in for.
+        ``query``, ``providers`` (who answered), ``count`` and ``results``, each with
+        ``title``, ``url``, ``snippet``, ``source``, and ``author``, ``published`` and
+        ``popularity`` when known. ``errors`` maps each provider that failed to the
+        reason; ``error`` says why nothing could be searched. A source that was named
+        is never stood in for by another.
     """
-    import asyncio
-
-    from llm_bawt.search.deep import deep_search
+    from llm_bawt.search.deep import MAX_FINDINGS, deep_search
     from llm_bawt.search.multi import search_all_detailed
     from llm_bawt.search.recency import time_range
     from llm_bawt.search.settings import search_settings
+    from llm_bawt.search.sources import Filters
+    from llm_bawt.search.tool import MAX_RESULTS, refusal
     from llm_bawt.utils.config import config
 
     q = (query or "").strip()
-    if not q:
-        return {"query": query, "providers": [], "count": 0, "results": [],
-                "error": "Missing required parameter: query"}
+    filters = Filters(source=(source or "").strip().lower() or None, within=(within or "").strip() or None,
+                      sort=sort, min_popularity=max(min_popularity or 0, 0) or None)
+    counts = output == "counts"
+    refused = ("Missing required parameter: query" if not q
+               else await asyncio.to_thread(refusal, config, filters, recency=recency, counts=counts))
+    if refused:
+        return {"query": query, "count": 0, "results": [], "error": refused}
+    wanted = min(max(max_results, 1), MAX_RESULTS) if max_results else None
+    window = time_range(recency)
+    if counts:
+        return await asyncio.to_thread(_counts, config, q, window, filters)
 
     try:
-        if not provider and (depth or (await asyncio.to_thread(search_settings, config)).default_depth) == "deep":
-            found = await deep_search(config, q, window=time_range(recency), bot_id=_caller_bot())
+        if (depth or (await asyncio.to_thread(search_settings, config)).default_depth) == "deep":
+            found = await deep_search(config, q, window=window, filters=filters, max_results=wanted or MAX_FINDINGS,
+                                      bot_id=_caller_bot())
             return found.to_dict(q)
     except Exception as e:  # noqa: BLE001 — the quick search below still answers
         logger.warning("Deep web_search (%d chars) failed (%s)", len(q), type(e).__name__)
 
-    providers = [provider] if provider else None
+    wanted = wanted or 5
     try:
-        outcome = await search_all_detailed(
-            config, q, max_results=max_results, providers=providers, time_range=time_range(recency)
-        )
+        outcome = await search_all_detailed(config, q, max_results=wanted, time_range=window, filters=filters)
     except Exception as e:  # noqa: BLE001
         logger.warning("web_search (%d chars) failed (%s)", len(q), type(e).__name__)
-        return {"query": q, "providers": [], "count": 0, "results": [],
-                "error": f"Search failed: {e}"}
+        return {"query": q, "count": 0, "results": [], "error": f"Search failed: {type(e).__name__}"}
 
+    results = outcome.results[:wanted] if filters.source else outcome.results
     response: dict = {
         "query": q,
         "providers": outcome.providers,
-        "count": len(outcome.results),
-        "results": [r.to_dict(dated=bool(recency)) for r in outcome.results],
+        "count": len(results),
+        "results": [r.to_dict(dated=bool(window)) for r in results],
     }
-    if outcome.fallbacks:
-        response["fallbacks"] = outcome.fallbacks
     if note := outcome.note:
         response["note"] = note
     if outcome.errors:
@@ -211,23 +132,40 @@ async def web_search(
         response["error"] = problem
 
     logger.info("web_search (%d chars) → %d results from %s; %d failed",
-                len(q), len(outcome.results), outcome.providers, len(outcome.errors))
+                len(q), len(results), outcome.providers, len(outcome.errors))
     return response
+
+
+def _counts(config, query: str, window: str | None, filters) -> dict:
+    """How many posts match, by hour for a day and by day for longer. Returns no posts."""
+    from llm_bawt.integrations.x_api import XApiError, recent_counts
+    from llm_bawt.search.base import SearchError
+    from llm_bawt.search.news_clients import x_query, x_since
+    from llm_bawt.search.settings import note_outcome
+
+    try:
+        asked = x_query(query, filters)
+        found = recent_counts(config, asked, granularity="hour" if window == "d" else "day", since=x_since(window))
+    except SearchError as error:  # a name X can't have
+        return {"query": query, "error": str(error)}
+    except XApiError as error:
+        note_outcome(config, "x", str(error), rejected=error.code == "unauthorized")
+        return {"query": query, "error": str(error)}
+    note_outcome(config, "x", None)
+    return {"query": asked, "source": "x", **found}
 
 
 @mcp.tool(
     name="web_fetch",
     access=Access.NOT_HISTORY,
     description=(
-        "Read a public web page as text and links. No scripts run, no home-network addresses; "
+        "Read a public web page as text and links, or a YouTube video's transcript. No scripts run, no home-network addresses; "
         "crawl4ai, if present, does both."
     ),
     annotations=ToolAnnotations(readOnlyHint=True),
 )
 async def web_fetch(url: str) -> dict:
     """Open one http(s) page and return ``{url, content}``, or ``{url, error}`` saying why not."""
-    import asyncio
-
     from llm_bawt.integrations.web_fetch.client import WebFetchError
     from llm_bawt.integrations.web_fetch.public_page import read_public_page
 

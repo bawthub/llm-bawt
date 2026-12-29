@@ -15,7 +15,6 @@ from ..runtime_settings import RuntimeSettingsResolver
 from ..config_resolver import ConfigResolver
 from ..memory.client import MemoryClient
 from ..integrations.ha_mcp.client import HomeAssistantNativeClient
-from ..search import get_search_client, SearchClient
 from ..utils.config import Config
 from ..memory.history import HistoryManager
 from ..adapters import get_adapter, ModelAdapter
@@ -74,7 +73,6 @@ class OrchestratorInitializationMixin:
         self.profile_manager: ProfileManager | None = None
         # Bots without memory read only the person's name (TASK-2643).
         self.profile_name_reader: ProfileManager | None = None
-        self.search_client: SearchClient | None = None
         self.ha_native_client: HomeAssistantNativeClient | None = None
         self.web_fetch_client: "WebFetchClient | None" = None
         self.model_lifecycle: ModelLifecycleManager | None = None
@@ -161,8 +159,6 @@ class OrchestratorInitializationMixin:
         # Initialize memory and profiles
         self._init_memory(config)
         
-        # Initialize search client
-        self._init_search(config)
 
         # Initialize Home Assistant client
         self._init_home_assistant(config)
@@ -217,22 +213,6 @@ class OrchestratorInitializationMixin:
         """
         self._db_available = False
         logger.debug("BaseLLMBawt._init_memory() is a no-op; memory is service-managed")
-    
-    def _init_search(self, config: Config):
-        """Initialize search client if bot uses search."""
-        if not getattr(self.bot, 'uses_search', False):
-            return
-        
-        try:
-            self.search_client = get_search_client(config)
-            if self.search_client and self.search_client.is_available():
-                logger.debug(f"Search client initialized: {self.search_client.PROVIDER.value}")
-            else:
-                logger.debug("Search requested but no provider available")
-                self.search_client = None
-        except Exception as e:
-            logger.warning(f"Failed to initialize search: {e}")
-            self.search_client = None
     
     def _init_home_assistant(self, config: Config):
         """Initialize Home Assistant integration.

@@ -9,6 +9,7 @@ import pytest
 from llm_bawt.search.base import SearchError, SearchProvider
 from llm_bawt.search import brave_client
 from llm_bawt.search.brave_client import BRAVE_API_BASE, BraveSearchClient, is_brave_available
+from llm_bawt.search.sources import Filters
 
 
 @pytest.fixture(autouse=True)
@@ -99,7 +100,6 @@ class TestBraveSearchClient:
 
     @pytest.mark.parametrize("call", [
         lambda c: c.search("q"), lambda c: c.search_news("q"),
-        lambda c: c.search_reddit("q"),
     ])
     def test_no_api_key_is_an_error_not_an_empty_answer(self, call):
         with pytest.raises(SearchError, match="has no API key"):
@@ -162,8 +162,8 @@ class TestBraveSearchClient:
         assert timedelta(hours=1, minutes=59) < datetime.now(UTC) - results[0].published < timedelta(hours=2, minutes=1)
 
     @patch("llm_bawt.search.brave_client.httpx.Client")
-    def test_search_reddit(self, mock_client_class):
-        """Test reddit search uses web endpoint with site filter."""
+    def test_one_site_is_searched_through_the_web_endpoint(self, mock_client_class):
+        """News searches ignore "site:", so one site always goes to the web endpoint."""
         mock_response = Mock()
         mock_response.json.return_value = {
             "web": {
@@ -172,7 +172,8 @@ class TestBraveSearchClient:
                         "title": "Reddit Thread",
                         "url": "https://www.reddit.com/r/test/comments/abc123/thread/",
                         "description": "Interesting discussion",
-                    }
+                    },
+                    {"title": "Elsewhere", "url": "https://notreddit.com/", "description": "Not that site"},
                 ]
             }
         }
@@ -183,7 +184,7 @@ class TestBraveSearchClient:
         mock_client_class.return_value = mock_client
 
         client = BraveSearchClient(api_key="test-key")
-        results = client.search_reddit("best mechanical keyboard", time_range="w")
+        results = client.find("best mechanical keyboard", time_range="w", filters=Filters(within="https://www.reddit.com/r/x"))
 
         assert len(results) == 1
         assert results[0].title == "Reddit Thread"
@@ -265,7 +266,7 @@ class TestBraveFailuresAreErrors:
 
     @pytest.mark.parametrize("call", [
         lambda c: c.search_news("q"),
-        lambda c: c.search_reddit("q"),
+        lambda c: c.find("q", filters=Filters(source="web", within="example.com")),
     ])
     def test_every_endpoint_raises(self, call):
         with pytest.raises(SearchError):

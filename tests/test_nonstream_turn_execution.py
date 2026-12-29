@@ -265,7 +265,7 @@ def test_native_nonstream_tools_use_service_turn_identity(
     ))
     monkeypatch.setattr("llm_bawt.tools.executor.ToolExecutor._ensure_web_fetch_client",
                         lambda executor: setattr(executor, "web_fetch_client", llm.web_fetch_client))
-    llm.search_client = llm.model_lifecycle = None
+    llm.model_lifecycle = None
     llm._get_tool_definitions = Mock(return_value=[{"name": "HassTurnOn"}])
     # TASK-3762: tools are discovered before the prompt that lists them.
     order = []
@@ -902,7 +902,7 @@ def test_a_text_tool_turn_keeps_the_home_assistant_round_limit(monkeypatch, _iso
     llm.bot.uses_tools, llm.tool_format = True, "react"
     llm.config = SimpleNamespace(MAX_TOOL_CALLS_PER_TURN=20)
     llm.client.supports_native_tools = lambda: False
-    llm.search_client, llm.ha_native_client, llm.model_lifecycle = object(), None, None
+    llm.web_fetch_client, llm.ha_native_client, llm.model_lifecycle = object(), None, None
     llm.bawthub_mcp = llm.remote_mcp = None
     response = asyncio.run(service.chat_completion(_request().model_copy(update={"ha_mode": ha_mode})))
     assert response.choices[0].message.content == "Done."

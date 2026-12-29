@@ -290,7 +290,7 @@ def _chat_bot(catalog, *, allowlist=None):
 
     tools_listed = [McpToolDefinition(n, n) for n in catalog]
     bot = SimpleNamespace(
-        search_client=None, web_fetch_client=None, model_lifecycle=None, ha_native_client=None,
+        _web_search_on=lambda: False, web_fetch_client=None, model_lifecycle=None, ha_native_client=None,
         bot_id="pixel", config=None, _db_available=True, bot=SimpleNamespace(uses_tools=True), tool_format="native",
         _prompt_bot_type="chat", model_definition={},
         bawthub_mcp=SimpleNamespace(cached_catalog=lambda: tools_listed, allowlist=allowlist),
@@ -436,6 +436,7 @@ def test_a_key_change_lists_the_tools_again_at_once(monkeypatch):
     assert names() == ["bots_list_available"]  # cached
 
     adapter = XaiAdapter.__new__(XaiAdapter)
+    adapter.config = None
     saved = []
     adapter.store = SimpleNamespace(
         available=True, load=lambda _id, connection=None: saved[-1] if saved else None,

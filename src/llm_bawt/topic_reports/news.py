@@ -197,7 +197,7 @@ def _clients(config):
     from ..search.factory import get_search_client
 
     first = get_search_client(config, max_results=SEARCH_RESULTS)
-    if first is not None and first.PROVIDER not in (SearchProvider.REDDIT, SearchProvider.DUCKDUCKGO):
+    if first is not None and first.PROVIDER != SearchProvider.DUCKDUCKGO:
         yield first
     keyless = get_search_client(config, SearchProvider.DUCKDUCKGO, max_results=SEARCH_RESULTS)
     if keyless is not None:

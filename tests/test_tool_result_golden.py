@@ -904,7 +904,7 @@ def _seed_web(monkeypatch: pytest.MonkeyPatch) -> None:
     from llm_bawt.search.base import SearchProvider, SearchResult
 
     class Client:
-        def search(self, query, max_results):
+        def find(self, query, **_):
             return [SearchResult(title="Widget guide", url="https://example.test/guide",
                                  snippet="Installing a widget", score=0.9, source=SearchProvider.BRAVE)]
 
@@ -914,7 +914,9 @@ def _seed_web(monkeypatch: pytest.MonkeyPatch) -> None:
         return None
 
     monkeypatch.setattr(ToolContentProvenance, "check", admit)
-    monkeypatch.setattr(multi, "get_search_client", lambda config, **kwargs: Client())
+    monkeypatch.setattr(multi, "get_search_client", lambda config, *args, **kwargs: Client())
+    monkeypatch.setattr(multi, "source_providers", lambda config, source: [SearchProvider.BRAVE])
+    monkeypatch.setattr("llm_bawt.search.tool.refusal", lambda *args, **kwargs: None)
 
 
 def _seed_recall(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1035,7 +1037,7 @@ CASES: list[tuple[str, Callable[..., Any], dict[str, Any], Callable[[pytest.Monk
     ("monitors_upsert", _monitor_tools.monitors_upsert,
      {"definition": {"slug": "sample.api", "name": "Sample API", "group": "Core", "kind": "http",
                      "target": "http://api.example.test/health"}}, _seed_monitors),
-    ("web_search", _search_tools.web_search, {"query": "widget guide", "provider": "brave"}, _seed_web),
+    ("web_search", _search_tools.web_search, {"query": "widget guide", "source": "web", "depth": "quick"}, _seed_web),
     ("attachment_get", _attachment_tools.attachment_get, {"ref": "ma_sampleimage"}, _seed_attachment),
     ("ops_quiesce_ack", _ops_tools.ops_quiesce_ack,
      {"status": "stopping", "note": "Resume the sample check."}, _seed_ack),

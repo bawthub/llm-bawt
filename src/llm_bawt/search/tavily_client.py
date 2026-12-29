@@ -10,7 +10,7 @@ Free tier: 1,000 searches/month
 import logging
 from typing import TYPE_CHECKING
 
-from .base import SearchClient, SearchError, SearchResult, SearchProvider
+from .base import SearchError, SearchResult, SearchProvider, WebSearchClient
 from .recency import read_date
 
 if TYPE_CHECKING:
@@ -28,7 +28,16 @@ def is_tavily_available() -> bool:
         return False
 
 
-class TavilyClient(SearchClient):
+def _window(time_range: str | None) -> dict[str, str]:
+    if time_range is None:
+        return {}
+    ranges = {"d": "day", "w": "week", "m": "month", "y": "year"}
+    if time_range not in ranges:
+        raise ValueError("time_range must be one of d, w, m, y")
+    return {"time_range": ranges[time_range]}
+
+
+class TavilyClient(WebSearchClient):
     """Tavily search client - optimized for LLM agents.
     
     Features:
@@ -77,6 +86,7 @@ class TavilyClient(SearchClient):
         query: str,
         max_results: int | None = None,
         region: str | None = None,
+        time_range: str | None = None,
     ) -> list[SearchResult]:
         """Perform a Tavily web search.
         
@@ -84,11 +94,17 @@ class TavilyClient(SearchClient):
             query: Search query
             max_results: Max results (default: self.max_results)
             region: Not used by Tavily, included for interface compatibility
+            time_range: 'd', 'w', 'm' or 'y'
             
         Returns:
             List of SearchResult objects with relevance scores
         """
-        return self._run("search", query, max_results, include_answer=self._include_answer)
+        return self._run("search", query, max_results, include_answer=self._include_answer, **_window(time_range))
+
+    def search_site(self, site: str, query: str, max_results: int | None,
+                    time_range: str | None) -> list[SearchResult]:
+        """Tavily takes the site as an option, not as "site:" in the words."""
+        return self._run("search", query, max_results, include_domains=[site], **_window(time_range))
 
     def _run(self, what: str, query: str, max_results: int | None, **options) -> list[SearchResult]:
         """Call Tavily and convert its results; ``what`` names the search in errors."""
@@ -124,7 +140,8 @@ class TavilyClient(SearchClient):
 
         except Exception as e:
             logger.error("Tavily %s failed (%s)", what, type(e).__name__)
-            raise SearchError(self.PROVIDER, f"Tavily {what} failed ({type(e).__name__}).") from None
+            raise SearchError(self.PROVIDER, f"Tavily {what} failed ({type(e).__name__}).",
+                              rejected=type(e).__name__ == "InvalidAPIKeyError") from None
 
     def search_news(
         self,
@@ -144,12 +161,7 @@ class TavilyClient(SearchClient):
         Returns:
             List of SearchResult objects
         """
-        ranges = {"d": "day", "w": "week", "m": "month", "y": "year"}
-        if time_range is not None and time_range not in ranges:
-            raise ValueError("time_range must be one of d, w, m, y")
-        time_filter = {"time_range": ranges[time_range]} if time_range is not None else {}
-
-        return self._run("news search", query, max_results, topic="news", **time_filter)
+        return self._run("news search", query, max_results, topic="news", **_window(time_range))
 
     def is_available(self) -> bool:
         """Check if Tavily is properly configured."""

@@ -3,8 +3,8 @@
 Defines the available tools that bots can use, with their descriptions
 and parameters in a format suitable for prompt injection.
 
-The built-in tools are search, news, web_fetch, model and time. BawtHub, Home
-Assistant and other MCP tools are added per bot from their servers.
+The built-in tools are web_fetch, model and time. Web search, the rest of BawtHub,
+Home Assistant and other MCP tools are added per bot from their servers.
 """
 
 from collections.abc import Iterable
@@ -52,45 +52,6 @@ class Tool:
 # =============================================================================
 # Local tool definitions (memory, history and profiles come from BawtHub MCP)
 # =============================================================================
-
-# Search tool - combines web_search, news_search
-SEARCH_TOOL = Tool(
-    name="search",
-    description="Search the internet for information. Use type='web' for general search, 'news' for recent news, or 'reddit' for Reddit threads/posts. For general headlines, use type='news' with query 'headlines'. If nothing recent is found, say so.",
-    parameters=[
-        ToolParameter(
-            name="query",
-            type="string",
-            description="Search query"
-        ),
-        ToolParameter(
-            name="type",
-            type="string",
-            description="'web' (default), 'news', or 'reddit'",
-            required=False,
-            default="web"
-        ),
-        ToolParameter(
-            name="max_results",
-            type="integer",
-            description="Max results (default 5)",
-            required=False,
-            default=5
-        ),
-        ToolParameter(
-            name="time_range",
-            type="string",
-            description="Only results from the past 'd' (day), 'w' (week), 'm' (month) or 'y' (year), newest first. Use 'd' for any today/latest/past 24 hours request. News defaults to 'w'",
-            required=False,
-        ),
-        ToolParameter(
-            name="depth",
-            type="string",
-            description="'deep' reads pages from many sources and returns the best quotes; takes several seconds. 'quick' returns plain snippets, for one simple fact. Leave out for the usual",
-            required=False,
-        ),
-    ]
-)
 
 # Model tool - combines list_models, get_current_model, switch_model
 MODEL_TOOL = Tool(
@@ -141,12 +102,11 @@ TIME_TOOL = Tool(
 CORE_TOOLS = [TIME_TOOL]
 
 # Optional tool categories
-SEARCH_TOOLS = [SEARCH_TOOL]
 WEB_FETCH_TOOLS = [WEB_FETCH_TOOL]
 MODEL_TOOLS = [MODEL_TOOL]
 
 # All tools combined
-ALL_TOOLS = CORE_TOOLS + SEARCH_TOOLS + WEB_FETCH_TOOLS + MODEL_TOOLS
+ALL_TOOLS = CORE_TOOLS + WEB_FETCH_TOOLS + MODEL_TOOLS
 
 
 # =============================================================================
@@ -155,10 +115,6 @@ ALL_TOOLS = CORE_TOOLS + SEARCH_TOOLS + WEB_FETCH_TOOLS + MODEL_TOOLS
 
 # Maps old tool names to (new_tool_name, default_arguments)
 LEGACY_TOOL_MAP = {
-    # Search tools
-    "web_search": ("search", {"type": "web"}),
-    "news_search": ("search", {"type": "news"}),
-    "reddit_search": ("search", {"type": "reddit"}),
     # Model tools
     "list_models": ("model", {"action": "list"}),
     "get_current_model": ("model", {"action": "current"}),
@@ -178,6 +134,7 @@ SETTING_GATED_TOOLS = {
     "_companion_memory_on": frozenset({"companion_memory_search", "companion_remember"}),
     "_chat_working_memory_on": frozenset({
         "working_memory_list", "working_memory_create", "working_memory_update"}),
+    "_web_search_on": frozenset({"web_search"}),
 }
 
 _TOOL_SEARCH_INTRO = (
@@ -302,7 +259,6 @@ def ha_tools_to_tool_definitions(ha_tools: list) -> list[Tool]:
 
 def get_tools_list(
     tools: list[Tool] | None = None,
-    include_search_tools: bool = False,
     include_web_fetch_tools: bool = False,
     include_model_tools: bool = False,
     ha_native_tools: list[Tool] | None = None,
@@ -317,8 +273,6 @@ def get_tools_list(
         return tools
 
     resolved = CORE_TOOLS.copy()
-    if include_search_tools:
-        resolved.extend(SEARCH_TOOLS)
     if include_web_fetch_tools:
         resolved.extend(WEB_FETCH_TOOLS)
     if ha_native_tools:
@@ -330,7 +284,6 @@ def get_tools_list(
 
 def get_tools_prompt(
     tools: list[Tool] | None = None,
-    include_search_tools: bool = False,
     include_web_fetch_tools: bool = False,
     include_model_tools: bool = False,
     tool_format: ToolFormat | str = ToolFormat.REACT,
@@ -340,7 +293,6 @@ def get_tools_prompt(
 
     Args:
         tools: List of tools to include. If None, auto-selects based on flags.
-        include_search_tools: Whether to include web search tools (default False).
         include_web_fetch_tools: Whether to include web fetch tools (default False).
         include_model_tools: Whether to include model management tools (default False).
         tool_format: Tool format to use for prompt instructions.
@@ -351,7 +303,6 @@ def get_tools_prompt(
     """
     tools = get_tools_list(
         tools=tools,
-        include_search_tools=include_search_tools,
         include_web_fetch_tools=include_web_fetch_tools,
         include_model_tools=include_model_tools,
         ha_native_tools=ha_native_tools,

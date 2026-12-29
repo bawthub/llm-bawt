@@ -105,6 +105,7 @@ mcp = [
 search = [
     "ddgs>=7.0.0",  # DuckDuckGo search (free, no API key)
     "tavily-python>=0.5.0",  # Tavily search (production, API key required)
+    "yt-dlp>=2026.12.12",  # YouTube search and transcripts (free, no API key)
 ]
 
 

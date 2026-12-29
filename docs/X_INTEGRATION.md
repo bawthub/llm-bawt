@@ -23,25 +23,27 @@ only, without calling X or spending credits.
 
 ## Search
 
-Agents use `x_search(query, max_results=10, start_time=None, end_time=None,
-next_token=None)`. This intentionally does **not** join default `web_search`
-fan-out: X calls are paid and must be explicit.
+Agents use `web_search(source="x")`, which is listed only while X is connected,
+switched on and its token hasn't been refused. A search that names no source asks
+X only as the admin's X setting allows (Settings, web search).
 
-- One request/page, newest first, last seven days.
-- `max_results`: integer 10–100 (X's upstream minimum is 10).
-- Native query operators: `from:BlizzardCS`, `"retrieving character list"`,
-  `-is:retweet`, etc.; query length 1–512.
-- Optional ISO-8601 time bounds require a timezone, must be within seven days
-  and at least 10 seconds ago. Start must precede end.
-- Returns text, post ID, author ID, creation timestamp, original source URL,
-  and next_token. Pagination is another explicit paid call; no retries or
-  automatic pagination. User expansions are omitted to avoid extra billable
-  user resources.
-- Search results aren't stored as datasets. Existing chat/tool-result
-  retention still applies; this is not a bulk archive or training pipeline.
+- One request/page, last seven days. Ranked by X unless `sort=newest`.
+- `max_results`: X returns, and bills, at least 10 posts.
+- A query with operators (`from:BlizzardCS`, `"retrieving character list"`), or
+  of a few words, goes as written; a sentence is cut to its topic words.
+  `-is:retweet` is added when the query doesn't mention retweets.
+- `within` is one account, `min_popularity` is likes, `recency=day` starts 24
+  hours ago.
+- `output=counts` returns how many posts match, by hour for a day and by day
+  otherwise, without returning (or billing) posts.
+- Authors and their follower counts come with every explicit search. X bills
+  those user objects separately.
+- No retries or paging. Search results aren't stored as datasets. Existing
+  chat/tool-result retention still applies; this is not a bulk archive or
+  training pipeline.
 
 Missing connection, rejected token (401), credits (402), access denial (403),
 rate limit (429), invalid query (400), transport failure and malformed response
 have explicit error codes. Successful zero results are distinct from failure.
 Upstream error bodies and transport exception text are not exposed, preventing
-accidental token disclosure. There is no fallback to web search.
+accidental token disclosure. A search of X is never answered by another source.
