@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from agent_bridge.secret_scrub import MASK, scrub_log, scrub_text
+
 from .events import Event, TextDelta, TurnEnded, UserSaid
 from .steps import MAX_STEPS, THINKING, Step, follow, lines, unnumbered
 
@@ -286,7 +288,7 @@ class Narrator:
         return line, reply
 
     def _ask(self, kind: str, now: float) -> Ask:
-        parts = [f"<said>\n{plain(text)[:_SAID_CHARS]}\n</said>" for text in self._said]
+        parts = [f"<said>\n{plain(scrub_text(text))[:_SAID_CHARS]}\n</said>" for text in self._said]
         steps: tuple[str, ...] = ()
         if kind == PROGRESS:
             steps = tuple(i for i, s in self._steps.items() if not s.reported)[-MAX_STEPS:]
@@ -347,7 +349,8 @@ def spoken_line(kind: str, text: str) -> str:
 
 
 def plain(text: str) -> str:
-    """Without what must never be said aloud: code, links, paths, files, task numbers, commit ids."""
+    """Without what must never be said aloud: secrets, code, links, paths, files, task numbers, commit ids."""
+    text = scrub_log(text).replace(MASK, "something private")
     text = _CODE.sub("the command on screen", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"https?://\S+", "the link", text)

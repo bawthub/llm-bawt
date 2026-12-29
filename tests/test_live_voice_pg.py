@@ -1,6 +1,7 @@
 """TASK-4246: what llm-bawt gives and keeps for a call a live speech model answers."""
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 import uuid
@@ -288,13 +289,14 @@ def seen(env, monkeypatch):
     from llm_bawt import ui_navigation as nav
     from llm_bawt.calls import screen
 
-    state = SimpleNamespace(answer="open 1", answers={}, outcome=nav.NAVIGATED, asked=[], moved=[])
+    state = SimpleNamespace(answer="open 1", answers={}, takes=0, outcome=nav.NAVIGATED, asked=[], moved=[])
 
     async def pages():
         return [{"path": "/settings/models", "label": "Models"}]
 
     async def answer(_service, _bot, prompt, message, *, seconds):
         state.asked.append(message)
+        await asyncio.sleep(state.takes)
         return state.answers.get(prompt, state.answer)
 
     async def with_redis(ask):
@@ -444,8 +446,20 @@ def test_the_screen_still_moves_while_the_bot_works(env, seen, monkeypatch):
     env.memory.add_message("assistant", f"[Progress](/bots/playground?open={PALETTE})", author_entity_type="bot",
                            author_entity_id=BOT)
     at_work(env, monkeypatch)
-    seen.answers["calls.doing"] = "bot"
+    seen.answers["calls.doing"], seen.takes = "bot", 0.5
+    began = time.monotonic()
     assert show(env, "Open the progress page") == "It's open." and seen.moved
+    assert len(seen.asked) == 2 and time.monotonic() - began < 0.95  # both at once: the call waits 3 s in all
+
+
+def test_no_secret_reaches_the_model_that_tells_of_the_work(env, seen, monkeypatch):
+    turn = at_work(env, monkeypatch)
+    turn.user_prompt = "Rotate it with password=sample-secret, " + "then check it. " * 30
+    turn.response_text = "Setting password: " + "k" * 390 + "sample-secret now."
+    seen.answer = "Rotating it with password=sample-secret."
+    assert "sample-secret" not in show(env, "What are you doing? password=sample-secret")
+    [asked] = seen.asked
+    assert "sample-secret" not in asked and "kkk" not in asked and "Rotate it with" in asked
 
 
 @pytest.mark.parametrize(("said", "asks"), [

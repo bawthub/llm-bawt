@@ -13,6 +13,8 @@ from typing import Any
 
 from sqlalchemy import text
 
+from agent_bridge.secret_scrub import scrub_text
+
 from ..narrator.core import PROGRESS, QUIET, plain, spoken_line
 from ..narrator.steps import MAX_STEPS, THINKING, Step, lines
 
@@ -69,17 +71,22 @@ def running_turn(turns: Any, rows: list[Any], *, bot_id: str, user_id: str) -> A
     return turn if turn.trigger_message_id in ids else None
 
 
+def _context(words: Any) -> str:
+    """Whole before it is cut: half a secret isn't recognized as one."""
+    return plain(scrub_text(str(words or ""))).strip()
+
+
 def question(said: str, turn: Any, steps: dict[str, Step]) -> str:
     """The message the small model answers."""
-    wrote = plain(str(turn.response_text or "")[-WROTE_CHARS:]).strip()
+    wrote = _context(turn.response_text)[-WROTE_CHARS:]
     told = "\n".join(lines(steps.values(), time.time()) or [THINKING])
-    return (f"<asked>{plain(str(turn.user_prompt or ''))[:WROTE_CHARS]}</asked>\n<steps>\n{told}\n</steps>\n"
-            f"<wrote>{wrote}</wrote>\n<said>{said.strip()[:MAX_SAID]}</said>")
+    return (f"<asked>{_context(turn.user_prompt)[:WROTE_CHARS]}</asked>\n<steps>\n{told}\n</steps>\n"
+            f"<wrote>{wrote}</wrote>\n<said>{_context(said)[:MAX_SAID]}</said>")
 
 
 def parse(answer: str | None) -> str | None:
     """The line to say, or None when the words are the bot's to answer."""
     if not (answer or "").strip() or re.fullmatch(r"\W*bot\W*", answer or "", re.IGNORECASE):
         return None
-    line = spoken_line(PROGRESS, answer or "")
+    line = spoken_line(PROGRESS, scrub_text(answer or ""))
     return None if line == QUIET else line

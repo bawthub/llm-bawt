@@ -222,6 +222,15 @@ def test_own_words(text: str, said: str | None) -> None:
     assert own_words(text) == said
 
 
+def test_a_secret_is_never_said_and_never_in_what_the_model_reads() -> None:
+    assert plain("Set password=sample-secret now.") == "Set password=something private now."
+    assert plain("Tokens: 1200 in. The password: change it.") == "Tokens: 1200 in. The password: change it."
+    narrator = Narrator()
+    narrator.feed(UserSaid("Rotate it, password: sample-secret"), 0.0)
+    ask = narrator.poll(0.0)
+    assert "Rotate it" in ask.messages[-1]["content"] and "sample-secret" not in str(ask.messages)
+
+
 def test_plain_leaves_out_what_is_only_for_the_eye() -> None:
     assert plain("[The page](https://a.b/c) uses src/app/page.tsx (abc1234f) for TASK-12, 6/10 and/or 3.5.") \
         == "The page uses the file for the task, 6/10 and/or 3.5."
