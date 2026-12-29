@@ -146,7 +146,8 @@ def call_turn(session_id: str | None) -> str:
     return f"live:{session_id}"
 
 
-def chat_rows(service, *, bot_id: str, user_id: str, session_id: str | None) -> list[Any]:
+def chat_rows(service, *, bot_id: str, user_id: str, session_id: str | None,
+              limit: int = HISTORY_LINES * 2) -> list[Any]:
     """The end of the chat a call is in, oldest first."""
     from ..sessions.persistence import PRIVATE_HISTORY, bind_turn_for_session, is_private_session
 
@@ -156,7 +157,7 @@ def chat_rows(service, *, bot_id: str, user_id: str, session_id: str | None) -> 
         return PRIVATE_HISTORY.owned_messages(session_id, bot_id, user_id) or []
     client = service.get_memory_client(bot_id, user_id)
     thread = session_id or client.get_short_term_manager().get_or_create_active_session()
-    return client.get_messages(limit=HISTORY_LINES * 2, session_id=thread)
+    return client.get_messages(limit=limit, session_id=thread)
 
 
 def start_info(service, *, bot_id: str, user_id: str, session_id: str | None,

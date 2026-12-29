@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from ...clients.usage_hook import report_usage
+from ...default_user import request_user_id
 from ...narrator.core import Narrator
 from ...narrator.events import UserSaid
 from ...narrator.live import LiveNarration, Stream
@@ -70,8 +71,9 @@ def can_narrate(route: Mapping[str, Any]) -> bool:
     return not efforts or "none" in efforts
 
 
-def model_stream(client: Any, system: str) -> Stream:
-    """The model's answer as it is written, reasoning off, the instructions cached."""
+def model_stream(client: Any, system: str, chat: Sequence[Mapping[str, str]] = ()) -> Stream:
+    """The model's answer as it is written, reasoning off. Cached for the next one: the
+    instructions, the ``chat`` they start with, and each message up to the last."""
     from ...shared.reasoning_effort import published_efforts
 
     raw = client.client
@@ -84,9 +86,14 @@ def model_stream(client: Any, system: str) -> Stream:
         efforts = published_efforts(route.get("access_vendor"), route.get("upstream_model_id") or client.model)
         return {"reasoning_effort": "none"} if "none" in (efforts or ()) else {}
 
+    def cached(messages: list[dict[str, str]]) -> list[dict[str, Any]]:
+        ends = [messages[-1], *chat[-1:]]
+        return [{**message, "content": [{"type": "text", "text": message["content"], "cache_control": {"type": "ephemeral"}}]}
+                if any(message is end for end in ends) else message for message in messages]
+
     def messages_api(messages: list[dict[str, str]]) -> Iterable[str]:
         with raw.messages.stream(
-            model=client.api_model, max_tokens=MAX_TOKENS, messages=messages, thinking={"type": "disabled"},
+            model=client.api_model, max_tokens=MAX_TOKENS, messages=cached(messages), thinking={"type": "disabled"},
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
         ) as stream:
             yield from stream.text_stream
@@ -158,7 +165,8 @@ def _model_for(service: Any, bot_id: str) -> str | None:
     return own or inherited_model(service, bot_id).model
 
 
-def _stream_for(service: Any, bot_id: str, prompt: str = PROMPT_KEY) -> Stream | None:
+def _stream_for(service: Any, bot_id: str, prompt: str = PROMPT_KEY,
+                chat: Sequence[Mapping[str, str]] = ()) -> Stream | None:
     from ...bots import BotManager
     from ...prompts.text import prompt_text
 
@@ -166,7 +174,7 @@ def _stream_for(service: Any, bot_id: str, prompt: str = PROMPT_KEY) -> Stream |
     ref = _model_for(service, bot_id) if bot is not None else None
     if not ref:
         return None
-    return model_stream(_client(service.config, ref), prompt_text(prompt, bot_id, {"bot_name": bot.name}))
+    return model_stream(_client(service.config, ref), prompt_text(prompt, bot_id, {"bot_name": bot.name}), chat)
 
 
 async def answer_once(service: Any, bot_id: str, prompt_key: str, message: str, *, seconds: float) -> str | None:
@@ -182,20 +190,37 @@ async def answer_once(service: Any, bot_id: str, prompt_key: str, message: str, 
         return None
 
 
+def _chat_so_far(service: Any, request: Any, *, bot_id: str, bot_name: str, user_id: str,
+                 said: str) -> tuple[list[dict[str, str]], str]:
+    from ...calls.narrator_chat import chat_so_far
+
+    try:
+        return chat_so_far(service, bot_id=bot_id, bot_name=bot_name, user_id=user_id,
+                           session_id=request.session_id or None, said=said, said_id=request.user_message_id)
+    except Exception as error:  # noqa: BLE001 - it can still tell what is new
+        log.warning("Narrator starts without the chat: %s", type(error).__name__)
+        return [], ""
+
+
 async def start_narration(service: Any, request: Any, say: Callable[[str, int], None]) -> LiveNarration | None:
     """Narrator for this request, already told what the user said; None when it can't run,
     and then the call speaks the reply itself."""
     from ...bots import BotManager
 
     bot_id = request.bot_id or service._default_bot
+    said = last_user_text(request.messages) or ""
     try:
-        stream = await asyncio.to_thread(_stream_for, service, bot_id)
+        bot = BotManager(service.config).get_bot(bot_id)
+        chat, writing = await asyncio.to_thread(
+            _chat_so_far, service, request, bot_id=bot_id, bot_name=bot.name,
+            user_id=await request_user_id(service.config, request.user), said=said)
+        stream = await asyncio.to_thread(_stream_for, service, bot_id, chat=chat)
     except Exception as error:  # noqa: BLE001 - the reply matters more than its short version
         log.warning("Narrator can't start: %s", type(error).__name__)
         return None
     if stream is None:
         return None
-    bot = BotManager(service.config).get_bot(bot_id)
-    narration = LiveNarration(stream, say, narrator=Narrator(bot=bot.name))
-    narration.feed(UserSaid(last_user_text(request.messages) or ""))
+    history = [*chat, {"role": "user", "content": writing}] if writing else chat
+    narration = LiveNarration(stream, say, narrator=Narrator(bot=bot.name, history=history))
+    narration.feed(UserSaid(said))
     return narration
