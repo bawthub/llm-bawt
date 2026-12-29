@@ -114,7 +114,7 @@ def test_background_work_is_listed_by_job_and_still_adds_up(conn):
     charge("too-late", "0.32", **tokens(3))
     charge("guessed", "0.64", **tokens(4))
     used("title", 1, late=1)
-    used("dreams", 1, late=4)
+    used("title", 1, late=4)
     used("robin-4435-trial", 2)
     used("title", 3, late=60)
     used("title", 4, estimated=True)
