@@ -136,13 +136,36 @@ _LIVE = r"""async (first) => {
       else if (did.type === 'wheel') await page.mouse.wheel(0, Math.round(did.dy * ask.height));
     }
   }
-  const text = await page.evaluate(() => (document.body ? document.body.innerText : '').slice(0, 2000));
+  // Where its check is: a known service's frame, or a box or slider of the page's own.
+  const frames = [];
+  for (const frame of page.mainFrame().childFrames()) {
+    if (!/captcha|challenges\.cloudflare|arkoselabs|geetest|datadome|\/challenge/i.test(frame.url())) continue;
+    const holder = await frame.frameElement().catch(() => null);
+    if (holder && await holder.isVisible().catch(() => false)) frames.push(await holder.boundingBox().catch(() => null));
+  }
+  const { text, own } = await page.evaluate(() => {
+    const text = (document.body ? document.body.innerText : '').slice(0, 2000);
+    const own = [];
+    for (const el of document.querySelectorAll('#px-captcha, input[type=checkbox], [role=checkbox], input[type=range], [role=slider]')) {
+      const labels = [...(el.labels || [])];
+      const words = [el.getAttribute('aria-label'), ...labels.map((label) => label.innerText), (el.parentElement?.innerText || '').slice(0, 200)].join(' ');
+      const slider = el.matches('input[type=range], [role=slider]');
+      if (!el.checkVisibility?.() || !(el.id === 'px-captcha' || (slider ? text.length < 1500 : /human|robot/i.test(words)))) continue;
+      for (const part of [el, ...labels]) {
+        const { x, y, width, height } = part.getBoundingClientRect();
+        own.push({ x, y, width, height });
+      }
+    }
+    return { text, own };
+  });
   const shot = await page.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 });
-  return { url: page.url(), title: await page.title(), text, picture: shot.toString('base64') };
+  return { url: page.url(), title: await page.title(), text, picture: shot.toString('base64'), boxes: frames.filter(Boolean).length ? frames.filter(Boolean) : own };
 }"""
 PAGE_SIZE = {"width": 1280, "height": 720}
 #: While the user has the page: readable on a phone without zooming.
 HANDED_SIZE = {"width": 480, "height": 800}
+#: The part of it that is shown in the chat, around the check: about a phone's width.
+CHECK_SIZE = {"width": 340, "height": 180}
 
 
 class BrowseError(Exception):
@@ -158,6 +181,29 @@ def human_check(title: str, text: str | None) -> bool:
     """Whether the page is a check for a human. A long page that mentions one isn't."""
     return bool(_HUMAN_CHECK_TITLE.search(title or "")
                 or text is not None and len(text) < 1500 and _HUMAN_CHECK_TEXT.search(text))
+
+
+def check_spot(boxes: list[dict[str, float]]) -> dict[str, float] | None:
+    """The part of the handed page to show for a check in ``boxes``, in shares of the page, with its ``shape``
+    (width over height). None when no check was found, or it needs more room than that."""
+    across, down = HANDED_SIZE["width"], HANDED_SIZE["height"]
+    seen = []
+    for box in boxes:
+        left, top = max(box["x"], 0), max(box["y"], 0)
+        right, bottom = min(box["x"] + box["width"], across), min(box["y"] + box["height"], down)
+        if right > left and bottom > top and (right - left) * (bottom - top) * 2 > box["width"] * box["height"]:
+            seen.append((left, top, right, bottom))
+    if not seen:
+        return None
+    left, top = min(box[0] for box in seen), min(box[1] for box in seen)
+    right, bottom = max(box[2] for box in seen), max(box[3] for box in seen)
+    width, height = CHECK_SIZE["width"], CHECK_SIZE["height"]
+    if right - left > width or bottom - top > height:
+        return None
+    x = min(max((left + right - width) / 2, 0), across - width)
+    y = min(max((top + bottom - height) / 2, 0), down - height)
+    return {"x": round(x / across, 4), "y": round(y / down, 4), "width": round(width / across, 4),
+            "height": round(height / down, 4), "shape": round(width / height, 4)}
 
 
 def _result(raw: str) -> dict[str, Any]:
@@ -261,7 +307,8 @@ class HiddenBrowser:
             found = await self.value(_LIVE % json.dumps(HANDED_SIZE | {"events": events}))
         except (BrowseError, ValueError):
             raise BrowseError("The page couldn't be shown.") from None
-        return found | {"text": tidy(found["text"]), "picture": base64.b64decode(found["picture"])}
+        return {"title": found["title"], "url": found["url"], "text": tidy(found["text"]),
+                "picture": base64.b64decode(found["picture"]), "check": check_spot(found["boxes"])}
 
     async def take_back(self, keep: bool) -> None:
         if not keep:

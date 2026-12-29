@@ -92,7 +92,7 @@ def world(monkeypatch):
 
 
 def start(browser):
-    return page_handoffs.start("vex", "ann", browser, "the price of a bed")
+    return page_handoffs.start("vex", "ann", browser, "show the price of a bed")
 
 
 async def watch(handoff_id, actor="ann"):
@@ -124,8 +124,8 @@ def test_a_tap_on_the_picture_clears_the_check_and_the_bot_carries_on(world):
         browser, client = Page(), world.connect()
         step = await start(browser)
         given = step["handoff"]
-        assert (given["site"], given["why"]) == ("shop.example", "the price of a bed")
-        assert world.pushed[0][2] == "page-handoff" and "shop.example" in world.pushed[0][1]
+        assert (given["site"], given["why"]) == ("shop.example", "show the price of a bed")
+        assert world.pushed[0][1:] == ("shop.example needs a human check to show the price of a bed. Tap to answer it.", "page-handoff")
 
         stream = await watch(given["id"])
         assert await shown(stream) == {"type": "state", "state": "waiting"}
@@ -254,8 +254,8 @@ def test_the_bot_keeps_off_the_page_while_the_user_has_it(world, monkeypatch):
         async def use(action, **more):
             return (await browse_tools.web_browse("vex", action, **more))[0]
         assert "needs text" in (await browse_tools.web_browse("vex", "handoff"))[0]["error"]
-        given = json.loads(await use("handoff", text="the price\nof a bed"))
-        assert list(given)[0] == "asset_id" and given["handoff"]["why"] == "the price of a bed"
+        given = json.loads(await use("handoff", text="show the price\nof a bed."))
+        assert list(given)[0] == "asset_id" and given["handoff"]["why"] == "show the price of a bed"
         for step in ({"action": "click", "x": 5, "y": 5}, {"action": "read"},
                      {"action": "open", "url": "https://a.example"}, {"action": "handoff", "text": "again"}):
             assert "until its check is over" in (await browse_tools.web_browse("vex", **step))[0]["error"]
@@ -289,6 +289,32 @@ def test_when_a_check_counts_as_over():
     assert run(title, (1, {"title": "Orders"}), (5, {"title": "Orders"})) == ("cleared", False)
 
 
+def test_the_chat_shows_the_part_with_the_check():
+    def box(x, y, width, height):
+        return {"x": x, "y": y, "width": width, "height": height}
+
+    def pixels(*boxes):
+        spot = browsing.check_spot(list(boxes))
+        return spot and [round(spot[side] * size) for side, size in (("x", 480), ("y", 800), ("width", 480), ("height", 800))]
+
+    assert pixels(box(90, 300, 300, 70)) == [70, 245, 340, 180]
+    assert pixels(box(90, 300, 300, 40), box(90, 380, 300, 40)) == [70, 270, 340, 180]  # a box and a slider
+    assert pixels(box(5, 5, 300, 70)) == [0, 0, 340, 180]  # never outside the page
+    assert pixels(box(90, 300, 300, 70), box(410, 700, 256, 60)) == [70, 245, 340, 180]  # a badge mostly off it
+    assert pixels(box(90, 300, 300, 70), box(40, 100, 400, 580)) is None  # its puzzle opened: needs the whole page
+    assert pixels() is None
+
+
+def test_the_part_shown_stays_while_the_site_moves_on():
+    spot = {"x": 0.1}
+    progress = Progress(CHECK | {"check": spot}, 0)
+    for page in (SHOP | {"check": None}, CHECK | {"text": "", "check": None}):
+        progress.look(page, 1)
+        assert progress.check == spot
+    progress.look(CHECK | {"check": None}, 2)
+    assert progress.check is None
+
+
 @pytest.mark.parametrize("given", [
     {"type": "down", "x": 1.0, "y": 0}, {"type": "down", "x": -0.1, "y": 0}, {"type": "down"},
     {"type": "down", "x": 0.1, "y": 0.1, "text": "a"}, {"type": "text", "text": "a\nb"}, {"type": "text", "text": ""},
@@ -320,7 +346,7 @@ def test_the_hidden_page_gets_the_users_input_and_its_size_back(monkeypatch):
             ran.append(code)
             if "hunter2" in code and len(ran) > 1:
                 raise BrowseError('That didn\'t work: hunter2')
-            return "### Result\n" + json.dumps(CHECK | {"picture": base64.b64encode(b"jpg").decode()})
+            return "### Result\n" + json.dumps(CHECK | {"boxes": [], "picture": base64.b64encode(b"jpg").decode()})
 
         browser._run = run
         assert (await browser.live([{"type": "text", "text": "hunter2"}]))["picture"] == b"jpg"

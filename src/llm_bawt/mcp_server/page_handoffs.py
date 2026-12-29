@@ -48,6 +48,7 @@ class Progress:
         self._acted: float | None = None
         self._at_computer = False
         self.stuck = False
+        self.check = page.get("check")  # the part of the page its check is in
 
     @staticmethod
     def _is_check(page: dict[str, Any]) -> bool:
@@ -65,6 +66,8 @@ class Progress:
         gone = bool(page.get("text", shows[0])) and not self._is_check(page) if self._known else shows != self._first
         if gone != self._gone or shows != self._last:
             self._gone, self._last, self._since = gone, shows, now
+        if not gone and page.get("text", True):  # what's shown stays put while the site moves on
+            self.check = page.get("check")
         quiet = now - max(self._since, self._acted or 0)
         if gone and quiet >= (SETTLED if self._known and not self._at_computer else QUIET):
             return relay.CLEARED
@@ -137,12 +140,12 @@ class Handoff:
                 progress.acted_there(now - page["touched"])
             if state := progress.look(page, now):
                 return state
-            view = (page.get("picture"), page.get("note"), progress.stuck)
+            view = (page.get("picture"), page.get("note"), progress.stuck, progress.check)
             if now < watched and view != shown:
                 shown = view
                 await self.client.publish(relay.view_channel(self.id), json.dumps({
                     "type": "view", "picture": base64.b64encode(view[0]).decode() if view[0] else None,
-                    "note": view[1], "stuck": view[2]}))
+                    "note": view[1], "stuck": view[2], "check": view[3]}))
 
     async def run(self, page: dict[str, Any], channel: Any, on_card: asyncio.Future) -> None:
         listening = asyncio.create_task(self.listen(channel))
@@ -218,11 +221,12 @@ async def start(bot_id: str, user_id: str, browser: HiddenBrowser | SignedInBrow
         asyncio.to_thread(relay.QUESTION.card_needs_user, task, bot_id, message_id) if task else asyncio.sleep(0))
     handoff.task = asyncio.create_task(handoff.run(page, channel, on_card))
     told = await push_question(
-        bot_id, f"{site} is asking if you're human. Tap to answer it. For: {why}", part=relay.QUESTION.part)
+        bot_id, f"{site} needs a human check to {why}. Tap to answer it.", part=relay.QUESTION.part)
     return {
         "title": page.get("title"), "picture": page.get("picture"),
         "handoff": {"id": handoff_id, "site": site, "why": why, "until": until,
-                    "url": address if address.startswith(("http://", "https://")) else None},
+                    "url": address if address.startswith(("http://", "https://")) else None,
+                    "check": page.get("check")},
         "notification": told,
         "note": "The user sees the page here in chat and answers the check themselves. End your turn now, saying in one "
                 "line what you are waiting for. You are told when it is over, and the page stays open for you.",
