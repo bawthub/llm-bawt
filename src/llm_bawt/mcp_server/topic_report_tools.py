@@ -97,10 +97,10 @@ def _whole(report: dict[str, Any]) -> dict[str, Any]:
 @mcp.tool(
     access=Access.NOT_HISTORY,  # the signed caller's own user, and only bots it may read
     description=(
-        "Your user's daily news reports, whichever bot made them. No arguments: the newest; day or about picks another "
-        "from the last 7 days. Out loud: who made it, how many stories, the top few in a sentence each, no links; then "
-        "web_fetch a story's link for more. Starting your own needs topic and local_time; the first comes right away. "
-        "find_stories=true looks for what's new now, when asked for the report or another. Never reschedule to force one."
+        "Your user's daily news reports, from any bot. No arguments: the newest; day or about picks another from the "
+        "last 7 days. Out loud: who made it, how many stories, the top few in a sentence each, no links; for more, "
+        "web_fetch a story's link. Starting your own needs topic and local_time; the first comes right away. "
+        "find_stories=true: what's new now, when asked for a report. Never reschedule to force one."
     ),
     annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False),
 )
