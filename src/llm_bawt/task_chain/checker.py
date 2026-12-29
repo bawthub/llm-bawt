@@ -275,9 +275,13 @@ class ChainChecker:
     # -- coordinators ----------------------------------------------------------------
 
     def _coordinators(self) -> list[str]:
-        """The bots that can check a card's work; never its own worker."""
+        """The bots that can coordinate, by the same rule BawtHub picks from (private ones left out).
+
+        One read for all: a failed per-bot check would make a good coordinator look
+        unable, and its cards would be picked again.
+        """
         with self.engine.connect() as conn:
-            return [b for b in capability_holders(conn, COORDINATOR_CAPABILITY) if not self.protected(b)]
+            return capability_holders(conn, COORDINATOR_CAPABILITY)
 
     def _fill_coordinators(self, board: list[dict], able: list[str]) -> None:
         """Have BawtHub pick for each open assigned card without a usable coordinator."""

@@ -180,6 +180,13 @@ def test_no_coordinator_is_asked_for_when_none_is_needed(chain, card):
     assert chain.asked == []
 
 
+def test_a_card_keeps_its_coordinator_when_that_bots_protection_cant_be_read(chain):
+    chain.card(coordinatorBotId=chain.lead)
+    chain.protected.add(chain.lead)  # what an unknown answers
+    chain.checker.run_pass()
+    assert chain.asked == []
+
+
 def test_an_escalation_waits_for_the_cards_coordinator(chain):
     chain.bawthub_pick["bot"] = None  # BawtHub couldn't pick yet
     chain.card()
