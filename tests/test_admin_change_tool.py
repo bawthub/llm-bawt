@@ -88,7 +88,7 @@ def test_one_yes_makes_exactly_the_change_on_the_card(desk):
     kept = desk.store.rows[-1][1]
     assert kept["prompt"].split("\n") == [
         'Add the MCP server "Sample docs" at https://mcp.example.org?',
-        "slug: sample", "name: Sample docs", "url: https://mcp.example.org",
+        'body slug: "sample"', 'body name: "Sample docs"', 'body url: "https://mcp.example.org"',
         "Request: POST /v1/integrations/mcp-servers", "Approving allows this one change, once."]
     assert not desk.sent and access.recent_calls() == []
 
@@ -156,7 +156,20 @@ def test_a_value_cannot_pass_for_another_field(desk):
     desk.ask({"method": "POST", "path": "/v1/ops/operations", "body": {
         "slug": "sample.job", "command_script": "true\nurl: https://example.org\u202e"}})
     prompt = desk.store.rows[-1][1]["prompt"]
-    assert "command_script: \n| true\n| url: https://example.org\\u202e\n" in prompt
+    assert "body command_script: \n| true\n| url: https://example.org\\u202e\n" in prompt
+
+
+def test_calls_that_differ_never_read_the_same():
+    def card(body, query=""):
+        return tools.prompt({"method": "PATCH", "path": f"/api/preferences/entry{query}", "body": body})
+
+    values = [None, "null", True, "true", 1, "1", "", [], "[]", {}, "{}", {"a": 1}, '{"a": 1}',
+              "a\nb", "a\\nb", "\n| a", "a\n\u202e", "a\n\\u202e", "\u202e", "\\u202e"]
+    cards = [card({"key": "theme", "value": value}) for value in values]
+    cards += [card(None), card({}), card({"value": "x"}), card(None, "?value=x"),
+              card({'value: "x"\nbody b': 1}), card({"value": "x", "b": 1})]
+    assert len(set(cards)) == len(cards)
+    assert "body value: null\n" in cards[0] and 'body value: "null"\n' in cards[1]
 
 
 @pytest.mark.parametrize("reply, status", [

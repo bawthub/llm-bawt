@@ -8,6 +8,8 @@ open, and the same checks run when the card is made and again before the change.
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Iterable
 from typing import Any, Literal
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
@@ -46,12 +48,28 @@ def _payload(body: dict[str, Any] | None) -> bytes:
     return b"" if body is None else json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
 
 
+def _visible(text: str) -> str:
+    """Characters that don't show, written out as JSON escapes."""
+    return "".join(c if c.isprintable() else f"\\u{ord(c):04x}" if ord(c) < 0x10000 else json.dumps(c)[1:-1]
+                   for c in text)
+
+
 def _shown(value: Any) -> str:
-    """A value in full. No line of it can pass for another field, or hide characters."""
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    lines = ["".join(c if c.isprintable() or c == "\t" else f"\\u{ord(c):04x}" for c in line)
-             for line in text.split("\n")]
-    return lines[0] if len(lines) == 1 else "\n".join(["", *(f"| {line}" for line in lines)])
+    """A value in full, as JSON, so null and "null" differ and nothing in it is hidden.
+
+    Text with several lines is a block instead: each line marked, with JSON's backslashes.
+    """
+    if isinstance(value, str) and "\n" in value:
+        return "\n".join(["", *(f"| {_visible(line.replace(chr(92), chr(92) * 2))}" for line in value.split("\n"))])
+    return _visible(json.dumps(value, ensure_ascii=False))
+
+
+def _fields(source: str, fields: Iterable[tuple[str, Any]]) -> list[str]:
+    """One line per field, each saying which part of the request it is in."""
+    def named(name: str) -> str:
+        return name if re.fullmatch(r"[A-Za-z0-9_.-]+", name) else _visible(json.dumps(name, ensure_ascii=False))
+
+    return [f"{source} {named(name)}: {_shown(value)}" for name, value in fields]
 
 
 def title(arguments: dict[str, Any]) -> str:
@@ -67,8 +85,9 @@ def title(arguments: dict[str, Any]) -> str:
 def prompt(arguments: dict[str, Any]) -> str:
     path, query = _split(arguments["path"])
     lines = [f"{title(arguments)}?"]
-    lines += [f"{json.dumps(name)[1:-1]}: {_shown(value)}"
-              for name, value in [*query, *(arguments["body"] or {}).items()]]
+    body = arguments["body"]
+    lines += _fields("query", query)
+    lines += ["body: {}"] if body == {} else _fields("body", (body or {}).items())
     lines += [f"Request: {arguments['method']} {path}", "Approving allows this one change, once."]
     return "\n".join(lines)
 
