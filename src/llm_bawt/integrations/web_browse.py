@@ -118,6 +118,33 @@ _STEP = r"""async (first) => {
 }"""
 
 
+# One look at a page the user has in hand, after doing what they did on it since the last
+# one, in their order. x and y are shares of the page's width and height.
+_LIVE = r"""async (first) => {
+  const ask = %s;
+  const page = first.context().pages().at(-1) || first;
+  const now = page.viewportSize();
+  if (!now || now.width !== ask.width || now.height !== ask.height) await page.setViewportSize({ width: ask.width, height: ask.height });
+  for (const did of ask.events) {
+    const at = [did.x * ask.width, did.y * ask.height];
+    if (did.type === 'text') await page.keyboard.type(did.text);
+    else if (did.type === 'key') await page.keyboard.press(did.key);
+    else {
+      await page.mouse.move(...at);
+      if (did.type === 'down') await page.mouse.down();
+      else if (did.type === 'up') await page.mouse.up();
+      else if (did.type === 'wheel') await page.mouse.wheel(0, Math.round(did.dy * ask.height));
+    }
+  }
+  const text = await page.evaluate(() => (document.body ? document.body.innerText : '').slice(0, 2000));
+  const shot = await page.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 });
+  return { url: page.url(), title: await page.title(), text, picture: shot.toString('base64') };
+}"""
+PAGE_SIZE = {"width": 1280, "height": 720}
+#: While the user has the page: readable on a phone without zooming.
+HANDED_SIZE = {"width": 480, "height": 800}
+
+
 class BrowseError(Exception):
     """A step that was not done. The message is for the bot."""
 
@@ -224,6 +251,25 @@ class HiddenBrowser:
         new = "\n".join(line for line in text.splitlines() if line not in had)
         return out | ({"new_text": new} if new else {"note": "The page's text didn't change."})
 
+    async def hand_over(self) -> dict[str, Any]:
+        """The page, sized for the user, who answers its check through :meth:`live`."""
+        return await self.live([])
+
+    async def live(self, events: list[dict[str, Any]]) -> dict[str, Any]:
+        """Do what the user did, then look. An error never says what they typed."""
+        try:
+            found = await self.value(_LIVE % json.dumps(HANDED_SIZE | {"events": events}))
+        except (BrowseError, ValueError):
+            raise BrowseError("The page couldn't be shown.") from None
+        return found | {"text": tidy(found["text"]), "picture": base64.b64decode(found["picture"])}
+
+    async def take_back(self, keep: bool) -> None:
+        if not keep:
+            return await self.close()
+        self._last = None  # the bot knows nothing of the page it gets back
+        await self._run("async (first) => { for (const page of first.context().pages()) "
+                        f"await page.setViewportSize({json.dumps(PAGE_SIZE)}); }}")
+
     async def close(self) -> None:
         if not self._task.done():
             self._steps.put_nowait((None, None))
@@ -242,32 +288,74 @@ class SignedInBrowser:
         self._who = {"bot": bot_id, "task": task or "chat"}
         name = user_id if re.fullmatch(r"[\w@.+-]{1,80}", user_id) and not user_id.startswith(".") else None
         self._socket = SOCKETS / f"{name}.sock" if name else None
+        self._url: str | None = None  # the last page the bot opened
+        self._line: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None  # while the user has the page
 
     async def step(self, ask: dict[str, Any]) -> dict[str, Any]:
+        reader, writer = await self._connect()
+        try:
+            answer = await self._ask(reader, writer, ask)
+        finally:
+            writer.close()
+        if ask["action"] == "open":
+            self._url = ask["url"]
+        return answer
+
+    async def _connect(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         if self._socket is None or not self._socket.is_socket():
             raise BrowseError("The user's own browser isn't connected here. Leave out signed_in for public pages, "
                               "or tell them this needs their signed-in browser.")
-        writer = None
+        try:
+            return await asyncio.open_unix_connection(str(self._socket), limit=MAX_ANSWER_BYTES)
+        except OSError as error:
+            log.warning("browse: the signed-in browser failed: %r", error)
+            raise BrowseError("The user's browser didn't answer.") from None
+
+    async def _ask(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, ask: dict[str, Any]) -> dict[str, Any]:
         try:
             async with asyncio.timeout(SIGNED_IN_STEP_SECONDS):
-                reader, writer = await asyncio.open_unix_connection(str(self._socket), limit=MAX_ANSWER_BYTES)
                 writer.write(json.dumps(self._who | ask).encode() + b"\n")
                 await writer.drain()
                 answer = json.loads(await reader.readline())
         except (OSError, TimeoutError, ValueError) as error:
-            log.warning("browse: the signed-in browser failed: %r", error)
+            log.warning("browse: the signed-in browser failed: %s", type(error).__name__)
+            writer.close()  # a late answer must not pass for the next one
             raise BrowseError("The user's browser didn't answer. Look before you repeat the step.") from None
-        finally:
-            if writer:
-                writer.close()
         if answer.get("error"):
             raise BrowseError(answer["error"])
-        out = {k: answer[k] for k in ("title", "url", "note") if answer.get(k)}
+        out = {k: answer[k] for k in ("title", "url", "note", "touched") if answer.get(k) is not None}
         if answer.get("text") is not None:
             out["text"] = tidy(answer["text"])
         if answer.get("picture"):
             out["picture"] = base64.b64decode(answer["picture"])
         return out
+
+    async def hand_over(self) -> dict[str, Any]:
+        """Leave the page to the user. The connection stays open until :meth:`take_back`; losing it closes the page."""
+        self._line = await self._connect()
+        try:
+            page = await self._ask(*self._line, {"action": "handoff"})
+        except BrowseError:
+            self._hang_up()
+            raise
+        return page | {"url": self._url}
+
+    async def live(self, events: list[dict[str, Any]]) -> dict[str, Any]:
+        if self._line is None:
+            raise BrowseError("The page is gone.")
+        return await self._ask(*self._line, {"events": events})
+
+    async def take_back(self, keep: bool) -> None:
+        if self._line is None:
+            return
+        try:
+            await self._ask(*self._line, {"end": "keep" if keep else "close"})
+        finally:
+            self._hang_up()
+
+    def _hang_up(self) -> None:
+        self._line[1].close()
+        self._line = None
 
     async def close(self) -> None:
         try:

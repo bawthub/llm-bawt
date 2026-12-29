@@ -216,7 +216,17 @@ def _reply_link(store: NotifyStore, bot_id: str, user_id: str) -> str:
 
 
 async def push_picture(bot_id: str, message: str, asset_id: str) -> str:
-    """Push a picture this bot just made, like a picture text (TASK-4260).
+    """Push a picture this bot just made, like a picture text (TASK-4260)."""
+    return await _push_reply(bot_id, message, picture=asset_id)
+
+
+async def push_question(bot_id: str, message: str, *, part: str) -> str:
+    """Push something only the user can answer now; it opens this turn's reply at ``part`` (TASK-4620)."""
+    return await _push_reply(bot_id, message, part=part)
+
+
+async def _push_reply(bot_id: str, message: str, *, picture: str | None = None, part: str | None = None) -> str:
+    """Push about the reply this turn is writing.
 
     Same quiet hours, limits, audit row and bell entry as ``notify_user``.
     Returns what happened, in words the bot can act on.
@@ -230,10 +240,12 @@ async def push_picture(bot_id: str, message: str, asset_id: str) -> str:
         await asyncio.to_thread(store.record, bot_id, "normal", message, None, refusal)
         return f"not sent ({refusal})"
     link = await asyncio.to_thread(_reply_link, store, bot_id, caller.user_id)
+    if part and "?message=" in link:
+        link += f"&part={part}"
     async with _http() as http:
         receipt = await Notifier(config, store, http).notify(
             bot_id, message, link=link, user_id=caller.user_id,
-            picture=asset_id)
+            picture=picture)
     await _record_bell(receipt, bot_id=bot_id, user_id=caller.user_id, message=message,
                        title=None, urgency="normal", link=link)
     result = receipt["result"]

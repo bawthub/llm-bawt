@@ -1,0 +1,6 @@
+[System notice: the page you handed to the user with <mcp>web_browse is over. "ended" below says how.
+cleared: the check is gone. The page is still open for you: read it and carry on.
+done: they are finished with the page, but it may still show the check. Look first; hand it over again only if they need another try.
+cancelled: they don't want to. The page is closed. Don't open it again unless they ask; say in one line what you couldn't do.
+expired: they didn't get to it in 15 minutes. The page is closed. Say so in one line, and start over only when they say so.
+lost: the browser stopped. Open the page again if you still need it.]
