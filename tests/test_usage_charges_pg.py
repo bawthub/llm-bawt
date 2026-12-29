@@ -148,12 +148,16 @@ def test_an_older_charge_that_could_be_two_jobs_names_none(conn):
     pair("second", 2, soon)
     used("title", 2, soon)
     used("dreams", 2, late)
+    pair("sees-one", 4, NOW)  # its only call is also the nearest of a charge that could be two jobs
+    pair("sees-both", 4, NOW + timedelta(seconds=4))
+    used("title", 4, NOW + timedelta(seconds=3))
+    used("dreams", 4, NOW + timedelta(seconds=12))
     pair("sure", 3, NOW)
     used("recall", 3, soon)
 
     calls = {row["job"]: row["calls"] for row in charges(conn, start=START, end=END)["background"]}
 
-    assert calls == {None: 3, "looking up past chats": 1}
+    assert calls == {None: 5, "looking up past chats": 1}
 
 
 @pytest.mark.parametrize("caller, name", [
