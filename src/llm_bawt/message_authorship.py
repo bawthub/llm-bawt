@@ -27,7 +27,7 @@ SETUP_ORIENTATION_AUTHOR_ID = "setup-orientation"
 # conversation. Unlike other system rows it is chat content: shown as a divider
 # and sent to the model at its place in the history.
 PERSONA_CHANGE_AUTHOR_ID = "persona-change"
-# TASK-4241: the app's own first message to a bot a live call was moved to.
+# TASK-4241: old rows only: the app's own first message to a bot a call was moved to.
 CALL_HANDOVER_AUTHOR_ID = "call-handover"
 SYSTEM_AUTHORS: Mapping[str, str] = MappingProxyType({
     "approval-continuation:mcp": "Tool result",

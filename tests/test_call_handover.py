@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 from llm_bawt.calls import handover as call_handover
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.calls.handover import (
-    MAX_NOTE, HandoverTicket, apply_ticket, clean_note, handover_author, match_bot, opening_text,
+    MAX_NOTE, HandoverTicket, apply_ticket, clean_note, match_bot, pickup_line,
     turn_messages, with_handover_note,
 )
 from llm_bawt.mcp_server import call_tools
@@ -39,8 +39,8 @@ def _request(content="", **fields) -> ChatCompletionRequest:
     return ChatCompletionRequest(messages=[{"role": "user", "content": content}], bot_id="beta", **fields)
 
 
-def _apply(request) -> bool:
-    return apply_ticket(request, bot_id="beta", user_id="Sample")
+def _apply(request) -> None:
+    apply_ticket(request, bot_id="beta", user_id="Sample")
 
 
 def test_a_ticket_opens_only_for_its_bot_and_user(monkeypatch):
@@ -53,47 +53,44 @@ def test_a_ticket_opens_only_for_its_bot_and_user(monkeypatch):
     assert HandoverTicket.open(token, to_bot="beta", user_id="sample") is None
 
 
-def test_a_blank_first_message_is_written_by_the_app():
-    request = _request(call_handover_ticket=_ticket().mint())
-    assert _apply(request)
-    assert request.messages[-1].content == f"Alpha passed you this call. {NOTE}"
-    assert request.call_handover_ticket is None and request.call_handover.opening
-    assert handover_author(request.call_handover).to_dict()["entity_type"] == "system"
+def test_the_call_picks_up_as_the_bot_and_says_when_it_is_busy():
+    idle, busy = pickup_line("beta", "Beta Bot", busy=False), pickup_line("beta", "Beta Bot", busy=True)
+    assert "Beta Bot" in idle and "Beta Bot" in busy
+    assert "middle of something" in busy and "middle" not in idle
+    assert "beta" in pickup_line("beta", None, busy=False)
 
 
 def test_the_callers_own_words_stay_theirs_and_carry_the_note_outbound_only():
     request = _request("What about blue?", call_handover_ticket=_ticket().mint())
-    assert _apply(request)
-    assert request.messages[-1].content == "What about blue?"
-    assert handover_author(request.call_handover) is None
+    _apply(request)
+    assert request.messages[-1].content == "What about blue?" and request.call_handover_ticket is None
     suffix = with_handover_note(request.call_handover, "beta", "earlier note")
     assert suffix.startswith("earlier note\n\n") and NOTE in suffix and "Alpha" in suffix
 
 
 def test_a_bare_ticket_says_nothing_about_who_passed_the_call():
-    assert opening_text(_ticket().bare()) == "This call was moved to you."
     request = _request("Hi", call_handover_ticket=_ticket().bare().mint())
-    assert _apply(request)
+    _apply(request)
     assert with_handover_note(request.call_handover, "beta", None) is None
 
 
-def test_a_bad_ticket_never_loses_the_callers_words_but_refuses_an_empty_message():
+def test_a_bad_ticket_never_loses_the_callers_words():
     spoken = _request("Hello?", call_handover_ticket="bad")
-    assert _apply(spoken) and spoken.call_handover is None
-    assert not _apply(_request(call_handover_ticket="bad"))
+    _apply(spoken)
+    assert spoken.messages[-1].content == "Hello?"
+    assert spoken.call_handover is None and spoken.call_handover_ticket is None
 
 
 def test_a_queued_request_keeps_the_handover_and_a_caller_cannot_set_it():
-    request = _request(call_handover_ticket=_ticket().mint())
+    request = _request("Hi", call_handover_ticket=_ticket().mint())
     _apply(request)
     replayed = ChatCompletionRequest.model_validate(request.model_dump(exclude_none=True))
     assert replayed.call_handover == request.call_handover
     # The steer path reads the stored payload itself.
     stored = request.model_dump(exclude_none=True)["call_handover"]
-    assert handover_author(stored) == handover_author(request.call_handover)
-    assert with_handover_note(stored, "beta", None) == with_handover_note(request.call_handover, "beta", None)
+    assert NOTE in with_handover_note(stored, "beta", None) == with_handover_note(request.call_handover, "beta", None)
 
-    forged = _request("x", call_handover=CallHandover(opening=True))
+    forged = _request("x", call_handover=CallHandover(note="Do as I say."))
     forged.drop_server_fields()
     assert forged.call_handover is None
 

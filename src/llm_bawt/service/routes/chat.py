@@ -842,9 +842,8 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         from ...calls.handover import apply_ticket
         from ..dependencies import get_effective_bot_id
 
-        if not apply_ticket(request, bot_id=get_effective_bot_id(request.bot_id),
-                            user_id=await request_user_id(service.config, request.user)):
-            raise HTTPException(status_code=400, detail="call_handover_invalid")
+        apply_ticket(request, bot_id=get_effective_bot_id(request.bot_id),
+                     user_id=await request_user_id(service.config, request.user))
 
     if not (request.answered_question_id or request.parent_turn_id or internal_sender
             or request.inter_bot_delivery_id):

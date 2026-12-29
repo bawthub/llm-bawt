@@ -154,6 +154,16 @@ def test_every_voice_a_page_is_offered_can_be_saved(env):
     assert Decimal(str(offered["usd_per_minute"])) == USD_PER_MINUTE[offered["model"]]
 
 
+def test_a_moved_calls_first_line_goes_by_whether_the_bot_is_in_a_turn(env, monkeypatch):
+    turns = route.get_service()._turn_log_store
+    monkeypatch.setattr(turns, "active_turn_for_bot", lambda slug: None, raising=False)
+    idle = env.client.get(f"/v1/bots/{BOT}/call-pickup").json()
+    monkeypatch.setattr(turns, "active_turn_for_bot", lambda slug: object())
+    busy = env.client.get(f"/v1/bots/{BOT}/call-pickup").json()
+    assert (idle["in_turn"], busy["in_turn"]) == (False, True)
+    assert idle["line"] and busy["line"] and idle["line"] != busy["line"]
+
+
 def test_an_unanswered_message_is_left_to_the_bot(env):
     switch_on(env)
     env.memory.add_message("user", "Morning!", author_entity_type="user", author_entity_id=USER)

@@ -1,15 +1,13 @@
 """Moving a live call from one bot to another (TASK-4241).
 
 ``call_switch`` signs a handover ticket and gives it to the voice server, which
-sends it back with the new bot's first message. The chat route opens the ticket
-once, when that message arrives, and stores the result as the request's
-``call_handover``, so a message that waits behind a running turn keeps it.
+sends it back with the caller's first words to the new bot. The chat route opens
+the ticket once, when that message arrives, and stores the result as the request's
+``call_handover``, so a message that waits behind a running turn keeps it. The
+words are stored untouched; the note rides the outbound copy.
 
-Two shapes of first message:
-
-* blank: nobody has spoken to the new bot yet. The app writes the message
-  itself (:data:`CALL_HANDOVER_AUTHOR_ID`), so it never looks like the user's.
-* the caller's own words: stored untouched. The note rides the outbound copy.
+Until then the new bot isn't asked for anything: the call itself says it is there
+(:func:`pickup_line`, TASK-4754), so a busy bot answers at once and works on.
 
 A ticket made for a private bot on either side is bare: no sender and no note.
 """
@@ -26,20 +24,18 @@ from typing import Any
 from cryptography.fernet import InvalidToken
 from pydantic import BaseModel
 
-from ..message_authorship import CALL_HANDOVER_AUTHOR_ID, AuthorReference
-
 logger = logging.getLogger(__name__)
 
 TICKET_SECONDS = 15 * 60
 MAX_NOTE = 400
-OPENING_KEY = "chat.call_opening"
+PICKUP_KEY = "chat.call_pickup"
+PICKUP_BUSY_KEY = "chat.call_pickup_busy"
 NOTE_KEY = "chat.call_handover"
 
 
 class CallHandover(BaseModel):
     """What an opened call-handover ticket says (TASK-4241)."""
 
-    opening: bool  # the app wrote this message; the caller hasn't spoken yet
     from_name: str | None = None
     note: str | None = None
 
@@ -213,40 +209,23 @@ def user_asked_for(engine: Any, bot_id: str, trigger: str, to_bot: str) -> bool:
     return not targets or any(names_bot(words, slug, names) for words in said for slug in targets)
 
 
-def opening_text(ticket: HandoverTicket) -> str:
-    """The first message of a call that arrives before the caller has spoken."""
-    if not ticket.from_name:
-        return "This call was moved to you."
-    return " ".join(filter(None, [f"{ticket.from_name} passed you this call.", ticket.note]))
+def pickup_line(bot_id: str, name: str | None, *, busy: bool) -> str:
+    """What the call says in the new bot's voice the moment it is moved there."""
+    from ..prompts.text import prompt_text
+
+    return prompt_text(PICKUP_BUSY_KEY if busy else PICKUP_KEY, bot_id, {"bot": name or bot_id}).strip()
 
 
-def apply_ticket(request: Any, *, bot_id: str, user_id: str) -> bool:
-    """Open the request's ticket onto it. False if a blank message has no valid one."""
+def apply_ticket(request: Any, *, bot_id: str, user_id: str) -> None:
+    """Open the request's ticket onto it. The caller's words go through without a valid one."""
     token, request.call_handover_ticket = request.call_handover_ticket, None
     if not token:
-        return True
-    last = request.messages[-1] if request.messages else None
-    blank = (last is not None and last.role == "user" and not last.attachment_ids
-             and isinstance(last.content, str) and not last.content.strip())
+        return
     ticket = HandoverTicket.open(token, to_bot=bot_id, user_id=user_id)
     if ticket is None:
-        # The caller's own words still go through, without the note.
         logger.warning("call handover ticket for %s was not valid", bot_id)
-        return not blank
-    if blank:
-        last.content = opening_text(ticket)
-    request.call_handover = CallHandover(
-        opening=blank, from_name=ticket.from_name, note=ticket.note)
-    return True
-
-
-def _field(handover: Any, name: str) -> Any:
-    return handover.get(name) if isinstance(handover, Mapping) else getattr(handover, name, None)
-
-
-def handover_author(handover: Any) -> AuthorReference | None:
-    """The app's own authorship of an opening message; None for the caller's words."""
-    return AuthorReference.system(CALL_HANDOVER_AUTHOR_ID) if handover and _field(handover, "opening") else None
+        return
+    request.call_handover = CallHandover(from_name=ticket.from_name, note=ticket.note)
 
 
 def with_handover_note(handover: Any, bot_id: str, suffix: str | None) -> str | None:
@@ -258,11 +237,8 @@ def with_handover_note(handover: Any, bot_id: str, suffix: str | None) -> str | 
         return suffix
     from ..prompts.text import prompt_text
 
-    if _field(handover, "opening"):
-        note = prompt_text(OPENING_KEY, bot_id)
-    elif _field(handover, "from_name"):
-        note = prompt_text(NOTE_KEY, bot_id, {
-            "from_bot": _field(handover, "from_name"), "note": _field(handover, "note") or "(no note)"})
-    else:
-        note = None
-    return "\n\n".join(filter(None, [suffix, note])) or None
+    told = CallHandover.model_validate(handover)
+    if not told.from_name:
+        return suffix
+    note = prompt_text(NOTE_KEY, bot_id, {"from_bot": told.from_name, "note": told.note or "(no note)"})
+    return "\n\n".join(filter(None, [suffix, note]))

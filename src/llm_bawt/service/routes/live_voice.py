@@ -2,6 +2,8 @@
 
 * ``GET /v1/live-voice/options``: the model, its voices and its price.
 
+* ``GET /v1/bots/{bot_id}/call-pickup``: what a call moved to this bot says at once.
+
 The rest are for the voice backend, service bearer only:
 
 * ``POST /v1/internal/live-voice/start``: who to be and the recent chat; 404 when
@@ -19,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from llm_bawt.calls import live_voice, live_voices
+from llm_bawt.calls import handover, live_voice, live_voices
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.service.dependencies import get_service, require_known_bot
 from llm_bawt.service.usage.live_voice import ACCESS_PATH, USD_PER_MINUTE, charge_call
@@ -44,6 +46,18 @@ async def options():
         "default_voice": live_voices.DEFAULT_VOICE,
         "voices": [asdict(voice) for voice in live_voices.VOICES],
     }
+
+
+@options_router.get("/v1/bots/{bot_id}/call-pickup")
+def call_pickup(bot_id: str):
+    """The line a call moved to this bot speaks in its voice, by whether it is in a turn."""
+    service = get_service()
+    slug = bot_id.strip().lower()
+    require_known_bot(slug, service.config)
+    turns = service._turn_log_store
+    busy = turns.active_turn_for_bot(slug) is not None
+    name = handover.display_names(turns.engine, [slug]).get(slug)
+    return {"line": handover.pickup_line(slug, name, busy=busy), "in_turn": busy}
 
 
 class CallScope(BaseModel):

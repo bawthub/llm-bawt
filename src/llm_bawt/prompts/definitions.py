@@ -361,14 +361,22 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             ),
         },
     ),
-    "chat.call_opening": PromptDefinition(
-        key="chat.call_opening",
-        title="Call Moved Here: Pick Up",
+    "chat.call_pickup": PromptDefinition(
+        key="chat.call_pickup",
+        title="Call Moved Here: Spoken Pickup",
         category="chat",
-        required_vars=(),
         metadata={"notes": (
-            "Added to the outbound copy (never stored) of the app's first message to a "
-            "bot the user asked for during a call, when they haven't spoken yet. TASK-4241."
+            "Spoken word for word in the bot's own voice the moment a call is moved to it; no "
+            "model sees it. {bot} is the bot's name and may be left out. TASK-4754."
+        )},
+    ),
+    "chat.call_pickup_busy": PromptDefinition(
+        key="chat.call_pickup_busy",
+        title="Call Moved Here: Spoken Pickup, Bot Busy",
+        category="chat",
+        metadata={"notes": (
+            "Spoken instead of chat.call_pickup when the bot is in the middle of a turn. "
+            "{bot} is the bot's name and may be left out. TASK-4754."
         )},
     ),
     "chat.call_handover": PromptDefinition(
