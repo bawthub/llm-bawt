@@ -19,7 +19,7 @@ _STEP_CHARS = 320
 _READ_CHARS = 2000  # a file being written can be a whole argument
 #: Steps told of at once, the latest ones.
 MAX_STEPS = 12
-THINKING = "- no step now, you are thinking"
+THINKING = "- no step now, it is thinking"
 
 
 @dataclass

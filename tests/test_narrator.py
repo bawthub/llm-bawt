@@ -4,21 +4,25 @@ from __future__ import annotations
 import pytest
 
 from llm_bawt.narrator.core import (
-    FAILED_CUES, HEARD, HEARD_CUES, HEARD_WAIT_SEC, PROGRESS, QUIET, QUIET_GAPS_SEC, REPLY, WAIT_CUES, Narrator, own_words, plain,
-    spoken_line,
+    FAILED_CUES, HEARD, HEARD_WAIT_SEC, PROGRESS, QUIET, QUIET_GAPS_SEC, REPLY, WAIT_CUES, Narrator, own_words, plain,
+    reply_words, spoken_line,
 )
 from llm_bawt.narrator.events import StepEnded, StepStarted, StepWriting, TextDelta, TurnEnded, UserSaid
-from llm_bawt.narrator import replay as replay_module
 from llm_bawt.narrator.replay import replay
 
 
 def _greeted(at: float = 0.0) -> Narrator:
-    """A narrator that has said its first line and is silent again."""
-    n = Narrator()
-    n.feed(UserSaid("look at the login page"), at)
-    assert n.poll(at).kind == HEARD
-    n.spoke("Okay, the login page.", at)
+    """A narrator that has said its stock line and is silent again."""
+    n = Narrator("Sam")
+    n.feed(UserSaid("look at the login page"), at - HEARD_WAIT_SEC)
+    ask = n.poll(at)
+    assert (ask.kind, ask.line) == (HEARD, "One sec.")
+    n.spoke(ask.line, at)
     return n
+
+
+def _named(cues: tuple[str, ...]) -> list[str]:
+    return [cue.format(bot="Sam") for cue in cues]
 
 
 def _until_ask(n: Narrator, start: float, end: float):
@@ -30,22 +34,21 @@ def _until_ask(n: Narrator, start: float, end: float):
     return None, None
 
 
-def test_speaks_at_once_when_the_user_has_spoken() -> None:
-    n = Narrator()
+def test_what_the_user_said_gets_no_answer_only_a_stock_line_after_a_silence() -> None:
+    n = Narrator("Sam")
     n.feed(UserSaid("look at the login page"), 0.0)
-    ask = n.poll(0.0)
-    assert ask.kind == HEARD and "look at the login page" in ask.messages[-1]["content"]
+    assert n.poll(HEARD_WAIT_SEC - 0.1) is None
+    n.spoke(n.poll(HEARD_WAIT_SEC).line, HEARD_WAIT_SEC)
+    n.feed(TextDelta("It is up. "), 3.0)
+    ask = n.poll(3.0)  # the model learns what was asked with the first thing there is to tell
+    assert "look at the login page" in ask.messages[-1]["content"] and len(ask.messages) == 1
 
 
-def test_an_answer_already_there_beats_the_first_line() -> None:
-    n = Narrator()
+def test_an_answer_that_comes_soon_needs_no_stock_line() -> None:
+    n = Narrator("Sam")
     n.feed(UserSaid("is it up?"), 0.0)
-    assert n.poll(0.0).kind == HEARD
     n.feed(TextDelta("Yes, it has been up all day. "), 0.3)
-    assert not n.wanted(0.4)
-    n.drop()
-    ask = n.poll(0.5)
-    assert (ask.kind, ask.line) == (REPLY, "Yes, it has been up all day.")
+    assert n.poll(0.4).kind == REPLY
 
 
 def test_a_call_still_being_written_is_told() -> None:
@@ -73,21 +76,18 @@ def test_a_stock_line_still_says_that_a_step_failed(model: str | None) -> None:
     n = _greeted()
     n.feed(StepStarted("1", "Bash", {"description": "Check the backup"}), 1.0)
     at, _ = _until_ask(n, 1.0, 20.0)
-    n.spoke(n.words("Checking the backup now."), at)
+    n.spoke(n.words("Now the backup."), at)
     if model is None:  # it is down
-        n.feed(UserSaid("And?"), at)
-        n.poll(at)
         for _ in range(5):
             n.failed(at)
-        n.spoke(n.poll(at).line, at)
     n.feed(StepEnded("1", "failed"), at + 1)
     at, ask = _until_ask(n, at + 1, at + 30)
     assert ask.kind == PROGRESS
     line = n.words(model or "")
-    assert line in FAILED_CUES
+    assert line in _named(FAILED_CUES)
     n.spoke(line, at)
     at, ask = _until_ask(n, at, at + 60)
-    assert n.words("") in WAIT_CUES  # told once
+    assert n.words("") in _named(WAIT_CUES)  # told once
 
 
 def test_a_silence_is_always_filled_with_or_without_a_step() -> None:
@@ -96,8 +96,8 @@ def test_a_silence_is_always_filled_with_or_without_a_step() -> None:
     while at < 60:
         if ask := n.poll(at):
             assert ask.kind == PROGRESS
-            assert "you are thinking" in ask.messages[-1]["content"]
-            n.spoke(f"Words {len(said)}.", at)
+            assert ask.line in _named(WAIT_CUES)  # no model: there is nothing to tell
+            n.spoke(ask.line, at)
             said.append(at)
         at += 0.1
     gaps = [b - a for a, b in zip([0.0, *said], said)]
@@ -123,77 +123,70 @@ def test_what_was_already_said_becomes_a_cue_and_cues_take_turns() -> None:
         at, _ask = _until_ask(n, at, at + 60)
         heard.append(n.words("Tests are running now."))
         n.spoke(heard[-1], at)
-    assert heard == ["Tests are running now.", *WAIT_CUES[:3]]
-
-
-def test_the_user_is_never_left_without_a_first_line() -> None:
-    for answer in ("", "-", "``"):
-        n = Narrator()
-        n.feed(UserSaid("hi"), 0.0)
-        assert n.poll(0.0).line is None and n.words(answer) == HEARD_CUES[0]
-    n.failed(0.2)
-    assert n.poll(0.2).line == HEARD_CUES[0]
+    assert heard == ["Tests are running now.", *_named(WAIT_CUES)[:3]]
 
 
 def test_the_model_is_told_which_first_words_were_just_used() -> None:
     n = _greeted()
-    for line in ("Checking the page.", "I'm reading it."):
+    n.feed(StepStarted("1", "read"), 0.0)
+    for line in ("Sam's reading it.", "Checking the page."):
         at, _ = _until_ask(n, n.free_at, n.free_at + 30)
         n.spoke(line, at)
-    _, ask = _until_ask(n, n.free_at, n.free_at + 30)
-    assert ask.messages[-1]["content"].endswith("Don't start with Okay, Checking, I'm, any other -ing word")
+    at, ask = _until_ask(n, n.free_at, n.free_at + 30)
+    assert ask.messages[-1]["content"].endswith("Don't start with One, Sam's, Checking, any other -ing word")
+    n.drop()
+    n.feed(TextDelta("I found the bug. "), at)
+    ask = n.poll(at)  # but a reply opens with whose it is
+    assert "crediting Sam by name" in ask.messages[-1]["content"]
+    assert ask.messages[-1]["content"].endswith("Don't start with One, Checking, any other -ing word")
 
 
-def test_a_short_reply_is_said_in_its_own_words_and_a_long_one_is_retold() -> None:
+def test_every_part_of_a_reply_is_retold_however_short() -> None:
     n = _greeted()
     n.feed(TextDelta("I found the bug. "), 5.0)
-    assert n.poll(5.0).line == "I found the bug."
-    n.spoke("I found the bug.", 5.0)
+    ask = n.poll(5.0)
+    assert ask.line is None and "I found the bug." in ask.messages[-1]["content"]
+    n.spoke("Sam found the bug.", 5.0)
     n.feed(TextDelta("The form drops the address. " * 12 + "Shall I fix it?"), 5.1)
     n.feed(TurnEnded(), 5.2)
     _, ask = _until_ask(n, 5.2, 12.0)
     assert ask.line is None and "what it asks them or" in ask.messages[-1]["content"]
+    assert "crediting" not in ask.messages[-1]["content"]  # once is enough
 
 
-def test_the_bots_own_words_are_retold_when_they_open_alike() -> None:
-    n = _greeted()
-    n.feed(TextDelta("I’ll check the shoes. "), 5.0)
-    assert n.poll(5.0).line == "I’ll check the shoes."
-    n.spoke("I’ll check the shoes.", 5.0)
-    n.feed(TextDelta("I'll compare the socks. "), 9.0)
-    ask = n.poll(9.0)
-    assert ask.line is None and "I'll compare the socks." in ask.messages[-1]["content"]
+def test_the_length_of_a_line_follows_the_length_of_the_reply() -> None:
+    assert [reply_words("word " * n) for n in (3, 30, 100, 260, 900)] == [9, 22, 35, 80, 80]
 
 
 def test_a_reply_waits_for_the_end_of_a_sentence() -> None:
     n = _greeted()
-    n.feed(TextDelta("I found the"), 5.0)
-    n.feed(StepStarted("1", "read"), 5.1)
-    assert n.poll(5.2) is None
-    n.feed(TextDelta(" bug. Now"), 5.3)
-    assert n.poll(5.4).line == "I found the bug."
+    n.feed(TextDelta("I found the"), 1.0)
+    n.feed(StepStarted("1", "read"), 1.1)
+    assert n.poll(1.2) is None
+    n.feed(TextDelta(" bug. Now"), 1.3)
+    assert "<reply>\nI found the bug.\n</reply>" in n.poll(1.4).messages[-1]["content"]
 
 
 def test_a_list_number_does_not_end_a_sentence() -> None:
     n = _greeted()
     n.feed(TextDelta("Please check two things.\n\n1. "), 5.0)
-    assert n.poll(5.0).line == "Please check two things."
+    assert "<reply>\nPlease check two things.\n</reply>" in n.poll(5.0).messages[-1]["content"]
 
 
-def test_cues_and_the_bots_own_words_go_on_while_the_model_fails() -> None:
+def test_cues_and_the_bots_words_go_on_while_the_model_fails() -> None:
     n = _greeted()
     n.feed(StepStarted("1", "read"), 2.0)
     at, _ = _until_ask(n, 2.0, 20.0)
     for _ in range(4):
         n.failed(at)
     at, ask = _until_ask(n, at, at + 8.0)
-    assert ask.kind == PROGRESS and ask.line in WAIT_CUES and n.wanted(at)
+    assert ask.kind == PROGRESS and ask.line in _named(WAIT_CUES) and n.wanted(at)
     n.spoke(ask.line, at)
     n.feed(TextDelta("I'll check the shoes. I'll compare the socks. " + "word " * 40 + "."), at)
     for said in ("I'll check the shoes.", "I'll compare the socks."):
         at, ask = _until_ask(n, at, at + 4.0)
-        assert ask.line == said
-        n.spoke(said, at)
+        assert ask.line == f"Sam says: {said}"  # never passed off as Narrator's own
+        n.spoke(ask.line, at)
 
 
 def test_a_failing_model_is_asked_less_and_less() -> None:
@@ -227,6 +220,7 @@ def test_a_secret_is_never_said_and_never_in_what_the_model_reads() -> None:
     assert plain("Tokens: 1200 in. The password: change it.") == "Tokens: 1200 in. The password: change it."
     narrator = Narrator()
     narrator.feed(UserSaid("Rotate it, password: sample-secret"), 0.0)
+    narrator.feed(TextDelta("It is rotated. "), 0.0)
     ask = narrator.poll(0.0)
     assert "Rotate it" in ask.messages[-1]["content"] and "sample-secret" not in str(ask.messages)
 
@@ -234,14 +228,14 @@ def test_a_secret_is_never_said_and_never_in_what_the_model_reads() -> None:
 def test_plain_leaves_out_what_is_only_for_the_eye() -> None:
     assert plain("[The page](https://a.b/c) uses src/app/page.tsx (abc1234f) for TASK-12, 6/10 and/or 3.5.") \
         == "The page uses the file for the task, 6/10 and/or 3.5."
+    assert plain("Look in /usr/lib, not /etc/x1/conf.d.") == "Look in usr lib, not the path on screen."
     assert plain(r"It is at C:\apps\one.exe now.") == "It is at the path on screen now."
     assert plain("Run `make x --all`, then:\n```\nls\n```") == "Run the command on screen, then:\nthe command on screen"
 
 
 @pytest.mark.parametrize("kind, model, said", [
-    (HEARD, "Hey, good to hear you.", "Hey, good to hear you."),
-    (HEARD, '"Hm, it came back?', "Hm, it came back?"),
-    (HEARD, '"How" to what?', '"How" to what?'),
+    (PROGRESS, '"Hm, it came back?', "Hm, it came back?"),
+    (PROGRESS, '"How" to what?', '"How" to what?'),
     (PROGRESS, "Hm. Let me see. It could be the page.", "Hm. Let me see."),
     (PROGRESS, "word " * 20, ("word " * 20).strip()),
     (PROGRESS, "...", QUIET),
@@ -252,22 +246,12 @@ def test_spoken_line(kind: str, model: str, said: str) -> None:
     assert spoken_line(kind, model) == said
 
 
-def test_replay_stops_waiting_for_a_slow_first_line(monkeypatch) -> None:
-    clock = iter([0.0, 5.0, 5.0, 5.0])
-    monkeypatch.setattr(replay_module.time, "perf_counter", lambda: next(clock))
-    out = replay([(0.0, UserSaid("the login page"))], lambda messages: iter(["Okay, the login page."]))
-    first = out.spoken[0]
-    assert (first.text, first.starts) == (HEARD_CUES[0], HEARD_WAIT_SEC)
-
-
 def test_replay_adds_the_models_latency_to_the_turns_own_clock() -> None:
-    def stream(messages):
-        yield "Okay, the login page." if "SAY: heard" in messages[-1]["content"] else "-"
-
-    out = replay([(0.0, UserSaid("the login page")), (4.0, TextDelta("It works again now.")), (4.1, TurnEnded())], stream)
+    out = replay([(0.0, UserSaid("the login page")), (6.0, TextDelta("It works again now.")), (6.1, TurnEnded())],
+                 lambda _: iter(["Sam says it works again."]), Narrator("Sam"))
     assert [(line.kind, line.text, line.own) for line in out.spoken] == [
-        (HEARD, "Okay, the login page.", False), (REPLY, "It works again now.", True)]
-    assert out.spoken[1].starts == pytest.approx(4.1, abs=0.11)
+        (HEARD, "One sec.", True), (REPLY, "Sam says it works again.", False)]
+    assert out.spoken[0].starts == pytest.approx(HEARD_WAIT_SEC, abs=0.11)
 
 
 def test_replay_goes_on_after_a_failed_call() -> None:
@@ -275,6 +259,7 @@ def test_replay_goes_on_after_a_failed_call() -> None:
         raise RuntimeError("down")
         yield
 
-    out = replay([(0.0, UserSaid("hi")), (1.0, TextDelta("It works again now.")), (1.1, TurnEnded())], stream)
+    out = replay([(0.0, UserSaid("hi")), (1.0, TextDelta("It works again now.")), (1.1, TurnEnded())], stream,
+                 Narrator("Sam"))
     assert [(line.outcome, line.text) for line in out.lines] == [
-        ("failed", "down"), ("spoken", HEARD_CUES[0]), ("spoken", "It works again now.")]
+        ("failed", "down"), ("spoken", "Sam says: It works again now.")]

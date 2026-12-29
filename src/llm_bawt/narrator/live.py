@@ -10,7 +10,7 @@ import logging
 import threading
 from collections.abc import Callable, Iterable
 
-from .core import HEARD, HEARD_WAIT_SEC, QUIET, REPLY, Ask, Narrator
+from .core import QUIET, REPLY, Ask, Narrator
 from .events import Event, TurnEnded
 
 log = logging.getLogger(__name__)
@@ -79,29 +79,19 @@ class LiveNarration:
         self._say("" if line == QUIET else line, narrator.told)
 
     async def _ask_model(self, ask: Ask) -> str:
-        """The whole line. After the user spoke, only if it has begun within the wait."""
-        begun, enough = asyncio.Event(), threading.Event()
+        """The whole line."""
+        enough = threading.Event()
 
         def read() -> str:
             text = ""
             for piece in self._stream(ask.messages):
                 if enough.is_set():
                     break
-                if not text.strip() and piece.strip():
-                    self._loop.call_soon_threadsafe(begun.set)
                 text += piece
             return text.strip()
 
-        answer = asyncio.ensure_future(asyncio.to_thread(read))
         try:
             async with asyncio.timeout(ANSWER_SEC):
-                if ask.kind == HEARD:
-                    start = asyncio.ensure_future(begun.wait())
-                    await asyncio.wait({answer, start}, timeout=HEARD_WAIT_SEC, return_when=asyncio.FIRST_COMPLETED)
-                    start.cancel()
-                    if not (begun.is_set() or answer.done()):
-                        return ""  # core has a line of its own for this
-                return await answer
+                return await asyncio.to_thread(read)
         finally:
             enough.set()
-            answer.cancel()

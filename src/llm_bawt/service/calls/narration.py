@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...clients.usage_hook import report_usage
+from ...narrator.core import Narrator
 from ...narrator.events import UserSaid
 from ...narrator.live import LiveNarration, Stream
 from ..chat_message_text import last_user_text
@@ -184,13 +185,17 @@ async def answer_once(service: Any, bot_id: str, prompt_key: str, message: str, 
 async def start_narration(service: Any, request: Any, say: Callable[[str, int], None]) -> LiveNarration | None:
     """Narrator for this request, already told what the user said; None when it can't run,
     and then the call speaks the reply itself."""
+    from ...bots import BotManager
+
+    bot_id = request.bot_id or service._default_bot
     try:
-        stream = await asyncio.to_thread(_stream_for, service, request.bot_id or service._default_bot)
+        stream = await asyncio.to_thread(_stream_for, service, bot_id)
     except Exception as error:  # noqa: BLE001 - the reply matters more than its short version
         log.warning("Narrator can't start: %s", type(error).__name__)
         return None
     if stream is None:
         return None
-    narration = LiveNarration(stream, say)
+    bot = BotManager(service.config).get_bot(bot_id)
+    narration = LiveNarration(stream, say, narrator=Narrator(bot=bot.name))
     narration.feed(UserSaid(last_user_text(request.messages) or ""))
     return narration
