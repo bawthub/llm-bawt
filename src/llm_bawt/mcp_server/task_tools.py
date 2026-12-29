@@ -121,7 +121,7 @@ def _task_status_docs(function):
     name="tasks_list",
     access=Access.NOT_HISTORY,
     description=(
-        "Lean rows; active work: tasks_board(q=). Literal q, project_id='none' "
+        "Rows; active work: tasks_board(q=). Literal q, project_id='none' "
         f"unassigned. status: {'|'.join(TASK_STATUSES)}. Omitted excludes DELETED. "
         "focused=true: ranked focus; archived=false hides archived; tasks_update "
         "edits both."
@@ -549,7 +549,8 @@ async def associate_task_to_current_turn(task_id: str) -> dict:
     access=Access.NOT_HISTORY,
     description=(
         "Patch. Done → REVIEW: the app tells the card's coordinator, who checks receipts and "
-        "closes COMPLETED. NEEDS_USER + check_links: only a step the user must take. BUG is human-locked. BLOCKED (rare) needs blocked_reason: what the user must "
+        "closes COMPLETED. NEEDS_USER + check_links: only a step the user must take. BUG is "
+        "human-locked. BLOCKED (rare) needs blocked_reason: what the user must "
         "do/decide; rules in tasks_create. Own bot_id fills missing owner; "
         "associate_current_turn links work and its images."
     ),
