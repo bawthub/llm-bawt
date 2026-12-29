@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -13,14 +14,17 @@ from sqlalchemy import text
 from ..utils.prompt_timing import PromptTiming
 from .sources import MAX_TOPIC, resolve, typed
 
-#: How long a run may hold a watch before another takes it over.
-CLAIM = timedelta(minutes=15)
-#: After every source failed.
-RETRY = timedelta(hours=1)
+#: The first wait before a failed report is tried again, and how often one is made.
+RETRY = timedelta(minutes=15)
+MAX_ATTEMPTS = 3
+#: How far back a report can be read.
+KEPT_DAYS = 7
 KEEP_STORIES = timedelta(days=45)
 UNOPENED_FOR_WEEKLY = 3
-FINISHED = ("written", "headlines", "nothing_new", "no_sources")
-#: A report that showed stories. With "nothing_new" they are the headlines the model picked none of.
+#: Being made; and over without an answer, so it is tried again.
+OPEN = ("collecting", "writing")
+UNANSWERED = ("no_sources", "failed")
+#: A report that showed stories. "headlines" are ones the app listed before the bot wrote its own.
 _TOLD = "(status IN ('written', 'headlines') OR (status = 'nothing_new' AND jsonb_array_length(items) > 0))"
 
 
@@ -76,6 +80,15 @@ def next_at(watch: dict[str, Any], now: datetime) -> datetime | None:
     return next_slot(watch, now, last=now) if due is not None and due <= now else due
 
 
+def when(moment: datetime, zone: str, now: datetime) -> str:
+    """"at 3:00 PM" today, "tomorrow at 7:00 AM", or the weekday, with its date from a week on."""
+    local = moment.astimezone(ZoneInfo(zone))
+    days = (local.date() - now.astimezone(ZoneInfo(zone)).date()).days
+    date = f", {local:%B} {local.day}," if days >= 7 else ""
+    day = "" if days <= 0 else "tomorrow " if days == 1 else f"on {local:%A}{date} "
+    return f"{day}at {local.hour % 12 or 12}:{local:%M %p}"
+
+
 def _slot_reached(watch: dict[str, Any], slot: datetime, now: datetime) -> datetime:
     """The latest report time already passed, counting on from ``slot``; ``slot`` itself if none has."""
     while (after := next_slot(watch, slot, last=slot)) <= now:
@@ -125,7 +138,7 @@ def change(conn, bot_id: str, user_id: str, *, now: datetime, state: str | None 
     # A first report nobody has seen yet still comes right away.
     waiting = watch["state"] == "on" and watch["due_at"] is not None and watch["due_at"] <= now
     report = latest(conn, watch["id"])
-    last = report["slot"] if report and report["status"] != "no_sources" else None
+    last = report["slot"] if report and report["status"] not in UNANSWERED else None
     due = None if updated["state"] != "on" else watch["due_at"] if waiting else next_slot(updated, now, last=last)
     conn.execute(text(
         "UPDATE topic_watches SET state = :state, topic = :topic, local_time = :local_time, timezone = :timezone,"
@@ -135,11 +148,11 @@ def change(conn, bot_id: str, user_id: str, *, now: datetime, state: str | None 
 
 
 def make_due(conn, bot_id: str, user_id: str, *, now: datetime, only_unanswered: bool = False) -> None:
-    """Ask for a report now; ``only_unanswered`` when the last one got no source."""
+    """Ask for a report now; ``only_unanswered`` when the last one failed."""
     conn.execute(text(
         "UPDATE topic_watches w SET due_at = :now WHERE bot_id = :bot AND user_id = :user AND state = 'on'"
-        " AND (NOT :only OR 'no_sources' = (SELECT status FROM topic_reports r WHERE r.watch_id = w.id"
-        "                                   ORDER BY slot DESC LIMIT 1))"),
+        " AND (NOT :only OR (SELECT status FROM topic_reports r WHERE r.watch_id = w.id"
+        "                   ORDER BY slot DESC LIMIT 1) IN ('no_sources', 'failed'))"),
         {"now": now, "bot": bot_id, "user": user_id, "only": only_unanswered})
 
 
@@ -160,113 +173,127 @@ def mark_opened(conn, bot_id: str, user_id: str, report_id: str) -> None:
 
 
 def due_watches(conn, now: datetime) -> list[tuple[str, str]]:
+    """The watches to make a report for. One whose report is still being made waits for that one."""
     return [(row.bot_id, row.user_id) for row in conn.execute(text(
-        "SELECT bot_id, user_id FROM topic_watches WHERE state = 'on' AND due_at <= :now"
-        " AND (claimed_until IS NULL OR claimed_until <= :now) ORDER BY due_at"), {"now": now})]
+        "SELECT bot_id, user_id FROM topic_watches w WHERE state = 'on' AND due_at <= :now AND NOT EXISTS ("
+        " SELECT 1 FROM topic_reports r WHERE r.watch_id = w.id AND r.status IN ('collecting', 'writing'))"
+        " ORDER BY due_at"), {"now": now})]
 
 
-def claim(conn, bot_id: str, user_id: str, *, now: datetime) -> tuple[dict, dict] | None:
-    """Hold a due watch and open its report, or take over the one left unfinished."""
+def begin(conn, bot_id: str, user_id: str, *, now: datetime) -> tuple[dict, dict] | None:
+    """Open a due watch's next report, or its failed one again. None when nothing is due.
+
+    The next one is set here, so what the person changes meanwhile stays as they left it.
+    """
     watch = get(conn, bot_id, user_id, lock=True)
-    if (watch is None or watch["state"] != "on" or watch["due_at"] is None or watch["due_at"] > now
-            or (watch["claimed_until"] is not None and watch["claimed_until"] > now)):
+    if watch is None or watch["state"] != "on" or watch["due_at"] is None or watch["due_at"] > now:
         return None
-    watch["claimed_until"] = now + CLAIM
-    conn.execute(text("UPDATE topic_watches SET claimed_until = :until WHERE id = :id"),
-                 {"until": watch["claimed_until"], "id": watch["id"]})
     report = latest(conn, watch["id"])
-    # A report nothing was found for is tried again until the next one is due; that one is its own.
-    # A late run answers for the time it reached, or its own retry would cross that time again.
-    retried = report is not None and report["status"] == "no_sources"
-    slot = _slot_reached(watch, report["slot"] if retried else watch["due_at"], now)
-    if (report is None or report["status"] in ("written", "headlines", "nothing_new")
-            or (retried and slot > report["slot"])):
-        report = {"id": str(uuid.uuid4()), "message_id": None}
+    if report is not None and report["status"] in OPEN:
+        return None
+    # One that failed is tried again until the next is due. A late run answers for the time it reached,
+    # or its own retry would cross that time again.
+    again = report is not None and report["status"] in UNANSWERED
+    slot = _slot_reached(watch, report["slot"] if again else watch["due_at"], now)
+    if again and slot <= report["slot"]:
+        conn.execute(text(
+            "UPDATE topic_reports SET status = 'collecting', attempt = attempt + 1, topic = :topic, items = '[]',"
+            " missing = '[]', sources = '[]', gathered = '{}', message_id = NULL, delivery_id = NULL, turn_id = NULL,"
+            " updated_at = now() WHERE id = :id"), {"id": report["id"], "topic": watch["topic"]})
+        report_id = report["id"]
+    else:
+        report_id = str(uuid.uuid4())
         conn.execute(text(
             "INSERT INTO topic_reports (id, watch_id, topic, slot, status)"
             " VALUES (:id, :watch, :topic, :slot, 'collecting')"),
-            {"id": report["id"], "watch": watch["id"], "topic": watch["topic"], "slot": slot})
-    else:
-        conn.execute(text("UPDATE topic_reports SET status = 'collecting', topic = :topic, updated_at = now()"
-                          " WHERE id = :id"), {"id": report["id"], "topic": watch["topic"]})
-    return watch, by_id(conn, report["id"])
+            {"id": report_id, "watch": watch["id"], "topic": watch["topic"], "slot": slot})
+    watch["due_at"] = next_slot(watch, now, last=now)
+    conn.execute(text("UPDATE topic_watches SET due_at = :due WHERE id = :id"),
+                 {"due": watch["due_at"], "id": watch["id"]})
+    return watch, by_id(conn, report_id)
 
 
-def _held(conn, watch: dict) -> dict | None:
-    """The watch as it is now, unless this run lost it."""
-    row = conn.execute(text("SELECT * FROM topic_watches WHERE id = :id AND claimed_until = :until FOR UPDATE"),
-                       {"id": watch["id"], "until": watch["claimed_until"]}).mappings().first()
-    return dict(row) if row else None
+def set_asked(conn, report_id: str, delivery_id: str) -> None:
+    conn.execute(text("UPDATE topic_reports SET delivery_id = :delivery, updated_at = now() WHERE id = :id"),
+                 {"delivery": delivery_id, "id": report_id})
 
 
-def set_writing(conn, watch: dict, report_id: str, *, items: list[dict], missing: list[str]) -> bool:
-    if _held(conn, watch) is None:
-        return False
-    _set_report(conn, report_id, "writing", items, missing)
-    return True
+def set_gathered(conn, report_id: str, *, gathered: dict, sources: list[dict]) -> bool:
+    """Keep what the bot was given and what each source did. False when the report is already over."""
+    silent = [source["label"] for source in sources if source["error"] and not source["found"]]
+    return conn.execute(text(
+        "UPDATE topic_reports SET status = 'writing', gathered = CAST(:gathered AS jsonb),"
+        " sources = CAST(:sources AS jsonb), missing = CAST(:missing AS jsonb), updated_at = now()"
+        " WHERE id = :id AND status IN ('collecting', 'writing')"),
+        {"gathered": json.dumps(gathered), "sources": json.dumps(sources), "missing": json.dumps(silent),
+         "id": report_id}).rowcount == 1
 
 
-def _set_report(conn, report_id: str, status: str, items: list[dict], missing: list[str]) -> None:
-    conn.execute(text(
-        "UPDATE topic_reports SET status = :status, items = CAST(:items AS jsonb),"
-        " missing = CAST(:missing AS jsonb), updated_at = now() WHERE id = :id"),
-        {"status": status, "items": json.dumps(items), "missing": json.dumps(missing), "id": report_id})
+#: A resend after a restart answers for the request it repeats.
+_ANSWER = """
+    SELECT r.id, r.delivery_id, w.bot_id, w.user_id, r.gathered, r.updated_at,
+           d.status AS delivery_status, coalesce(d.metadata_json ->> 'restart_retry_pending' = 'true', false) AS resend,
+           t.id AS turn_id, t.status AS turn_status, t.error_text, t.ended_at, t.response_text, t.assistant_message_id
+    FROM topic_reports r JOIN topic_watches w ON w.id = r.watch_id
+    LEFT JOIN LATERAL (SELECT * FROM inter_bot_deliveries sent WHERE sent.id = r.delivery_id OR sent.resent_from_id = r.delivery_id
+                       ORDER BY sent.ordinal DESC LIMIT 1) d ON true
+    LEFT JOIN turn_logs t ON t.id = coalesce(d.target_turn_id, d.turn_id)
+    WHERE r.status IN ('collecting', 'writing')
+"""
 
 
-def finish(conn, watch: dict, report_id: str, *, status: str, items: list[dict], missing: list[str],
-           seen: list[tuple[str, str, dict | None]], now: datetime) -> dict | None:
-    """Save the outcome and set the next run. Returns the watch as it now is, or None if lost.
+def open_reports(conn) -> list[dict[str, Any]]:
+    """Every report being made, with the turn that is making it."""
+    return [dict(row) for row in conn.execute(text(_ANSWER)).mappings()]
+
+
+def being_made(conn, bot_id: str, user_id: str, turn_id: str) -> tuple[dict, dict] | None:
+    """The report that turn ``turn_id`` was asked for, with its watch."""
+    row = next((row for row in open_reports(conn) if (row["bot_id"], row["user_id"], row["turn_id"]) ==
+                (bot_id, user_id, turn_id)), None)
+    return (get(conn, bot_id, user_id), by_id(conn, row["id"])) if row else None
+
+
+def finish(conn, report_id: str, *, status: str, now: datetime, turn_id: str | None = None,
+           message_id: str | None = None, items: list[dict] | None = None,
+           seen: Iterable[tuple[str, str, dict | None]] = (), again: bool = False) -> bool:
+    """Save how a report ended; ``again`` sets another try when none is left to wait for. False if it already had.
 
     ``seen`` is each story's key, its title, and its item if it was left out and may be shown later.
     """
-    current = _held(conn, watch)
-    if current is None:
-        return None
-    _set_report(conn, report_id, status, items, missing)
-    if seen:
+    row = conn.execute(text(
+        "UPDATE topic_reports SET status = :status, turn_id = :turn, message_id = :message,"
+        " items = coalesce(CAST(:items AS jsonb), items), updated_at = now()"
+        " WHERE id = :id AND status IN ('collecting', 'writing') RETURNING watch_id"),
+        {"status": status, "turn": turn_id, "message": message_id, "id": report_id,
+         "items": None if items is None else json.dumps(items)}).first()
+    if row is None:
+        return False
+    stories = [{"watch": row.watch_id, "key": key, "report": report_id, "title": title,
+                "unshown": json.dumps(item) if item else None} for key, title, item in seen]
+    if stories:
         conn.execute(text(
             "INSERT INTO topic_stories (watch_id, story_key, report_id, title, unshown)"
             " VALUES (:watch, :key, :report, :title, CAST(:unshown AS jsonb))"
-            # Only a story shown after being left out is here already.
-            " ON CONFLICT (watch_id, story_key) DO UPDATE SET unshown = NULL"),
-            [{"watch": watch["id"], "key": key, "report": report_id, "title": title,
-              "unshown": json.dumps(item) if item else None} for key, title, item in seen])
+            # One left out before and told now. One that was told stays told.
+            " ON CONFLICT (watch_id, story_key) DO UPDATE SET unshown = CASE WHEN EXCLUDED.unshown IS NULL"
+            " THEN NULL ELSE topic_stories.unshown END"), stories)
     conn.execute(text("DELETE FROM topic_stories WHERE watch_id = :id AND seen_at < :old"),
-                 {"id": watch["id"], "old": now - KEEP_STORIES})
-    due = None
-    if current["state"] == "on":
-        due = next_slot(current, now, last=now)
-        if status == "no_sources":
-            due = (min(due, now + RETRY) if resolve(watch["topic"]).sources  # its feeds are free
-                   else _try_again(current, by_id(conn, report_id), RETRY, now))
-        if (current["topic"] != watch["topic"] and current["due_at"] is not None
-                and watch["due_at"] < current["due_at"] <= now):
-            # Another topic was asked for right away while this report was being made.
-            due = now
-    conn.execute(text("UPDATE topic_watches SET due_at = :due, claimed_until = NULL WHERE id = :id"),
-                 {"due": due, "id": watch["id"]})
-    return {**current, "due_at": due, "claimed_until": None}
+                 {"id": row.watch_id, "old": now - KEEP_STORIES})
+    if again:
+        watch = dict(conn.execute(text("SELECT * FROM topic_watches WHERE id = :id FOR UPDATE"),
+                                  {"id": row.watch_id}).mappings().one())
+        report = by_id(conn, report_id)
+        if watch["state"] == "on" and watch["due_at"] is not None and report["attempt"] < MAX_ATTEMPTS:
+            conn.execute(text("UPDATE topic_watches SET due_at = :due WHERE id = :id"),
+                         {"due": min(watch["due_at"], _try_again(watch, report, now)), "id": watch["id"]})
+    return True
 
 
-def release(conn, watch: dict, *, now: datetime) -> None:
-    """Give an unexpected failure back to the scheduler, for another try later."""
-    current = _held(conn, watch)
-    if current is None:
-        return
-    report = latest(conn, watch["id"])
-    _set_report(conn, report["id"], "no_sources", [], [])  # so the page doesn't say it's on its way
-    due = _try_again(current, report, CLAIM, now) if current["state"] == "on" else None
-    conn.execute(text("UPDATE topic_watches SET claimed_until = NULL, due_at = :due WHERE id = :id"),
-                 {"due": due, "id": watch["id"]})
-
-
-def _try_again(watch: dict[str, Any], report: dict[str, Any], least: timedelta, now: datetime) -> datetime:
-    """When to try an unfinished report again: each wait is as long as all the trying so far.
-
-    A try can cost a paid search and a model answer. Every report time starts over with short waits.
-    """
+def _try_again(watch: dict[str, Any], report: dict[str, Any], now: datetime) -> datetime:
+    """When to try a failed report again: each wait is as long as all the trying so far."""
     began = max(report["created_at"], _slot_reached(watch, report["slot"], now))
-    return min(now + max(least, now - began), next_slot(watch, now, last=now))
+    return min(now + max(RETRY, now - began), next_slot(watch, now, last=now))
 
 
 # ---- reading -------------------------------------------------------------------
@@ -344,7 +371,9 @@ def _shown(report: dict[str, Any] | None) -> dict[str, Any] | None:
     return {
         "id": report["id"], "topic": topic.id, "label": topic.label, "noun": topic.noun,
         "status": report["status"], "slot": _iso(report["slot"]), "updated_at": _iso(report["updated_at"]),
-        "items": report["items"], "source_count": len(topic.sources), "missing": report["missing"],
+        "items": report["items"], "missing": report["missing"], "sources": report["sources"],
+        # A report from before sources were kept came from its topic's own feeds.
+        "source_count": len(report["sources"] or topic.sources),
         "message_id": report["message_id"], "opened": report["opened_at"] is not None,
     }
 

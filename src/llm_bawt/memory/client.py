@@ -13,7 +13,7 @@ import threading
 from typing import Any, TYPE_CHECKING
 
 from llm_bawt.memory.ownership import MemoryAuthority
-from llm_bawt.message_authorship import AuthorReference, normalize_author
+from llm_bawt.message_authorship import AuthorReference, normalize_author, require_system_author
 from llm_bawt.utils.bot_identity import require_bot_id
 from llm_bawt.utils.config import Config
 
@@ -129,15 +129,17 @@ class MemoryClient:
         author_entity_type: str | None = None,
         author_entity_id: str | None = None,
         *,
-        system_author: str | None = None,
+        system_author: AuthorReference | None = None,
     ) -> str:
-        """Store one message; returns its id. ``system_author`` names one of the app's
-        own authors (``SYSTEM_AUTHORS``) in place of a user or bot."""
+        """Store one user- or bot-authored message; returns its id.
+
+        ``system_author`` is the app's own writers' route for a line neither wrote.
+        """
         return self.get_short_term_manager().add_message(
             role, content, timestamp=timestamp, message_id=message_id,
             attachments=attachments, reasoning=reasoning, session_id=session_id,
-            author=AuthorReference.system(system_author) if system_author
-            else normalize_author(author_entity_type, author_entity_id),
+            author=(normalize_author(author_entity_type, author_entity_id) if system_author is None
+                    else require_system_author(system_author)),
         )
 
     def clear_messages(self, *, user_id: str | None = None) -> int:

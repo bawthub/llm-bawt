@@ -19,6 +19,8 @@ from sqlmodel import Session, select
 
 from agent_bridge.terminal_publish import TerminalPublishResult, TerminalPublishStatus
 
+from ..entity_presentation import system_presentation
+from ..message_authorship import BAWTHUB_AUTHOR_ID
 from ..sessions.turn_log_schema import TurnLog
 from ..statuses import TURN_ENDED, TURN_FAILED, TURN_STOPPED, TURN_UNSUCCESSFUL
 
@@ -397,8 +399,11 @@ class TurnTerminalProtocol:
         error_text: str | None = None, completion_fields: dict | None = None,
         tts_tail: dict | None = None, audit_key: str | None = None,
         audit: dict | None = None, abort_cause: str | None = None,
-        advertised_tools: dict | None = None, connection=None,
+        advertised_tools: dict | None = None, connection=None, app_wrote: bool = False,
     ) -> TerminalCommitResult:
+        """``app_wrote``: the reply's text is the app's, not the bot's (a failure
+        note, a receipt). It is stored and shown as BawtHub's unless the bot also
+        thought, used a tool or attached something, which the row then holds."""
         if status not in TURN_ENDED or not end_reason:
             raise ValueError("terminal commit requires an explicit terminal outcome")
         if connection is not None and (connection.engine is not self.engine or not connection.in_transaction()):
@@ -458,7 +463,10 @@ class TurnTerminalProtocol:
                 setattr(row, name, value)
             if token_usage is not None:
                 row.token_usage_json = self.turn_store._encode_token_usage(token_usage, row.model)
-            fields = dict(completion_fields or {})
+            from .usage.route_switch import finishing_ref
+            # Only now: a turn that resumes after a restart starts on its first route again.
+            row.model = finishing_ref(row.token_usage_json, row.model)
+            fields =dict(completion_fields or {})
             row.question_id = fields.get("question_id")
             row.animation = fields.get("animation", row.animation)
             row.latency_ms = max(0, (now - _aware(row.created_at)).total_seconds() * 1000)
@@ -468,6 +476,9 @@ class TurnTerminalProtocol:
             balance = balance_update_for_turn(
                 self.engine, row.token_usage_json, connection=session.connection(),
             )
+            if app_wrote and content["response_text"] and not (
+                    content["reasoning"] or tool_context or attachments):
+                fields["assistant_author"] = system_presentation(BAWTHUB_AUTHOR_ID)
             completion = {
                 **fields, "_type": "turn_complete", "turn_id": row.id,
                 "lane": row.lane,

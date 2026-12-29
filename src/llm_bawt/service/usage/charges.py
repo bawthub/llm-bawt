@@ -61,7 +61,7 @@ def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
             FROM api_balance_ledger l
             WHERE l.turn_created_at >= :start AND l.turn_created_at < :end
               AND (l.source = :maint
-                   OR l.source = :chat AND NOT EXISTS (SELECT 1 FROM turn_logs t WHERE t.id = l.turn_id))
+                   OR l.source = :chat AND NOT EXISTS (SELECT 1 FROM turn_logs t WHERE t.id = split_part(l.turn_id, '#', 1)))
         ), billed AS MATERIALIZED (
             -- The time allowed below is 12 s, so it always falls in two 12 s slots. Both sides carry their slot
             -- before they meet: calls with the same counts (often all zero) are then compared only near each other.

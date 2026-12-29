@@ -247,17 +247,30 @@ def _news(window: str | None, filters: Filters) -> bool:
     return filters.source == "news" or filters.source is None and bool(window)
 
 
+def everywhere(config, *, news: bool, with_x: bool) -> list[SearchProvider]:
+    """Every provider a search of no one source asks, for a deep search and for a report."""
+    providers = _with_duckduckgo(config, general_providers(config))
+    return providers + [provider for provider in able_providers(config) if not PROVIDERS[provider].general
+                        and (with_x if provider is SearchProvider.X else news)]
+
+
+def _with_duckduckgo(config, providers: list[SearchProvider]) -> list[SearchProvider]:
+    """Beside the others, unless it is switched off."""
+    if SearchProvider.DUCKDUCKGO not in providers and duckduckgo_on(config):
+        return [*providers, SearchProvider.DUCKDUCKGO]
+    return providers
+
+
 def _first_searches(config, settings: SearchSettings, question: str, window: str | None,
                     filters: Filters) -> list[Search]:
     news = _news(window, filters)
-    providers = source_providers(config, filters.source) if filters.source else general_providers(config)
-    if (filters.source in (None, *WEB) and SearchProvider.DUCKDUCKGO not in providers and duckduckgo_on(config)):
-        providers.append(SearchProvider.DUCKDUCKGO)
-    if not filters.source:
+    if filters.source:
+        providers = source_providers(config, filters.source)
+        if filters.source in WEB:
+            providers = _with_duckduckgo(config, providers)
+    else:
         asked = settings.x_mode != "off" and _ASKS_X.search(question)
-        with_x = asked or news and settings.x_mode == "news"
-        providers += [provider for provider in able_providers(config) if not PROVIDERS[provider].general
-                      and (with_x if provider is SearchProvider.X else news)]
+        providers = everywhere(config, news=news, with_x=bool(asked or news and settings.x_mode == "news"))
     return [Search(provider, question[:MAX_QUERY_CHARS], news, filters) for provider in providers]
 
 
@@ -488,7 +501,7 @@ async def _sort(candidates: list[Candidate], question: str, window: str | None, 
 
 
 def _grounded(proposed: list[dict], candidates: list[Candidate]) -> list[SearchResult]:
-    """The picks whose quote really is in their source, as results, within the output budget."""
+    """The picks whose quote really is in their source, one result for each page, within the output budget."""
     by_id = {f"s{number}": candidate for number, candidate in enumerate(candidates, start=1)}
     kept: list[SearchResult] = []
     left = MAX_OUTPUT_TOKENS
@@ -498,8 +511,12 @@ def _grounded(proposed: list[dict], candidates: list[Candidate]) -> list[SearchR
         if not span or _GAP in span:
             continue
         span = cap_span(span.strip(), MAX_QUOTE_CHARS, MAX_QUOTE_TOKENS)
-        if (any(span in result.snippet for result in kept)
-                or sum(result.url == candidate.result.url for result in kept) >= MAX_PER_SOURCE):
+        if any(span in result.snippet for result in kept):
+            continue
+        same = next((place for place, result in enumerate(kept) if result.url == candidate.result.url), None)
+        if same is not None:  # another quote of a page that is already there
+            if kept[same].snippet.count(_GAP) + 1 < MAX_PER_SOURCE and (left := left - tokens(span)) >= 0:
+                kept[same] = replace(kept[same], snippet=f"{kept[same].snippet} {_GAP} {span}")
             continue
         result = replace(candidate.result, title=clip(candidate.result.title, 40), snippet=span, score=None, raw=None)
         left -= tokens(compact_json(result.to_dict()))

@@ -9,15 +9,11 @@ from pydantic import ValidationError
 from sqlalchemy import text
 
 from llm_bawt import computer_access
+from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.memory.postgresql import ensure_bot_partitions
-from llm_bawt.memory.postgresql_short_term import PostgreSQLShortTermManager
-from llm_bawt.models.message import Message
 from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
 from llm_bawt.service import first_run
-from llm_bawt.service.jobs.topic_reports import post_message
-from llm_bawt.service.topic_report_notice import add_app_messages
 from llm_bawt.topic_reports import store
-from llm_bawt.topic_reports.writer import MORE, TOO_SMALL
 from llm_bawt.user_time_zone import user_time_zone
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
@@ -31,7 +27,7 @@ def env(private_app_pg, monkeypatch):  # noqa: F811
     engine = get_shared_engine(private_app_pg)
     settings = RuntimeSettingsStore(private_app_pg)
     with engine.begin() as conn:
-        for table in ("topic_watches", "messages", "sessions", "computer_access"):
+        for table in ("topic_watches", "messages", "sessions", "computer_access", "inter_bot_deliveries"):
             conn.execute(text(f"DELETE FROM {table}"))
         conn.execute(text("DELETE FROM runtime_settings WHERE scope_id = '*' AND key = ANY(:keys)"),
                      {"keys": [first_run.SETTING_KEY, first_run.FACTS_KEY, "tenant.voice_enabled"]})
@@ -39,40 +35,32 @@ def env(private_app_pg, monkeypatch):  # noqa: F811
     ran = []
     monkeypatch.setattr("llm_bawt.service.jobs.topic_reports.run_soon", lambda *args: ran.append(args[1:]))
 
-    def session():
-        return PostgreSQLShortTermManager(
-            private_app_pg, BOT, USER, provision_schema=False).get_or_create_active_session()
-
-    def say(session_id, content, role="assistant"):
-        with engine.begin() as conn:
-            row = post_message(conn, bot_id=BOT, session_id=session_id, content=content)
-            conn.execute(text("UPDATE messages SET role = :role WHERE id = :id"), {"role": role, "id": row["id"]})
-
-    def told(session_id):
-        """What the bot is told with the user's next message."""
-        (message,) = add_app_messages([Message(role="user", content="yes")], engine, bot_id=BOT, user_id=USER,
-                                      session_id=session_id, user_prompt="yes")
-        return message.content.removeprefix("yes").strip() or None
+    monkeypatch.setattr("llm_bawt.bots.BotManager", lambda config: SimpleNamespace(
+        get_bot=lambda slug: SimpleNamespace(slug=slug, name="Rowan", agent_backend="claude-code")))
+    dispatcher = SimpleNamespace(store=InterBotDeliveryStore(private_app_pg), wake=lambda bot: None,
+                                 announce_admitted=lambda record: None)
 
     def age(by):
         chosen = settings.get_value("global", "*", first_run.SETTING_KEY)
         settings.set_value("global", "*", first_run.SETTING_KEY,
                            {**chosen, "at": (datetime.now(UTC) - by).isoformat()})
 
-    return SimpleNamespace(engine=engine, config=private_app_pg, settings=settings, ran=ran, session=session,
-                           say=say, told=told, age=age, service=SimpleNamespace(config=private_app_pg))
+    return SimpleNamespace(engine=engine, config=private_app_pg, settings=settings, ran=ran, age=age,
+                           service=SimpleNamespace(config=private_app_pg, dispatcher=dispatcher))
 
 
-def chat(env):
+def asked(env):
+    """What the app asked the bot to do, always as a request the person can see, never in the bot's name."""
     with env.engine.connect() as conn:
-        return conn.execute(text("SELECT content FROM messages WHERE bot_id = :b"), {"b": BOT}).scalars().all()
+        assert conn.execute(text("SELECT count(*) FROM messages WHERE bot_id = :b"), {"b": BOT}).scalar_one() == 0
+        return conn.execute(text("SELECT message FROM inter_bot_deliveries WHERE target_bot_id = :b"), {"b": BOT}).scalars().all()
 
 
 def test_the_first_topic_starts_once(env):
     job = first_run.FirstJob(topic="space", local_time="07:30", timezone="America/New_York")
     first_run.start(env.service, BOT, user_id=USER, job=job)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob(topic="tech", timezone="UTC"))
-    assert env.ran == [(BOT, USER)] and chat(env) == []
+    assert env.ran == [(BOT, USER)] and asked(env) == []
     with env.engine.connect() as conn:
         watch = store.get(conn, BOT, USER)
     assert (watch["topic"], watch["local_time"]) == ("space", "07:30")
@@ -89,17 +77,11 @@ def test_nothing_yet_still_gets_a_hello_that_ends_with_an_offer(env, monkeypatch
     monkeypatch.setattr(first_run, "runs_small", lambda config, *model: False)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
-    (hello,) = chat(env)
-    # Its own last paragraph, so "yes" can only mean that.
-    assert hello.split("\n\n")[-1] == first_run.OFFERS[kind]
-    # The bot has to know what "yes" is about, until it has answered and in that chat only.
-    session = env.session()
-    assert f'"{first_run.OFFERS[kind]}"' in env.told(session)
-    assert env.told("another-chat") is None
+    (hello,) = asked(env)
+    assert hello.startswith("[First hello]") and f"word for word: {first_run.OFFERS[kind]}" in hello
+    assert "give the report" not in hello
     # The week's guidance is there from the first turn, offered or not, so it can't claim an offer.
     assert first_run.OFFERS[kind] not in first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
-    env.say(session, "The reply to whatever they wrote")
-    assert env.told(session) is None
     assert first_run.view(env.config)["started"]["topic"] is None
 
 
@@ -120,9 +102,8 @@ def test_a_computer_without_a_card_for_it_gets_a_hello_without_an_offer(env, mon
     monkeypatch.setattr(first_run, "local_model", lambda conn, bot: ("ollama-anthropic", "m") if local else None)
     monkeypatch.setattr(first_run, "runs_small", lambda config, *model: False)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
-    (hello,) = chat(env)
-    assert hello.endswith(MORE) and first_run.offer_in(hello) is None
-    assert env.told(env.session()) is None
+    (hello,) = asked(env)
+    assert "word for word" not in hello
     # Someone who asks anyway is told why.
     said = first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
     assert {line for line in (ROOM, NO_ROOM, SLOW) if line in said} == told
@@ -159,11 +140,8 @@ def on_small_model(env, monkeypatch):
 
 def test_a_very_small_model_promises_no_job_and_says_where_to_change_it(env, on_small_model):
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
-    (hello,) = chat(env)
-    assert hello.split("\n\n")[1:] == [TOO_SMALL] and "/settings/models" in TOO_SMALL
-    assert env.told(env.session()) is None  # no offer, so a "yes" has nothing to answer
-    with env.engine.connect() as conn:
-        assert first_run.offered(conn, BOT)  # said once, not under every report
+    (hello,) = asked(env)
+    assert first_run.TOO_SMALL in hello and "/settings/models" in first_run.TOO_SMALL
 
 
 @pytest.mark.parametrize("size", [{"parameters": 8_800_000_000}, {}])
@@ -171,7 +149,7 @@ def test_a_local_model_that_is_big_enough_or_of_unknown_size_keeps_the_offer(env
     on_small_model[0] = {"id": "tiny:3b-32k", **size}
     env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
-    assert chat(env)[0].endswith(first_run.OFFERS["faster"])
+    assert first_run.OFFERS["faster"] in asked(env)[0]
 
 
 def test_the_offer_is_only_for_the_two_setup_introduced(env):
@@ -184,13 +162,6 @@ def test_the_offer_is_only_for_the_two_setup_introduced(env):
     assert first_run.offer(env.config, BOT, "alex") is None
     env.age(timedelta(days=8))
     assert first_run.offer(env.config, BOT, USER) is None
-
-
-def test_someone_who_wrote_before_the_hello_is_told_of_no_offer(env):
-    session = env.session()
-    env.say(session, "Rain tomorrow", role="user")
-    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
-    assert chat(env) == ["Rain tomorrow"] and env.told(session) is None
 
 
 def test_guidance_lasts_a_week_for_that_bot_and_person_and_repeats_only_known_facts(env):

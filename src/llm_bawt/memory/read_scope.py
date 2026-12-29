@@ -9,8 +9,9 @@ Scope              Rows it admits
 =================  ==========================================================
 owner              every row in the sessions of one (bot, user)
 unowned            every row of the partition, for user-less internal reads
-public recall      live sessions of one user, author matching role, in the
-                   searchable bots the policy lists
+public recall      live sessions of one user, author matching role or one of the
+                   app's own in the bot's place, in the searchable bots the
+                   policy lists
 own trigger        the caller's own live sessions, for tool-call evidence
 find               as public recall, plus replies stored without an author
 operator           every row of the searchable bots (Spotlight): the signed-in
@@ -23,6 +24,8 @@ recall and find. Aliases (``m`` message, ``s`` session, ``p`` policy map) are
 trusted query-local names, never request input.
 """
 from __future__ import annotations
+
+from ..message_authorship import not_the_bot_sql
 
 
 def not_private_session(alias: str = "s") -> str:
@@ -105,6 +108,7 @@ PUBLIC_HISTORY_AUTHORITY = f"""
     AND {LIVE_SESSION}
     AND (({_by_human(':user')})
       OR ({_by_own_bot('p.source_bot')})
+      OR ({not_the_bot_sql('m')})
       OR ({_by_delivery('delivery_authors')}))
 """
 
@@ -121,8 +125,9 @@ MESSAGE_AUTHORITY = f"""
 
 
 class EffectiveAuthorRule:
-    """Who a row is authoritatively by: ``'bot'``, ``'user'``, ``'delivery'`` or
-    NULL (unknown). Deliberately separate from legacy display hydration.
+    """Who a row is authoritatively by: ``'bot'``, ``'user'``, ``'delivery'``,
+    ``'app'`` (BawtHub or OpenAI Narrator, in the bot's place) or NULL (unknown).
+    Deliberately separate from legacy display hydration.
 
     Each form compares against ``p.bot_id``, the canonical slug the positive
     policy maps to ``m.bot_id = p.partition``, and binds the searchable bots
@@ -136,6 +141,7 @@ class EffectiveAuthorRule:
           WHEN {own_bot} THEN 'bot'
           WHEN {human} THEN 'user'
           WHEN {_by_delivery('authority_authors')} THEN 'delivery'
+          WHEN {not_the_bot_sql('m')} THEN 'app'
         END
     """
 

@@ -146,6 +146,7 @@ class ClaudeSendAdmissionMixin:
 
     async def _publish_request_cancelled(
         self, request_id: str, session_key: str, seq: int, msg_id: str, async_redis,
+        *, token_usage: dict | None = None,
     ) -> None:
         """Publish the cancelled terminal event and xack.
 
@@ -153,7 +154,7 @@ class ClaudeSendAdmissionMixin:
         """
         self._publish_event(
             request_id, session_key, seq,
-            kind=AgentEventKind.ASSISTANT_DONE, text="",
+            kind=AgentEventKind.ASSISTANT_DONE, text="", token_usage=token_usage,
             # TASK-1231B: a host-shutdown cancel is stamped so the app can
             # retry it; an abort/cancel keeps the historical shape.
             extra_raw=aborted_terminal_raw(

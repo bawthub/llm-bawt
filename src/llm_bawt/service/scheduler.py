@@ -207,9 +207,12 @@ class JobScheduler:
         """Each report has its own time of day, and no job row for the reason dreams have none."""
         from .jobs.topic_reports import CHECK_SECONDS, any_due
         from ..utils.background_loops import this_loop
+        from ..utils.commit_wake import wait_for_wake
         from .tasks import create_topic_reports_task
 
         health = this_loop()
+        # A finished delivery wakes it, so a report is settled as soon as its turn ends.
+        wake = self.wake_hub.subscribe() if self.wake_hub is not None else None
         while self._running:
             try:
                 if (await asyncio.to_thread(any_due, self.task_processor)
@@ -218,7 +221,7 @@ class JobScheduler:
                 health.succeeded()
             except Exception as exc:
                 health.failed(exc)
-            await asyncio.sleep(CHECK_SECONDS)
+            await wait_for_wake(wake, CHECK_SECONDS)
 
     async def _run_loop(self) -> None:
         """Main scheduler loop."""

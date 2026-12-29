@@ -31,6 +31,7 @@ from llm_bawt.utils.token_estimate import CHARS_PER_TOKEN
 from .context_env import effective_context_window
 from .native_limits import TurnNativeLimits
 from .proxy_runs import ProxyRuns
+from .route_switch import RouteSwitch
 from .turn_prompt_cache import TurnPromptCache
 
 logger = logging.getLogger("claude_code_bridge.bridge")
@@ -121,6 +122,8 @@ class LiveUsagePublisher:
     _terminal_requests: set[int] = field(default_factory=set)
     _cache_write_pricing: dict[int, bool] = field(default_factory=dict)
     prompt_cache: TurnPromptCache | None = None
+    # The part of the turn that ran before it moved to the fallback route.
+    route_switch: RouteSwitch | None = None
     # TASK-3780: the CLI's own window and compact point, same as the final meter.
     limits: TurnNativeLimits | None = None
     # TASK-3781: how many requests had started when the last compaction ended;
@@ -255,6 +258,17 @@ class LiveUsagePublisher:
             ),
         }
 
+    def request_record(self) -> dict:
+        """The usage fields that cover the whole turn: every request it made,
+        and how they split when it moved to the fallback route."""
+        totals = self.request_totals()
+        if self.route_switch is not None:
+            return {
+                "turn_request_totals": self.route_switch.turn_totals(totals),
+                "route_switch": self.route_switch.payload(totals),
+            }
+        return {} if totals is None else {"turn_request_totals": totals}
+
     def reasoning_tokens(self, output_tokens: int) -> tuple[int, str] | None:
         """The turn's reasoning share of output as ``(tokens, source)``.
 
@@ -276,9 +290,7 @@ class LiveUsagePublisher:
     def with_totals(self, usage: dict | None) -> dict | None:
         """Attach metadata without inventing token counts or a context size."""
         result = dict((self.limits.apply(usage) if self.limits else usage) or {})
-        totals = self.request_totals()
-        if totals is not None:
-            result["turn_request_totals"] = totals
+        result.update(self.request_record())
         if self.prompt_cache is not None:
             result["prompt_cache"] = self.prompt_cache.snapshot()
         return result or usage

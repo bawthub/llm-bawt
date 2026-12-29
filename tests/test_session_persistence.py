@@ -101,6 +101,23 @@ def test_ephemeral_sink_round_trips_history_in_memory_only():
         ("user", "secret", "m1"), ("user", "steer", "m2")]
 
 
+@pytest.mark.parametrize("completion, author", [
+    ({"bot_id": "bot"}, ("bot", "bot")),
+    ({"bot_id": "bot", "assistant_author": {"entity_type": "system", "entity_id": "bawthub"}},
+     ("system", "bawthub")),
+])
+def test_a_private_chats_ended_reply_keeps_who_wrote_it(completion, author):
+    store = sp.PrivateHistoryStore()
+    store.claim("priv-1", "bot", "u", "t1")
+    sink = sp.EphemeralSink("priv-1", store=store)
+    sink.add_terminal_reply({
+        "turn_id": "t1", "assistant_message_id": "a1", "response_text": "line", "completion": completion})
+    loaded = MagicMock()
+    sink.load_history(loaded, "priv-1")
+    [line] = loaded.messages
+    assert (line.author_entity_type, line.author_entity_id) == author
+
+
 def test_private_history_is_dropped_when_the_session_ends():
     now = [0.0]
     store = sp.PrivateHistoryStore(idle_seconds=100, clock=lambda: now[0])

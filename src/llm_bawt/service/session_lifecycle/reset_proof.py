@@ -15,6 +15,7 @@ from sqlalchemy import text
 from agent_bridge.continuity import RESET_CONFIRMATION, format_reset_receipt
 
 from ...memory.session_reset_lineage import SessionResetLineage
+from ...message_authorship import BAWTHUB_AUTHOR_ID
 from ..system_prompt_pin import RESET_SKILLS_KEY
 from .intent import NewSessionResult, Outcome, Stage
 from ...statuses import TURN_SUCCEEDED
@@ -185,8 +186,11 @@ class ResetProof:
                         else receipt_content(previous))
         if bubble_id is None:
             # The turn must have committed exactly the app's confirmation,
-            # never bridge or model prose.
-            self.require_bot_reply()
+            # never bridge or model prose. The text is the proof: the row is
+            # BawtHub's, or the bot's if the turn committed before TASK-4791.
+            require((self.answer["author_entity_type"], self.answer["author_entity_id"])
+                    in (("system", BAWTHUB_AUTHOR_ID), ("bot", self.bot_id)),
+                    "the reply has another author")
             require(is_saved_reply(self.answer["content"], confirmation)
                     and (previous is not None or row["turn_response_text"] == confirmation),
                     "the reply is not the app's confirmation")
@@ -214,10 +218,10 @@ class ResetProof:
             self.conn.execute(text("""
                 INSERT INTO messages (bot_id, id, role, content, timestamp,
                                       session_id, author_entity_type, author_entity_id)
-                VALUES (:bot, :id, 'assistant', :content, :timestamp, :session, 'bot', :author)
+                VALUES (:bot, :id, 'assistant', :content, :timestamp, :session, 'system', :author)
             """), {"bot": self.storage_bot, "id": message_id, "content": confirmation,
                    "timestamp": float(self.command["timestamp"]) - 0.0001,
-                   "session": self.new_session_id, "author": self.bot_id})
+                   "session": self.new_session_id, "author": BAWTHUB_AUTHOR_ID})
         self.conn.execute(text(f"""
             UPDATE inter_bot_deliveries SET
                 metadata_json=jsonb_set(metadata_json, '{{new_session_receipt}}',

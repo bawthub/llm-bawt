@@ -5,18 +5,23 @@ carries, so the page and the chat card show one state.
 """
 from __future__ import annotations
 
+import asyncio
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from ...topic_reports import news, store
+from ...bot_tags import BotTags
+from ...topic_reports import history, store
+from ...topic_reports.gather import CHECK_S, gather, report_sources
 from ...topic_reports.sources import resolve
 from ...user_time_zone import user_time_zone
 from ...utils.db import get_shared_engine
 from ..dependencies import get_service
-from ..jobs.topic_reports import WINDOW, headlines_now, publish, run_soon
+from ..jobs.topic_reports import find_stories, publish, run_soon
 
 router = APIRouter(prefix="/v1/topic-reports", tags=["Topic reports"])
 Bot = Annotated[str, Path(min_length=1, max_length=64)]
@@ -57,8 +62,31 @@ def check(topic: Annotated[str, Query(max_length=200)]) -> dict:
     known = {"topic": chosen.id, "label": chosen.label}
     if chosen.sources:
         return {**known, "ready_made": True}
-    found = news.check(get_service().config, chosen, now=datetime.now(UTC), window=WINDOW["daily"])
-    return {**known, "ready_made": False, "answered": found.answered, "count": len(found.stories)}
+    # Someone is waiting and hasn't chosen it yet, so no search that costs money.
+    found = asyncio.run(gather(get_service().config, chosen, now=datetime.now(UTC), seconds=CHECK_S, free_only=True))
+    return {**known, "ready_made": False, "answered": found.answered, "count": len(found.events)}
+
+
+@router.get("/topics/sources")
+def topic_sources() -> dict:
+    """What a report made now would search, by the same code that searches, and what isn't set up."""
+    return {"sources": [{key: value for key, value in asdict(source).items() if key in ("id", "label", "state", "paid")}
+                        for source in report_sources(get_service().config)]}
+
+
+@router.get("/reports/recent")
+def recent(user_id: User, reader: Annotated[str | None, Query(max_length=64)] = None) -> dict:
+    """The person's reports of the last seven days, newest first, with what each one cost.
+
+    ``reader`` is the bot asking: it gets its own and those of bots other bots may read.
+    """
+    config, now = get_service().config, datetime.now(UTC)
+    engine = get_shared_engine(config)
+    bots = None if reader is None else {*BotTags(engine).snapshot().searchable_bots, reader}
+    with engine.connect() as conn:
+        reports = history.week(conn, user_id, now=now, bots=bots)
+    zone = user_time_zone(config, user_id) or (reports[0]["timezone"] if reports else "UTC")
+    return {"today": now.astimezone(ZoneInfo(zone)).date().isoformat(), "reports": reports}
 
 
 @router.get("/{bot_id}")
@@ -67,10 +95,10 @@ def read(bot_id: Bot, user_id: User) -> dict:
         return {"report": store.view(conn, bot_id, user_id)}
 
 
-@router.get("/{bot_id}/headlines")
-def headlines(bot_id: Bot, user_id: User) -> dict:
-    """What is new since the last report, for someone who asks before the next one."""
-    if (found := headlines_now(get_service(), bot_id, user_id)) is None:
+@router.post("/{bot_id}/find-stories")
+def stories(bot_id: Bot, user_id: User, turn_id: Annotated[str | None, Query(max_length=128)] = None) -> dict:
+    """What is new since the last report, for the report ``turn_id`` is writing or someone who asks in between."""
+    if (found := find_stories(get_service(), bot_id, user_id, turn_id)) is None:
         raise HTTPException(422, "There are no daily reports yet.")
     return found
 
@@ -110,7 +138,7 @@ def apply(service, bot_id: str, user_id: str, *, run_now: bool = False, **chosen
 
 @router.post("/{bot_id}/retry")
 def retry(bot_id: Bot, user_id: User) -> dict:
-    """Try now, under a report no source answered."""
+    """Try now, under a report that failed."""
     service = get_service()
     engine = get_shared_engine(service.config)
     with engine.begin() as conn:

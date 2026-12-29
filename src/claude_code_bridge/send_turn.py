@@ -16,6 +16,7 @@ from agent_bridge.user_scope import session_user
 import llm_bawt.claude_accounts as claude_accounts
 
 from .key_steps import KeySteps
+from .route_switch import RouteSwitch
 from .send_errors import classify_terminal_error
 from agent_bridge.chat_command import ChatSendCommand
 from .send_route import TurnRoute
@@ -95,6 +96,8 @@ class SendTurn:
         self.key_steps = KeySteps()
         self.interrupted_usage: dict | None = None
         self.live_usage: LiveUsagePublisher | None = None
+        # Set once the turn moves to the bot's fallback route (TASK-4798).
+        self.route_switch: RouteSwitch | None = None
         # This send already published its terminal event (ASSISTANT_DONE or
         # ERROR); a later cancel must not add a cancelled one.
         self.terminal_published = False
@@ -177,14 +180,15 @@ class SendTurn:
                 claude_accounts.provider_for_access_path(self.route.access_path) or "claude"
             ),
         )
-        usage = self.interrupted_usage
         self.publish(
-            AgentEventKind.ERROR,
-            text=text,
-            token_usage=self.live_usage.with_totals(usage) if self.live_usage is not None else usage,
-            extra_raw=raw,
+            AgentEventKind.ERROR, text=text, token_usage=self.usage_so_far(), extra_raw=raw,
         )
         self.terminal_published = True
+
+    def usage_so_far(self) -> dict | None:
+        """What the turn used, when it ends between runs or without a result."""
+        usage = self.interrupted_usage
+        return self.live_usage.with_totals(usage) if self.live_usage is not None else usage
 
 
 __all__ = ["SendTurn"]

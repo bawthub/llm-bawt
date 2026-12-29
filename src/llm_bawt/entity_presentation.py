@@ -187,11 +187,12 @@ class EntityPresentationResolver:
             status=author.status,
         )
 
-    def _system(self, author: AuthorReference) -> EntityPresentation:
+    @staticmethod
+    def _system(author: AuthorReference) -> EntityPresentation:
         """TASK-1807: fixed first-party label; no profile lookup."""
         label = SYSTEM_AUTHORS.get(author.entity_id or "")
         if label is None:
-            return self._unknown(author)
+            return EntityPresentationResolver._unknown(author)
         return EntityPresentation(
             entity_type="system",
             entity_id=author.entity_id,
@@ -202,7 +203,8 @@ class EntityPresentationResolver:
             status=author.status,
         )
 
-    def _unknown(self, author: AuthorReference) -> EntityPresentation:
+    @staticmethod
+    def _unknown(author: AuthorReference) -> EntityPresentation:
         return EntityPresentation(
             entity_type=author.entity_type,
             entity_id=author.entity_id,
@@ -212,3 +214,8 @@ class EntityPresentationResolver:
             avatar_render=None,
             status="unknown",
         )
+
+
+def system_presentation(entity_id: str) -> dict[str, str | None]:
+    """The author envelope of one of the app's own authors, for a live event. No lookup."""
+    return EntityPresentationResolver._system(AuthorReference.system(entity_id)).to_dict()

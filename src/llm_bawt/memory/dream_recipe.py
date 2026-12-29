@@ -18,6 +18,7 @@ from sqlalchemy import text
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 from .cut_off_text import as_model_reads
+from ..message_authorship import not_bawthub_sql
 from .dreams import SAID_BY_USER
 from .read_scope import owner_sql
 
@@ -64,7 +65,7 @@ def draw_scraps(conn, bot_id: str, user_id: str, until: float) -> list[Scrap]:
         row = conn.execute(text(f"""
             SELECT m.id, m.role, m.content FROM messages m
             WHERE m.bot_id = :partition AND {owner_sql("m.session_id", bot="bot", user="user")}
-              AND (({SAID_BY_USER}) OR m.role = 'assistant')
+              AND (({SAID_BY_USER}) OR (m.role = 'assistant' AND {not_bawthub_sql('m')}))
               AND COALESCE(m.recalled_history, FALSE) = FALSE
               AND length(btrim(m.content)) >= 25 AND m.content !~* 'dream'
               AND NOT m.id = ANY(:taken) AND m.timestamp <= :anchor AND {where}

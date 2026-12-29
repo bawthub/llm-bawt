@@ -198,7 +198,9 @@ def test_a_line_is_kept_once_with_its_author(env):
     for _ in range(2):
         assert env.client.post(f"{URL}/lines", json=said).json() == {"id": said["id"]}
     [row] = env.memory.get_messages(limit=10)
-    assert (row["role"], row["content"], row["author"]["entity_id"]) == ("assistant", "Morning!", BOT)
+    assert (row["role"], row["content"]) == ("assistant", "Morning!")
+    assert (row["author"]["entity_type"], row["author"]["entity_id"]) == ("system", "openai-narrator")
+    assert {message["author"]["display_name"] for *_, message in env.shown} == {"OpenAI Narrator"}
 
 
 def test_the_short_version_is_narrators_and_never_the_bots(env):

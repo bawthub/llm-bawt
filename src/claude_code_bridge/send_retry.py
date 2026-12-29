@@ -8,10 +8,12 @@ import logging
 from agent_bridge.bridge_prompts import bridge_prompt
 
 from ._bridge_helpers import _is_cli_crash
+from .route_switch import RouteSwitch
 from .secondary_fallback import is_usage_exhausted, mark_transcript, plan_flip, prompt_text
 from .send_attempt import SendAttempt
 from .send_errors import AuthRetryPolicy, TerminalSDKResultError, is_auth_failure_text
 from .send_turn import SendTurn
+from .send_usage import LiveUsagePublisher
 from .turn_watchdog import TurnWatchdogTimeout
 
 logger = logging.getLogger("claude_code_bridge.bridge")
@@ -33,7 +35,6 @@ class TurnRetry:
         """Build the next run: the turn from scratch, or its continuation on
         the secondary route."""
         turn = self._turn
-        turn.interrupted_usage = None
         content = turn.user_content
         if self._pending_flip is None:
             turn.forget_tools()
@@ -41,6 +42,8 @@ class TurnRetry:
             error, failed = self._pending_flip
             self._pending_flip = None
             content = await self._flip(error, failed)
+        # Only now: a move that is refused ends the turn with what the failed run used.
+        turn.interrupted_usage = None
         attempt = SendAttempt(turn, content)
         await attempt.prepare(force_refresh=self._auth.attempted)
         return attempt
@@ -77,8 +80,18 @@ class TurnRetry:
         route = turn.route.secondary(turn.bridge, turn.request_id, target)
         if route is None:
             raise error
+        refused = turn.route
         turn.use_route(route)
         turn.route = route.resolve(target.get("access_path_provider"))
+        totals, cost = failed.used_so_far()
+        turn.route_switch = RouteSwitch.between(
+            refused, route, totals=totals, cost=cost, endpoint_id=target.get("endpoint_id"),
+        )
+        # Before the next run is set up: a turn that ends during its setup still reports the split.
+        turn.live_usage = LiveUsagePublisher(
+            turn.bridge, turn.request_id, turn.session_key, turn.actual_model, route.model,
+            turn.req.context_window, route_switch=turn.route_switch,
+        )
         self._auth = AuthRetryPolicy()
         turn.session.resume_id = plan.resume_id
         turn.session.session_start = None

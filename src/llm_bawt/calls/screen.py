@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from .. import ui_navigation as nav
 from ..memory.speaker_attribution import ASSISTANT, BOT, USER, is_screen_line, live_voice_speaker, speaker_of
+from ..message_authorship import SYSTEM_AUTHORS
 from ..prompts.text import prompt_text
 from ..task_refs import task_ref
 from . import settings as call_setting
@@ -154,7 +155,7 @@ def _who(row: Any, otherwise: str) -> str:
 
 def question(said: str, rows: list[Any], items: list[Item]) -> str:
     """The message the small model answers."""
-    who = {USER: "User", ASSISTANT: "Bot", BOT: "Another bot"}
+    who = {**SYSTEM_AUTHORS, USER: "User", ASSISTANT: "Bot", BOT: "Another bot"}
     talk = "\n".join(f"{_who(row, who[kind])}: {_plain(_content(row), RECENT_CHARS)}"
                      for row in rows[-RECENT_LINES:] if (kind := speaker_of(row).kind) in who)
     numbered = "\n".join(f"{n}. {item.label} ({item.about})" for n, item in enumerate(items, 1))

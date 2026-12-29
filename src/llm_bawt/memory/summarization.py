@@ -23,7 +23,7 @@ from typing import Any, Callable, TYPE_CHECKING
 
 from .read_scope import history_owner_clause, not_private_sql
 from .cut_off_text import as_model_reads
-from .speaker_attribution import live_voice_speaker, speaker_of, summary_label
+from .speaker_attribution import named_speaker, speaker_of, summary_label
 from .summarization_limits import SUMMARY_MAX_OUTPUT_TOKENS
 
 if TYPE_CHECKING:
@@ -719,7 +719,7 @@ def summarize_session_heuristic(session: Session) -> str:
     user_messages = [clean(msg.get("content", "")) for msg in session.messages if speaker_of(msg).is_human_user]
     assistant_messages = [clean(as_model_reads("assistant", msg.get("content") or ""))
                           for msg in session.messages
-                          if msg.get("role") == "assistant" and not live_voice_speaker(msg.get("id"), "assistant")]
+                          if msg.get("role") == "assistant" and not named_speaker(msg)]
     user_messages = [m for m in user_messages if m]
     assistant_messages = [m for m in assistant_messages if m]
 

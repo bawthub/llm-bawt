@@ -123,7 +123,7 @@ TOOL_TITLES: dict[str, tuple[str, str]] = {
     "tasks_search_semantic": ("Find related tasks", "Search by meaning"),
     "tasks_update": ("Update a task", "Change its status, owner or notes"),
     "tool_calls": ("Look up past tool use", "What a bot ran, and what came back"),
-    "topic_report": ("Set up your news report", "Start, change or pause it"),
+    "topic_report": ("Your news reports", "Read, start or change them"),
     "ui_navigate": ("Open a page for you", "Move the app to a task or setting"),
     "usage_utility_rollup": ("See what was spent", "Chat and background work, by model"),
     "web_browse": ("Use a web browser", "Open pages, read, click and type, with pictures in chat"),

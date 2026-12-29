@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from agent_bridge.context_limits import largest_agent_seed
 
-from ..memory.speaker_attribution import live_voice_label
+from ..memory.speaker_attribution import named_label
 from ..runtime_settings import configured_default
 from ..utils.token_estimate import estimate_message_tokens
 from .logging import get_service_logger
@@ -341,7 +341,7 @@ def build_context_seed(
                 "timestamp": float(getattr(m, "timestamp", 0.0) or 0.0),
                 # A side chat's block names its speakers inside.
                 **({"speaker": voice} if str(getattr(m, "session_id", None) or "") not in side_ids
-                   and (voice := live_voice_label(getattr(m, "db_id", None), m.role)) else {}),
+                   and (voice := named_label(m)) else {}),
                 "source_id": str(m.db_id) if getattr(m, "db_id", None) else None,
                 "shortened": content != (m.content or ""),
             }

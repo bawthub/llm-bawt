@@ -79,7 +79,7 @@ def settle_reset_reply(engine, row, content):
         engine, request_id=row.agent_request_id, bot_id=row.bot_id, event=content.reset_ack,
     )
     confirmation = NewSessionReceipt.frozen_text(engine, turn_id=row.id)
-    return content if confirmation is None else replace(content, response_text=confirmation)
+    return content if confirmation is None else replace(content, response_text=confirmation, app_wrote=True)
 
 
 async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=None, resume=None):

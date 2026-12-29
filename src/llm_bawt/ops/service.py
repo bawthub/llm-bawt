@@ -129,6 +129,16 @@ class OpsService:
                 return {"public_key": line, "fingerprint": host_key.fingerprint(line.split()[1])}
         raise OpsDispatchError("bot_key_unavailable", "no host access operation is in the catalog")
 
+    def away_network(self) -> dict:
+        """TASK-4777: the remote-access container (:mod:`.away_network`), read
+        by the process that may reach Docker."""
+        if self.admission_only:
+            return self.preparer.away_network()
+        try:
+            return self._resolve_executor("docker").away_network()
+        except ExecutorError as exc:
+            raise OpsDispatchError("away_network_unavailable", str(exc)) from exc
+
     def executor_readiness(self) -> dict[str, str | None]:
         """Each executor kind's readiness reason (``None`` when ready), from
         the process that runs them: the ops service's for an admission-only

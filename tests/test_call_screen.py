@@ -128,5 +128,6 @@ def test_the_users_words_stay_their_own_and_the_line_is_narrators():
     assert live_voice_speaker(mid, "user") is None and live_voice_label(mid, "user") is None
     assert live_voice_speaker(mid, "assistant") == "narrator"
     assert live_voice_label(mid, "assistant") == "Narrator (the app, not you, on a call)"
-    talk = screen.question("the first one", [row("assistant", "A, or B?", mid)], [])
-    assert "Narrator: A, or B?" in talk and "Bot:" not in talk
+    for author in ({}, {"author": {"entity_type": "system", "entity_id": "narrator"}}):  # as it is saved
+        talk = screen.question("the first one", [row("assistant", "A, or B?", mid, **author)], [])
+        assert "Narrator: A, or B?" in talk and "Bot:" not in talk

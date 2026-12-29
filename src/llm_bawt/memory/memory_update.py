@@ -29,6 +29,7 @@ from ..utils.bot_partition import sanitize_table_name
 from . import companion_memories as memories
 from . import memory_pauses
 from .cut_off_text import as_model_reads
+from ..message_authorship import not_bawthub_sql
 from .dreams import SAID_BY_USER
 from .speaker_attribution import live_voice_label
 from .read_scope import not_private_session, owner_sql
@@ -152,7 +153,7 @@ def _in_scope() -> str:
             f" AND {memory_pauses.not_paused('m.timestamp')}")
 
 
-_READ = f"(({SAID_BY_USER}) OR m.role = 'assistant')"
+_READ = f"(({SAID_BY_USER}) OR (m.role = 'assistant' AND {not_bawthub_sql('m')}))"
 
 
 def next_said(conn, bot_id: str, user_id: str, after: float, until: float) -> float | None:

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from agent_bridge.house_move import moved_into_house
+from agent_bridge.maintenance import is_compact_receipt
 
 from .chat_stream_worker import put_queue_item_threadsafe
 from .logging import get_service_logger
@@ -205,10 +206,17 @@ class TurnStreamFinalizer:
         else:
             status, reason = "timeout", "error"
 
+        usage = self._usage_so_far()
+        app_wrote = (
+            (bool(suffix) and not (ctx.progress.text or "").strip())
+            or ctx.bridge_reset_action == "reset_only"
+            or (ctx.chat_reset is not None and ctx.chat_reset.follow_up is None)
+            or is_compact_receipt(usage)
+        )
         content = prepare_terminal_content(
             ctx.svc, ctx.llm_bawt, response_text=response,
             tool_context=ctx.progress.tool_context, tool_call_details=ctx.progress.tool_calls,
-            token_usage=self._usage_so_far(),
+            token_usage=usage,
         )
         try:
             attachments = (
@@ -242,7 +250,7 @@ class TurnStreamFinalizer:
                     json.dumps(ctx.progress.approval_persist_failure)
                     if ctx.progress.approval_persist_failure else None
                 ),
-                tts_tail=tail, abort_cause=ctx.progress.abort_cause,
+                tts_tail=tail, abort_cause=ctx.progress.abort_cause, app_wrote=app_wrote,
                 completion_fields={
                     "question_id": question,
                     "approval_id": ctx.progress.approval_id,
