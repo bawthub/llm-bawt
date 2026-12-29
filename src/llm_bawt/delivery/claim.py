@@ -20,6 +20,7 @@ from .auto import (
 from .ledger import DeliveryTransitionEvents
 from .record import DeliveryRecord
 from .user import resolve_delivery_user
+from .steer_session import run_still_starting
 from .steer_only import (
     NO_ACTIVE_RUN, UNSUPPORTED_BACKEND, is_steer_only, settle_not_needed,
 )
@@ -161,7 +162,7 @@ class _Claim:
     working_on: str | None = None
 
     def run(self) -> DeliveryRecord | None:
-        from .preclaim import load_steer_jumper, mark_waiting_for_turn_end
+        from .preclaim import WAITING_FOR_TURN_END, load_steer_jumper, mark_waiting
         from .gate_steer_escalation import send_now_exemption
 
         head, exempt_owner = self.first_row()
@@ -173,7 +174,7 @@ class _Claim:
                 return None
             step = self.decide(head, forced, jumped=held is not None)
             if step is _PASS_HEAD:
-                mark_waiting_for_turn_end(self.conn, head["id"])
+                mark_waiting(self.conn, head["id"], WAITING_FOR_TURN_END)
                 held = head, exempt_owner
                 head, exempt_owner = load_steer_jumper(self.conn, head, self.store.config), None
             elif step is _BACK_TO_HEAD:
@@ -208,8 +209,14 @@ class _Claim:
             return False
         if self.cancel_unneeded(head):
             return False
+        from .live_call_hold import WAITING_FOR_CALL, waits_for_call
+        from .preclaim import mark_waiting
         from .turn_gates import GateActor, gate_blocks
 
+        if not forced and waits_for_call(head):
+            # The user's own words would have headed the queue, so none wait.
+            mark_waiting(conn, head["id"], WAITING_FOR_CALL)
+            return False
         if gate_blocks(conn, self.target, GateActor("delivery_claim", head["turn_id"]),
                        exclude_owner_id=exempt_owner, exclude_gate_ids=forced) is not None:
             # A live system gate holds the head: it stays QUEUED with no
@@ -390,6 +397,10 @@ class _Claim:
             if payload_steer_attachment_ids(payload):
                 can_steer = can_steer and IMAGES in target.caps
             prefer_steer = can_steer and self.ready_in_own_conversation(active, payload)
+            if NEXT in target.caps and run_still_starting(target, payload.get("user")):
+                # TASK-4807: it may join once the run is bound, and until then
+                # nothing behind it may jump into that run first.
+                return False, False
             if target.busy and not prefer_steer:
                 # Record it as a wait row, so the jumper fence (TASK-1803/
                 # 3257) treats it exactly like any other turn-end wait.

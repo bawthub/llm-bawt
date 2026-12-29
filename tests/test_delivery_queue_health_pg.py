@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import text as sa_text
 
+from llm_bawt.delivery import live_call_hold
 from llm_bawt.service.health.delivery_queue import DeliveryQueueHealth
 from llm_bawt.delivery.turn_gates import GateScope, GateSpec, insert_gate
 from tests.pg_isolation import require_test_db_config
@@ -126,6 +127,19 @@ def test_each_wait_is_classified_by_the_claim_authorities(rig):
     assert 290 <= items[idle]["age_seconds"] <= 400
     assert [items[bot]["degraded"] for bot in (busy, held, idle, stuck_turn, leased)] == [
         False, False, True, True, True]
+
+
+def test_a_wait_for_a_live_call_is_not_a_fault(rig):
+    """TASK-4807"""
+    sender, target = rig.bot(), rig.bot()
+    _queued(rig, sender, target)
+    live_call_hold.hold(target, "call-1", 60)
+    try:
+        item = _items(rig)[target]
+    finally:
+        live_call_hold.hold(target, "call-1", 0)
+    assert (item["wait"], item["degraded"]) == ("held", False)
+    assert item["detail"] == "held while the user is on a live call"
 
 
 def test_a_fresh_wait_is_not_reported(rig):

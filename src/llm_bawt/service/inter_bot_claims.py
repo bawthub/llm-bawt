@@ -157,25 +157,3 @@ def trigger_delivery(service: Any, request: Any) -> Any | None:
         return store.get(str(delivery_id))
     except Exception:  # noqa: BLE001 - only advisory turn_start fields read it
         return None
-
-
-def trigger_sent_at(record: Any) -> float | None:
-    """Epoch seconds when a durably queued turn's message was sent (TASK-3163).
-
-    A message admitted through a delivery may start long after it was sent.
-    Voice consumers compare this to a speaking turn's start: a message sent
-    before that turn began does not interrupt its read-aloud. None for a
-    direct turn, which starts as it is sent.
-    """
-    created = getattr(record, "created_at", None)
-    from datetime import datetime, timezone
-    if isinstance(created, str):
-        try:
-            created = datetime.fromisoformat(created)
-        except ValueError:
-            return None
-    if not isinstance(created, datetime):
-        return None
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=timezone.utc)
-    return created.timestamp()

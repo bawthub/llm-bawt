@@ -253,7 +253,7 @@ class OrdinaryTurnQueue:
             reason = read_wait_reason(conn, bot_id) if record.status == "QUEUED" else None
             capable = busy = None
             if voice_input:
-                from ..delivery.steer_session import voice_steer_target_ready
+                from ..delivery.steer_session import run_still_starting, voice_steer_target_ready
                 from ..delivery.turn_admission import classify_target
 
                 state = classify_target(conn, bot_id, exclude_turn_id=record.turn_id)
@@ -261,8 +261,12 @@ class OrdinaryTurnQueue:
                 capable = bool(
                     reason and reason["kind"] == "turn_running"
                     and payload["prefer_steer"] and record.delivery_mode != "steer_rejected"
-                    and voice_steer_target_ready(conn, state.executing, bot_id=bot_id,
-                                               user_id=user_id, session_id=payload.get("session_id"))
+                    and (voice_steer_target_ready(conn, state.executing, bot_id=bot_id,
+                                                  user_id=user_id, session_id=payload.get("session_id"))
+                         # TASK-4807: words said as a turn starts join it once
+                         # its run is ready. The claim decides, and the call
+                         # follows either outcome (``observe_voice_step``).
+                         or run_still_starting(state, user_id))
                 )
                 hold = bool(reason and reason["kind"] == "system_hold")
                 if record.status == "QUEUED" and payload["prefer_steer"] and (

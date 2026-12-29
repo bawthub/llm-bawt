@@ -14,7 +14,8 @@ the claim's own selectors and authorities:
 * target busy: ``turn_admission.classify_targets`` sees another open turn for
   the target (the candidate's own turn id excluded, as the claim does). OK;
 * held: ``turn_gates.gate_blocks`` refuses the ``delivery_claim`` actor, i.e. a
-  live quiesce/restart/stop gate is deliberately holding the target. OK;
+  live quiesce/restart/stop gate is deliberately holding the target, or its
+  user is on a live call (``delivery.live_call_hold``). OK;
 * otherwise the target is idle and ungated, so the dispatcher should have
   claimed the candidate once it was due for ``STALE_QUEUED``: Degraded.
 
@@ -33,6 +34,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 
+from ...delivery.live_call_hold import waits_for_call
 from ...delivery.preclaim import head_candidate, user_bypass_candidate
 from ...utils.health_status import DEGRADED, OK, health_check
 from ...delivery.turn_admission import TargetState, classify_targets
@@ -243,6 +245,8 @@ def _verdict(conn, row, state: TargetState, exempt_owner: str | None, now: datet
                        exclude_owner_id=exempt_owner)
     if gate is not None:
         return Verdict("held", f"held by {gate.mode} gate ({gate.owner_kind} {gate.owner_id})")
+    if waits_for_call(row):
+        return Verdict("held", "held while the user is on a live call")
     if now - max(due, _utc(row["created_at"])) > STALE_QUEUED:
         return Verdict("idle", "target idle, not picked up")
     return Verdict("pending", "target idle, claim due")
