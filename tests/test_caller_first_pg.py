@@ -1,6 +1,8 @@
 """PostgreSQL tests for TASK-4807: on a live call the caller's words go first."""
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from sqlalchemy import text as sa_text
 
@@ -109,12 +111,12 @@ def test_the_running_turn_reads_what_the_user_said(gated):
 
 def test_an_unmarked_row_from_a_private_chat_is_only_counted(gated):
     """An earlier version queued private rows with their words and no marker."""
-    bot = gated.bot()
+    bot, private = gated.bot(), str(uuid.uuid4())
     _open(gated.store, bot)
-    deliveries, said = _send(gated, bot, "just between us", session_id=f"private-{bot}")
+    deliveries, said = _send(gated, bot, "just between us", session_id=private)
     with deliveries.engine.begin() as conn:
         conn.execute(sa_text("INSERT INTO sessions (id, bot_id, user_id, status, is_private)"
-                             " VALUES (:id, :bot, 'operator', 'archived', true)"), {"id": f"private-{bot}", "bot": bot})
+                             " VALUES (:id, :bot, 'operator', 'archived', true)"), {"id": private, "bot": bot})
         conn.execute(sa_text("UPDATE inter_bot_deliveries SET message='just between us',"
                              " payload_json=payload_json - 'private_prompt_key' WHERE id=:id"), {"id": said})
     line = user_queue_line(gated.store.engine, bot, "operator")
