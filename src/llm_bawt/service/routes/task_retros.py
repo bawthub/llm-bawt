@@ -61,9 +61,10 @@ def task_retro_read(body: RetroRead) -> JSONResponse:
             result = read_retro_turns(
                 conn, links=links, refs=body.task_refs, start=body.start, end=body.end,
             )
+            # Only one task's report counts messages; a whole week's would add megabytes nobody reads.
             result.update(read_retro_messages(
                 conn, refs=body.task_refs, start=body.start, end=body.end,
-            ))
+            ) if body.task_refs else {"messages": [], "messages_truncated": False})
             snapshot = cached_claude_quota() if body.include_quota else None
             result["claude_quota"] = None
             if snapshot is not None:

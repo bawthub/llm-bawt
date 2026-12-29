@@ -67,8 +67,14 @@ def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
                    row_number() OVER (PARTITION BY r.turn_id
                                       ORDER BY abs(extract(epoch FROM u.created_at - r.turn_created_at)), u.id) AS nearest,
                    min(u.caller) OVER (PARTITION BY r.turn_id) = max(u.caller) OVER (PARTITION BY r.turn_id) AS one_job
-            FROM rows r JOIN utility_usage u
-              ON u.model = (r.facts ->> 'model') || '@' || r.access_path_key
+            -- The time allowed below is 12 s, so it always falls in two 12 s slots. Joining on them keeps
+            -- calls with the same counts (often all zero) from being compared across the whole period.
+            FROM rows r CROSS JOIN LATERAL (
+                SELECT floor(extract(epoch FROM r.turn_created_at - interval '2 seconds') / 12) + n AS slot
+                FROM generate_series(0, 1) AS n) s
+            JOIN utility_usage u
+              ON floor(extract(epoch FROM u.created_at) / 12) = s.slot
+             AND u.model = (r.facts ->> 'model') || '@' || r.access_path_key
              AND u.input_tokens::text = r.facts ->> 'input_tokens'
              AND u.cache_read_tokens::text = r.facts ->> 'cache_read_tokens'
              AND u.output_tokens::text = r.facts ->> 'output_tokens'

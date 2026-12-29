@@ -12,9 +12,11 @@ MAX_RETRO_TURNS = 20_000
 MAX_RETRO_LINKS = 20_000
 
 # Almost all of a read is unpacking each turn's stored usage, which the planner
-# does not price, so it never splits the scan across workers by itself.
+# does not price, so it never splits the scan across workers by itself. Two each:
+# BawtHub reads three weeks at once and Postgres has 8 workers by default, so
+# with four each the reads starved one another (TASK-4714).
 _PARALLEL = text("""
-    SELECT set_config('max_parallel_workers_per_gather', '4', true),
+    SELECT set_config('max_parallel_workers_per_gather', '2', true),
            set_config('parallel_setup_cost', '0', true),
            set_config('parallel_tuple_cost', '0', true),
            set_config('min_parallel_table_scan_size', '0', true),

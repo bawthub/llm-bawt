@@ -160,6 +160,25 @@ def test_an_older_charge_that_could_be_two_jobs_names_none(conn):
     assert calls == {None: 5, "looking up past chats": 1}
 
 
+@pytest.mark.parametrize("second", range(12))
+def test_an_older_charge_finds_its_call_at_any_moment_of_the_clock(conn, second):
+    """The call may be written 2 s before to 10 s after its charge, both included."""
+    at = NOW.replace(second=0, microsecond=0) + timedelta(seconds=second)
+    offsets = [-2.001, -2, 0, 10, 10.001]
+    for tokens, offset in enumerate(offsets):
+        charge_ledger_entry(conn, entry_id=f"charge-{tokens}", adapter=get_adapter("openrouter"), path="openrouter-chat",
+                            created_at=at, cost=Decimal("0.01"), source=SOURCE_MAINTENANCE,
+                            usage_json=json.dumps({"model": "m", "input_tokens": tokens, "cache_read_tokens": 0,
+                                                   "output_tokens": 7}))
+        conn.execute(text("INSERT INTO utility_usage (created_at, caller, model, input_tokens, output_tokens, estimated,"
+                          " elapsed_ms, outcome) VALUES (:at, 'recall', 'm@openrouter-chat', :tokens, 7, false, 1, 'ok')"),
+                     {"at": at + timedelta(seconds=offset), "tokens": tokens})
+
+    calls = {row["job"]: row["calls"] for row in charges(conn, start=START, end=END)["background"]}
+
+    assert calls == {"looking up past chats": 3, None: 2}
+
+
 @pytest.mark.parametrize("caller, name", [
     ("task2305_probe", "bot test scripts"), ("task-3470-check", "bot test scripts"), ("robin-4342", "bot test scripts"),
     ("someones-app", "other background work"), ("llm_complete", None), (None, None)])

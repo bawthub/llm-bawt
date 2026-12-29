@@ -17,6 +17,8 @@ def nonnegative(value: Any) -> Decimal | None:
 
 
 def counter(value: Any) -> int | None:
+    if type(value) is int:  # nearly every one; a month's report reads several hundred thousand
+        return value if value >= 0 else None
     number = nonnegative(value)
     return int(number) if number is not None and number == number.to_integral_value() else None
 

@@ -70,6 +70,12 @@ def test_impossible_request_counters_not_counted():
     assert facts["cache_read_tokens"] is None
 
 
+@pytest.mark.parametrize("value, counted", [
+    (0, 0), (7, 7), (-1, None), (True, None), (7.0, 7), ("7", 7), (7.5, None), (float("nan"), None), ([], None)])
+def test_only_whole_nonnegative_counts_count(value, counted):
+    assert usage_facts({"output_tokens": value})["output_tokens"] == counted
+
+
 def test_quota_share_estimate_not_fraction_of_bill_or_current_utc_week():
     assert estimated_quota_share("12", "120", "65") == 6.5
     assert estimated_quota_share("0", "120", "65") == 0
@@ -129,6 +135,28 @@ def test_read_route_skips_the_quota_week_when_asked(monkeypatch, include):
         assert "turns" not in quota
         assert fleet_reads[0]["window"][2]["turns"] == []
         assert fleet_reads[0]["access_path"] == quota["access_path"] == "anthropic-oauth"
+
+
+def test_only_a_task_read_lists_messages(monkeypatch):
+    import json
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from llm_bawt.service.routes import task_retros as route
+
+    conn = SimpleNamespace(execute=lambda *_: None)
+    monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(route, "get_shared_engine",
+                        lambda _config: SimpleNamespace(connect=lambda: nullcontext(conn)))
+    monkeypatch.setattr(route, "read_retro_turns", lambda *_a, **_k: {"turns": [], "truncated": False, "limit": 1})
+    monkeypatch.setattr(route, "read_retro_messages", lambda *_a, **_k: {"messages": ["m"], "messages_truncated": True})
+
+    def read(**body):
+        found = json.loads(route.task_retro_read(route.RetroRead(include_quota=False, **body)).body)
+        return found["messages"], found["messages_truncated"]
+
+    assert read(task_refs=["TASK-1"]) == (["m"], True)
+    assert read(start="2026-11-01T00:00:00Z", end="2026-11-08T00:00:00Z") == ([], False)
 
 
 def test_quota_uses_only_existing_snapshot_in_its_actual_reset_window(monkeypatch):
