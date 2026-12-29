@@ -208,10 +208,10 @@ def told_replies(engine, bot_id: str, message_ids: list[str]) -> dict[str, str]:
     if engine is None or not lines:
         return {}
     with engine.connect() as conn:
-        return dict(conn.execute(
+        return {line: tells for line, tells in conn.execute(
             text("SELECT id, tells_message_id FROM messages WHERE bot_id = :partition AND id = ANY(:ids) "
                  "AND tells_message_id IS NOT NULL"),
-            {"partition": sanitize_table_name(bot_id), "ids": lines}).tuples().all())
+            {"partition": sanitize_table_name(bot_id), "ids": lines})}
 
 
 def add_call_lines(messages, engine, *, bot_id: str, session_id: str | None, user_prompt: str | None):
