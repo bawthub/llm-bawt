@@ -6,8 +6,9 @@ the ticket once, when that message arrives, and stores the result as the request
 ``call_handover``, so a message that waits behind a running turn keeps it. The
 words are stored untouched; the note rides the outbound copy.
 
-Until then the new bot isn't asked for anything: the call itself says it is there
-(:func:`pickup_line`, TASK-4754), so a busy bot answers at once and works on.
+Until then the new bot isn't asked for anything: the call itself says who is on now
+(:func:`pickup_line`, TASK-4754), so nobody waits for a busy bot. That line is the call's:
+it is never kept as the bot's message, and the note tells the bot what was said.
 
 A ticket made for a private bot on either side is bare: no sender and no note.
 """
@@ -38,6 +39,8 @@ class CallHandover(BaseModel):
 
     from_name: str | None = None
     note: str | None = None
+    # What the call itself said when the bot came on (TASK-4754).
+    pickup: str | None = None
 
 
 @dataclass(frozen=True)
@@ -210,7 +213,7 @@ def user_asked_for(engine: Any, bot_id: str, trigger: str, to_bot: str) -> bool:
 
 
 def pickup_line(bot_id: str, name: str | None, *, busy: bool) -> str:
-    """What the call says in the new bot's voice the moment it is moved there."""
+    """What the call says about the new bot the moment it is moved there."""
     from ..prompts.text import prompt_text
 
     return prompt_text(PICKUP_BUSY_KEY if busy else PICKUP_KEY, bot_id, {"bot": name or bot_id}).strip()
@@ -219,13 +222,15 @@ def pickup_line(bot_id: str, name: str | None, *, busy: bool) -> str:
 def apply_ticket(request: Any, *, bot_id: str, user_id: str) -> None:
     """Open the request's ticket onto it. The caller's words go through without a valid one."""
     token, request.call_handover_ticket = request.call_handover_ticket, None
+    said, request.call_pickup_said = request.call_pickup_said, None
     if not token:
         return
     ticket = HandoverTicket.open(token, to_bot=bot_id, user_id=user_id)
     if ticket is None:
         logger.warning("call handover ticket for %s was not valid", bot_id)
         return
-    request.call_handover = CallHandover(from_name=ticket.from_name, note=ticket.note)
+    request.call_handover = CallHandover(from_name=ticket.from_name, note=ticket.note,
+                                         pickup=clean_note(said))
 
 
 def with_handover_note(handover: Any, bot_id: str, suffix: str | None) -> str | None:
@@ -240,5 +245,6 @@ def with_handover_note(handover: Any, bot_id: str, suffix: str | None) -> str | 
     told = CallHandover.model_validate(handover)
     if not told.from_name:
         return suffix
-    note = prompt_text(NOTE_KEY, bot_id, {"from_bot": told.from_name, "note": told.note or "(no note)"})
+    note = prompt_text(NOTE_KEY, bot_id, {
+        "from_bot": told.from_name, "pickup": told.pickup or "(nothing yet)", "note": told.note or "(no note)"})
     return "\n\n".join(filter(None, [suffix, note]))

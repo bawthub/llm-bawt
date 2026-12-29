@@ -154,6 +154,7 @@ class ChatCompletionRequest(BaseModel):
         description="Server-owned persisted MCP result delivered on a continuation turn.",
     )
     call_handover_ticket: str | None = Field(default=None, description="TASK-4241: the signed ticket a live call carries to the bot it was moved to, sent with the caller's first words to that bot.")
+    call_pickup_said: str | None = Field(default=None, description="TASK-4754: what the call itself said when that bot came on, sent with the ticket.")
     # Not excluded: a queued request must keep it. drop_server_fields clears a caller's.
     call_handover: CallHandover | None = Field(default=None, description="Server-owned: the opened ticket (set by the chat route, not by callers).")
     # TASK-214: animations + avatar visibility now flow on each request.

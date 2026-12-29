@@ -50,7 +50,7 @@ async def options():
 
 @options_router.get("/v1/bots/{bot_id}/call-pickup")
 def call_pickup(bot_id: str):
-    """The line a call moved to this bot speaks in its voice, by whether it is in a turn."""
+    """What a call says when it is moved to this bot, by whether the bot is in a turn."""
     service = get_service()
     slug = bot_id.strip().lower()
     require_known_bot(slug, service.config)
