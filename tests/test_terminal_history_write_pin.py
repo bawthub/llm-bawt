@@ -19,6 +19,7 @@ def service(*, explicit=None):
     bawt = ServiceLLMBawt.__new__(ServiceLLMBawt)
     bawt.config, bawt.bot_id, bawt.user_id = SimpleNamespace(), "helper", "operator"
     bawt._session_id_override = explicit
+    bawt.model_definition = {"type": "openai"}
     history = [
         Message(role="user", content="unsummarized prior-session context"),
         Message(role="assistant", content="current-session context"),
@@ -40,6 +41,17 @@ def test_continuous_protocol_turn_reads_continuous_pool_and_only_pins_user_write
     bawt.invalidate_history_cache.assert_not_called()
     assert bawt.history_manager.add_message.call_args.kwargs["session_id"] == "bound-session"
     assert bawt._session_id_override is None
+
+
+@pytest.mark.parametrize("model_type", ["agent_backend", "claude-code"])
+def test_an_agent_turn_reads_no_history_and_still_saves_the_message(model_type):
+    # TASK-4671: it is sent none of it, and the read held up every reply.
+    bawt, _ = service()
+    bawt.model_definition = {"type": model_type}
+    bawt.prepare_messages_for_query("continue", history_write_session_id="bound-session")
+    bawt._refresh_history_if_stale.assert_not_called()
+    bawt.history_manager.load_history.assert_not_called()
+    assert bawt.history_manager.add_message.call_args.kwargs["session_id"] == "bound-session"
 
 
 def test_explicit_selection_keeps_its_scoped_read_and_the_same_pinned_write():

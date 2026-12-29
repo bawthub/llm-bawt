@@ -11,6 +11,10 @@ from ..utils.commit_wake import WAKE_CHANNEL, hub_of
 from .gate_change_republisher import IDLE_WAIT_SECONDS, RECONNECT_SECONDS, GateChangeWaiter
 from ..utils.background_loops import this_loop
 
+#: TASK-4671: the hub's loops all query the database at once. They wait this
+#: long, so a new turn is claimed first and a burst of commits is one wake.
+HUB_DELAY_SECONDS = 0.15
+
 
 async def run_commit_wake_listener(service: Any, engine: Any, *, waiter_factory=None) -> str:
     """LISTEN on :data:`WAKE_CHANNEL`; wake the hub and dispatcher on each notify."""
@@ -23,9 +27,19 @@ async def run_commit_wake_listener(service: Any, engine: Any, *, waiter_factory=
     stop = threading.Event()
     listener = ThreadPoolExecutor(1, thread_name_prefix="commit-wake")
 
-    def wake_all() -> None:
+    loop = asyncio.get_running_loop()
+    pending: asyncio.TimerHandle | None = None
+
+    def fire_hub() -> None:
+        nonlocal pending
+        pending = None
         hub.fire()
+
+    def wake_all() -> None:
+        nonlocal pending
         service.dispatcher.wake()
+        if pending is None:
+            pending = loop.call_later(HUB_DELAY_SECONDS, fire_hub)
 
     try:
         while True:
@@ -43,6 +57,8 @@ async def run_commit_wake_listener(service: Any, engine: Any, *, waiter_factory=
                 waiter.close()
                 await asyncio.sleep(RECONNECT_SECONDS)
     finally:
+        if pending is not None:
+            pending.cancel()
         stop.set()
         listener.shutdown(wait=False)
         waiter.close()

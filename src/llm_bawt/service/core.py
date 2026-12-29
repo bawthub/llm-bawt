@@ -714,7 +714,9 @@ class ServiceLLMBawt(BaseLLMBawt):
         elif _thread_override:
             self._persistence().load_history(self.history_manager, _thread_override)
             self.invalidate_history_cache()
-        else:
+        elif self._prompt_bot_type != "agent":
+            # An agent keeps its own transcript and is sent none of this; a new
+            # session's seed reads its own history (history_seed).
             # Refresh from DB only when stale to reduce per-turn read pressure.
             # Set HISTORY_RELOAD_TTL_SECONDS=0 to force legacy "reload every request".
             self._refresh_history_if_stale()
