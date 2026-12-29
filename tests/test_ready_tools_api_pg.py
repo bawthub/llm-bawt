@@ -205,8 +205,13 @@ def test_the_choices_leave_out_what_the_bot_cant_use(env):
     env.settings.set_value("bot", "chatty", "companion_memory", False)
     body = env.http.get("/v1/bots/chatty/tools").json()
     hub, docs = body["servers"]
-    assert _names(hub) == {"context_recall", "tasks_board", "web_search"}
+    assert _names(hub) == {"context_recall", "tasks_board"}
     assert body["off"]["companion_remember"] and body["off"]["working_memory_list"]
+    assert body["off"]["web_search"] == "Web search is off for this bot."
+    with env.engine.begin() as conn:
+        conn.execute(text("UPDATE bot_profiles SET uses_search = true WHERE slug = 'chatty'"))
+    searching = env.http.get("/v1/bots/chatty/tools").json()
+    assert "web_search" in _names(searching["servers"][0]) and "web_search" not in searching["off"]
     board = next(t for t in hub["tools"] if t["name"] == "tasks_board")
     assert board["title"] == "Open the task board" and board["tokens"] > 0
     assert docs["tools"][0]["title"] == "Search docs" and docs["tools"][0]["summary"] == "Search the docs."
