@@ -13,9 +13,9 @@ CALL: ContextVar[dict | None] = ContextVar("utility_usage_call", default=None)
 
 
 @contextmanager
-def capture(bot_id: str | None = None) -> Iterator[dict]:
-    """Collect provider usage reported during one utility call, made for ``bot_id`` if any."""
-    box: dict = {"bot_id": bot_id}
+def capture(bot_id: str | None = None, job: str | None = None) -> Iterator[dict]:
+    """Collect provider usage reported during one utility call: ``job``'s, made for ``bot_id`` if any."""
+    box: dict = {"bot_id": bot_id, "job": job}
     token = CALL.set(box)
     try:
         yield box

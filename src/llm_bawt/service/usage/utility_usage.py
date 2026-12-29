@@ -71,6 +71,11 @@ def calling_bot() -> str | None:
     return (CALL.get() or {}).get("bot_id")
 
 
+def calling_job() -> str | None:
+    """The job the open call does, as its usage row names it."""
+    return (CALL.get() or {}).get("job")
+
+
 def _text_chars(messages: Any) -> int:
     return sum(len(str(getattr(m, "content", "") or "")) for m in messages or [])
 
@@ -88,7 +93,7 @@ def job_call(job: str, model: str | None, messages: Any, bot_id: str | None = No
         return
     start = time.perf_counter()
     outcome = "ok"
-    with capture(bot_id) as box:
+    with capture(bot_id, job) as box:
         try:
             yield box
         except BaseException as error:
