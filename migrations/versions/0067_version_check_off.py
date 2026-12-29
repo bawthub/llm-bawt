@@ -4,8 +4,8 @@ It asks PyPI and GitHub, and only helps whoever upgrades the agent tools. It was
 because every install started with it on. One that names the bot to give the upgrade
 task to was set up on purpose and stays on.
 
-Revision ID: 0066_version_check_off
-Revises: 0065_told_replies
+Revision ID: 0067_version_check_off
+Revises: 0066_portrait_undo
 Create Date: 2026-12-29
 """
 
@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0066_version_check_off"
-down_revision = "0065_told_replies"
+revision = "0067_version_check_off"
+down_revision = "0066_portrait_undo"
 branch_labels = None
 depends_on = None
 
