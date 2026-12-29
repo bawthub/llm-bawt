@@ -700,6 +700,34 @@ def test_a_finished_card_nobody_could_be_told_of_is_tried_again(chain, monkeypat
     assert pending == 0
 
 
+def test_a_notice_for_an_earlier_review_entry_is_dropped_and_the_new_one_told(chain):
+    from llm_bawt.task_chain.review_notice import drop_stale_reviews
+
+    chain.card(status="REVIEW", statusSince="2026-01-01T00:00:00.000Z", coordinatorBotId=chain.lead, response="First.")
+    chain.checker.run_pass()
+    chain.card(status="REVIEW", statusSince="2026-01-03T00:00:00.000Z", coordinatorBotId=chain.lead, response="Second.")
+    assert len(drop_stale_reviews(chain.checker.deliveries, chain.lead, fetch=chain.checker.fetch)) == 1
+    chain.checker.run_pass()
+    assert drop_stale_reviews(chain.checker.deliveries, chain.lead, fetch=chain.checker.fetch) == []
+    [notice] = _told(chain)
+    assert _facts(notice)["response"] == "Second."
+
+
+def test_a_coordinator_named_while_the_fallback_runs_keeps_the_card(chain):
+    _no_coordinators(chain)
+    row = chain.card(status="REVIEW", statusSince="2026-01-01T00:00:00.000Z")
+    fetch = chain.checker.fetch
+
+    def fetch_then_named(ref):
+        found = fetch(ref)
+        chain.latest[ref] = {**row, "coordinatorBotId": chain.lead}
+        return found
+
+    chain.checker.fetch = fetch_then_named
+    chain.checker.run_pass()
+    assert chain.latest[chain.short]["status"] == "REVIEW"
+
+
 def test_a_new_coordinator_is_told_and_the_old_ones_notice_is_dropped(chain):
     from llm_bawt.task_chain.review_notice import drop_stale_reviews
 

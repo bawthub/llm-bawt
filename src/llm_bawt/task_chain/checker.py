@@ -317,7 +317,8 @@ class ChainChecker:
         notices.tell_asked(full)
         links = full.get("checkLinks") or [{"label": "Finished work", "path": f"/tasks/board?taskModal={key}",
                                             "steps": ["Read what the bot did, then close the card or send it back."]}]
-        self.patch(key, {"status": "NEEDS_USER", "checkLinks": links}, {"status": "REVIEW"})
+        self.patch(key, {"status": "NEEDS_USER", "checkLinks": links},
+                   {"status": "REVIEW", "coordinatorBotId": full.get("coordinatorBotId")})
 
     # -- judging ---------------------------------------------------------------------
 

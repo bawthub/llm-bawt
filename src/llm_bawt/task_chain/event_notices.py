@@ -55,7 +55,8 @@ def untouched_rows(store, target: str, kind: str) -> list[Mapping[str, Any]]:
     params = _queued_params(target, kind)
     with store.engine.connect() as conn:
         rows = conn.execute(text(
-            f"SELECT d.id, d.task_id, d.message FROM inter_bot_deliveries d"
+            "SELECT d.id, d.task_id, d.message, d.metadata_json->'task_chain'->>'entry' AS entry"
+            " FROM inter_bot_deliveries d"
             f" WHERE d.target_bot_id = :bot AND {_UNTOUCHED} ORDER BY d.ordinal"), params).mappings().all()
     if not rows or not peek_target(store.engine, params["bot"], exclude_turn_id=None).idle:
         return []

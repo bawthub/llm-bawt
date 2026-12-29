@@ -200,11 +200,12 @@ class ReviewNotices:
         self.announce = announce
 
     def _send(self, bot: str, prompt_key: str, facts: dict, waiting: Waiting | None, *,
-              key: str, kind: str) -> DeliveryRecord:
+              key: str, kind: str, entry: str | None = None) -> DeliveryRecord:
         record, _ = send_system_notice(
             self.store, bot, with_facts(prompt_text(prompt_key, bot), facts), key=key, kind=kind,
             user=waiting.person if waiting else None, task_id=facts["task"],
-            metadata={"task_chain": {"kind": kind, **({"handoff": waiting.handoff} if waiting else {})}},
+            metadata={"task_chain": {"kind": kind, **({"handoff": waiting.handoff} if waiting else {}),
+                                     **({"entry": entry} if entry else {})}},
             announce=self.announce)
         return record
 
@@ -243,7 +244,7 @@ class ReviewNotices:
             return None
         waiting = person_waiting(self.store.engine, full, self.protected)
         return self._send(coordinator(card), prompts.REVIEW_KEY, _facts(full, waiting, self.reviews(card_key(card))),
-                          waiting, key=key, kind=REVIEW_KIND)
+                          waiting, key=key, kind=REVIEW_KIND, entry=full.get("statusSince"))
 
     def finished(self, card: dict | None, ref: str, bot: str, holders: list[str],
                  pick: Callable[[list[str]], str | None]) -> DeliveryRecord | None:
@@ -283,7 +284,7 @@ class ReviewNotices:
                 "id": waiting.handoff, "ref": card_key(card), "handed_at": waiting.handed_at}).scalar())
 
 
-def _stale_reason(card: dict | None, bot: str, facts: Mapping[str, Any]) -> str | None:
+def _stale_reason(card: dict | None, bot: str, facts: Mapping[str, Any], entry: str | None) -> str | None:
     """Why ``bot`` no longer needs the notice; None to keep it, or when the card can't be read."""
     if card is None or facts.get("status") != "REVIEW":
         return None
@@ -291,7 +292,10 @@ def _stale_reason(card: dict | None, bot: str, facts: Mapping[str, Any]) -> str 
     if card.get("archivedAt"):
         return f"{ref} is archived"
     if status == "REVIEW":
-        return None if now == bot else f"{now or 'nobody'} coordinates {ref} now"
+        if now != bot:
+            return f"{now or 'nobody'} coordinates {ref} now"
+        # Sent back and finished again: that entry gets a notice of its own.
+        return f"{ref} entered REVIEW again since" if entry and entry != card.get("statusSince") else None
     # Closed or passed on, but the person who asked may still be waiting to hear.
     return None if facts.get("asked_by") and status in FINISHED else f"{ref} is {status}, no longer in REVIEW"
 
@@ -308,7 +312,7 @@ def drop_stale_reviews(store, target: str, *, fetch: Callable[[str], dict | None
             drops.append((row, f"{NOT_NEEDED_PREFIX} a later review notice for {ref} is queued"))
             continue
         cards[ref] = (fetch or fetch_task)(ref)
-        reason = _stale_reason(cards[ref], target.strip().lower(), read_facts(row["message"]))
+        reason = _stale_reason(cards[ref], target.strip().lower(), read_facts(row["message"]), row["entry"])
         if reason:
             drops.append((row, f"{NOT_NEEDED_PREFIX} {reason}"))
     return cancel_untouched(store, target, REVIEW_KIND, drops)
