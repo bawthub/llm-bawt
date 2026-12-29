@@ -105,9 +105,14 @@ _ASSIGNING_TURN = text(f"""
 # Everything the worker said on the card since it was handed over: the turn that
 # closes a card often says only that, after an earlier one gave the answer. What
 # it said to anyone but the person who asked stays with them (TASK-4689).
-_ANSWER = text("""
-    SELECT string_agg(btrim(response_text), E'\\n\\n' ORDER BY created_at) FROM turn_logs
-    WHERE id = ANY(:turns) AND user_id = :person AND btrim(response_text) <> ''
+# ``after_tools`` is where in the reply its last tool call sat, in UTF-16 units; a
+# subagent's calls don't split the worker's own text.
+_REPLIES = text("""
+    SELECT t.response_text, (SELECT max(c.text_offset) FROM tool_call_records c
+                             WHERE c.turn_id = t.id AND c.parent_tool_use_id IS NULL) AS after_tools
+    FROM turn_logs t
+    WHERE t.id = ANY(:turns) AND t.user_id = :person AND btrim(t.response_text) <> ''
+    ORDER BY t.created_at
 """)
 
 # Whether a notice about this handoff was already sent, to whichever bot.
@@ -124,6 +129,16 @@ _REVIEW_NOTICES = text("""
     WHERE sender_bot_id = 'system' AND created_at >= CAST(:since AS timestamptz) AND message_kind = :kind
       AND task_id = ANY(:refs)
 """)
+
+
+def final_message(reply: str, after_tools: int | None) -> str:
+    """What a reply says after its last tool call, without the progress lines before it.
+
+    The whole reply when nothing follows that call, so a result is never lost.
+    """
+    raw = reply.encode("utf-16-le", errors="surrogatepass")
+    final = raw[(after_tools or 0) * 2:].decode("utf-16-le", errors="surrogatepass")
+    return final.strip() or reply.strip()
 
 
 @dataclass(frozen=True)
@@ -164,8 +179,9 @@ def person_waiting(engine, card: Mapping[str, Any], protected: Callable[[str], b
         if conn.execute(_REPORTED, {**asker, "finished": list(FINISHED),
                                     "last_turn": turns[0].started_at if turns else None}).scalar():
             return None
-        answer = conn.execute(_ANSWER, {"turns": [t.turn_id for t in turns], "person": row["person"]}).scalar()
-    return Waiting(handoff=row["id"], person=row["person"], asked=asked, answer=answer or "",
+        replies = conn.execute(_REPLIES, {"turns": [t.turn_id for t in turns], "person": row["person"]}).all()
+    return Waiting(handoff=row["id"], person=row["person"], asked=asked,
+                   answer="\n\n".join(final_message(*reply) for reply in replies),
                    handed_at=row["created_at"])
 
 
