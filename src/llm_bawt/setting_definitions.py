@@ -1077,6 +1077,16 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         label="BawtHub tools offered",
         help="The only BawtHub tools a chat bot is offered. Unset offers all of them; an empty list offers none.",
     ),
+    # TASK-4751: read at each spoken message, by service/narration.
+    "narrator_model": SettingDefinition(
+        key="narrator_model",
+        type="str",
+        default=None,  # unset: the call speaks the reply itself
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Narrator model",
+        help="Fast model that writes what this bot says aloud on a call while it works. Unset, Narrator is off.",
+    ),
     # TASK-4246: read when a call starts, by calls/live_voice and the voice backend.
     "live_voice_model": SettingDefinition(
         key="live_voice_model",

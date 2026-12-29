@@ -11,6 +11,7 @@ from agent_bridge.steer_contract import PROOF_USER_CANCEL
 
 from ..default_user import request_user_id
 from ..delivery.steer_fence import USER_CANCELLED
+from ..narrator.events import Event, StepEnded, StepStarted, StepWriting
 from .delivery_reply import resolve_delivery_reply
 from ..statuses import DELIVERY_REPLY_PENDING, TURN_SUCCEEDED
 
@@ -216,6 +217,22 @@ def tool_step(event: dict, *, turn_id: str, bot_id: str, user_id: str) -> str | 
     return f"{name}: {words}"[:_STEP_CHARS] if words else name
 
 
+def narrated_step(event: dict, *, turn_id: str, bot_id: str, user_id: str) -> Event | None:
+    """The bot's own step in this turn as our Narrator hears of it (TASK-4751):
+    from the moment the call is being written until it ended or failed."""
+    if (event.get("_type") != "tool_event" or event.get("parent_tool_use_id") or not event.get("call_id")
+            or (event.get("turn_id"), event.get("bot_id"), event.get("user_id")) != (turn_id, bot_id, user_id)):
+        return None
+    step = str(event["call_id"])
+    if event.get("event") == "tool_end":
+        return StepEnded(step, "failed" if event.get("is_error") else None)
+    if event.get("event") != "tool_start":
+        return None
+    given = event.get("arguments")
+    kind = StepWriting if event.get("pending") else StepStarted
+    return kind(step, str(event.get("tool_name") or "a tool"), given if isinstance(given, dict) else {})
+
+
 async def _joined_silently(deliveries: Any, event: dict, own_message_id: str) -> bool:
     """Whether a message that no call speaks for just joined the turn (TASK-3865).
 
@@ -269,7 +286,8 @@ def _unspoken_remainder(text: str, spoken: str) -> str | None:
 async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: Any,
                              *, deadline: float,
                              on_text: Callable[[str], None] | None = None,
-                             on_step: Callable[[str], None] | None = None) -> VoiceReply | None:
+                             on_step: Callable[[str], None] | None = None,
+                             on_narrated_step: Callable[[Event], None] | None = None) -> VoiceReply | None:
     """Wait for durable identity, then consume the cursor claimed BEFORE admission.
 
     Lifecycle may precede delivery settlement; Redis retains those events while
@@ -291,6 +309,8 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
     def on_event(event: dict, turn_id: str) -> None:
         if on_step and (doing := tool_step(event, turn_id=turn_id, bot_id=bot, user_id=user)):
             on_step(doing)
+        if on_narrated_step and (step := narrated_step(event, turn_id=turn_id, bot_id=bot, user_id=user)):
+            on_narrated_step(step)
 
     fresh: FreshTurnText | None = None
     step: VoiceStep | None = None

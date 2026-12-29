@@ -218,6 +218,16 @@ class Narrator:
         self._hold_until = now + min(MAX_HOLD_SEC, 2.0 ** (self._failures - 1))
 
     @property
+    def finished(self) -> bool:
+        """Nothing is left to say of what has happened so far."""
+        return self._out is None and not self._heard_due and not self._ready_reply()
+
+    def rest(self) -> str:
+        """What is still untold of a finished reply, as written, for a model that stays away."""
+        text, self._reply, self._heard_due = plain(self._ready_reply()).strip(), "", False
+        return text
+
+    @property
     def free_at(self) -> float:
         """When the line being spoken ends."""
         return self._quiet_from
