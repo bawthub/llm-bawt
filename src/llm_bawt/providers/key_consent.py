@@ -5,7 +5,9 @@ admin who sent a message; if the message asks for a key to be added,
 :func:`note_message` keeps a row for it. :func:`claim` spends that row for the
 turn the message started or joined. Everything else gets the card: a bot's
 delivery, a schedule, an automatic continuation, a turn anyone but that admin
-wrote in, and a turn that has read a web page, email or other outside content.
+wrote in, a turn that has read a web page, email or other outside content, and
+a turn that used any tool a key doesn't need (the Claude bridge vouches for
+that, ``claude_code_bridge.key_steps``; other harnesses can't, so they get the card).
 """
 
 from __future__ import annotations
@@ -26,21 +28,47 @@ logger = logging.getLogger(__name__)
 # Longer than this it is a pasted document or a brief, not "put the key in".
 MAX_WORDS_CHARS = 600
 _QUOTED = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`|^[ \t]*>.*$", re.DOTALL | re.MULTILINE)
-_KEY = re.compile(r"\b(?:key|keys|secret|token|credential|credentials)\b")
-_VERB = r"(?:add|put|set|use|save|store|enter|connect|update|insert|paste|install|plug|stick|drop)"
-_ADD = re.compile(rf"\b{_VERB}\b")
-_NOT_ADD = re.compile(rf"\b(?:\w+n't|dont|cannot|never|not|without|stop)\s+(?:\w+\s+){{0,3}}?{_VERB}\b")
 # Names people use for the same provider.
 _SAME = ({"anthropic", "claude"}, {"openai", "chatgpt", "codex"}, {"xai", "grok"}, {"kimi", "moonshot"},
          {"zai", "glm"}, {"openrouter"}, {"brave"}, {"tavily"}, {"gemini", "google"})
 
 
+# The request itself, as a closed form: words outside it get the card, which
+# costs a tap, where a wrong guess would change what the whole install pays with.
+_KEY = re.compile(r"\b(?:key|token)\b")
+_HOLD = re.compile(r"\b(?:\w+n't|dont|cant|wont|cannot|not?|never|without|stop|hold|wait|if|unless|until|till|when|once"
+                   r"|before|after|later|soon|tomorrow|tonight|next|instead|should|would have|example)\b")
+_NAMED = r"(?:as|named|called)"
+_QUOTED_NAME = re.compile(rf"\b({_NAMED}) [\"\u201c]([\w .'-]{{1,50}})[\"\u201d]")
+_PROVIDER = "|".join(sorted({name for group in _SAME for name in group} | {"x.ai", "z.ai"}))
+_POLITE = r"(?:can|could|will|would) you please"
+_LEAD = (rf"(?:(?:ok|okay|yes|yeah|sure|hi|hey|thanks|please|just|now|then|so|and|go ahead and|i (?:want|need) you to"
+         rf"|{_POLITE}|you (?:already )?have (?:the|my|that) (?:api )?key)[ ,]+)*")
+_WHICH = rf"(?:the|my|our|that|this|a|an|new|other|same|api|{_PROVIDER})"
+_WHERE = rf"(?:in|into|there|here|to|under|for|on|now|please|thanks|the|my|our|settings|models|provider|account|\d+|{_PROVIDER})"
+_REQUEST = re.compile(
+    rf"{_LEAD}(?:add|put|enter|connect|insert|paste|install|plug)(?: in)?"
+    rf" (?:it|that|this|(?:{_WHICH} )+(?:key|token))"
+    rf"(?:[ ,]+{_WHERE})*"
+    rf"(?: {_NAMED} (?!(?:a|an|the|i|you|we|it|per)\b)[\w'-]+(?: [\w'-]+){{0,2}})?(?:[ ,]+(?:please|now|thanks))*")
+
+
 def asks_to_add_key(said: str) -> bool:
-    """Whether these words, quotes and code aside, ask for an API key to be put in."""
+    """Whether these words, quotes and code aside, plainly tell the bot to put an API key in.
+
+    One sentence must be the request and nothing in the message may ask,
+    refuse, quote or put it off.
+    """
     if len(said) > MAX_WORDS_CHARS:
         return False
     words = _QUOTED.sub(" ", said).casefold().replace("\u2019", "'")
-    return bool(_KEY.search(words) and _ADD.search(words) and not _NOT_ADD.search(words))
+    words = _QUOTED_NAME.sub(r"\1 \2", words)
+    if not _KEY.search(words) or _HOLD.search(words) or re.search("[\"\u201c\u201d]", words):
+        return False
+    sentences = [" ".join(part.split()) for part in re.findall(r"(?:[^.!?;\n]|[.](?=\w))+[.!?;]*", words)]
+    if any("?" in one and not re.match(_POLITE, one) for one in sentences):
+        return False
+    return any(_REQUEST.fullmatch(one.rstrip(".!?; ")) for one in sentences)
 
 
 def names_another_provider(said: str, provider_id: str) -> bool:

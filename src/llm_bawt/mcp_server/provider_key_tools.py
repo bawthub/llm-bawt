@@ -54,7 +54,9 @@ def consent(arguments: dict[str, Any], caller: dict[str, Any]) -> str | None:
     from ..utils.db import get_shared_engine
 
     planned = arguments["planned"]
-    if planned["action"] != "add":
+    # Any other tool may have read something (a page through the shell, an email)
+    # that told the bot which key to use, so then a person looks at the card.
+    if planned["action"] != "add" or not caller["only_key_steps"]:
         return None
     return key_consent.claim(get_shared_engine(config), ContentTurn(
         caller["bot_id"], caller["user_id"], caller["turn_id"], caller["trigger_message_id"]), planned["provider_id"])
@@ -73,8 +75,9 @@ def give_back(request: str) -> None:
     access=Access.NOT_HISTORY,
     description=(
         "Add, replace, rename or remove a provider's API key (Settings > Models) with a key you already have. "
-        "secret: the name of a stored secret, never the key; from a vault, run command | bawt-secret --share. "
-        "Asked by an admin in this very message, an add is done at once; anything else shows an Approve card. "
+        "secret: a stored secret's name, never the key; from a vault: command | bawt-secret --share. "
+        "An add an admin's message plainly asks for is done at once if you use no other tool first, "
+        "else on an Approve card. "
         "You don't have the key? secret_request with provider."
     ),
 )

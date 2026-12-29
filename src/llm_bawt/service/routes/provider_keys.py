@@ -39,6 +39,7 @@ from .providers import (
 )
 
 logger = logging.getLogger(__name__)
+_CHANGED = "The key changed since this was asked for, so nothing was done. Ask again"
 
 router = APIRouter()
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -179,7 +180,7 @@ async def add_key(provider_id: str, request: Request, response: Response, bot_id
 async def _add_key(provider_id: str, name: str, key: str, raw_credits: Any = None) -> dict[str, Any]:
     from ..usage import credential_saved
 
-    first = _key_adapter_or_404(provider_id)
+    first = await run_in_threadpool(_key_adapter_or_404, provider_id)
     if api_key_provider(provider_id)[1] != 1:
         raise _refuse(404, f"Add keys to {api_key_provider(provider_id)[0]}")
     credits = await run_in_threadpool(_checked_credits, first, raw_credits)
@@ -205,8 +206,7 @@ async def _add_key(provider_id: str, name: str, key: str, raw_credits: Any = Non
 
 def _rename(adapter: ApiKeyAdapter, name: str) -> ConnectionRecord:
     base = api_key_provider(adapter.id)[0]
-    with _catalog_engine().begin() as conn:
-        key_accounts.lock_keys(conn, base)
+    with key_accounts.writing(adapter.store, adapter.id) as conn:
         record = adapter.store.load(adapter.id, connection=conn)
         if record is None or key_accounts.is_removed(record):
             raise _refuse(404, "This key isn't connected")
@@ -227,7 +227,7 @@ async def _rename_key(provider_id: str, name: str) -> dict[str, Any]:
     from ..usage import _connection_adapters
     from .usage import _published_report
 
-    adapter = _key_adapter_or_404(provider_id)
+    adapter = await run_in_threadpool(_key_adapter_or_404, provider_id)
     try:
         record = await run_in_threadpool(_rename, adapter, name)
     except key_accounts.KeyNameError as error:
@@ -335,7 +335,7 @@ async def change_key(request: Request, response: Response):
                                  key_name=body.key_name, new_name=body.new_name, secret=body.secret)
         key, version = (key_changes.stored_key(engine, body.secret) if "new_key" in again else ("", None))
         if again != body.planned or again.get("new_key") != version:
-            raise _refuse(409, "The key changed since this was asked for, so nothing was done. Ask again")
+            raise _refuse(409, _CHANGED)
         return key
 
     try:
@@ -348,7 +348,11 @@ async def change_key(request: Request, response: Response):
         method={"rename": "PATCH", "remove": "DELETE"}.get(body.action, "POST"),
         path=f"/v1/providers/{planned['key_id'] or planned['provider_id']}/key")
     try:
-        done = await _make_change(planned, key)
+        # The check above can be seconds old by the time the key is written.
+        with key_accounts.only_if(planned["key_id"], lambda record: key_changes.is_planned(planned, record)):
+            done = await _make_change(planned, key)
+    except key_accounts.KeyChanged:
+        raise _refuse(409, _CHANGED) from None
     except HTTPException as error:
         detail = str(error.detail)
         # A provider's own words could repeat what it was sent.

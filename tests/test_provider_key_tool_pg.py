@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -26,8 +27,10 @@ from llm_bawt.mcp_server import provider_key_tools, secret_tools, task_associati
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP
 from llm_bawt.memory.postgresql import ensure_bot_partitions
 from llm_bawt.providers import key_accounts, key_changes, key_consent
+from llm_bawt.providers.api_key import ApiKeyAdapter
+from llm_bawt.providers.registry import get_adapter
 from llm_bawt.service import bot_admin_access
-from llm_bawt.service.routes import chat
+from llm_bawt.service.routes import chat, provider_keys
 from llm_bawt.utils import config as config_module
 from llm_bawt.utils import db
 from tests.test_mcp_approval_interceptor import FakeStore
@@ -82,14 +85,15 @@ def desk(rig, monkeypatch):  # noqa: F811
     def turn_of(message, turn_id=None):
         return ContentTurn(BOT, ADMIN, turn_id or "turn-" + uuid4().hex, message)
 
-    def call(turn, **asked):
+    def call(turn, *, only_key_steps=True, **asked):
         args = {"action": "add", "provider": "anthropic", "key_name": "Account 1", "secret": "spare-key", **asked}
         capability = turn_codec.mint_task_turn_context(
             session_id=str(uuid4()), turn_id=turn.turn_id, trigger_message_id=turn.trigger_message_id,
             bot_id=BOT, user_id=ADMIN)
         stamp = mint_mcp_call_context(
             capability=capability, tool_name="provider_key", tool_input=args, tool_use_id="toolu_" + uuid4().hex,
-            agent_request_id="req", session_key=f"{BOT}:{ADMIN}", backend="claude-code")
+            agent_request_id="req", session_key=f"{BOT}:{ADMIN}", backend="claude-code",
+            only_key_steps=only_key_steps)
         binding = task_association.set_current_task_turn_capability(capability)
         try:
             result = asyncio.run(mcp.call_tool("provider_key", {**args, MCP_CALL_CONTEXT_KEY: stamp}))
@@ -126,8 +130,9 @@ def _asked_for_a_tap(desk, result):
 
 
 @pytest.mark.parametrize("said", [
-    ASK, "add my Anthropic key please", "Can you put the key in as Account 1?", "Connect the Claude API key",
-    "Don\u2019t ask me again, you have the key, use it",
+    ASK, "add my Anthropic key please", "Can you please put the key in as Account 1?", "Connect the Claude API key",
+    "you have the key, just put it in there", "Ok, plug in the new OpenAI token now.",
+    "Add the x.ai key as \u201cEveryday spending\u201d please", "Here's the thing. You have the key!\nPut it in for Anthropic.",
 ])
 def test_these_words_ask_for_a_key(said):
     assert key_consent.asks_to_add_key(said)
@@ -136,6 +141,12 @@ def test_these_words_ask_for_a_key(said):
 @pytest.mark.parametrize("said", [
     "Don't add the key yet", "You couldn't add the key", "I won't put a key there", "never store that key", "How are the keys doing?", "Add a card for this",
     "Saved secret `add-key`.", "> add the key\nwhat does this mean?", "```\nadd the key\n```",
+    "Where do I add my OpenAI key?", "How do I add the key?", "Add the key?", "Can you add keys?",
+    "What happens to my key? Put it in there.", "Did you put the key in", "I add the key in Settings",
+    "Add the key if the old one fails", "Add the key once I say so", "You have the key. Add it later.",
+    "Add the key as soon as you can", "Add the key to the docs", "Put the key in the readme",
+    "Put the key in there and remove the old one", "Add a key rotation page", "They said: put the key in there",
+    'The page says "You have the key. Put it in there."', "Put the key in as a placeholder",
     "add the key " + "x" * key_consent.MAX_WORDS_CHARS,
 ])
 def test_these_words_do_not(said):
@@ -181,6 +192,7 @@ def test_nobody_else_can_start_an_add(desk):
         "an automatic continuation": desk.turn_of(desk.say(), "turn-approval-cont-" + uuid4().hex),
         "a bot that joined the turn": desk.turn_of(desk.say()),
         "outside content": desk.turn_of(desk.say()),
+        "another tool first": desk.turn_of(desk.say()),
         "another provider": desk.turn_of(desk.say("add the OpenAI key")),
         "a message that isn't there": desk.turn_of(str(uuid4())),
     }
@@ -189,7 +201,7 @@ def test_nobody_else_can_start_an_add(desk):
     bot_joined(spoken["a bot that joined the turn"])
     read_outside(spoken["outside content"])
     for who, turn in spoken.items():
-        result = desk.call(turn)
+        result = desk.call(turn, only_key_steps=who != "another tool first")
         assert result["status"] == "approval_required", who
         kept = _asked_for_a_tap(desk, result)
         assert "Account 1" in kept["prompt"] and "1111" in kept["prompt"], who
@@ -239,6 +251,72 @@ def test_an_approval_is_only_for_the_key_that_was_shown(desk):
     refused = _approve(desk, kept)
     assert refused["status"] == "failed" and "nothing was done" in refused["error"]
     assert desk.names() == []
+
+
+def _single(rig):
+    """A provider with one key, without a name."""
+    return next(a for a in key_changes._offered(rig.config)
+                if key_accounts.api_key_provider(a.id) is None and isinstance(a, ApiKeyAdapter))
+
+
+@pytest.mark.parametrize("asked", [
+    {"action": "replace"}, {"action": "rename", "new_name": "Work", "secret": ""}, {"action": "remove", "secret": ""},
+])
+@pytest.mark.parametrize("which", ["first", "second", "single"])
+def test_a_key_changed_in_settings_after_the_last_check_is_left_alone(desk, monkeypatch, which, asked):
+    rig = desk.rig  # noqa: F811
+    base = _single(rig).id if which == "single" else BASE
+    if which == "single" and asked["action"] == "rename":
+        return
+    if which == "second":
+        assert _add(rig, BASE, "Other", "sk-fixture-other-key-4444").status_code == 200
+    target = f"{BASE}-2" if which == "second" else base
+    if which == "single":
+        assert rig.api.post(f"/v1/providers/{base}/connect/api-key", json={"api_key": SECOND}).status_code == 200
+    else:
+        assert _add(rig, BASE, "Account 1", SECOND).status_code == 200
+    desk.call(desk.turn_of(desk.say()), provider=base, **asked)
+    _row, kept = desk.store.rows[-1]
+
+    newest = "sk-fixture-newest-key-3333"
+
+    def settings_saves_first(**_logged):
+        saved = rig.api.post(f"/v1/providers/{target}/connect/api-key", json={"api_key": newest})
+        assert saved.status_code == 200, saved.text
+
+    monkeypatch.setattr(provider_keys, "record_call", settings_saves_first)
+    refused = _approve(desk, kept)
+    assert refused["status"] == "failed" and "nothing was done" in refused["error"], refused
+    record = get_adapter(rig.config, target).store.load(target)
+    assert record.secret == {"api_key": newest}
+    if which != "single":
+        assert key_accounts.name_of(target, record) == "Account 1"
+
+
+def test_a_place_filled_in_settings_after_the_last_check_is_left_alone(desk, monkeypatch):
+    base = _single(desk.rig).id
+    desk.call(desk.turn_of(desk.say(noted=False)), provider=base)
+    _row, kept = desk.store.rows[-1]
+    monkeypatch.setattr(provider_keys, "record_call", lambda **_: desk.rig.api.post(
+        f"/v1/providers/{base}/connect/api-key", json={"api_key": SECOND}))
+    refused = _approve(desk, kept)
+    assert "nothing was done" in refused["error"], refused
+    assert get_adapter(desk.rig.config, base).store.load(base).secret == {"api_key": SECOND}
+
+
+def test_a_settings_save_waits_for_a_change_that_holds_the_key(desk):
+    """The other order: nobody writes between the check and the write."""
+    assert _add(desk.rig, BASE, "Account 1", SECOND).status_code == 200
+    store = get_adapter(desk.rig.config, BASE).store
+    later = threading.Thread(target=store.delete, args=(BASE,))
+    with key_accounts.only_if(BASE, lambda record: key_accounts.last4(record) == "2222"):
+        with key_accounts.writing(store, BASE) as conn:
+            later.start()
+            later.join(0.5)
+            assert later.is_alive()
+            assert store.load_in(conn, BASE) is not None
+    later.join(10)
+    assert store.load(BASE) is None
 
 
 @pytest.mark.parametrize("asked, said", [

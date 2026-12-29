@@ -374,7 +374,8 @@ class ApprovalAwareFastMCP(MCPServer):
             try:
                 bound = await asyncio.to_thread(bound_arguments, name, received, caller_context)
                 consent = CONSENTED.get(name)
-                on_failure = await asyncio.to_thread(consent, bound, caller_context) if consent else None
+                on_failure = await asyncio.to_thread(
+                    consent, bound, {**caller_context, "only_key_steps": call_context.only_key_steps}) if consent else None
                 if on_failure is not None:
                     return await self._run_consented(name, bound, context, on_failure)
                 outcome = await asyncio.to_thread(

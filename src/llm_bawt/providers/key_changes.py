@@ -68,6 +68,16 @@ def _state(record: ConnectionRecord | None) -> dict[str, Any]:
     return {"last4": key_accounts.last4(record), "connected_at": record.connected_at if record else None}
 
 
+def is_planned(planned: dict[str, Any], record: ConnectionRecord | None) -> bool:
+    """Whether a key is still the one the plan shows, or its place still free for an add."""
+    if planned["action"] == "add":
+        return record is None or record.status != STATUS_CONNECTED
+    if record is None or key_accounts.is_removed(record) or _state(record) != planned["now"]:
+        return False
+    several = api_key_provider(planned["key_id"]) is not None
+    return not several or key_accounts.name_of(planned["key_id"], record) == planned["key_name"]
+
+
 def _keys(engine: Any, adapter: ProviderAdapter) -> dict[str, tuple[str, ConnectionRecord]]:
     """The provider's keys by id, each with its name."""
     if api_key_provider(adapter.id) is None:

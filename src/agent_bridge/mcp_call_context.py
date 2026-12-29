@@ -77,17 +77,12 @@ class McpCallContext:
     backend: str
     signature: str
     version: int = MCP_CALL_CONTEXT_VERSION
+    #: The bridge saw every tool this turn used, and all of them only handle a
+    #: provider key (TASK-4695). False from a harness that can't tell.
+    only_key_steps: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "version": self.version,
-            "tool_use_id": self.tool_use_id,
-            "invocation_hash": self.invocation_hash,
-            "agent_request_id": self.agent_request_id,
-            "session_key": self.session_key,
-            "backend": self.backend,
-            "signature": self.signature,
-        }
+        return {**_unsigned_payload(self), "signature": self.signature}
 
 
 def canonical_invocation_hash(tool_name: str, tool_input: Any) -> str:
@@ -107,7 +102,7 @@ def canonical_invocation_hash(tool_name: str, tool_input: Any) -> str:
 
 
 def _unsigned_payload(context: McpCallContext) -> dict[str, Any]:
-    return {
+    payload = {
         "version": context.version,
         "tool_use_id": context.tool_use_id,
         "invocation_hash": context.invocation_hash,
@@ -115,6 +110,7 @@ def _unsigned_payload(context: McpCallContext) -> dict[str, Any]:
         "session_key": context.session_key,
         "backend": context.backend,
     }
+    return {**payload, "only_key_steps": True} if context.only_key_steps else payload
 
 
 def _signature(capability: str, payload: dict[str, Any]) -> str:
@@ -241,6 +237,7 @@ def mint_mcp_call_context(
     agent_request_id: str,
     session_key: str,
     backend: str,
+    only_key_steps: bool = False,
 ) -> dict[str, Any]:
     """Create the reserved signed input field for one exact MCP invocation."""
     tool_use_id = _required_identity(tool_use_id, "tool_use_id", max_length=128)
@@ -251,6 +248,7 @@ def mint_mcp_call_context(
         session_key=_required_identity(session_key, "session_key"),
         backend=_required_identity(backend, "backend", max_length=64),
         signature="",
+        only_key_steps=only_key_steps,
     )
     signature = _signature(capability, _unsigned_payload(context))
     return McpCallContext(
@@ -277,6 +275,7 @@ def verify_mcp_call_context(
             session_key=str(raw_context.get("session_key") or "").strip(),
             backend=str(raw_context.get("backend") or "").strip(),
             signature=str(raw_context.get("signature") or "").strip(),
+            only_key_steps=raw_context.get("only_key_steps") is True,
         )
     except (TypeError, ValueError) as error:
         raise McpCallContextError("MCP call context is malformed") from error

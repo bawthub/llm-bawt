@@ -21,6 +21,7 @@ from agent_bridge.mcp_call_context import (
 from agent_bridge.events import AgentEventKind
 from agent_bridge.bridge_prompts import bridge_prompt
 from agent_bridge.computer_lock import HELD_MESSAGE, claude_tool_allowed
+from claude_code_bridge.key_steps import KEY_TOOL, KeySteps
 from claude_code_bridge.playwright_preflight import playwright_syntax_error
 from claude_code_bridge.skill_hooks import command_gates
 from claude_code_bridge.tool_approvals import hook_denies, hook_deny
@@ -194,6 +195,7 @@ class ClaudeToolHooksMixin:
         remote_mcp: tuple[str, ...] = (),
         cli_env: dict[str, str] | None = None,
         computer_locked: bool = False,
+        key_steps: KeySteps | None = None,
     ):
         """Build the per-run PreToolUse hook bound to this turn (TASK-292).
 
@@ -208,6 +210,8 @@ class ClaudeToolHooksMixin:
         gate_env = {**os.environ, **(cli_env or {})}
 
         async def pre_tool_use(input_data, tool_use_id, context):
+            if key_steps is not None:
+                key_steps.note((input_data or {}).get("tool_name"), (input_data or {}).get("tool_input"))
             if computer_locked and not claude_tool_allowed(
                 str((input_data or {}).get("tool_name") or ""), remote_mcp,
             ):
@@ -295,6 +299,7 @@ class ClaudeToolHooksMixin:
                         agent_request_id=request_id,
                         session_key=session_key,
                         backend=self._backend_name,
+                        only_key_steps=tool_name == KEY_TOOL and key_steps is not None and key_steps.only,
                     )
                     return {
                         "hookSpecificOutput": {

@@ -250,6 +250,7 @@ class SendAttempt:
                 remote_mcp=req.remote_mcp,
                 cli_env=sdk_env,
                 computer_locked=req.computer_locked,
+                key_steps=turn.key_steps,
             ),
             post_tool_use_cb=bridge._make_post_tool_use_hook(
                 session_key=turn.session_key,

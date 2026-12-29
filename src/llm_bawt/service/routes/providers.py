@@ -38,6 +38,7 @@ from ...providers.base import (
     STATUS_CONNECTED,
     without_account,
 )
+from ...providers.key_accounts import KeyChanged
 from ...providers.ollama import AUTH_ENDPOINT
 from ...providers.github import GitHubAdapter, GitHubConfigError, GitHubNotConnectedError, parse_repository
 from ...providers.registry import all_adapters, get_adapter
@@ -304,7 +305,7 @@ async def connect_api_key(provider_id: str, request: Request, response: Response
     in the CredentialStore. The key is encrypted at rest and never echoed back.
     ``bot_id`` names the bot whose form asked for it, for the record.
     """
-    adapter = _adapter_or_404(provider_id)
+    adapter = await run_in_threadpool(_adapter_or_404, provider_id)
     if not adapter.supports(AUTH_API_KEY):
         raise HTTPException(status_code=400, detail=f"{provider_id} has no api-key auth")
     # Parse here, rather than FastAPI's default validation response, which
@@ -329,10 +330,12 @@ def log_for_bot(request: Request, bot_id: str | None) -> None:
 
 async def save_api_key(provider_id: str, key: str) -> dict:
     """Check a key with its provider and connect it, in place of any it had."""
-    adapter = _adapter_or_404(provider_id)
+    adapter = await run_in_threadpool(_adapter_or_404, provider_id)
     previous = await run_in_threadpool(_stored_secret, adapter, provider_id)
     try:
         result = await run_in_threadpool(adapter.set_api_key, key)
+    except KeyChanged:
+        raise
     except Exception:  # noqa: BLE001 — storage/upstream errors may contain credentials
         logger.warning("api-key connect failed for %s", provider_id)
         raise HTTPException(status_code=502, detail="provider error")
@@ -448,7 +451,7 @@ async def vaultwarden_password(request: Request, response: Response):
 
 @router.delete("/v1/providers/{provider_id}", dependencies=_SERVICE)
 async def disconnect(provider_id: str):
-    adapter = _adapter_or_404(provider_id)
+    adapter = await run_in_threadpool(_adapter_or_404, provider_id)
     if account_number(provider_id) > 1:
         from .provider_keys import disconnect_extra_key
 
@@ -841,7 +844,7 @@ async def api_key_token(provider_id: str, request: Request):
 
     bridge_gate.check(request, bridge_gate.BROKER)
 
-    adapter = _adapter_or_404(provider_id)
+    adapter = await run_in_threadpool(_adapter_or_404, provider_id)
     if not isinstance(adapter, ApiKeyAdapter) or not adapter.generic_broker:
         raise HTTPException(status_code=404, detail=f"{provider_id} has no api-key broker")
     if adapter.keeps_disconnected_record:

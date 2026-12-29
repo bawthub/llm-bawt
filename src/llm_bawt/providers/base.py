@@ -230,9 +230,10 @@ class CredentialStore:
         )
 
     def save(self, record: ConnectionRecord) -> None:
-        if not self.available:
-            raise RuntimeError("Runtime settings DB unavailable — cannot persist provider credential")
-        self._store.set_value("global", "*", self._key(record.provider), self._payload(record))
+        from .key_accounts import writing
+
+        with writing(self, record.provider) as conn:
+            self.save_in(conn, record)
 
     @staticmethod
     def _payload(record: ConnectionRecord) -> dict[str, Any]:
@@ -392,7 +393,16 @@ class CredentialStore:
     def delete(self, provider: str) -> bool:
         if not self.available:
             return False
-        removed = self._store.delete_value("global", "*", self._key(provider))
+        from sqlalchemy import delete
+
+        from ..runtime_settings import RuntimeSetting
+        from .key_accounts import writing
+
+        table = RuntimeSetting.__table__
+        with writing(self, provider) as conn:
+            removed = conn.execute(delete(table).where(
+                table.c.scope_type == "global", table.c.scope_id == "*",
+                table.c.key == self._key(provider))).rowcount > 0
         if removed:
             from ..utils.health_changes import publish
 

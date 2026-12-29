@@ -17,7 +17,9 @@ import contextlib
 import hmac
 import json
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select, text
@@ -39,6 +41,20 @@ _REMOVED = "removed"
 
 class KeyNameError(ValueError):
     """The name can't be used; the message is for the user."""
+
+
+class KeyChanged(RuntimeError):
+    """The connection is no longer the one this change was approved for."""
+
+
+@dataclass
+class _Approved:
+    provider_id: str
+    matches: Callable[[ConnectionRecord | None], bool]
+    checked: bool = False
+
+
+_approved: ContextVar[_Approved | None] = ContextVar("approved_key_change", default=None)
 
 
 def name_meta(record: ConnectionRecord | None) -> dict[str, str]:
@@ -174,14 +190,32 @@ def lock_keys(conn: Any, base: str) -> None:
 
 
 @contextlib.contextmanager
+def only_if(provider_id: str, matches: Callable[[ConnectionRecord | None], bool]) -> Iterator[None]:
+    """Within this, the first write to ``provider_id`` raises :class:`KeyChanged` unless ``matches(record)``.
+
+    :func:`writing` asks under the lock every other writer takes, so nothing
+    can change the connection between the question and the write.
+    """
+    token = _approved.set(_Approved(provider_id, matches))
+    try:
+        yield
+    finally:
+        _approved.reset(token)
+
+
+@contextlib.contextmanager
 def writing(store: CredentialStore, provider_id: str) -> Iterator[Any]:
-    """A transaction to read and rewrite one connection, holding :func:`lock_keys` for an API key."""
+    """A transaction to read and rewrite one connection, holding :func:`lock_keys`."""
     if not store.available:
         raise RuntimeError("Runtime settings DB unavailable — cannot persist provider credential")
     found = api_key_provider(provider_id)
     with store._store.engine.begin() as conn:
-        if found is not None:
-            lock_keys(conn, found[0])
+        lock_keys(conn, found[0] if found else provider_id)
+        approved = _approved.get()
+        if approved is not None and approved.provider_id == provider_id and not approved.checked:
+            if not approved.matches(store.load_in(conn, provider_id)):
+                raise KeyChanged
+            approved.checked = True  # its own later steps see what this one wrote
         yield conn
 
 

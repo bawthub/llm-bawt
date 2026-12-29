@@ -15,6 +15,7 @@ from agent_bridge.turn_files import prepare_turn_files, with_note
 from agent_bridge.user_scope import session_user
 import llm_bawt.claude_accounts as claude_accounts
 
+from .key_steps import KeySteps
 from .send_errors import classify_terminal_error
 from agent_bridge.chat_command import ChatSendCommand
 from .send_route import TurnRoute
@@ -90,6 +91,8 @@ class SendTurn:
         # curlable Garage URLs; the later UserMessage observer reuses the same
         # upload for TOOL_END/history instead of uploading duplicate bytes.
         self.screenshot_artifacts: dict[str, list[dict]] = {}
+        # Outlives a retry: what a failed run read is still in the transcript.
+        self.key_steps = KeySteps()
         self.interrupted_usage: dict | None = None
         self.live_usage: LiveUsagePublisher | None = None
         # This send already published its terminal event (ASSISTANT_DONE or
