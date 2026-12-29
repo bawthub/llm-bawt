@@ -38,6 +38,8 @@ HEARD_WAIT_SEC = 0.9
 #: Said when the model has nothing usable. True whatever is going on.
 HEARD_CUES = ("One sec.", "Okay, hang on.", "Right, one moment.", "Hm, give me a second.")
 WAIT_CUES = ("Bear with me.", "Still on it.", "One sec.", "Hang on.", "Mm, give me a moment.", "Not there yet.")
+#: The same, while a failed step hasn't been told of.
+FAILED_CUES = ("Ah, that didn't go through.", "Hm, that one didn't work.", "That one failed.")
 #: Lines back whose first word the next one should not start with.
 OPENERS_BACK = 3
 #: Ask for the next line this long before the last one has been said.
@@ -175,7 +177,7 @@ class Narrator:
         if ask.kind == HEARD and line == QUIET:
             return self._cue(HEARD_CUES)
         if ask.kind == PROGRESS and (line == QUIET or self._repeats(line, ask.at)):
-            return self._cue(WAIT_CUES)
+            return self._cue(self._wait_cues(ask.steps))
         return line
 
     def wanted(self, now: float) -> bool:
@@ -278,6 +280,10 @@ class Narrator:
         return any(now - at < REPEAT_SEC and len(words & old) >= 0.7 * min(len(words), len(old))
                    for at, said in self._lines if words and (old := _content(said)))
 
+    def _wait_cues(self, steps: tuple[str, ...]) -> tuple[str, ...]:
+        """A stock line in place of one about ``steps`` must not hide that one failed."""
+        return FAILED_CUES if any(self._steps[i].untold_failure for i in steps) else WAIT_CUES
+
     def _cue(self, cues: tuple[str, ...]) -> str:
         """The cue not heard for the longest."""
         said = [line for _, line in self._lines]
@@ -313,7 +319,7 @@ class Narrator:
             line, reply = self._own_line(reply)
             self._opened = True
         elif now < self._hold_until:
-            line = self._cue(HEARD_CUES if kind == HEARD else WAIT_CUES)
+            line = self._cue(HEARD_CUES if kind == HEARD else self._wait_cues(steps))
         if reply:
             parts.append(f"<reply>\n{plain(reply).strip()}\n</reply>")
         low, high = _REPLY_WORDS

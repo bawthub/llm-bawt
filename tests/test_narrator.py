@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from llm_bawt.narrator.core import (
-    HEARD, HEARD_CUES, HEARD_WAIT_SEC, PROGRESS, QUIET, QUIET_GAPS_SEC, REPLY, WAIT_CUES, Narrator, own_words, plain,
+    FAILED_CUES, HEARD, HEARD_CUES, HEARD_WAIT_SEC, PROGRESS, QUIET, QUIET_GAPS_SEC, REPLY, WAIT_CUES, Narrator, own_words, plain,
     spoken_line,
 )
 from llm_bawt.narrator.events import StepEnded, StepStarted, StepWriting, TextDelta, TurnEnded, UserSaid
@@ -66,6 +66,28 @@ def test_a_failed_step_is_told_once_even_if_it_was_told_of_while_it_ran() -> Non
     assert ask.kind == PROGRESS and "- failed: Bash; description=Run the tests" in ask.messages[-1]["content"]
     n.spoke("Ah, that didn't go through.", at)
     assert "failed" not in _until_ask(n, at, at + 30)[1].messages[-1]["content"]
+
+
+@pytest.mark.parametrize("model", ["The backup check failed.", "-", None])
+def test_a_stock_line_still_says_that_a_step_failed(model: str | None) -> None:
+    n = _greeted()
+    n.feed(StepStarted("1", "Bash", {"description": "Check the backup"}), 1.0)
+    at, _ = _until_ask(n, 1.0, 20.0)
+    n.spoke(n.words("Checking the backup now."), at)
+    if model is None:  # it is down
+        n.feed(UserSaid("And?"), at)
+        n.poll(at)
+        for _ in range(5):
+            n.failed(at)
+        n.spoke(n.poll(at).line, at)
+    n.feed(StepEnded("1", "failed"), at + 1)
+    at, ask = _until_ask(n, at + 1, at + 30)
+    assert ask.kind == PROGRESS
+    line = n.words(model or "")
+    assert line in FAILED_CUES
+    n.spoke(line, at)
+    at, ask = _until_ask(n, at, at + 60)
+    assert n.words("") in WAIT_CUES  # told once
 
 
 def test_a_silence_is_always_filled_with_or_without_a_step() -> None:
