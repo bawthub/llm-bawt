@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from llm_bawt.narrator.core import (
-    HEARD, HEARD_CUES, HEARD_WAIT_SEC, PROGRESS, QUIET, QUIET_GAPS_SEC, REPLY, WAIT_CUES, Narrator, own_words, plain,
+    FAILED_CUES, HEARD, HEARD_CUES, HEARD_WAIT_SEC, PROGRESS, QUIET, QUIET_GAPS_SEC, REPLY, WAIT_CUES, Narrator, own_words, plain,
     spoken_line,
 )
 from llm_bawt.narrator.events import StepEnded, StepStarted, StepWriting, TextDelta, TurnEnded, UserSaid
@@ -54,6 +54,40 @@ def test_a_call_still_being_written_is_told() -> None:
     at, ask = _until_ask(n, 5.0, 12.0)
     assert ask.kind == PROGRESS and "writing it" in ask.messages[-1]["content"]
     assert "Fix the login page" in ask.messages[-1]["content"]
+
+
+def test_a_failed_step_is_told_once_even_if_it_was_told_of_while_it_ran() -> None:
+    n = _greeted()
+    n.feed(StepStarted("1", "Bash", {"description": "Run the tests"}), 5.0)
+    at, _ = _until_ask(n, 5.0, 12.0)
+    n.spoke("Tests next.", at)
+    n.feed(StepEnded("1", "failed"), at + 1)
+    at, ask = _until_ask(n, at + 1, at + 6)  # the third remark on the same wait comes later
+    assert ask.kind == PROGRESS and "- failed: Bash; description=Run the tests" in ask.messages[-1]["content"]
+    n.spoke("Ah, that didn't go through.", at)
+    assert "failed" not in _until_ask(n, at, at + 30)[1].messages[-1]["content"]
+
+
+@pytest.mark.parametrize("model", ["The backup check failed.", "-", None])
+def test_a_stock_line_still_says_that_a_step_failed(model: str | None) -> None:
+    n = _greeted()
+    n.feed(StepStarted("1", "Bash", {"description": "Check the backup"}), 1.0)
+    at, _ = _until_ask(n, 1.0, 20.0)
+    n.spoke(n.words("Checking the backup now."), at)
+    if model is None:  # it is down
+        n.feed(UserSaid("And?"), at)
+        n.poll(at)
+        for _ in range(5):
+            n.failed(at)
+        n.spoke(n.poll(at).line, at)
+    n.feed(StepEnded("1", "failed"), at + 1)
+    at, ask = _until_ask(n, at + 1, at + 30)
+    assert ask.kind == PROGRESS
+    line = n.words(model or "")
+    assert line in FAILED_CUES
+    n.spoke(line, at)
+    at, ask = _until_ask(n, at, at + 60)
+    assert n.words("") in WAIT_CUES  # told once
 
 
 def test_a_silence_is_always_filled_with_or_without_a_step() -> None:
@@ -186,6 +220,15 @@ def test_a_failing_model_is_asked_less_and_less() -> None:
 ])
 def test_own_words(text: str, said: str | None) -> None:
     assert own_words(text) == said
+
+
+def test_a_secret_is_never_said_and_never_in_what_the_model_reads() -> None:
+    assert plain("Set password=sample-secret now.") == "Set password=something private now."
+    assert plain("Tokens: 1200 in. The password: change it.") == "Tokens: 1200 in. The password: change it."
+    narrator = Narrator()
+    narrator.feed(UserSaid("Rotate it, password: sample-secret"), 0.0)
+    ask = narrator.poll(0.0)
+    assert "Rotate it" in ask.messages[-1]["content"] and "sample-secret" not in str(ask.messages)
 
 
 def test_plain_leaves_out_what_is_only_for_the_eye() -> None:

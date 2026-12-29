@@ -19,7 +19,7 @@ from uuid import uuid4
 from sqlalchemy import bindparam, text
 
 from ..delivery.turn_admission import SIDE_LANE, classify_target
-from ..memory.speaker_attribution import live_voice_label
+from ..memory.speaker_attribution import named_label
 from ..utils.bot_lock import lock_target
 from ..utils.temporal import iso_utc
 from ..prompts.text import prompt_text
@@ -286,7 +286,7 @@ def side_blocks(rows: list[tuple[Any, str]], side_ids: set[str]) -> list[tuple[A
         sid = str(getattr(message, "session_id", None) or "")
         if sid in side_ids and message.role in ("user", "assistant"):
             lines.setdefault(sid, []).append(
-                f"{live_voice_label(getattr(message, 'db_id', None), message.role) or ('User' if message.role == 'user' else 'You')}"
+                f"{named_label(message) or ('User' if message.role == 'user' else 'You')}"
                 f": {content}")
             last[sid] = index
     folded: list[tuple[Any, str]] = []

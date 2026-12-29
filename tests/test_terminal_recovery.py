@@ -315,6 +315,15 @@ def test_a_reply_cut_off_before_any_text_is_saved_as_the_note(harness, lost, tex
         conn.execute(TurnLog.__table__.update().values(response_text=text))
     assert lost([response("initial")]) == STOPPED_NOTE
 
+@pytest.mark.parametrize("reasoning, author", [(None, "bawthub"), ("durable reasoning", None)])
+def test_the_note_alone_is_bawthubs_and_a_turn_with_the_bots_thoughts_is_the_bots(harness, lost, reasoning, author):
+    """TASK-4791."""
+    with harness.engine.begin() as conn:
+        conn.execute(TurnLog.__table__.update().values(response_text="", reasoning=reasoning))
+    lost([response("initial")])
+    completion = json.loads(read(harness.engine, harness.turn).terminal_snapshot_json)["completion"]
+    assert (completion.get("assistant_author") or {}).get("entity_id") == author
+
 
 def test_a_finished_reply_that_said_nothing_gets_no_note(harness, lost):
     with harness.engine.begin() as conn:

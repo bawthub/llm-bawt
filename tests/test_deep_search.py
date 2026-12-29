@@ -272,3 +272,28 @@ def test_passages_keep_what_the_question_is_about():
 ])
 def test_the_window_a_question_names(question, window):
     assert recency.asked_for(question) == window
+
+
+def test_a_page_quoted_twice_is_one_result():
+    page = "The ship left port on Monday morning. Nobody was hurt. It carried nine hundred tons of grain."
+    candidates = [deep.Candidate(_result("https://a.example/ship", snippet=page), page=page)]
+    quotes = ["The ship left port on Monday morning.", "It carried nine hundred tons of grain.", "Nobody was hurt."]
+    kept = deep._grounded([{"id": "s1", "quote": quote} for quote in quotes], candidates)
+    assert [result.url for result in kept] == ["https://a.example/ship"]
+    assert quotes[0] in kept[0].snippet and quotes[1] in kept[0].snippet
+    assert kept[0].snippet.count(deep._GAP) == deep.MAX_PER_SOURCE - 1
+
+
+def test_feeds_that_all_stay_silent_are_a_failure_and_a_quick_one_is_enough(monkeypatch):
+    from llm_bawt.search.news_clients import FeedsClient
+    from llm_bawt.topic_reports import feeds
+    from llm_bawt.topic_reports.sources import Story
+
+    monkeypatch.setattr(feeds, "read", lambda **_: {})
+    with pytest.raises(SearchError):
+        FeedsClient().find("harbor strike")
+    now = datetime.now(UTC)
+    stories = [Story("Wire", "Harbor strike enters second week", "", "https://wire.example/strike", now),
+               Story("Wire", "A new recipe for soup", "", "https://wire.example/soup", now)]
+    monkeypatch.setattr(feeds, "read", lambda **_: {"wire": stories})
+    assert [result.url for result in FeedsClient().find("harbor strike")] == ["https://wire.example/strike"]

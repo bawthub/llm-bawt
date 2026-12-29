@@ -1281,13 +1281,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "and the bot then owns its own copy. Keep it owner-neutral."
         )},
     ),
-    "agents.topic_report_notice": PromptDefinition(
-        key="agents.topic_report_notice",
-        title="Report the App Posted",
-        category="agents",
-        required_vars=("reports",),
-        metadata={"notes": "Added to an agent's next turn after the app posts a report as it (TASK-4073)."},
-    ),
     "agents.live_voice_notice": PromptDefinition(
         key="agents.live_voice_notice",
         title="Said by OpenAI Narrator on a Call",
@@ -1319,6 +1312,85 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "(TASK-4752, llm_bawt/narrator). Kept byte-stable so it stays cached; what is new comes in each message."
         )},
     ),
+    "agents.call_screen_notice": PromptDefinition(
+        key="agents.call_screen_notice",
+        title="Opened by the Call Itself",
+        category="agents",
+        required_vars=("lines",),
+        metadata={"notes": (
+            "Added to an agent's next turn with what the call showed the user by itself, which the "
+            "agent's own transcript never saw (TASK-4746)."
+        )},
+    ),
+    "calls.screen": PromptDefinition(
+        key="calls.screen",
+        title="On a Call: What They Want to See",
+        category="calls",
+        required_vars=("bot_name",),
+        metadata={"notes": (
+            "Instructions for the small text model that picks what a caller asked to see, by number "
+            "(TASK-4746, llm_bawt/calls/screen.py). The code takes only the answers named here."
+        )},
+    ),
+    "calls.doing": PromptDefinition(
+        key="calls.doing",
+        title="On a Call: What the Bot Is Doing",
+        category="calls",
+        required_vars=("bot_name",),
+        metadata={"notes": (
+            "Instructions for the small text model that answers \"what are you doing?\" from the running turn's "
+            "steps (TASK-4747, llm_bawt/calls/progress.py). The answer bot sends the words to the bot."
+        )},
+    ),
+    "calls.screen_opened": PromptDefinition(
+        key="calls.screen_opened",
+        title="On a Call, Said Aloud: It Opened",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the app showed it (TASK-4746)."},
+    ),
+    "calls.screen_back": PromptDefinition(
+        key="calls.screen_back",
+        title="On a Call, Said Aloud: Went Back",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the app went back a page (TASK-4746)."},
+    ),
+    "calls.screen_closed": PromptDefinition(
+        key="calls.screen_closed",
+        title="On a Call, Said Aloud: Closing a Popup",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the app closed the topmost popup, which may ask about unsaved edits first (TASK-4746)."},
+    ),
+    "calls.screen_link": PromptDefinition(
+        key="calls.screen_link",
+        title="On a Call, Said Aloud: Only the Link",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the device on the call can't be moved; the link is added to the line in the chat (TASK-4746)."},
+    ),
+    "calls.screen_unsure": PromptDefinition(
+        key="calls.screen_unsure",
+        title="On a Call, Said Aloud: No Confirmation",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the app took the request but never confirmed it (TASK-4746)."},
+    ),
+    "calls.screen_missing": PromptDefinition(
+        key="calls.screen_missing",
+        title="On a Call, Said Aloud: No Such Page",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the app has no such page (TASK-4746)."},
+    ),
+    "calls.screen_nothing": PromptDefinition(
+        key="calls.screen_nothing",
+        title="On a Call, Said Aloud: Nothing Changed",
+        category="calls",
+        metadata={"notes": "Spoken word for word when there was nothing to close or go back to (TASK-4746)."},
+    ),
+    "calls.screen_which": PromptDefinition(
+        key="calls.screen_which",
+        title="On a Call, Said Aloud: Which One?",
+        category="calls",
+        required_vars=("first", "second"),
+        metadata={"notes": "Spoken word for word when two things fit equally well (TASK-4746)."},
+    ),
     "chat.live_voice_waits": PromptDefinition(
         key="chat.live_voice_waits",
         title="OpenAI Narrator: Wait for the Bot",
@@ -1345,12 +1417,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
     ),
     "chat.narrated_prefix": PromptDefinition(
         key="chat.narrated_prefix",
-        title="Turn on a Call OpenAI Narrator Speaks On",
+        title="Turn on a Call a Narrator Speaks On",
         category="chat",
         required_vars=(),
         metadata={"notes": (
-            "In place of the voice-mode rules when Narrator tells the user the reply: the bot writes "
-            "in full (TASK-4696). On an agent's user message, or in a chat bot's system prompt."
+            "In place of the voice-mode rules when either narrator tells the user the reply: the bot writes "
+            "in full (TASK-4696, TASK-4751). On an agent's user message, or in a chat bot's system prompt."
         )},
     ),
     "chat.live_voice_call_starts": PromptDefinition(
@@ -1363,14 +1435,16 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "the call by finishing the last reply (TASK-4326). In the instructions it had no effect."
         )},
     ),
-    "reports.topic": PromptDefinition(
-        key="reports.topic",
-        title="Daily Topic Report",
+    "reports.request": PromptDefinition(
+        key="reports.request",
+        title="Daily Report Request",
         category="reports",
-        required_vars=("topic", "max_items", "stories", "reported"),
+        required_vars=("cadence", "topic", "date", "stories", "max_items", "span", "facts"),
         metadata={"notes": (
-            "One tool-less call on the reporting bot's own model (TASK-4073). The app supplies the "
-            "stories, checks every number against them and adds the links itself."
+            "The message a bot gets when its user's report is due; its reply in the chat is the report "
+            "(TASK-4786). stories tells it to call topic_report, or holds the stories for a model that can't "
+            "call tools. facts is when the next one comes, and the first hello (setup.first_hello) or an offer. "
+            "The chat folds the message to one line from its [heading]."
         )},
     ),
     "reports.topic_names": PromptDefinition(
@@ -1394,15 +1468,15 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "facts is what the installer's own check recorded."
         )},
     ),
-    "setup.first_offer": PromptDefinition(
-        key="setup.first_offer",
-        title="Setup: First Offer",
+    "setup.first_hello": PromptDefinition(
+        key="setup.first_hello",
+        title="Setup: First Hello",
         category="setup",
-        required_vars=("offer",),
+        required_vars=("then", "ending"),
         metadata={"notes": (
-            "Added to the user's first message after the app's hello offered a job, in that chat only "
-            "(TASK-4077). offer is how the hello ended. How to do the job, and a yes that comes later, "
-            "are in setup.first_week, which outlasts a compacted chat."
+            "Asks the coordinator for its first message (TASK-4786): inside the first report's request, or by "
+            "itself when setup picked no report. then is what follows the hello, ending the offer it closes with. "
+            "How to do that job, and a yes that comes later, are in setup.first_week."
         )},
     ),
     "media.prompt_expansion.video": PromptDefinition(

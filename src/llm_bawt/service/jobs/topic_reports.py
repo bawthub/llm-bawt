@@ -1,32 +1,61 @@
-"""Running topic reports (TASK-4073): collect, write, post.
+"""Running topic reports (TASK-4073, TASK-4786): ask the bot, then keep what its turn told.
 
-The scheduler looks every :data:`CHECK_SECONDS`, without a ``scheduled_jobs``
-row (``jobs.dreams`` says why). Setup, Start reports and Try now call
-:func:`run_soon` so nobody waits for its next look.
+A report is an ordinary turn of the bot. The app queues the request like any other automatic message; the
+bot looks for the stories with ``topic_report`` and answers in the chat. What the report says, costs and
+used is read from that turn. The app never writes words for the bot: a turn that failed is a failed
+report, which is asked for again a few times.
+
+The scheduler looks when work commits, and every :data:`CHECK_SECONDS`, without a ``scheduled_jobs`` row
+(``jobs.dreams`` says why).
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import threading
-import time
-import uuid
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import text
-
-from ...topic_reports import news, packet, sources, store, titles, writer
-from ...utils.bot_partition import sanitize_table_name
+from ...bot_types import NATIVE_TURN, durable_agent_backend
+from ...delivery.notice import announcer, send_system_notice
+from ...statuses import TURN_STOPPED, TURN_SUCCEEDED
+from ...topic_reports import reply, sources, store
+from ...topic_reports.gather import FEED_WINDOW, MAX_OFFERED, Gathered, gather
+from ...topic_reports.match import Event
+from ...topic_reports.packet import link_key, same_story
+from ...topic_reports.titles import is_cut
+from ...utils.usage_call import collected
 from .. import coming_up
 
 log = logging.getLogger(__name__)
 
-#: How old a typed topic's story may be: since the last report, and a little for a run that starts late.
-WINDOW = {"daily": timedelta(hours=26), "weekly": timedelta(days=7, hours=2)}
-#: The ready-made topics' feeds are quieter, so a story missed on one day still comes later.
-FEED_WINDOW = {"daily": timedelta(days=3), "weekly": timedelta(days=8)}
 CHECK_SECONDS = 60
+KIND = "TOPIC_REPORT"
+REQUEST_KEY = "reports.request"
+#: How many stories a report asks for at most, and how many earlier ones a quiet day offers.
+MAX_ITEMS, MAX_EARLIER = 8, 3
+#: Links kept for one story, to know it again in the bot's words.
+MAX_LINKS = 12
+#: How long stories may be collected, or a handed-over request may lack its turn, before the report counts as lost.
+STALLED = timedelta(minutes=10)
+NAMES_TOKENS = 1200
+
+
+def publish(engine, bot_id: str, user_id: str):
+    """Send every open window the report as it now is."""
+    from ...sessions.session_events import publish_topic_report
+
+    with engine.connect() as conn:
+        shown = store.view(conn, bot_id, user_id)
+    if shown is not None:
+        publish_topic_report(bot_id, user_id, shown)
+    coming_up.publish(engine, user_id.lower())
+    return shown
+
+
+# ---- the stories ---------------------------------------------------------------
 
 
 def _own_model(service: Any, bot: Any):
@@ -34,273 +63,300 @@ def _own_model(service: Any, bot: Any):
     from ...model_catalog import bot_model_ref
     from ...models.message import Message
 
-    ref = bot_model_ref(service.config, bot) or service._resolve_request_model(None, bot.slug, False)[0]
-    client, _ = service._get_background_client(model_override=ref, job="topic_reports", bot_id=bot.slug)
-    if client is None:
-        raise writer.ReportFailed("the bot's model can't be called outside a conversation")
-    return lambda prompt: client.query(
-        messages=[Message(role="user", content=prompt)], plaintext_output=True, stream=False,
-        max_tokens=writer.MAX_TOKENS, temperature=0.3)
+    def ask(prompt: str) -> str:
+        ref = bot_model_ref(service.config, bot) or service._resolve_request_model(None, bot.slug, False)[0]
+        client, _ = service._get_background_client(model_override=ref, job="topic_reports", bot_id=bot.slug)
+        if client is None:
+            raise RuntimeError("the bot's model can't be called outside a conversation")
+        return client.query(messages=[Message(role="user", content=prompt)], plaintext_output=True, stream=False,
+                            max_tokens=NAMES_TOKENS, temperature=0.3)
+    return ask
 
 
-def publish(engine, bot_id: str, user_id: str, message: dict[str, Any] | None = None):
-    """Send every open window the report as it now is, and its new chat message."""
-    from ...sessions.session_events import publish_topic_report
-
-    with engine.connect() as conn:
-        shown = store.view(conn, bot_id, user_id)
-    if shown is not None:
-        publish_topic_report(bot_id, user_id, shown, message)
-    coming_up.publish(engine, user_id.lower())
-    return shown
+def _story(number: int, event: Event, *, update: bool = False) -> dict[str, Any]:
+    first = event.story
+    return {"n": number, "title": first.title, "source": first.source, "url": first.url, "summary": first.summary,
+            "published": first.published.isoformat() if first.published else None, "update": update,
+            "earlier": False, "outlets": event.outlets, "also": [story.url for story in event.others][:MAX_LINKS]}
 
 
-def post_message(conn, *, bot_id: str, session_id: str, content: str) -> dict[str, Any]:
-    """Add a message in the bot's name to the user's chat."""
-    from ...memory.postgresql import ensure_bot_partitions
-
-    ensure_bot_partitions(conn, bot_id)  # this can be the first message the bot ever has
-    row = {"id": str(uuid.uuid4()), "content": content, "timestamp": time.time(), "session_id": session_id}
-    conn.execute(text(
-        "INSERT INTO messages (bot_id, id, role, content, timestamp, session_id, author_entity_type, author_entity_id)"
-        " VALUES (:bot, :id, 'assistant', :content, :timestamp, :session_id, 'bot', :author)"),
-        {**row, "bot": sanitize_table_name(bot_id), "author": bot_id})
-    return {**row, "role": "assistant", "replaced": False}
-
-
-def _still_last(conn, bot_id: str, message_id: str | None) -> bool:
-    """Whether a retried report can replace its own message: nothing was said since."""
-    return message_id is not None and conn.execute(text(
-        "SELECT 1 FROM messages m WHERE bot_id = :bot AND id = :id AND NOT EXISTS ("
-        " SELECT 1 FROM messages later WHERE later.bot_id = :bot AND later.session_id = m.session_id"
-        " AND later.timestamp > m.timestamp)"),
-        {"bot": sanitize_table_name(bot_id), "id": message_id}).first() is not None
-
-
-def _post(conn, *, bot_id: str, session_id: str, report: dict, words) -> dict[str, Any]:
-    """Put the report in the user's chat. ``words(first, own)`` writes it; ``own`` is the message it replaces."""
-    partition, replace = sanitize_table_name(bot_id), _still_last(conn, bot_id, report["message_id"])
-    own = report["message_id"] if replace else ""
-    first = conn.execute(text("SELECT 1 FROM messages WHERE bot_id = :bot AND id <> :own LIMIT 1"),
-                         {"bot": partition, "own": own}).first() is None
-    content = words(first, own)
-    if replace:
-        conn.execute(text("UPDATE messages SET content = :content WHERE bot_id = :bot AND id = :id"),
-                     {"content": content, "bot": partition, "id": report["message_id"]})
-        return {"id": report["message_id"], "content": content, "replaced": True}
-    row = post_message(conn, bot_id=bot_id, session_id=session_id, content=content)
-    conn.execute(text("UPDATE topic_reports SET message_id = :message WHERE id = :id"),
-                 {"message": row["id"], "id": report["id"]})
-    return row
-
-
-def _earlier(conn, watch, seen: list[tuple[str, str]], reported: list[str], now: datetime):
-    """``(items, stories to remember)`` for a day with nothing new: a few that a report had no room for."""
+def _earlier(conn, watch, seen: list[tuple[str, str]], reported: list[str], now: datetime) -> list[dict[str, Any]]:
+    """For a day with nothing new: a few stories an earlier report was offered and left out."""
     left = store.unshown(conn, watch, since=now - FEED_WINDOW[watch["cadence"]])
-    # Whole headlines first, then the ones the model chose to keep.
-    left.sort(key=lambda row: (titles.is_cut(row[2]["text"]), bool(row[2].get("unmentioned"))))
+    left.sort(key=lambda row: is_cut(row[1]))
     waiting = {key for key, _, _ in left}
     known = [*reported, *(title for key, title in seen if key not in waiting)]
-    items, shown = [], []
-    for key, title, item in left:
+    stories: list[dict[str, Any]] = []
+    for _, title, item in left:
         # A later report may have told the event in other words. Losing one too many here costs little.
-        if len(items) < writer.MAX_EARLIER and not any(
-                packet.same_story(title, other, shared=0.5) for other in known):
+        if len(stories) < MAX_EARLIER and not any(same_story(title, other, shared=0.5) for other in known):
             known.append(title)
-            items.append({**{name: item[name] for name in ("text", "source", "url")}, "update": False, "earlier": True})
-            shown.append((key, title, None))
-    return items, shown
+            stories.append({"n": len(stories) + 1, "title": title, "source": item["source"], "url": item["url"],
+                            "summary": "", "published": item.get("published"), "update": False, "earlier": True,
+                            "outlets": [item["source"]], "also": []})
+    return stories
 
 
-@dataclass(frozen=True)
-class _Look:
-    """What a watch's sources have now. ``complete`` is False when the search may have missed some."""
-    topic: sources.Topic
-    answered: int
-    missing: list[str]
-    complete: bool = True
-    fresh: list[sources.Story] = field(default_factory=list)  #: not in any report yet
-    earlier: list[dict] = field(default_factory=list)  #: items an earlier report had no room for
-    shown: list = field(default_factory=list)  #: what to remember once ``earlier`` is shown
-    reported: list[str] = field(default_factory=list)
+def _reported(conn, watch) -> list[str]:
+    return [item["text"] for told in store.recent_told(conn, watch["id"]) for item in told["items"]]
 
 
-def _look(config, engine, watch, ask) -> _Look:
-    topic, now = sources.resolve(watch["topic"]), datetime.now(UTC)
-    window = (FEED_WINDOW if topic.sources else WINDOW)[watch["cadence"]]
-    complete = True
-    if topic.sources:
-        found, missing = sources.collect(topic)
-    else:
-        searched, missing = news.check(config, topic, now=now, window=window, ask=ask), []
-        found = {topic.id: searched.stories} if searched.answered else {}
-        complete = searched.searched
-    if not found:
-        return _Look(topic, 0, missing, complete=False)
+def _look(service, engine, bot, watch) -> tuple[dict[str, Any], list[dict], list[str]]:
+    """``(stories and whether the sources answered, what each source did, headlines reported before)``."""
+    now = datetime.now(UTC)
     with engine.connect() as conn:
         seen = store.seen_stories(conn, watch["id"])
-        reported = [item["text"] for told in store.recent_told(conn, watch["id"]) for item in told["items"]]
-        earlier, shown = _earlier(conn, watch, seen, reported, now)
-    fresh = packet.fresh(found, seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen],
-                         now=now, window=window)
-    fresh = titles.whole_first(fresh[:packet.MAX_OFFERED]) + fresh[packet.MAX_OFFERED:]
-    return _Look(topic, len(found), missing, complete, fresh, earlier, shown, reported)
+        reported = _reported(conn, watch)
+    with collected() as calls:
+        found: Gathered = asyncio.run(gather(
+            service.config, sources.resolve(watch["topic"]), now=now, cadence=watch["cadence"],
+            ask=_own_model(service, bot), seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen]))
+    # News on a story already told comes first: the reader is following it.
+    offered = [*((event, True) for event in found.told), *((event, False) for event in found.events)][:MAX_OFFERED]
+    stories = [_story(number, event, update=update) for number, (event, update) in enumerate(offered, start=1)]
+    if not stories and found.answered:
+        with engine.connect() as conn:
+            stories = _earlier(conn, watch, seen, reported, now)
+    return {"answered": found.answered, "stories": stories, "calls": _cost(calls)}, found.used(), reported
 
 
-def headlines_now(service: Any, bot_id: str, user_id: str) -> dict[str, Any] | None:
-    """The newest headlines for someone who asks between reports, or None without a watch.
+def _cost(calls: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What the bot's model used while the stories were collected; ``cost_usd`` is None when it isn't known."""
+    if not calls:
+        return None
+    costs = [call["cost_usd"] for call in calls]
+    return {"input_tokens": sum(call[key] for call in calls for key in ("input_tokens", "cache_read_tokens", "cache_write_tokens")),
+            "output_tokens": sum(call["output_tokens"] for call in calls),
+            "cost_usd": None if None in costs else float(sum(costs))}
 
-    Nothing is remembered as told, so the next report is still complete.
+
+def _given(gathered: dict[str, Any], used: list[dict], reported: list[str]) -> dict[str, Any]:
+    """The stories as the bot reads them."""
+    return {
+        "stories": [{key: story[key] for key in ("n", "title", "source", "url", "published", "summary")}
+                    | {"outlets": len(story["outlets"])}
+                    | {mark: True for mark in ("update", "earlier") if story[mark]} for story in gathered["stories"]],
+        "already_reported": reported,
+        "sources": {"used": [source["label"] for source in used if source["found"]],
+                    "failed": {source["label"]: source["error"] for source in used if source["error"]}},
+        **({} if gathered["answered"] else {"problem": "The searches gave nothing at all, so there may be news this missed."}),
+    }
+
+
+def find_stories(service: Any, bot_id: str, user_id: str, turn_id: str | None) -> dict[str, Any] | None:
+    """What is new on a watch's topic since its last report, or None without a watch.
+
+    For the turn a report was asked of, this is its report's record. For someone who asks in between,
+    nothing is remembered as told, so the next report is still complete.
     """
     from ...bots import BotManager
     from ...utils.db import get_shared_engine
 
     engine = get_shared_engine(service.config)
     with engine.connect() as conn:
-        watch = store.get(conn, bot_id, user_id)
+        making = store.being_made(conn, bot_id, user_id, turn_id) if turn_id else None
+        watch = making[0] if making else store.get(conn, bot_id, user_id)
     if watch is None:
         return None
-    look = _look(service.config, engine, watch,
-                 lambda prompt: _own_model(service, BotManager(service.config).get_bot(bot_id))(prompt))
-    now = datetime.now(UTC)
-    due = store.next_at(watch, now)
-    return {
-        "topic": look.topic.label, "answered": bool(look.answered), "complete": look.complete,
-        "new": writer.headlines(look.fresh), "earlier": [] if look.fresh else look.earlier,
-        "next_report": writer.when(due, watch["timezone"], now) if due else None,
-    }
+    report = making[1] if making else None
+    if report:
+        watch = {**watch, "topic": report["topic"]}  # it may have been changed since the request
+        if report["gathered"]:  # it looked before in this turn
+            with engine.connect() as conn:
+                reported = _reported(conn, watch)
+            return {"topic": sources.resolve(watch["topic"]).label, **_given(report["gathered"], report["sources"], reported)}
+    gathered, used, reported = _look(service, engine, BotManager(service.config).get_bot(bot_id), watch)
+    if report:
+        with engine.begin() as conn:
+            store.set_gathered(conn, report["id"], gathered=gathered, sources=used)
+        publish(engine, bot_id, user_id)
+    return {"topic": sources.resolve(watch["topic"]).label, **_given(gathered, used, reported)}
 
 
-def _collect_and_write(service, engine, bot, watch, report) -> tuple[str, list[dict], list[str], list, int]:
-    """``(status, items, missing sources, stories to remember, sources that answered)``."""
-    look = _look(service.config, engine, watch, lambda prompt: _own_model(service, bot)(prompt))
-    topic, missing, fresh, reported = look.topic, look.missing, look.fresh, look.reported
-    if not fresh:
-        if not look.complete:  # it is tried again, so this isn't a quiet day yet
-            return "no_sources", [], missing, [], look.answered
-        return "nothing_new", look.earlier, missing, look.shown, look.answered
-    offered = fresh[:packet.MAX_OFFERED]
-    with engine.begin() as conn:
-        store.set_writing(conn, watch, report["id"], items=writer.headlines(offered), missing=missing)
-    publish(engine, watch["bot_id"], watch["user_id"])
-    status, items, left_out, unmentioned, told = "nothing_new", [], [], [], fresh
-    try:
-        items, left_out, unmentioned = writer.write(_own_model(service, bot), topic=topic, stories=offered, reported=reported)
-    except Exception as error:  # noqa: BLE001 - the reader gets the headlines instead
-        log.warning("Topic report for bot %s was not written: %s", bot.slug,
-                    error if isinstance(error, writer.ReportFailed) else type(error).__name__)
-        status = "headlines"
-    if items:
-        status = "written"
-        unmentioned += fresh[packet.MAX_OFFERED:]  # nor did the model see these
-    else:
-        # The reader already saw these, so they stay, also when the model picked none.
-        items, told, left_out, unmentioned = writer.headlines(offered), offered[:writer.MAX_ITEMS], [], []
-    later = {packet.story_key(story): {
-        **writer.headline(story), "published": story.published.isoformat() if story.published else None, **mark}
-        for stories, mark in ((left_out, {}), (unmentioned, {"unmentioned": True})) for story in stories}
-    remember = [(key, story.title, later.get(key)) for story in told for key in [packet.story_key(story)]]
-    return status, items, missing, remember, look.answered
+# ---- asking --------------------------------------------------------------------
 
 
-def run_watch(service: Any, bot_id: str, user_id: str) -> str | None:
-    """Make one due report. Returns its status, or None when there was nothing to do."""
-    from ...bots import BotManager
-    from ...memory.postgresql_short_term import PostgreSQLShortTermManager
-    from ...utils.db import get_shared_engine
+def _calls_tools(service, bot) -> bool:
+    from ...model_catalog import bot_model_ref
+
+    if durable_agent_backend(bot):
+        return True
+    ref = bot_model_ref(service.config, bot) or service._resolve_request_model(None, bot.slug, False)[0]
+    return bool(bot.uses_tools) and service.config.get_tool_format(model_alias=ref) != "none"
+
+
+def _request(engine, service, watch, report, *, stories: dict[str, Any] | None) -> str:
+    """The request the bot gets, and the person sees, in its chat."""
+    from ...prompts.text import prompt_text
     from .. import first_run
+
+    topic = sources.resolve(report["topic"])
+    zone = ZoneInfo(watch["timezone"])
+    facts = [f"Next report: {store.when(watch['due_at'], watch['timezone'], datetime.now(UTC))}."]
+    hello = first_run.owes_hello(service.config, watch["bot_id"], watch["user_id"])
+    with engine.begin() as conn:
+        weekly = not hello and store.offer_weekly(conn, watch)
+    if hello:
+        facts.append(first_run.hello(service.config, watch["bot_id"], watch["user_id"], report=True))
+    elif weekly:
+        facts.append("They haven't opened the last three reports. Offer, in one sentence at the end, to send"
+                     " these once a week instead.")
+    if stories is None:
+        how = "First call the topic_report tool once with find_stories=true. It searches every source connected here."
+    else:
+        how = "The app searched every source connected here for you and found this:\n" + json.dumps(stories, ensure_ascii=False)
+    local = report["slot"].astimezone(zone)
+    return prompt_text(REQUEST_KEY, watch["bot_id"], {
+        "topic": topic.label, "cadence": watch["cadence"].capitalize(), "date": f"{local:%A}, {local:%B} {local.day}",
+        "span": "the last week" if watch["cadence"] == "weekly" else "the last 24 hours",
+        "max_items": str(MAX_ITEMS), "stories": how, "facts": "\n".join(f"- {fact}" for fact in facts)})
+
+
+def _ask(engine, service, bot, watch, report, *, stories: dict[str, Any] | None = None) -> None:
+    request = _request(engine, service, watch, report, stories=stories)
+    with engine.begin() as conn:
+        sent = send_system_notice(
+            service.dispatcher.store, bot.slug, request,
+            key=f"topic-report:{report['id']}:{report['attempt']}", kind=KIND, user=watch["user_id"],
+            metadata={"topic_report": {"report_id": report["id"]},
+                      **({} if durable_agent_backend(bot) else {NATIVE_TURN: True})},
+            connection=conn)
+        store.set_asked(conn, report["id"], sent[0].id)
+    announcer(service.dispatcher)(*sent)
+
+
+def ask_for_report(service: Any, bot_id: str, user_id: str) -> bool:
+    """Ask for one due report. False when there was nothing to do."""
+    from ...bots import BotManager
+    from ...utils.db import get_shared_engine
 
     engine = get_shared_engine(service.config)
     with engine.begin() as conn:
-        held = store.claim(conn, bot_id, user_id, now=datetime.now(UTC))
-    if held is None:
-        return None
-    watch, report = held
+        opened = store.begin(conn, bot_id, user_id, now=datetime.now(UTC))
+    if opened is None:
+        return False
+    watch, report = opened
     try:
-        publish(engine, bot_id, user_id)
         bot = BotManager(service.config).get_bot(bot_id)
         if bot is None:
             raise LookupError(f"bot {bot_id} is gone")
-        status, items, missing, seen, answered = _collect_and_write(service, engine, bot, watch, report)
-        session_id = PostgreSQLShortTermManager(
-            service.config, bot_id, user_id, provision_schema=False).get_or_create_active_session()
-        offer = first_run.offer(service.config, bot_id, user_id)  # reads on its own connection
-        now = datetime.now(UTC)
-        message = None
-        with engine.begin() as conn:
-            current = store.finish(conn, watch, report["id"], status=status, items=items, missing=missing,
-                                   seen=seen, now=now)
-            if current is None:
-                return None
-            # Paused or stopped meanwhile: the page has the report, the chat stays quiet.
-            if current["state"] == "on" and not (status == "no_sources" and report["message_id"]):
-                def words(first: bool, own: str) -> str:
-                    # Someone who wrote before the first report still gets the offer, once.
-                    ending = None if first_run.offered(conn, bot_id, besides=own) else offer
-                    if first:
-                        return _hello(current, report, bot.name, status, items, now, ending)
-                    said = _words(conn, current, report, status, items, missing, answered, now)
-                    return f"{said}\n\n{ending}" if ending else said
-
-                message = _post(conn, bot_id=bot_id, session_id=session_id, report=report, words=words)
-        publish(engine, bot_id, user_id, message)
-        return status
+        if _calls_tools(service, bot):
+            _ask(engine, service, bot, watch, report)
+        else:
+            publish(engine, bot_id, user_id)
+            gathered, used, reported = _look(service, engine, bot, watch)
+            with engine.begin() as conn:
+                still_open = store.set_gathered(conn, report["id"], gathered=gathered, sources=used)
+            if still_open:
+                _ask(engine, service, bot, watch, report, stories=_given(gathered, used, reported))
     except Exception:
         with engine.begin() as conn:
-            store.release(conn, watch, now=datetime.now(UTC))
-        publish(engine, bot_id, user_id)
+            store.finish(conn, report["id"], status="failed", now=datetime.now(UTC), again=True)
         raise
+    finally:
+        publish(engine, bot_id, user_id)
+    return True
 
 
-def _hello(watch, report, bot_name, status, items, now, offer) -> str:
-    """The bot's first message ever, about its first report."""
-    return writer.hello(name=bot_name, topic=sources.resolve(report["topic"]), status=status,
-                        next_at=writer.when(watch["due_at"], watch["timezone"], now), offer=offer, found=len(items),
-                        earlier=writer.is_earlier(items))
+# ---- keeping what it told ------------------------------------------------------
 
 
-def _words(conn, watch, report, status, items, missing, answered, now) -> str:
-    return writer.message(topic=sources.resolve(report["topic"]), status=status, items=items, missing=missing,
-                          answered=answered, slot=report["slot"], zone=watch["timezone"],
-                          next_at=writer.when(watch["due_at"], watch["timezone"], now),
-                          weekly=watch["cadence"] == "weekly", told=bool(store.recent_told(conn, watch["id"], 1)),
-                          offer_weekly=bool(items) and store.offer_weekly(conn, watch))
+def _outcome(row: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    """How a report ended, for ``store.finish``, or None while it is still being made."""
+    try:
+        return _ending(row, now)
+    except Exception:  # noqa: BLE001 - one report that can't be read must not hold up the others
+        log.exception("Topic report %s could not be read", row["id"])
+        return {"turn_id": row["turn_id"], "message_id": None, "status": "failed", "again": True}
+
+
+def _ending(row: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    turn = {"turn_id": row["turn_id"], "message_id": None}
+    if row["delivery_id"] is None:
+        # Its stories are still being collected, unless the app was restarted meanwhile.
+        return {**turn, "status": "failed", "again": True} if now - row["updated_at"] > STALLED else None
+    if row["resend"]:
+        return None
+    if row["delivery_status"] in (None, "CANCELLED"):
+        return {**turn, "status": "failed"}
+    if row["ended_at"] is None:
+        # A request that was handed over but never became a turn has nothing left to end it.
+        lost = row["delivery_status"] == "FAILED" or (
+            row["delivery_status"] == "DELIVERED" and row["turn_id"] is None and now - row["updated_at"] > STALLED)
+        return {**turn, "status": "failed", "again": True} if lost else None
+    if row["turn_status"] in TURN_STOPPED:
+        return {**turn, "status": "failed"}
+    if row["turn_status"] not in TURN_SUCCEEDED or row["error_text"] or not (row["response_text"] or "").strip():
+        return {**turn, "status": "failed", "again": True}
+    turn["message_id"] = row["assistant_message_id"]
+    given = row["gathered"].get("stories", [])
+    items, used = reply.told(row["response_text"], given)
+    if not items and not row["gathered"]:  # it never looked
+        return {**turn, "status": "failed", "again": True}
+    status = "written" if items else "nothing_new" if row["gathered"]["answered"] else "no_sources"
+    seen = [(link_key(url), story["title"], None if story["n"] in used or url != story["url"] else reply.item(story))
+            for story in given for url in (story["url"], *story["also"])]
+    seen += [(link_key(item["url"]), item["text"], None) for item in items]
+    return {**turn, "status": status, "items": items, "again": status == "no_sources",
+            "seen": list({key: (key, title, item) for key, title, item in seen}.values())}
+
+
+def settle(service: Any) -> int:
+    """Finish every report whose turn has ended. Returns how many."""
+    from ...utils.db import get_shared_engine
+
+    engine, now, settled = get_shared_engine(service.config), datetime.now(UTC), 0
+    with engine.connect() as conn:
+        rows = store.open_reports(conn)
+    for row in rows:
+        if (outcome := _outcome(row, now)) is None:
+            continue
+        with engine.begin() as conn:
+            done = store.finish(conn, row["id"], now=now, **outcome)
+        if done:
+            settled += 1
+            publish(engine, row["bot_id"], row["user_id"])
+    return settled
+
+
+# ---- when ----------------------------------------------------------------------
 
 
 def any_due(service: Any) -> bool:
     from ...utils.db import get_shared_engine
 
+    now = datetime.now(UTC)
     with get_shared_engine(service.config).connect() as conn:
-        return bool(store.due_watches(conn, datetime.now(UTC)))
+        return bool(store.due_watches(conn, now)) or any(_outcome(row, now) for row in store.open_reports(conn))
 
 
 def run_due(service: Any) -> dict[str, Any]:
-    """Every report due now. The result names no story."""
+    """Settle what ended and ask for what is due. The result names no story."""
     from ...utils.db import get_shared_engine
     from ..health.maintenance import safe_detail
 
+    result: dict[str, Any] = {"settled": settle(service), "reports": 0, "failed": []}
     with get_shared_engine(service.config).connect() as conn:
         due = store.due_watches(conn, datetime.now(UTC))
-    if not due:
-        return {"skipped": True, "reason": "No report is due"}
-    result: dict[str, Any] = {"reports": 0, "failed": []}
     for bot_id, user_id in due:
         try:
-            result["reports"] += run_watch(service, bot_id, user_id) is not None
+            result["reports"] += ask_for_report(service, bot_id, user_id)
         except Exception as error:  # noqa: BLE001 - tried again later; the next one still runs
             log.exception("Topic report for bot %s failed", bot_id)
             result["failed"].append(f"{type(error).__name__}: {safe_detail(error)}")
+    if not (due or result["settled"]):
+        return {"skipped": True, "reason": "No report is due"}
     if result["failed"] and not result["reports"]:
         result["error"] = result["failed"][0]
     return result
 
 
 def run_soon(service: Any, bot_id: str, user_id: str) -> None:
-    """Make this user's due report now, on its own thread."""
+    """Ask for this user's due report now, on its own thread."""
     def run() -> None:
         try:
-            run_watch(service, bot_id, user_id)
-        except Exception:  # noqa: BLE001 - released above; the scheduler tries again
+            ask_for_report(service, bot_id, user_id)
+        except Exception:  # noqa: BLE001 - kept as failed above; the scheduler tries again
             log.exception("Topic report for bot %s failed", bot_id)
 
     threading.Thread(target=run, name="topic-report", daemon=True).start()

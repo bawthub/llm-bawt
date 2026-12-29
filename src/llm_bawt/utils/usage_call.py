@@ -7,9 +7,22 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator
+from typing import Any, Iterator
 
 CALL: ContextVar[dict | None] = ContextVar("utility_usage_call", default=None)
+#: The rows of the calls made for one piece of work, for a caller that says what it cost.
+ROWS: ContextVar[list[dict[str, Any]] | None] = ContextVar("utility_usage_rows", default=None)
+
+
+@contextmanager
+def collected() -> Iterator[list[dict[str, Any]]]:
+    """The usage rows recorded in here, also by threads started with this context."""
+    rows: list[dict[str, Any]] = []
+    token = ROWS.set(rows)
+    try:
+        yield rows
+    finally:
+        ROWS.reset(token)
 
 
 @contextmanager

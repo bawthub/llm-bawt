@@ -329,12 +329,15 @@ OPEN_WRITES = {
     "PUT /v1/topic-reports/{bot_id}",
     "PUT /v1/topic-reports/{bot_id}/phone-offer",
     "POST /v1/topic-reports/{bot_id}/retry",
+    "POST /v1/topic-reports/{bot_id}/find-stories",
     "POST /v1/topic-reports/{bot_id}/opened/{report_id}",
     # dreams: takes the calling bot's signed turn, saves nothing
     "POST /v1/dreams/now",
     # computer_access: not open; require_person takes only the bearer, never a bot
     "PUT /v1/admin/computer-access",
     "POST /v1/admin/computer-access/dismiss",
+    # away_network: the same
+    "POST /v1/admin/away-network/changed",
     # page_handoffs: the same, and only for the user the page waits for
     "POST /v1/admin/page-handoffs/{handoff_id}/input",
     "POST /v1/admin/page-handoffs/{handoff_id}/end",

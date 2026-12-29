@@ -35,6 +35,7 @@ from llm_bawt.bot_access import BotAccess, BotAccessError, PartitionScope
 from llm_bawt.memory.dreams import CONTEXT_MARK
 from llm_bawt.memory.read_scope import FIND_FROM
 from llm_bawt.memory.speaker_attribution import live_voice_speaker
+from llm_bawt.message_authorship import BAWTHUB_AUTHOR_ID
 from llm_bawt.recall.contracts import COULD_NOT_CHECK
 
 from .query import LEXEME, InvalidQuery, Rung, ladder, literal_param, literal_sql, parse
@@ -244,9 +245,11 @@ def _collapse(rows: Iterable[dict] | None, n: int,
 
 
 def shown_speaker(row: Any) -> str:
-    """A row's speaker as a reader sees it: a live voice's line is not the bot's own (TASK-4670)."""
-    role = "assistant" if row["speaker"] == "bot" else row["speaker"]
-    return live_voice_speaker(row["id"], role) or row["speaker"]
+    """A row's speaker as a reader sees it: a live voice's line (TASK-4670) or
+    BawtHub's own is not the bot's."""
+    role = "assistant" if row["speaker"] in ("bot", "app") else row["speaker"]
+    return live_voice_speaker(row["id"], role) or (
+        BAWTHUB_AUTHOR_ID if row["speaker"] == "app" else row["speaker"])
 
 
 def _probe(term: str) -> str:

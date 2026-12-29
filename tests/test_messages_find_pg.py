@@ -442,3 +442,12 @@ def test_a_live_voices_lines_are_not_the_bots_own(world):
     world.message("pub", "s_pub", "zanzibar departs at nine", role="assistant", author=("bot", "pub"), mid=said)
     [card] = world.find(query="zanzibar")["best"]
     assert (card["id"], card["speaker"]) == (said, "live_voice")
+
+
+def test_a_line_the_app_wrote_is_found_as_the_apps(world):
+    """TASK-4791: searchable, but never credited to the bot."""
+    mid = world.message("pub", "s_pub", "Turn failed: zebra quota", role="assistant", author=("system", "bawthub"))
+    found = world.find("pub2", query="zebra")
+    [card] = found["best"]
+    assert card["id"] == mid and "bawthub" in json.dumps(card).lower()
+    assert card.get("speaker") != "bot"

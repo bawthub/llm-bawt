@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from agent_bridge.events import AgentEventKind
 from claude_code_bridge.context_breakdown import compact_context_breakdown
 from claude_code_bridge.send_result import ClaudeResultMixin
@@ -196,9 +198,9 @@ def test_result_usage_keeps_cost_accounting_and_turn_totals():
         compact_error_msg=None,
         turn_session_id="sdk-1",
         turn_screenshot_assets=[],
-        turn_request_totals={"requests": 3, "input_tokens": 9000,
+        request_record={"turn_request_totals": {"requests": 3, "input_tokens": 9000,
                              "cache_read_tokens": 2000, "cache_creation_tokens": 0,
-                             "requests_with_cache_read": 1},
+                             "requests_with_cache_read": 1}},
     ))
     assert seq == 1
     event = harness.events[-1][3]
@@ -291,7 +293,7 @@ def _call(live, seq, message_id, input_tokens, cache_read):
     return seq, usage
 
 
-def _compacted_turn(monkeypatch, *, text, calls_before=(), calls_after=()):
+def _compacted_turn(monkeypatch, *, text, calls_before=(), calls_after=(), failed=None):
     """Finish a turn that compacted between the given calls."""
     harness = _Harness()
     monkeypatch.setattr(harness, "_model_provider_prefix", lambda _model: None, raising=False)
@@ -318,13 +320,15 @@ def _compacted_turn(monkeypatch, *, text, calls_before=(), calls_after=()):
         api_retry_count=0, api_last_error=None,
         actual_model="claude-direct", model="claude-direct", bot_context_window=200_000,
         latest_assistant_usage=usage, latest_stream_usage=live.stream_usage,
-        cost_baseline_usd=0.0, compact_status="success", compact_error_msg=None,
+        cost_baseline_usd=0.0, compact_status="failed" if failed else "success", compact_error_msg=failed,
         continued_after_compaction=live.continued_after_compaction,
         turn_session_id="sdk", turn_screenshot_assets=[],
     ))
     done = harness.events[-1][3]
     deltas = [e[3]["text"] for e in harness.events if e[3]["kind"] == AgentEventKind.ASSISTANT_DELTA]
     assert done["kind"] == AgentEventKind.ASSISTANT_DONE
+    if failed:
+        return live, done, deltas
     for key, value in {"context_action": "compact", "context_action_outcome": "success",
                        "context_action_pre_tokens": 234_500, "context_action_post_tokens": 21_100}.items():
         assert done["token_usage"][key] == value
@@ -335,9 +339,17 @@ def test_manual_compact_replies_with_the_note_and_the_compacted_size(monkeypatch
     live, done, deltas = _compacted_turn(monkeypatch, text="")
     assert not live.continued_after_compaction
     assert "Compacted: 234.5k → 21.1k tokens (91% freed)." in done["text"]
+    assert done["token_usage"]["context_action_is_reply"] is True
     assert len(deltas) == 1
     assert done["token_usage"]["resident_tokens"] == 21_100
     assert done["token_usage"]["resident_source"] == "claude_compact_metadata"
+
+
+@pytest.mark.parametrize("text, alone", [("", True), ("Nothing to do here.", None)])
+def test_a_compaction_that_did_nothing_says_whether_its_line_is_the_whole_reply(monkeypatch, text, alone):
+    _, done, _ = _compacted_turn(monkeypatch, text=text, failed="too_few_groups")
+    assert done["text"].endswith("Nothing to compact — too_few_groups")
+    assert done["token_usage"].get("context_action_is_reply") is alone
 
 
 def test_mid_turn_compaction_reports_the_last_call_and_adds_no_text(monkeypatch):
@@ -349,6 +361,7 @@ def test_mid_turn_compaction_reports_the_last_call_and_adds_no_text(monkeypatch)
     assert done["text"] == "All files read."
     assert deltas == []
     usage = done["token_usage"]
+    assert "context_action_is_reply" not in usage
     assert (usage["input_tokens"], usage["cache_read_tokens"]) == (31_600, 28_000)
     assert usage["resident_tokens"] == 59_600
     assert usage["resident_source"] == "final_iteration_total_input"

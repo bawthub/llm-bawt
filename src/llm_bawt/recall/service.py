@@ -82,7 +82,7 @@ def speaking_bot(item: Evidence) -> str | None:
 
     A message's assistant turn speaks for its partition owner; an authorized
     ``bot:<slug>`` delivery speaks for that slug. User turns, what a live
-    voice said for the bot on a call, tool metadata and tasks are nobody's direct statement.
+    voice or BawtHub said in the bot's place, tool metadata and tasks are nobody's direct statement.
     """
     if item.source != "messages" or not item.speaker:
         return None

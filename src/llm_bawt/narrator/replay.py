@@ -88,13 +88,14 @@ def replay(events: list[tuple[float, Event]], stream: Stream, narrator: Narrator
         prompt = ask.messages[-1]["content"]
         try:
             latency, answer = _timed(stream, ask)
+            if (text := narrator.words(answer)) is None:
+                raise ValueError("no words for a part of the reply")
         except Exception as error:  # noqa: BLE001 - one failed line never ends a replay
             narrator.failed(now)
             out.lines.append(Line(ask.kind, now, now, now, now, str(error)[:200], "failed", prompt))
             now += TICK_SEC
             continue
         first = now + latency
-        text = narrator.words(answer)
         catch_up(first)
         starts = max(first, narrator.free_at)
         if text == QUIET:

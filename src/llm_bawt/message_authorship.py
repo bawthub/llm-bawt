@@ -29,7 +29,18 @@ SETUP_ORIENTATION_AUTHOR_ID = "setup-orientation"
 PERSONA_CHANGE_AUTHOR_ID = "persona-change"
 # TASK-4241: old rows only: the app's own first message to a bot a call was moved to.
 CALL_HANDOVER_AUTHOR_ID = "call-handover"
+# TASK-4791: what the app says where a bot's reply would be (a failed turn, a
+# reset or compaction receipt), and what OpenAI's voice says on a call. The rows
+# keep role='assistant' for their place in the chat; no bot saw or wrote them.
+BAWTHUB_AUTHOR_ID = "bawthub"
+OPENAI_NARRATOR_AUTHOR_ID = "openai-narrator"
+# TASK-4751: what the app's own Narrator said on a call, in the bot's voice or not.
+NARRATOR_AUTHOR_ID = "narrator"
+NOT_THE_BOT_AUTHOR_IDS = (BAWTHUB_AUTHOR_ID, OPENAI_NARRATOR_AUTHOR_ID, NARRATOR_AUTHOR_ID)
 SYSTEM_AUTHORS: Mapping[str, str] = MappingProxyType({
+    BAWTHUB_AUTHOR_ID: "BawtHub",
+    OPENAI_NARRATOR_AUTHOR_ID: "OpenAI Narrator",
+    NARRATOR_AUTHOR_ID: "Narrator",
     "approval-continuation:mcp": "Tool result",
     "approval-continuation:harness": "Approval result",
     SETUP_ORIENTATION_AUTHOR_ID: "BawtHub setup",
@@ -162,6 +173,46 @@ def require_system_author(author: object) -> AuthorReference:
     if not isinstance(author, AuthorReference) or author.entity_type != "system":
         raise ValueError("trusted author must be a system author")
     return AuthorReference.system(author.entity_id or "")
+
+
+def reply_author(completion: Mapping[str, Any]) -> AuthorReference:
+    """Who wrote an ended turn's reply: the bot, unless its outcome names the app."""
+    named = completion.get("assistant_author")
+    if isinstance(named, Mapping):
+        return AuthorReference.system(named.get("entity_id") or "")
+    return AuthorReference.bot(completion["bot_id"])
+
+
+def author_pair(message: Any) -> tuple[Any, Any]:
+    """The stored author of a row, a ``Message`` or an API message with an ``author``."""
+    get = message.get if isinstance(message, Mapping) else lambda name: getattr(message, name, None)
+    if get("author_entity_type") is not None:
+        return get("author_entity_type"), get("author_entity_id")
+    author = get("author")
+    read = author.get if isinstance(author, Mapping) else lambda name: getattr(author, name, None)
+    return read("entity_type"), read("entity_id")
+
+
+def is_bawthub_line(message: Any) -> bool:
+    """A line the app wrote where a bot's reply would be."""
+    return author_pair(message) == ("system", BAWTHUB_AUTHOR_ID)
+
+
+def not_bawthub_sql(alias: str) -> str:
+    """Every row but the app's own lines, for a reader of what the user and the bot said."""
+    return (f"({alias}.author_entity_type IS DISTINCT FROM 'system' OR "
+            f"{alias}.author_entity_id IS DISTINCT FROM '{BAWTHUB_AUTHOR_ID}')")
+
+
+def not_the_bot_sql(alias: str) -> str:
+    """Rows in the bot's place that the app, its Narrator or OpenAI's voice wrote.
+
+    ``alias`` is a trusted query-local identifier, never request input. NULL when
+    the row has no author, so use it as a condition, never negated.
+    """
+    ids = ", ".join(f"'{entity_id}'" for entity_id in NOT_THE_BOT_AUTHOR_IDS)
+    return (f"{alias}.role = 'assistant' AND {alias}.author_entity_type = 'system'"
+            f" AND {alias}.author_entity_id IN ({ids})")
 
 
 class LegacyAuthorResolver:

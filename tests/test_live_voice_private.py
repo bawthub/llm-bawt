@@ -73,3 +73,11 @@ def test_a_line_saved_as_the_session_ends_is_removed(call, redis, monkeypatch): 
     monkeypatch.setattr("llm_bawt.sessions.session_events.publish_ui_event", end_first)
     say(call, 1)
     assert MARKER not in dump(redis)
+
+
+def test_narrators_line_is_not_the_bots_in_a_private_session_either(call, redis):  # noqa: F811
+    call.post("/v1/internal/live-voice/start", json=WHO)
+    line = {**WHO, "id": f"lv-own-{1:028x}", "role": "assistant", "content": MARKER, "timestamp": 1.0}
+    assert call.post("/v1/internal/live-voice/lines", json=line).status_code == 200
+    [kept] = sp.PRIVATE_HISTORY.messages("priv-1")
+    assert (kept.author_entity_type, kept.author_entity_id) == ("system", "narrator")

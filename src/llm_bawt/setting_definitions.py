@@ -1077,6 +1077,28 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         label="BawtHub tools offered",
         help="The only BawtHub tools a chat bot is offered. Unset offers all of them; an empty list offers none.",
     ),
+    # TASK-4751: read when a call starts, by the voice backend.
+    "narrates_calls": SettingDefinition(
+        key="narrates_calls",
+        type="bool",
+        default=False,
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Narrator on calls",
+        help="On this bot's calls it writes its full reply and says a short version aloud while it works. OpenAI Narrator, when set, goes first.",
+    ),
+    # TASK-4751: read at each spoken message, by service/calls/narration.
+    "narrator_model": SettingDefinition(
+        key="narrator_model",
+        type="str",
+        default=None,  # unset: calls/narration.inherited_model picks
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_VOICE,
+        label="Narrator model",
+        help="Fast model that writes the short version Narrator says aloud on calls. It is sent what the bot writes. Unset, Claude Haiku is used if an API key for it is connected. A private bot uses only a model chosen for that bot.",
+        ui_widget="model",
+    ),
     # TASK-4246: read when a call starts, by calls/live_voice and the voice backend.
     "live_voice_model": SettingDefinition(
         key="live_voice_model",

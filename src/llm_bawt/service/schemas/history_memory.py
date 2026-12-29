@@ -168,7 +168,7 @@ class HistorySearchAllMessage(BaseModel):
     dream_after: str | None = None
     # EffectiveAuthorRule class (TASK-1301): who the row authoritatively is,
     # independent of display hydration. None = unknown (legacy/partial/foreign).
-    author_class: Literal["bot", "user", "delivery"] | None = None
+    author_class: Literal["bot", "user", "delivery", "app"] | None = None
 
 class HistorySearchAllResponse(BaseModel):
     """Response for cross-bot history search.

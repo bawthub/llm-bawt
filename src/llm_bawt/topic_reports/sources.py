@@ -2,10 +2,7 @@
 from __future__ import annotations
 
 import html
-import logging
 import re
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import urlsplit
@@ -15,8 +12,6 @@ from xml.parsers import expat
 import httpx
 
 from ..search.recency import read_date
-
-logger = logging.getLogger(__name__)
 
 TIMEOUT_S = 15.0
 MAX_BYTES = 4_000_000
@@ -37,7 +32,7 @@ class Topic:
     label: str
     #: The topic in a sentence: "your first space report", "nothing new in world news".
     noun: str
-    #: Empty for a topic someone typed: ``news.collect`` finds its stories.
+    #: Feeds only about it. Empty for a topic someone typed.
     sources: tuple[Source, ...] = ()
 
     @property
@@ -54,6 +49,8 @@ class Story:
     published: datetime | None
     #: The team, company or person of a typed topic it is about, so one doesn't fill a report.
     name: str = ""
+    #: What kind of source it came from: news, web, youtube, reddit or x.
+    kind: str = "news"
 
 
 TOPICS: dict[str, Topic] = {topic.id: topic for topic in (
@@ -158,6 +155,8 @@ def parse(source: Source, body: bytes) -> list[Story]:
     def refuse(*_: object) -> None:
         raise ValueError("the feed carries a document type declaration")
 
+    # Some sites print a cache note after the feed's end, and a broken one isn't XML.
+    body = re.sub(rb"(</(?:rss|feed|rdf:RDF)\s*>)\s*<!--.*\Z", rb"\1", body, flags=re.DOTALL)
     guard = expat.ParserCreate()
     guard.StartDoctypeDeclHandler = refuse
     guard.Parse(body, True)
@@ -192,20 +191,3 @@ def fetch(source: Source) -> list[Story]:
     if not stories:
         raise ValueError("the feed has no stories")
     return stories
-
-
-def collect(topic: Topic, fetch_one: Callable[[Source], list[Story]] = fetch,
-            ) -> tuple[dict[str, list[Story]], list[str]]:
-    """``(stories by source, names of the sources that didn't answer)``."""
-    def attempt(source: Source) -> list[Story] | None:
-        try:
-            return fetch_one(source)
-        except Exception as error:  # noqa: BLE001 - one feed down never stops the report
-            logger.warning("Topic report source %s failed: %s", source.name, type(error).__name__)
-            return None
-
-    with ThreadPoolExecutor(max_workers=len(topic.sources), thread_name_prefix="topic-feed") as pool:
-        answers = list(pool.map(attempt, topic.sources))
-    found = {source.name: stories for source, stories in zip(topic.sources, answers, strict=True)
-             if stories is not None}
-    return found, [source.name for source in topic.sources if source.name not in found]

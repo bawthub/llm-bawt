@@ -15,14 +15,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..memory.speaker_attribution import live_voice_speaker
+from ..memory.speaker_attribution import named_speaker
 
 #: Author-envelope keys agents never need (display data only).
 AGENT_HIDDEN_AUTHOR_KEYS = frozenset({"avatar_render"})
 
 
 def for_agent(value: Any) -> Any:
-    """``value`` without display-only ``author`` keys, and with a live voice's lines named.
+    """``value`` without display-only ``author`` keys, and with a live voice's and BawtHub's own lines named.
 
     Walks dicts and lists (a single message, a list of messages, or the
     ``{message, before, after}`` context shape). Returns new containers and
@@ -37,7 +37,7 @@ def for_agent(value: Any) -> Any:
                 out[key] = {k: v for k, v in item.items() if k not in AGENT_HIDDEN_AUTHOR_KEYS}
             else:
                 out[key] = for_agent(item)
-        if voice := live_voice_speaker(value.get("id"), value.get("role")):
+        if voice := named_speaker(value):
             out["speaker"] = voice
         return out
     return value

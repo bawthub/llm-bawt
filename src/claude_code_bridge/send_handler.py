@@ -55,8 +55,10 @@ class ClaudeSendMixin(
             if early_cancel_published or (turn is not None and turn.terminal_published):
                 return
             early_cancel_published = True
+            # Stopped while a retry was being set up: earlier runs published events and used tokens.
             await self._publish_request_cancelled(
-                request_id, session_key, queue_seq + 1, msg_id, async_redis,
+                request_id, session_key, max(queue_seq, turn.seq if turn else 0) + 1, msg_id, async_redis,
+                token_usage=turn.usage_so_far() if turn else None,
             )
 
         def _publish_queue_heartbeat() -> None:

@@ -31,6 +31,8 @@ class ReplayContent:
     error_text: str | None
     interactions: tuple[AgentEvent, ...]
     reset_ack: AgentEvent | None
+    #: The text is the app's own confirmation of a reset, not the bot's reply.
+    app_wrote: bool = False
 
 
 class IncompleteReplay(ValueError):

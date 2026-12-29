@@ -23,6 +23,7 @@ from agent_bridge.transport_policy import (
 from ...model_catalog import AccessPath, ProtocolCompatibility
 from ..dependencies import get_model_catalog_engine, get_service
 from ..ollama import routes as ollama_routes
+from ..calls.narration import can_narrate
 from ..http_errors import internal_error
 from ..model_catalog_reload import reload_model_catalog
 from ...providers.key_accounts import copy_endpoint_to_keys
@@ -477,7 +478,9 @@ def list_endpoints(
     access_path: str | None = None,
     model: str | None = None,
     agent_backend: str | None = None,
+    job: Literal["narrator"] | None = None,
 ):
+    """``job``: only what can do that background job."""
     keep = _path_filter(harness, agent_backend)
     sql = """
         SELECT e.*, m.key AS model_key, m.vendor AS model_vendor,
@@ -497,6 +500,8 @@ def list_endpoints(
         rows = _dict_rows(conn.execute(text(sql), {"access_path": access_path, "model": model}))
     if keep:
         rows = [row for row in rows if keep(_endpoint_row_path(row))]
+    if job == "narrator":
+        rows = [row for row in rows if can_narrate(row)]
     backend = _normalized_agent_backend(agent_backend)
     connections = access_path_connections(
         get_service().config, sorted({row["access_path_key"] for row in rows}),

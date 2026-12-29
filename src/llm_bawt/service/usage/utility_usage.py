@@ -29,7 +29,7 @@ from typing import Any, Iterator
 from sqlalchemy import text
 
 from ...utils.provider_errors import is_timeout
-from ...utils.usage_call import CALL, capture
+from ...utils.usage_call import CALL, ROWS, capture
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +139,8 @@ def default_engine():
 
 def record(row: dict, *, engine: Any = None) -> None:
     """Insert one row. Never raises: recording must not fail the call that ran."""
+    if (rows := ROWS.get()) is not None:
+        rows.append(row)
     try:
         engine = engine if engine is not None else default_engine()
         if engine is None or engine.dialect.name != "postgresql":

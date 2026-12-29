@@ -9,8 +9,10 @@ from typing import Any, Awaitable, Callable
 
 from agent_bridge.steer_contract import PROOF_USER_CANCEL
 
+from ..calls.progress import recorded_steps
 from ..default_user import request_user_id
 from ..delivery.steer_fence import USER_CANCELLED
+from ..narrator.events import Event, StepEnded, StepStarted, StepWriting
 from .delivery_reply import resolve_delivery_reply
 from ..statuses import DELIVERY_REPLY_PENDING, TURN_SUCCEEDED
 
@@ -197,23 +199,21 @@ class FreshTurnText:
 
 FRESH_DURABLE_CHECK_SECONDS = 1.0
 
-# A tool's own words for what it is doing, the plainest first.
-_STEP_WORDS = ("description", "title", "query", "q", "prompt", "url", "file_path", "path", "command")
-_STEP_CHARS = 200
 
-
-def tool_step(event: dict, *, turn_id: str, bot_id: str, user_id: str) -> str | None:
-    """What the bot itself just started doing in this turn, for Narrator (TASK-4696)."""
-    if (event.get("_type") != "tool_event" or event.get("event") != "tool_start"
-            or event.get("pending") or event.get("parent_tool_use_id")
+def narrated_step(event: dict, *, turn_id: str, bot_id: str, user_id: str) -> Event | None:
+    """The bot's own step in this turn as a Narrator hears of it (TASK-4751):
+    from the moment the call is being written until it ended or failed."""
+    if (event.get("_type") != "tool_event" or event.get("parent_tool_use_id") or not event.get("call_id")
             or (event.get("turn_id"), event.get("bot_id"), event.get("user_id")) != (turn_id, bot_id, user_id)):
         return None
+    step = str(event["call_id"])
+    if event.get("event") == "tool_end":
+        return StepEnded(step, "failed" if event.get("is_error") else None)
+    if event.get("event") != "tool_start":
+        return None
     given = event.get("arguments")
-    given = given if isinstance(given, dict) else {}
-    words = next((" ".join(value.split()) for key in _STEP_WORDS
-                  if isinstance(value := given.get(key), str) and value.strip()), "")
-    name = str(event.get("tool_name") or "a tool").rpartition("__")[2]
-    return f"{name}: {words}"[:_STEP_CHARS] if words else name
+    kind = StepWriting if event.get("pending") else StepStarted
+    return kind(step, str(event.get("tool_name") or "a tool"), given if isinstance(given, dict) else {})
 
 
 async def _joined_silently(deliveries: Any, event: dict, own_message_id: str) -> bool:
@@ -269,7 +269,7 @@ def _unspoken_remainder(text: str, spoken: str) -> str | None:
 async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: Any,
                              *, deadline: float,
                              on_text: Callable[[str], None] | None = None,
-                             on_step: Callable[[str], None] | None = None) -> VoiceReply | None:
+                             on_step: Callable[[Event], None] | None = None) -> VoiceReply | None:
     """Wait for durable identity, then consume the cursor claimed BEFORE admission.
 
     Lifecycle may precede delivery settlement; Redis retains those events while
@@ -289,8 +289,21 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
         return await _joined_silently(deliveries, event, receipt["user_message_id"])
 
     def on_event(event: dict, turn_id: str) -> None:
-        if on_step and (doing := tool_step(event, turn_id=turn_id, bot_id=bot, user_id=user)):
-            on_step(doing)
+        if on_step and (step := narrated_step(event, turn_id=turn_id, bot_id=bot, user_id=user)):
+            on_step(step)
+
+    async def already_running(turn_id: str) -> None:
+        """Steps that began before these words joined the turn (TASK-4747)."""
+        if on_step is None:
+            return
+        try:
+            steps = await asyncio.to_thread(recorded_steps, service._turn_log_store.engine, turn_id)
+        except Exception:  # noqa: BLE001 - the reply matters more than what is said meanwhile
+            logger.warning("Running steps of turn %s could not be read", turn_id, exc_info=True)
+            return
+        for call_id, step in steps.items():
+            if step.ended is None:
+                on_step(StepStarted(call_id, step.tool, step.args))
 
     fresh: FreshTurnText | None = None
     step: VoiceStep | None = None
@@ -347,6 +360,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                         return STEER_QUIET
                     continue
                 await asyncio.sleep(min(0.25, max(0, deadline - loop.time())))
+            await already_running(binding["turn_id"])
             step = VoiceStep(binding, receipt["user_message_id"], bot, user, on_text=on_text,
                              withdrawn=ended_by_user(resolved))
             async with aclosing(reader.events(timeout_s=max(0, deadline - loop.time()))) as events:
