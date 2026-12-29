@@ -9,8 +9,9 @@
 #                [--name <name>] [--prompt <system prompt>] [--tags a,b] [--searchable]
 #   (tagged no_global_search unless --searchable: kept out of the Setup catalog
 #    export and cross-bot search/recall. What it saves to anyone's profile is
-#    private to it and goes with it.)
-#   bawt-testbot delete <slug>
+#    private to it and goes with it. It starts hidden in the user's bot lists,
+#    under Show hidden.)
+#   bawt-testbot delete <slug>   (as soon as the check is done)
 #   bawt-testbot cleanup <slug> --before <time>   (retry the BawtHub step, as delete says)
 #
 # Prints the slug on success; errors go to stderr with a non-zero exit.
@@ -20,7 +21,7 @@
 #   LLM_BAWT_TASK_TURN_CONTEXT     signed turn header; required, only a bot's own turn may delete
 set -euo pipefail
 
-usage_text() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage_text() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 usage() { usage_text >&2; exit 2; }
 # --help/-h anywhere: that subcommand's usage lines (all of them if none matches), exit 0.
 for a in "$@"; do

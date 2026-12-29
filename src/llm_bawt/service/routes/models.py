@@ -333,6 +333,7 @@ def list_bots(bots_seen: SeenBots = EVERY_BOT):
             tags=bot.tags,
             capabilities=None if capabilities is None or bot.tags is None else sorted(
                 {cap for tag in bot.tags for cap in capabilities.get(tag, ())}),
+            test_bot=getattr(bot, "test_bot", False),
             default_voice=bot.default_voice,
             effective_voice=voice.voice,
             effective_voice_source=voice.source,

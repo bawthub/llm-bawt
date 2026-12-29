@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from .bot_profile_changes import VIA_TEST
 from .bot_types import normalize_bot_type
 from .renaming.renamed_bots import current
 from .utils.bot_identity import MissingBotIdentity, configured_default_bot_id
@@ -50,6 +51,7 @@ class Bot:
     bot_type: str = "chat"  # High-level bot type (chat or agent)
     agent_backend: str | None = None  # External agent backend slug (e.g. "claude-code")
     agent_backend_config: dict[str, Any] = field(default_factory=dict)  # Backend-specific config
+    test_bot: bool = False  # Made by bawt-testbot; bot lists start with it hidden (TASK-4675)
 
     def __post_init__(self):
         self.slug = self.slug.lower().strip()
@@ -228,6 +230,7 @@ def _profile_entry(row, tags: list[str] | None) -> dict[str, Any]:
         entry["agent_backend"] = row.agent_backend
     if row.agent_backend_config is not None:
         entry["agent_backend_config"] = row.agent_backend_config
+    entry["test_bot"] = getattr(row, "created_via", None) == VIA_TEST
     return entry
 
 
@@ -272,6 +275,7 @@ def _bot_from_entry(slug: str, data: dict[str, Any], resolved_bot_type: str) -> 
         bot_type=resolved_bot_type,
         agent_backend=data.get("agent_backend"),
         agent_backend_config=data.get("agent_backend_config") or {},
+        test_bot=bool(data.get("test_bot")),
     )
 
 

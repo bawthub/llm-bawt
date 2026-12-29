@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from llm_bawt import bots as bots_module
+from llm_bawt.bot_profile_changes import CREATED_VIA
 from llm_bawt.bot_tags import BehaviorTag, catalog
 from llm_bawt.bot_tags.store import BotTagStore
 from llm_bawt.bot_tags.vocabulary import API_ASSIGNER, MIGRATION_ASSIGNER
@@ -455,3 +456,21 @@ def test_v1_bots_reports_each_bots_tags(monkeypatch, tags):
     app.include_router(model_routes.router)
 
     assert TestClient(app).get("/v1/bots").json()["data"][0]["tags"] == tags
+
+
+@pytest.mark.parametrize("created_via, expected", [("test", True), ("bot", False), ("user", False), (None, False)])
+def test_v1_bots_marks_only_bots_made_by_bawt_testbot(rig, monkeypatch, created_via, expected):  # noqa: F811
+    store = rig.store()
+    store.upsert({"slug": "fixture-made", "name": "Made", "description": "", "system_prompt": "fixture",
+                  CREATED_VIA: created_via})
+    monkeypatch.setattr("llm_bawt.utils.config.has_database_credentials", lambda _config: True)
+    monkeypatch.setattr("llm_bawt.runtime_settings.BotProfileStore", lambda _config: store)
+    entry = bots_module._load_db_bot_profiles()["fixture-made"]
+    bot = bots_module._bot_from_entry("fixture-made", entry, entry["bot_type"])
+    monkeypatch.setattr(model_routes, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(model_routes, "BotManager",
+                        lambda _config: SimpleNamespace(list_bots=lambda: [bot]))
+    app = FastAPI()
+    app.include_router(model_routes.router)
+
+    assert TestClient(app).get("/v1/bots").json()["data"][0]["test_bot"] is expected
