@@ -81,16 +81,16 @@ def _stream_for(service: Any, bot_id: str, prompt: str = PROMPT_KEY) -> Stream |
     return model_stream(_client(ref), prompt_text(prompt, bot_id, {"bot_name": bot.name}))
 
 
-async def answer_once(service: Any, bot_id: str, prompt: str, message: str, *, seconds: float) -> str | None:
+async def answer_once(service: Any, bot_id: str, prompt_key: str, message: str, *, seconds: float) -> str | None:
     """The same model's whole answer to one ``message``; None when there is none in time."""
     def ask() -> str | None:
-        stream = _stream_for(service, bot_id, prompt)
+        stream = _stream_for(service, bot_id, prompt_key)
         return None if stream is None else "".join(stream([{"role": "user", "content": message}]))
 
     try:
         return await asyncio.wait_for(asyncio.to_thread(ask), seconds)
     except Exception as error:  # noqa: BLE001 - the caller goes on without it
-        log.warning("%s was not answered: %s", prompt, type(error).__name__)
+        log.warning("%s was not answered: %s", prompt_key, type(error).__name__)
         return None
 
 

@@ -38,6 +38,7 @@ from .service_auth import read_body, require_service_token
 log = logging.getLogger(__name__)
 
 DECIDE_SECONDS = 1.5  # then the bot has the words
+ACT_WITHIN_SECONDS = 4.0  # a move that starts later could undo what they asked for since
 
 router = APIRouter(prefix="/v1/internal/live-voice", dependencies=[Depends(require_service_token)],
                    tags=["Internal"])
@@ -188,7 +189,10 @@ async def act_on_screen(request: Request):
         except Exception as error:  # noqa: BLE001 - the caller must still get, and hear, what they asked for
             log.warning("What was asked of a call was not kept: %s", type(error).__name__)
 
+    began = time.monotonic()
     await keep(0, "user", body.text)
+    if time.monotonic() - began > ACT_WITHIN_SECONDS:
+        raise HTTPException(503, "Too late")
     said, kept = await screen.act(body.choice, bot_id=scope["bot_id"], user_id=scope["user_id"])
     await keep(1, "assistant", kept)
     return {"say": said}
