@@ -45,7 +45,8 @@ def _change(bot_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
         return changed
     stories = found.json() if found is not None and found.is_success else {}
     return {"settings": _settings(changed["report"]),
-            **({"stories_today": stories["count"]} if stories.get("answered") else {})}
+            **({"stories_today": stories["count"]} if stories.get("answered") else {}),
+            **({"note": "Tell them there is nothing on this today."} if stories.get("answered") and not stories["count"] else {})}
 
 
 def _read(bot_id: str, user_id: str, day: str | None, about: str | None) -> dict[str, Any]:
@@ -96,12 +97,10 @@ def _whole(report: dict[str, Any]) -> dict[str, Any]:
 @mcp.tool(
     access=Access.NOT_HISTORY,  # the signed caller's own user, and only bots it may read
     description=(
-        "Your user's daily news reports, whichever bot made them. No arguments: the newest as written, its numbered "
-        "stories with links, who made it, cost and tokens; day or about picks another from the last 7 days. Out loud, "
-        "say who made it and how many stories, then the top few in a sentence each, no links; for more on one, "
-        "web_fetch its link. Your own report: starting needs topic and local_time (HH:MM, their time zone by "
-        "default) and the first comes right away; if stories_today is 0, say so. find_stories=true looks for what's "
-        "new now, when you're asked for the report or for another. Never restart or reschedule to force one."
+        "Your user's daily news reports, whichever bot made them. No arguments: the newest; day or about picks another "
+        "from the last 7 days. Out loud: who made it, how many stories, the top few in a sentence each, no links; then "
+        "web_fetch a story's link for more. Starting your own needs topic and local_time; the first comes right away. "
+        "find_stories=true looks for what's new now, when asked for the report or another. Never reschedule to force one."
     ),
     annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False),
 )
@@ -110,7 +109,7 @@ async def topic_report(
     about: Annotated[str | None, Field(max_length=60, description="Read the report on this topic")] = None,
     find_stories: bool = False,
     topic: Annotated[str | None, Field(max_length=200, description="Set your report's topic")] = None,
-    local_time: Annotated[str | None, Field(max_length=5)] = None,
+    local_time: Annotated[str | None, Field(max_length=5, description="HH:MM, in their time zone")] = None,
     timezone: Annotated[str | None, Field(max_length=64)] = None,
     cadence: Literal["daily", "weekly"] | None = None,
     state: Literal["on", "paused", "stopped"] | None = None,
