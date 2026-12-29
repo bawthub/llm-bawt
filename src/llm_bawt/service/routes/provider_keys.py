@@ -220,20 +220,19 @@ async def rename_key(provider_id: str, request: Request, response: Response):
 
 
 def _in_use(conn, paths: list[str]) -> str | None:
-    """What still needs these endpoints: a bot, or a setting that names one."""
-    bot = conn.execute(text("""
+    """Everything that still needs these endpoints: bots, and settings that name one."""
+    bots = conn.execute(text("""
         SELECT b.slug FROM bot_profiles b JOIN model_endpoints e ON e.id = b.endpoint_id
-        JOIN access_paths a ON a.id = e.access_path_id WHERE a.key = ANY(:paths) ORDER BY b.slug LIMIT 1
-    """), {"paths": paths}).scalar()
-    if bot:
-        return f"bot '{bot}'"
+        JOIN access_paths a ON a.id = e.access_path_id WHERE a.key = ANY(:paths) ORDER BY b.slug
+    """), {"paths": paths}).scalars()
+    users = [f"bot '{bot}'" for bot in bots]
     for model, path in conn.execute(text("""
         SELECT m.key, a.key FROM model_endpoints e JOIN models m ON m.id = e.model_id
         JOIN access_paths a ON a.id = e.access_path_id WHERE a.key = ANY(:paths)
     """), {"paths": paths}).all():
-        if setting := _setting_using(conn, model, path):
-            return f"setting '{setting}'"
-    return None
+        if (setting := _setting_using(conn, model, path)) and (user := f"setting '{setting}'") not in users:
+            users.append(user)
+    return " and ".join(filter(None, [", ".join(users[:-1]), *users[-1:]])) or None
 
 
 def _drop(adapter: ApiKeyAdapter) -> str | None:
