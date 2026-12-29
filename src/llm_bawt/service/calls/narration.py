@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable
-from functools import lru_cache
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from ...clients.usage_hook import report_usage
@@ -19,22 +19,59 @@ PROMPT_KEY = "calls.narrator"
 MAX_TOKENS = 300
 
 
-@lru_cache(maxsize=4)
-def _client(ref: str) -> Any:
-    """Kept between turns, so its connection is already open."""
-    from ...utils.config import Config
-    from ..background_clients import UnsupportedBackgroundModel, build_background_client, resolve_background_model
+#: How ``model_stream`` can call a model, and engines reached another way.
+_PROTOCOLS = ("anthropic-messages", "chat-completions")
+_BRIDGED_ENGINES = ("llama-cpp", "gguf", "vllm")
 
-    config = Config()
+#: Each model's client with what it was made from, kept between turns so its connection is already open.
+_clients: dict[str, tuple[Any, Any]] = {}
+
+
+def _client(config: Any, ref: str) -> Any:
+    """A client for ``ref``; a new one once its key or address has changed."""
+    from ..background_clients import (
+        UnsupportedBackgroundModel,
+        build_background_client,
+        endpoint_api_key,
+        resolve_background_model,
+    )
+
+    kept = _clients.pop(ref, None)
     model_def = resolve_background_model(config, ref)
     if model_def is None:
         raise UnsupportedBackgroundModel(f"unknown model {ref!r}")
-    return build_background_client(config, model_def, ref)[0]
+    made_from = (endpoint_api_key(config, model_def), model_def)  # raises once the key is gone
+    if kept is None or kept[0] != made_from:
+        kept = made_from, build_background_client(config, model_def, ref)[0]
+    _clients[ref] = kept
+    return kept[1]
+
+
+def can_narrate(route: Mapping[str, Any]) -> bool:
+    """Whether a catalog endpoint can do this job. One that always thinks first starts talking too late."""
+    from ...shared.reasoning_effort import published_efforts
+    from ..maintenance_default import _NOT_CHAT
+
+    model = str(route.get("upstream_model_id") or route.get("model_key") or "")
+    if route.get("protocol") not in _PROTOCOLS or route.get("engine_kind") in _BRIDGED_ENGINES or _NOT_CHAT.search(model.lower()):
+        return False
+    efforts = published_efforts(route.get("access_vendor"), model)
+    return not efforts or "none" in efforts
 
 
 def model_stream(client: Any, system: str) -> Stream:
     """The model's answer as it is written, reasoning off, the instructions cached."""
+    from ...shared.reasoning_effort import published_efforts
+
     raw = client.client
+
+    def no_thinking() -> dict[str, Any]:
+        route = client.model_definition
+        if route.get("access_vendor") == "openrouter":
+            return {"extra_body": {"reasoning": {"enabled": False}}}
+        # Refused by a model that has no thinking to turn off.
+        efforts = published_efforts(route.get("access_vendor"), route.get("upstream_model_id") or client.model)
+        return {"reasoning_effort": "none"} if "none" in (efforts or ()) else {}
 
     def messages_api(messages: list[dict[str, str]]) -> Iterable[str]:
         with raw.messages.stream(
@@ -46,9 +83,9 @@ def model_stream(client: Any, system: str) -> Stream:
 
     def chat_completions(messages: list[dict[str, str]]) -> Iterable[str]:
         for chunk in raw.chat.completions.create(
-            model=client.model, max_tokens=MAX_TOKENS, stream=True, stream_options={"include_usage": True},
+            model=client.model, stream=True, stream_options={"include_usage": True},
             messages=[{"role": "system", "content": system}, *messages],
-            extra_body={"reasoning": {"enabled": False}},
+            **{client._initial_token_param_key(): MAX_TOKENS}, **no_thinking(),
         ):
             if chunk.choices and chunk.choices[0].delta.content:
                 yield chunk.choices[0].delta.content
@@ -58,27 +95,66 @@ def model_stream(client: Any, system: str) -> Stream:
     return messages_api if hasattr(raw, "messages") else chat_completions
 
 
-def _model_for(service: Any, bot_id: str) -> str:
-    """The model to use, or "". A private bot's chat goes only to one chosen for that bot itself."""
-    from ...bot_tags import BehaviorTag, BotTags
-    from ...runtime_settings import RuntimeSettingsResolver, RuntimeSettingsStore
+@dataclass(frozen=True)
+class Inherited:
+    """What Narrator uses for a bot that has no model of its own."""
 
-    if BotTags(service._turn_log_store.engine).has(bot_id, BehaviorTag.PRIVATE):
-        ref = RuntimeSettingsStore(service.config).get_value("bot", bot_id, MODEL_KEY)
-    else:
-        ref = RuntimeSettingsResolver(service.config, bot_id=bot_id).resolve(MODEL_KEY)
-    return str(ref or "").strip()
+    model: str | None
+    #: "setting" (someone chose it for every bot) or "haiku" (nobody chose, so BawtHub did).
+    source: str | None = None
+    #: Without a model: "private", "local" or "no_haiku".
+    why_none: str | None = None
+
+
+def _is_private(service: Any, bot_id: str) -> bool:
+    from ...bot_tags import BehaviorTag, BotTags
+
+    return BotTags(service._turn_log_store.engine).has(bot_id, BehaviorTag.PRIVATE)
+
+
+def _haiku(config: Any) -> str | None:
+    """The newest Haiku with a working key, by its account; the first account when several have it."""
+    from ..maintenance_default import _usable, small_models_anywhere
+
+    return next((ref for ref in small_models_anywhere(config)
+                 if "haiku" in ref.split("@", 1)[0].lower() and _usable(config, ref, "narrator")), None)
+
+
+def inherited_model(service: Any, bot_id: str | None) -> Inherited:
+    """A private bot's chat goes only to a model chosen for that bot itself. A local bot's
+    goes to one the user chose, never online because BawtHub picked it (TASK-4773)."""
+    from ...bots import BotManager
+    from ...runtime_settings import RuntimeSettingsStore
+    from ..jobs.job_model import allowed_companies
+
+    config = service.config
+    if bot_id and _is_private(service, bot_id):
+        return Inherited(None, why_none="private")
+    if chosen := str(RuntimeSettingsStore(config).get_value("global", "*", MODEL_KEY) or "").strip():
+        return Inherited(chosen, "setting")
+    if bot_id and allowed_companies(config, BotManager(config).get_bot(bot_id)) is not None:
+        return Inherited(None, why_none="local")
+    haiku = _haiku(config)
+    return Inherited(haiku, "haiku") if haiku else Inherited(None, why_none="no_haiku")
+
+
+def _model_for(service: Any, bot_id: str) -> str | None:
+    """The model chosen for this bot, else the inherited one."""
+    from ...runtime_settings import RuntimeSettingsStore
+
+    own = str(RuntimeSettingsStore(service.config).get_value("bot", bot_id, MODEL_KEY) or "").strip()
+    return own or inherited_model(service, bot_id).model
 
 
 def _stream_for(service: Any, bot_id: str, prompt: str = PROMPT_KEY) -> Stream | None:
     from ...bots import BotManager
     from ...prompts.text import prompt_text
 
-    ref = _model_for(service, bot_id)
     bot = BotManager(service.config).get_bot(bot_id)
-    if not ref or bot is None:
+    ref = _model_for(service, bot_id) if bot is not None else None
+    if not ref:
         return None
-    return model_stream(_client(ref), prompt_text(prompt, bot_id, {"bot_name": bot.name}))
+    return model_stream(_client(service.config, ref), prompt_text(prompt, bot_id, {"bot_name": bot.name}))
 
 
 async def answer_once(service: Any, bot_id: str, prompt_key: str, message: str, *, seconds: float) -> str | None:

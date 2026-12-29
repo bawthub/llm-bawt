@@ -1,7 +1,7 @@
 """A call a live speech model answers (TASK-4246): what the voice backend needs, and what a bot's page offers.
 
 * ``GET /v1/live-voice/options``: the model, its voices and its price.
-
+* ``GET /v1/narrator-model``: what Narrator uses where no model is chosen, for a bot or for all.
 * ``GET /v1/bots/{bot_id}/call-pickup``: what a call moved to this bot says at once.
 
 The rest are for the voice backend, service bearer only:
@@ -29,7 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from llm_bawt.calls import handover, live_voice, live_voices, progress, screen
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.service.dependencies import get_service, require_known_bot
-from llm_bawt.service.calls.narration import answer_once
+from llm_bawt.service.calls.narration import answer_once, inherited_model
 from llm_bawt.service.usage.live_voice import ACCESS_PATH, USD_PER_MINUTE, charge_call
 from llm_bawt.sessions.persistence import persistence_for_session
 from llm_bawt.sessions.private_streams import NotListed, writing_turn
@@ -57,6 +57,15 @@ async def options():
         "default_voice": live_voices.DEFAULT_VOICE,
         "voices": [asdict(voice) for voice in live_voices.VOICES],
     }
+
+
+@options_router.get("/v1/narrator-model")
+def narrator_model(bot_id: str | None = None):
+    """``model`` names its account too; ``why_none`` says why there is none."""
+    service = get_service()
+    slug = (bot_id or "").strip().lower() or None
+    require_known_bot(slug, service.config)
+    return asdict(inherited_model(service, slug))
 
 
 @options_router.get("/v1/bots/{bot_id}/call-pickup")
