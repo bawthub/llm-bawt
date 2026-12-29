@@ -130,12 +130,13 @@ _LIVE = r"""async (first) => {
   // A drag goes on at the pace of the user's hand: what arrives late is done later, never faster.
   let played = ask.played;
   const inTime = async (did) => {
-    const due = did.type === 'down' || !played ? 0 : played.due + Math.min(1000, Math.max(0, did.t - played.t));
-    const wait = due - Date.now();
+    const due = did.type === 'down' || !played ? 0 : played.due + Math.max(0, did.t - played.t);
+    const wait = Math.min(20000, due - Date.now()); // only a wrong clock asks for more
     // An event nobody waits for: the service has no setTimeout, and waitForTimeout is 30 ms late.
     if (wait > 0) await page.waitForEvent('close', { timeout: wait }).catch(() => {});
     // The page hears of moves once a frame, so being a frame late changes nothing for it.
-    played = { t: did.t, due: Date.now() - due > 17 ? Date.now() : due };
+    const late = Date.now() - due;
+    played = { t: did.t, due: late >= 0 && late <= 17 ? due : Date.now() };
   };
   const moves = [];
   const play = async () => {
