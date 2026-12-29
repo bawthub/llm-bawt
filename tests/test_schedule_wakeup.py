@@ -91,6 +91,7 @@ def rig(monkeypatch, tmp_path):
                    "creator_bot_id": caller.bot_id,
                    "bot_id": body["bot_id"], "name": body["name"],
                    "description": body["description"], "timing": body["timing"],
+                   "for_user": body["for_user"], "ring": body["ring"],
                    "next_run_at": body["timing"].get("once_at", "2026-10-30T11:17:00Z"), "lifecycle": "active"}
             if row["id"] in state.schedules:
                 return Response(409, {"detail": "Idempotency key already used for another request"})
@@ -442,6 +443,9 @@ async def test_call_me_later_rings_when_it_fires(rig):
     body = [c for c in rig.calls if c[0] == "POST"][-1][3]
     assert body["ring"] is True and body["for_user"] is True and out["rings"] is True
     assert "the fires time" in out["ring_note"] and out["fires"]
+    own = result(await wake(message="a", in_minutes=5))
+    listed = result(await schedule_tools.schedule_wakeup(action="list"))["wakeups"]
+    assert {w["id"]: (w["for_user"], w["ring"]) for w in listed} == {out["id"]: (True, True), own["id"]: (False, False)}
     assert body["prompt"].startswith("[Call the user asked byte for: their phone rings")
     rig.can_ring, rig.asked = False, "message-2"
     out = result(await wake(**CALL))

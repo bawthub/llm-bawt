@@ -182,7 +182,7 @@ def _user_zone(user: str) -> str | None:
 def _summary(schedule: dict, zone: str | None) -> dict:
     """One wake-up, with ``fires``: its next time in words, in the user's ``zone``."""
     out = {key: schedule.get(key) for key in (
-        "id", "bot_id", "name", "description", "next_run_at", "lifecycle", "timing")}
+        "id", "bot_id", "name", "description", "for_user", "ring", "next_run_at", "lifecycle", "timing")}
     try:
         due = datetime.fromisoformat(str(out["next_run_at"]))
     except ValueError:
