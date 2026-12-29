@@ -316,6 +316,7 @@ def list_bots(bots_seen: SeenBots = EVERY_BOT):
     global_voice = global_default_voice(service.config)
     aliases = _read_slug_aliases(service.config)
     capabilities = _read_role_capabilities(service.config)
+    portraits = _read_portrait_versions(service.config)
     bots = []
     for bot in bots_seen.keep(listed, lambda bot: bot.slug):
         voice = resolve_bot_voice(bot.default_voice, global_voice)
@@ -346,6 +347,7 @@ def list_bots(bots_seen: SeenBots = EVERY_BOT):
             cli_color=getattr(bot, "cli_color", None),
             avatar=bot.avatar,
             avatar_render=getattr(bot, "avatar_render", None),
+            portrait=portraits.get(bot.slug),
             bot_type=bot.bot_type,
             harness=bot.harness,
             endpoint_id=bot.endpoint_id,
@@ -369,6 +371,19 @@ def _read_role_capabilities(config) -> dict[str, tuple[str, ...]] | None:
     except Exception:  # noqa: BLE001 - surfaced as null
         logger.warning("Role capabilities unavailable", exc_info=True)
         return None
+
+
+def _read_portrait_versions(config) -> dict[str, str]:
+    """Portrait tags by bot; empty when they cannot be read, so the emoji shows."""
+    from ...media.bot_portraits import BotPortraitStore
+    from ..dependencies import get_bot_profile_store
+
+    try:
+        engine = get_bot_profile_store(config).engine
+        return {} if engine is None else BotPortraitStore(engine).versions()
+    except Exception:  # noqa: BLE001 - a missing picture must not cost the list
+        logger.warning("Bot portraits unavailable", exc_info=True)
+        return {}
 
 
 def _read_slug_aliases(config) -> dict[str, list[str]] | None:
