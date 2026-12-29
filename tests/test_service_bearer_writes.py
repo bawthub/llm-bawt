@@ -335,6 +335,8 @@ OPEN_WRITES = {
     # computer_access: not open; require_person takes only the bearer, never a bot
     "PUT /v1/admin/computer-access",
     "POST /v1/admin/computer-access/dismiss",
+    # away_network: the same
+    "POST /v1/admin/away-network/changed",
     # page_handoffs: the same, and only for the user the page waits for
     "POST /v1/admin/page-handoffs/{handoff_id}/input",
     "POST /v1/admin/page-handoffs/{handoff_id}/end",
