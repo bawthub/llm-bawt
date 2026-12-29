@@ -347,9 +347,12 @@ class EphemeralSink(SessionPersistence):
 
     def add_memory_message(self, memory_client, role, content, session_id=None, _timestamp=None,
                            message_id=None, attachments=None, reasoning=None,
-                           author_entity_type=None, author_entity_id=None, *_, turn_id=None, **__):
+                           author_entity_type=None, author_entity_id=None, *_, turn_id=None,
+                           system_author=None, **__):
         from ..models.message import Message
 
+        if system_author:
+            author_entity_type, author_entity_id = "system", system_author
         self._append(Message(
             role, content, time.time(), db_id=message_id, session_id=self.session_id,
             author_entity_type=author_entity_type, author_entity_id=author_entity_id,

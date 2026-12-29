@@ -83,8 +83,8 @@ def test_the_message_tools_say_who_spoke():
     assert "[ASSISTANT @ 1970-01-01 00:00 UTC]\nhello" in transcript
 
 
-def test_the_short_version_a_bot_says_itself_is_the_bots():
+def test_the_short_version_in_the_bots_voice_is_narrators():
     """TASK-4751"""
     row = {"id": "lv-own-" + "3" * 28, "role": "assistant", "content": "nine it is", "timestamp": 1.0}
-    assert for_agent([row])[0]["speaker"] == "assistant_aloud"
-    assert "[You, aloud on a call (short version of the written reply) @" in _format_bubbles([row])[0]
+    assert for_agent([row])[0]["speaker"] == "narrator"
+    assert "[Narrator (the app, not you, on a call: short version of the written reply) @" in _format_bubbles([row])[0]

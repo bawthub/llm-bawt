@@ -200,6 +200,16 @@ def test_a_line_is_kept_once_with_its_author(env):
     assert (row["role"], row["content"], row["author"]["entity_id"]) == ("assistant", "Morning!", BOT)
 
 
+def test_the_short_version_is_narrators_and_never_the_bots(env):
+    """TASK-4751: the bot's voice says it, but the app wrote it."""
+    said = {**line("assistant", "Both are fixed."), "id": f"lv-own-{uuid.uuid4().hex[:28]}"}
+    assert env.client.post(f"{URL}/lines", json=said).status_code == 200
+    [row] = env.memory.get_messages(limit=10)
+    assert (row["author"]["entity_type"], row["author"]["entity_id"]) == ("system", "narrator")
+    [(_, _, message)] = env.shown
+    assert message["author"]["entity_id"] == "narrator" and message["author"]["display_name"] == "Narrator"
+
+
 def test_open_windows_are_sent_the_saved_line(env):
     said = line("user", "Morning!")
     env.client.post(f"{URL}/lines", json=said)
@@ -324,7 +334,9 @@ def test_the_call_opens_what_the_chat_has_and_keeps_both_lines(env, seen):
     assert "1. Palette" in seen.asked[0] and seen.moved[0]["path"] == f"/bots/playground?open={PALETTE}"
     rows = env.memory.get_messages(limit=9)[1:]
     assert [(r["role"], r["content"], r["author"]["entity_id"]) for r in rows] == [
-        ("user", "Show me the mockup", USER), ("assistant", "It's open.", BOT)]
+        ("user", "Show me the mockup", USER), ("assistant", "It's open.", "narrator")]
+    assert rows[1]["author"]["entity_type"] == "system" and rows[1]["author"]["display_name"] == "Narrator"
+    assert [m.get("author", {}).get("entity_id") for *_, m in env.shown[:2]] == [None, "narrator"]
     assert all(r["id"].startswith("lv-app-") for r in rows)
 
 
@@ -349,6 +361,13 @@ def test_screen_routes_need_the_service_bearer(env):
         assert env.client.post(f"{URL}/screen/{path}", json={}, headers={"Authorization": "Bearer no"}).status_code == 401
 
 
+def test_a_move_held_up_too_long_is_never_made(env, seen, monkeypatch):
+    """By then the caller may have asked for something else."""
+    monkeypatch.setattr(route, "ACT_WITHIN_SECONDS", -1)
+    act = {**WHO, "text": "open it", "id": "0" * 27, "choice": {"do": "open", "path": "/tasks", "label": "Tasks"}}
+    assert env.client.post(f"{URL}/screen/act", json=act).status_code == 503 and not seen.moved
+
+
 def test_a_busy_agent_hears_next_turn_what_was_opened_meanwhile(env, seen):
     def notice():
         said = live_voice.add_call_lines([Message("user", "make it blue")], env.engine, bot_id=BOT,
@@ -365,7 +384,7 @@ def test_a_busy_agent_hears_next_turn_what_was_opened_meanwhile(env, seen):
     env.memory.add_message("assistant", "Fixed.", timestamp=time.time() + 2, author_entity_type="bot", author_entity_id=BOT)
     env.memory.add_message("user", "make it blue", timestamp=time.time() + 3, **ask)
     heard = notice()
-    assert "User: open the models page\nYou, aloud: It's open." in heard and "OpenAI Narrator" not in heard
+    assert "User: open the models page\nNarrator: It's open." in heard and "OpenAI Narrator" not in heard
     env.memory.add_message("assistant", "Blue now.", timestamp=time.time() + 4, author_entity_type="bot", author_entity_id=BOT)
     assert notice() == "make it blue"
 

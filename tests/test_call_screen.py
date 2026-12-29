@@ -123,8 +123,10 @@ def test_a_question_and_a_bad_address_move_nothing(monkeypatch):
     assert acted(monkeypatch, {**MODELS, "path": "https://evil.example"}, None) == ("missing", "missing", [])
 
 
-def test_the_users_words_stay_their_own_and_the_line_is_the_bots():
+def test_the_users_words_stay_their_own_and_the_line_is_narrators():
     mid = "lv-app-" + "1" * 28
     assert live_voice_speaker(mid, "user") is None and live_voice_label(mid, "user") is None
-    assert live_voice_speaker(mid, "assistant") == "assistant_aloud"
-    assert live_voice_label(mid, "assistant") == "You, aloud on a call"
+    assert live_voice_speaker(mid, "assistant") == "narrator"
+    assert live_voice_label(mid, "assistant") == "Narrator (the app, not you, on a call)"
+    talk = screen.question("the first one", [row("assistant", "A, or B?", mid)], [])
+    assert "Narrator: A, or B?" in talk and "Bot:" not in talk

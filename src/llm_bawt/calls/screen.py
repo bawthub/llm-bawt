@@ -146,10 +146,15 @@ def listed(rows: list[Any], *, bot_id: str, artifacts: list[dict[str, Any]], pag
     return list(first.values())
 
 
+def _who(row: Any, otherwise: str) -> str:
+    spoke = live_voice_speaker(_field(row, "id") or _field(row, "db_id"), _field(row, "role"))
+    return "Narrator" if spoke else otherwise
+
+
 def question(said: str, rows: list[Any], items: list[Item]) -> str:
     """The message the small model answers."""
     who = {USER: "User", ASSISTANT: "Bot", BOT: "Another bot"}
-    talk = "\n".join(f"{who[kind]}: {_plain(_content(row), RECENT_CHARS)}"
+    talk = "\n".join(f"{_who(row, who[kind])}: {_plain(_content(row), RECENT_CHARS)}"
                      for row in rows[-RECENT_LINES:] if (kind := speaker_of(row).kind) in who)
     numbered = "\n".join(f"{n}. {item.label} ({item.about})" for n, item in enumerate(items, 1))
     return f"<items>\n{numbered}\n</items>\n<chat>\n{talk}\n</chat>\n<said>{_plain(said, MAX_SAID)}</said>"

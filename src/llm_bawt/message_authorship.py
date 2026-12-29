@@ -29,7 +29,10 @@ SETUP_ORIENTATION_AUTHOR_ID = "setup-orientation"
 PERSONA_CHANGE_AUTHOR_ID = "persona-change"
 # TASK-4241: old rows only: the app's own first message to a bot a call was moved to.
 CALL_HANDOVER_AUTHOR_ID = "call-handover"
+# TASK-4751: what the app's Narrator said on a call, in the bot's voice or not. Never the bot's words.
+NARRATOR_AUTHOR_ID = "narrator"
 SYSTEM_AUTHORS: Mapping[str, str] = MappingProxyType({
+    NARRATOR_AUTHOR_ID: "Narrator",
     "approval-continuation:mcp": "Tool result",
     "approval-continuation:harness": "Approval result",
     SETUP_ORIENTATION_AUTHOR_ID: "BawtHub setup",

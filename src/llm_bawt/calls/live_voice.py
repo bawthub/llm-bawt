@@ -10,9 +10,10 @@ charged in ``service/usage/live_voice.py``.
 
 Such a line is stored as an ordinary message with an id starting ``lv-``, which
 is how :func:`add_call_lines` finds what an agent's own transcript never saw.
-The short version a bot says aloud itself (``service/calls/narration.py``) is kept the
-same way, with an id starting ``lv-own-``: the bot wrote all of it in its reply. What
-the call did on screen by itself (``calls/screen.py``) starts ``lv-app-``.
+The app's own Narrator speaks in the bot's voice, and its lines are kept the same way
+with Narrator as their author: the short version of a reply (``service/calls/narration.py``)
+has an id starting ``lv-own-``, and what the call did on screen by itself
+(``calls/screen.py``) starts ``lv-app-``.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from sqlalchemy import text
 
 from ..memory.cut_off_text import as_model_reads
 from ..memory.speaker_attribution import is_own_line, is_screen_line, live_voice_speaker
+from ..message_authorship import NARRATOR_AUTHOR_ID, SYSTEM_AUTHORS
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 from . import live_voices
@@ -95,8 +97,7 @@ def _field(row: Any, name: str) -> Any:
 
 def _of_bot(row: Any) -> bool:
     """The bot's own words, not a line Narrator said."""
-    return _field(row, "role") == "assistant" and (
-        is_screen_line(_row_id(row)) or live_voice_speaker(_row_id(row), "assistant") is None)
+    return _field(row, "role") == "assistant" and live_voice_speaker(_row_id(row), "assistant") is None
 
 
 def _row_id(row: Any) -> Any:
@@ -111,8 +112,7 @@ def recent_lines(rows: list[Any], bot_name: str) -> list[dict[str, str]]:
     """
     out: list[dict[str, str]] = []
     keep = 0
-    latest = max((n for n, row in enumerate(rows)
-                  if _of_bot(row) and not is_screen_line(_row_id(row))), default=None)
+    latest = max((n for n, row in enumerate(rows) if _of_bot(row)), default=None)
     for n, row in enumerate(rows):
         role = _field(row, "role")
         content = as_model_reads(role, _field(row, "content") or "")
@@ -126,6 +126,8 @@ def recent_lines(rows: list[Any], bot_name: str) -> list[dict[str, str]]:
         waiting = role == "user"
         if _of_bot(row):
             role, content = "user", f"[{bot_name} wrote in the chat] {content}"
+        elif role == "assistant" and is_screen_line(_row_id(row)):
+            role, content = "user", f"[The app said aloud on a call] {content}"
         out.append({"role": role, "content": content})
         keep = keep if waiting else len(out)
     # Narrator would take up a waiting message the moment the call starts. The bot itself has it.
@@ -213,10 +215,12 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
     if after and not sink.private:  # a private session's messages are not in this table
         asked = _asked_at(service._turn_log_store.engine, bot_id, after)
         timestamp = max(timestamp, asked + 0.001) if asked is not None else timestamp
-    author = ("user", user_id) if role == "user" else ("bot", bot_id)
+    narrators = role == "assistant" and (is_own_line(message_id) or is_screen_line(message_id))
+    author = (None, None) if narrators else ("user", user_id) if role == "user" else ("bot", bot_id)
     turn = call_turn(session_id) if sink.private else None
     saved = sink.add_memory_message(
         client, role, content, session_id, timestamp, message_id, None, None, *author,
+        **({"system_author": NARRATOR_AUTHOR_ID} if narrators else {}),
         **({"turn_id": turn} if turn else {}))
     if session_id is None:  # the chat it landed in
         with service._turn_log_store.engine.connect() as conn:
@@ -228,7 +232,10 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
                          {"tells": tells, "id": message_id, "partition": sanitize_table_name(bot_id)})
     publish_call_line(bot_id, user_id, {"id": message_id, "role": role, "content": content,
                                         "timestamp": timestamp, "session_id": session_id,
-                                        "tells_message_id": tells},
+                                        "tells_message_id": tells,
+                                        **({"author": {"entity_type": "system", "entity_id": NARRATOR_AUTHOR_ID,
+                                                       "display_name": SYSTEM_AUTHORS[NARRATOR_AUTHOR_ID],
+                                                       "status": "canonical"}} if narrators else {})},
                       **({"line_turn_id": turn, **private_turn_fields(turn)} if turn else {}))
     return saved
 
@@ -259,7 +266,7 @@ def add_call_lines(messages, engine, *, bot_id: str, session_id: str | None, use
     except Exception as error:  # noqa: BLE001 - the user's message matters more
         log.warning("Live-voice lines unavailable: %s", type(error).__name__)
         return messages
-    for rows, speaker, key in ((narrated, "OpenAI Narrator", NOTICE_KEY), (on_screen, "You, aloud", SCREEN_NOTICE_KEY)):
+    for rows, speaker, key in ((narrated, "OpenAI Narrator", NOTICE_KEY), (on_screen, "Narrator", SCREEN_NOTICE_KEY)):
         if rows:
             lines = "\n".join(f"{'User' if role == 'user' else speaker}: {_clip(content, HISTORY_LINE_CHARS)}"
                               for role, content in rows)

@@ -601,7 +601,7 @@ def test_a_live_voices_lines_are_quoted_as_the_live_voice(rig):
     heard, said = (f"lv-{uuid.uuid4().hex}" for _ in range(2))
     rig.add("When does the zanzibar ferry leave?", at=rig.now - 60, role="user", message_id=heard)
     rig.add("The zanzibar ferry leaves at nine.", at=rig.now - 50, message_id=said)
-    aloud = f"lv-own-{uuid.uuid4().hex[:28]}"  # the bot itself, in short (TASK-4751)
+    aloud = f"lv-own-{uuid.uuid4().hex[:28]}"  # the app's Narrator, in the bot's voice (TASK-4751)
     rig.add("The zanzibar ferry is at nine.", at=rig.now - 40, message_id=aloud)
     speakers = {row.id: row.speaker for row in rig.recall("zanzibar ferry")}
-    assert speakers == {heard: "user_to_live_voice", said: "live_voice", aloud: "assistant_aloud"}
+    assert speakers == {heard: "user_to_live_voice", said: "live_voice", aloud: "narrator"}

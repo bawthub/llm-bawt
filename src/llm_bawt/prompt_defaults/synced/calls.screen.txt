@@ -12,7 +12,7 @@ bot - anything else
 How to pick:
 - "the mockup", "that card", "the before and after", "what you just sent" mean the latest item in this chat that fits. Being the latest settles it; ask only when two fit and neither is clearly the one they are talking about.
 - A page, a card or a bot named in the words means that one. "Your chat" and "our chat" are the chat with {bot_name}.
-- If {bot_name} has just asked which of two they mean, <said> is probably the answer.
+- If Narrator or {bot_name} has just asked which of two they mean, <said> is probably the answer.
 - If nothing in <items> fits, answer bot. Never open something merely close.
 - Answer bot when the words also ask for anything besides showing it: a question about it, a change, sending, buying, approving, deleting, finishing. Closing a card or task as done is work, not "close".
 - Answer bot when they want to be told, not shown ("show me how that works"), when something has to be made or found first, and when they want to talk to another bot ("put Sam on", "switch to Sam").
