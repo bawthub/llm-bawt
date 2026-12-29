@@ -610,7 +610,7 @@ class InterBotDeliveryDispatcher:
         caps = bot_steer_caps(bot)
         from .maintenance_queue import MaintenanceQueue
         await MaintenanceQueue(self.service, dispatcher=self).publish_ready(target_bot_id)
-        await self._drop_stale_event_notices(target_bot_id)
+        await self._drop_stale_task_notices(target_bot_id)
         # Admission and rollout settings read the DB; keep them off the API loop.
         claiming = asyncio.create_task(asyncio.to_thread(
             self.store.claim_next, target_bot_id,
@@ -655,15 +655,17 @@ class InterBotDeliveryDispatcher:
             task.add_done_callback(self._dispatch_done)
         return True
 
-    async def _drop_stale_event_notices(self, target_bot_id: str) -> None:
-        """TASK-4062: no turn starts for a restart or release notice whose card
-        has moved on. A failure leaves the notices queued, to run as before."""
+    async def _drop_stale_task_notices(self, target_bot_id: str) -> None:
+        """TASK-4062, TASK-4685: no turn starts for a restart, release or review notice
+        whose card has moved on. A failure leaves the notices queued, to run as before."""
         from ..task_chain.event_notices import drop_stale
+        from ..task_chain.review_notice import drop_stale_reviews
 
         try:
-            changed = await self._db(drop_stale, self.store, target_bot_id)
+            changed = [*await self._db(drop_stale, self.store, target_bot_id),
+                       *await self._db(drop_stale_reviews, self.store, target_bot_id)]
         except Exception:
-            logger.exception("could not check queued event notices for %s", target_bot_id)
+            logger.exception("could not check queued task notices for %s", target_bot_id)
             return
         for record in changed:
             await self._emit(record)

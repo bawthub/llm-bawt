@@ -1,8 +1,9 @@
 """Skip one-time task-tagged bot wake-ups whose task has moved on (TASK-2056).
 
 A bot's wake-up ("check on TASK-N later") is stale when, by the time it fires,
-the task is finished, in REVIEW, archived, or was handed off: the target
-owned it when the wake-up was made and no longer does. Recurring and
+the task is finished, waiting on the user, archived, or was handed off: the
+target owned it when the wake-up was made and no longer does. In REVIEW the
+owner's part is done, so only its own wake-ups are stale. Recurring and
 user-created schedules are exempt: only one-time wake-ups with a proven
 creator bot and a task are checked. A reminder the user asked for always fires.
 
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 _LOOKUP_TIMEOUT_S = 3.0
 SKIPPED_NOTICE_KEY = "schedule.wakeup_skipped"
-_DONE = {"COMPLETED": "completed", "CANCELLED": "cancelled", "REVIEW": "in REVIEW"}
+_DONE = {"COMPLETED": "completed", "CANCELLED": "cancelled", "NEEDS_USER": "waiting on the user"}
 
 
 def checked(snapshot: dict, kind: str) -> bool:
@@ -50,32 +51,44 @@ def stale_reason(snapshot: dict, task: dict | None) -> str | None:
         return f"Skipped: {ref} is archived"
     if status in _DONE:
         return f"Skipped: {ref} is {_DONE[status]}"
+    owner = str(task.get("agentBotId") or "").strip().lower()
+    target = str(snapshot.get("bot_id") or "").strip().lower()
+    if status == "REVIEW" and target == owner:
+        return f"Skipped: {ref} is in REVIEW"
     # Only a hand-off skips: the target owned the task when the wake-up was
     # made and no longer does. A contributor's wake-up (reviewer, integrator)
     # on someone else's task keeps firing.
     then = str(snapshot.get("task_owner_bot_id") or "").strip().lower()
-    owner = str(task.get("agentBotId") or "").strip().lower()
-    target = str(snapshot.get("bot_id") or "").strip().lower()
     if then and then == target and owner != target:
         return f"Skipped: {ref} is now owned by {owner or 'nobody'}, not {target}"
     return None
 
 
-def fetch_task(task_ref: str) -> dict | None:
-    """The task from BawtHub, or None when it can't be read (fail open)."""
+def _read(task_ref: str, part: str = "") -> dict | None:
     from ..bawthub_auth.task_api import API_PREFIX
     from ..service_urls import web_url
 
     try:
         with httpx.Client(base_url=web_url(), timeout=_LOOKUP_TIMEOUT_S, auth=service_auth()) as client:
-            response = client.get(f"{API_PREFIX}/tasks/{quote(task_ref, safe='')}")
+            response = client.get(f"{API_PREFIX}/tasks/{quote(task_ref, safe='')}{part}")
         if response.status_code != 200:
             return None
         body = response.json()
         return body if isinstance(body, dict) else None
     except Exception:
-        logger.warning("Wake-up task lookup failed for %s", task_ref, exc_info=True)
+        logger.warning("Task lookup failed for %s%s", task_ref, part, exc_info=True)
         return None
+
+
+def fetch_task(task_ref: str) -> dict | None:
+    """The task from BawtHub, or None when it can't be read (fail open)."""
+    return _read(task_ref)
+
+
+def fetch_reviews(task_ref: str) -> list[dict]:
+    """The task's latest reviews, newest first; empty when they can't be read."""
+    found = (_read(task_ref, "/reviews?limit=5") or {}).get("reviews")
+    return [r for r in found if isinstance(r, dict)] if isinstance(found, list) else []
 
 
 def wakeup_stale_reason(snapshot: dict, kind: str) -> str | None:

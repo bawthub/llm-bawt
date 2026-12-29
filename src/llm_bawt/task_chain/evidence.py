@@ -19,6 +19,9 @@ OPEN_TURN_HOURS = 6
 OWNER_KIND = "TASK_CHAIN_BREAK"
 ESCALATION_KIND = "TASK_CHAIN_ESCALATION"
 EVENT_KIND = "TASK_CHAIN_EVENT"
+#: Finished work, to the card's coordinator, or to the bot a person asked when there is none.
+REVIEW_KIND = "TASK_REVIEW"
+RESULT_KIND = "TASK_HANDOFF_RESULT"
 CHAIN_KINDS = (OWNER_KIND, ESCALATION_KIND, EVENT_KIND)
 #: ``prompt_occurrences`` states of a wake-up that is firing now.
 FIRING_OCCURRENCE = ("pending", "queued", "running")
@@ -123,4 +126,4 @@ def gather(conn) -> Evidence:
 
 
 __all__ = ["CHAIN_KINDS", "ESCALATION_KIND", "EVENT_KIND", "FIRING_OCCURRENCE", "OPEN_TURN_HOURS",
-           "OWNER_KIND", "gather"]
+           "OWNER_KIND", "RESULT_KIND", "REVIEW_KIND", "gather"]

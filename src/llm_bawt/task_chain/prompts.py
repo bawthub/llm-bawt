@@ -11,4 +11,6 @@ ESCALATION_KEY = "tasks.chain_break_escalation"
 
 EVENT_KEY = "tasks.chain_event_wake"
 
+REVIEW_KEY = "tasks.review_notice"
+
 HANDOFF_RESULT_KEY = "tasks.handoff_result"

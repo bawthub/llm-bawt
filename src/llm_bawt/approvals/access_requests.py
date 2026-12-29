@@ -2,7 +2,7 @@
 
 A bot asks with ``computer_access_request``. Its row in
 ``computer_access_requests`` puts the question on Home, and the card it was
-working on goes to REVIEW ("Needs you") with a link to the message. Turning
+working on goes to NEEDS_USER ("Needs you") with a link to the message. Turning
 access on tells every waiting bot, each in a turn of its own (a running turn
 keeps the tools it started with), and hands its card back.
 """

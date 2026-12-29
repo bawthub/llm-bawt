@@ -131,7 +131,7 @@ def test_a_tap_on_the_picture_clears_the_check_and_the_bot_carries_on(world):
         assert await shown(stream) == {"type": "state", "state": "waiting"}
         view = await shown(stream)
         assert base64.b64decode(view["picture"]) == b"Just a moment..." and not view["stuck"]
-        while world.card["status"] != "REVIEW":
+        while world.card["status"] != "NEEDS_USER":
             await asyncio.sleep(0.01)
         assert world.card["checkLinks"][0]["path"] == "/chat/vex?message=reply-1&part=page-handoff"
 

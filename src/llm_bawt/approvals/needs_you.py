@@ -45,17 +45,17 @@ class Question:
     def card_needs_user(self, task_ref: str, bot_id: str, message_id: str | None) -> None:
         """Put the card under "Needs you", with a link to the message."""
         def change(card: dict) -> dict | None:
-            if card.get("archivedAt") or card.get("status") not in ("QUEUED", "IN_PROGRESS", "WAITING", "REVIEW"):
+            if card.get("archivedAt") or card.get("status") not in ("QUEUED", "IN_PROGRESS", "WAITING", "REVIEW", "NEEDS_USER"):
                 return None
             ours = {"label": self.label, "path": self.path(bot_id, message_id), "steps": [self.step]}
-            return {"status": "REVIEW", "checkLinks": [ours, *self._others(card)][:_LINKS_MAX]}
+            return {"status": "NEEDS_USER", "checkLinks": [ours, *self._others(card)][:_LINKS_MAX]}
         _update(task_ref, change)
 
     def card_resumes(self, task_ref: str) -> None:
         """Hand the card back to its bot, unless someone moved it meanwhile."""
         def change(card: dict) -> dict | None:
             kept = self._others(card)
-            if card.get("status") != "REVIEW" or len(kept) == len(card.get("checkLinks") or []):
+            if card.get("status") != "NEEDS_USER" or len(kept) == len(card.get("checkLinks") or []):
                 return None
             return {"status": "IN_PROGRESS", "checkLinks": kept}
         _update(task_ref, change)

@@ -156,20 +156,20 @@ def test_create_task_forwards_step_file_path(monkeypatch: pytest.MonkeyPatch) ->
     assert posts[0]["steps"] == [{"title": "Inspect", "filePath": "src/example.py"}]
 
 
-# Item 13: tasks_create can send the check links a REVIEW create requires.
+# Item 13: tasks_create can send the check links a NEEDS_USER create requires.
 def test_create_review_task_forwards_check_links(monkeypatch: pytest.MonkeyPatch) -> None:
     _no_images(monkeypatch)
     posts: list[dict[str, Any]] = []
 
     async def post(path: str, json: dict[str, Any], headers: Any = None) -> dict[str, Any]:
         posts.append(json)
-        return _created(status="REVIEW")
+        return _created(status="NEEDS_USER")
 
     monkeypatch.setattr(task_tools, "_api_post", post)
     tool = getattr(task_tools.create_task, "fn", task_tools.create_task)
     links = [{"label": "Board", "path": "/tasks", "steps": ["Open it"]}]
 
-    asyncio.run(tool(title="t", status="REVIEW", agent_bot_id="nova", check_links=links))
+    asyncio.run(tool(title="t", status="NEEDS_USER", agent_bot_id="nova", check_links=links))
 
     assert posts[0]["checkLinks"] == links
 

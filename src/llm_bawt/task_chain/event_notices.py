@@ -21,7 +21,7 @@ from ..delivery.record import DeliveryRecord
 from ..delivery.steer_only import NOT_NEEDED_PREFIX
 from ..prompts.text import prompt_text
 from . import prompts
-from .evidence import EVENT_KIND
+from .evidence import EVENT_KIND, REVIEW_KIND
 from .rules import card_key, owner, waits_on
 
 logger = logging.getLogger(__name__)
@@ -30,11 +30,59 @@ SUPERSEDED = "superseded: a later notice for this card is queued"
 
 # Queued and never tried: no turn, no attempt and no restart retry has used it,
 # so changing or cancelling it can't touch work that already began.
+_KEYS = {EVENT_KIND: "task-chain-event:", REVIEW_KIND: "task-review:"}
 _UNTOUCHED = """
     d.message_kind = :kind AND d.status = 'QUEUED' AND d.delivery_mode IS NULL
-    AND d.transport_accepted_at IS NULL AND d.idempotency_key LIKE 'task-chain-event:%'
+    AND d.transport_accepted_at IS NULL AND starts_with(d.idempotency_key, :keys)
     AND NOT EXISTS (SELECT 1 FROM turn_logs t WHERE t.id = d.turn_id)
 """
+
+
+def _queued_params(bot: str, kind: str) -> dict[str, Any]:
+    return {"bot": bot.strip().lower(), "kind": kind, "keys": _KEYS[kind]}
+
+
+def untouched_rows(store, target: str, kind: str) -> list[Mapping[str, Any]]:
+    """``target``'s queued notices of ``kind`` that may still change, oldest first.
+
+    Empty while the bot is busy: it starts nothing, and its running turn may
+    still move the cards.
+    """
+    from ..delivery.turn_admission import peek_target
+
+    if getattr(store, "engine", None) is None:
+        return []
+    params = _queued_params(target, kind)
+    with store.engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT d.id, d.task_id, d.message, d.metadata_json->'task_chain'->>'entry' AS entry"
+            " FROM inter_bot_deliveries d"
+            f" WHERE d.target_bot_id = :bot AND {_UNTOUCHED} ORDER BY d.ordinal"), params).mappings().all()
+    if not rows or not peek_target(store.engine, params["bot"], exclude_turn_id=None).idle:
+        return []
+    return list(rows)
+
+
+def cancel_untouched(store, target: str, kind: str,
+                     drops: list[tuple[Mapping[str, Any], str]]) -> list[DeliveryRecord]:
+    """Cancel each ``(row, reason)``, unless the notice was used or rewritten since it was read."""
+    from ..delivery.store import InterBotDeliveryStore
+    from ..utils.bot_lock import lock_target
+
+    if not drops:
+        return []
+    params, changed = _queued_params(target, kind), []
+    with store.engine.begin() as conn:
+        lock_target(conn, params["bot"])
+        for row, reason in drops:
+            current = conn.execute(text(
+                f"SELECT d.* FROM inter_bot_deliveries d WHERE d.id = :id AND d.message = :message"
+                f" AND {_UNTOUCHED} FOR UPDATE OF d"),
+                {**params, "id": row["id"], "message": row["message"]}).mappings().first()
+            cancelled = InterBotDeliveryStore.cancel_unaccepted_locked(conn, current, reason) if current else None
+            if cancelled:
+                changed.append(DeliveryRecord.from_mapping(cancelled))
+    return changed
 
 
 def read_facts(message: str) -> dict[str, Any]:
@@ -74,7 +122,7 @@ def wake_owner(store, bot: str, card: Mapping[str, Any],
         rows = conn.execute(text(
             f"SELECT d.*, ({_UNTOUCHED}) AS untouched FROM inter_bot_deliveries d"
             " WHERE d.target_bot_id = :bot AND d.task_id = :task AND d.message_kind = :kind"
-            " ORDER BY d.ordinal DESC"), {"bot": bot, "task": key, "kind": EVENT_KIND}).mappings().all()
+            " ORDER BY d.ordinal DESC"), {**_queued_params(bot, EVENT_KIND), "task": key}).mappings().all()
         # A cancelled notice never reached the bot, so what it carried still counts as new.
         sent = [row for row in rows if row["status"] != "CANCELLED"]
         told = {e.get("id"): row for row in sent for e in events_in(read_facts(row["message"]))}
@@ -114,25 +162,13 @@ def drop_stale(store, target: str, *, fetch: Callable[[str], dict | None] | None
                protected: Callable[[str], bool] | None = None) -> list[DeliveryRecord]:
     """Cancel ``target``'s queued event notices that it no longer needs; the rows changed.
 
-    Runs only while the bot is idle, right before its next claim: a busy bot
-    starts nothing, and its running turn may still move the card. Cards live in
-    BawtHub, so they are read before the target lock is taken. A card that is
-    still waiting under a new owner takes its notice along.
+    Runs right before the bot's next claim. Cards live in BawtHub, so they are
+    read before the target lock is taken. A card that is still waiting under a
+    new owner takes its notice along.
     """
-    from ..delivery.store import InterBotDeliveryStore
-    from ..delivery.turn_admission import peek_target
-    from ..utils.bot_lock import lock_target
     from .wakeup_staleness import fetch_task
 
-    if getattr(store, "engine", None) is None:
-        return []
-    params = {"kind": EVENT_KIND, "bot": target.strip().lower()}
-    with store.engine.connect() as conn:
-        rows = conn.execute(text(
-            f"SELECT d.id, d.task_id, d.message FROM inter_bot_deliveries d"
-            f" WHERE d.target_bot_id = :bot AND {_UNTOUCHED} ORDER BY d.ordinal"), params).mappings().all()
-    if not rows or not peek_target(store.engine, params["bot"], exclude_turn_id=None).idle:
-        return []
+    bot, rows = target.strip().lower(), untouched_rows(store, target, EVENT_KIND)
     latest = {row["task_id"]: row["id"] for row in rows}
     cards = {ref: (fetch or fetch_task)(ref) for ref in latest}
     changed: list[DeliveryRecord] = []
@@ -140,30 +176,17 @@ def drop_stale(store, target: str, *, fetch: Callable[[str], dict | None] | None
     for row in rows:
         facts, card = read_facts(row["message"]), cards[row["task_id"]]
         kind = str(facts.get("waiting_on") or "")
-        reason = _stale_reason(card, params["bot"], kind) if kind else None
+        reason = _stale_reason(card, bot, kind) if kind else None
         if reason is not None:
             new_owner = owner(card)
-            if new_owner not in (None, params["bot"]) and waits_on(card, kind) \
+            if new_owner not in (None, bot) and waits_on(card, kind) \
                     and not (protected or _is_protected)(new_owner):
                 changed.append(wake_owner(store, new_owner, card, events_in(facts))[0])
             # The chain check judges the card again after a "not needed" drop.
             drops.append((row, f"{NOT_NEEDED_PREFIX} {reason}"))
         elif latest[row["task_id"]] != row["id"]:
             drops.append((row, SUPERSEDED))
-    if not drops:
-        return changed
-    with store.engine.begin() as conn:
-        lock_target(conn, params["bot"])
-        for row, reason in drops:
-            # Same text: an event added since the card was read keeps the notice.
-            current = conn.execute(text(
-                f"SELECT d.* FROM inter_bot_deliveries d WHERE d.id = :id AND d.message = :message"
-                f" AND {_UNTOUCHED} FOR UPDATE OF d"),
-                {**params, "id": row["id"], "message": row["message"]}).mappings().first()
-            cancelled = InterBotDeliveryStore.cancel_unaccepted_locked(conn, current, reason) if current else None
-            if cancelled:
-                changed.append(DeliveryRecord.from_mapping(cancelled))
-    return changed
+    return changed + cancel_untouched(store, bot, EVENT_KIND, drops)
 
 
 def _is_protected(bot: str) -> bool:
@@ -172,4 +195,4 @@ def _is_protected(bot: str) -> bool:
     return bool(is_protected(bot))
 
 
-__all__ = ["drop_stale", "events_in", "read_facts", "wake_owner"]
+__all__ = ["cancel_untouched", "drop_stale", "events_in", "read_facts", "untouched_rows", "wake_owner"]

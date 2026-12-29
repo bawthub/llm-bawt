@@ -13,8 +13,9 @@ from typing import Any
 
 from ..turn_task import normalize_task_ref
 
-#: Card statuses the check covers. REVIEW, BLOCKED and QUEUED name their own
-#: next actor (the user, a recorded blocker, a coordinator's sequencing).
+#: Card statuses the check covers. REVIEW, NEEDS_USER, BLOCKED and QUEUED name
+#: their own next actor (the card's coordinator, who is sent a notice, the user,
+#: a recorded blocker, a coordinator's sequencing).
 CHECKED_STATUSES = ("IN_PROGRESS", "WAITING")
 #: WAITING kinds whose event the system fires itself (a succeeded release or
 #: restart operation wakes the card).
@@ -59,9 +60,18 @@ def card_key(card: dict) -> str | None:
     return refs[0] if refs else None
 
 
-def owner(card: dict) -> str | None:
-    bot = card.get("agentBotId")
+def _bot(card: dict, field_name: str) -> str | None:
+    bot = card.get(field_name)
     return bot.strip().lower() if isinstance(bot, str) and bot.strip() else None
+
+
+def owner(card: dict) -> str | None:
+    return _bot(card, "agentBotId")
+
+
+def coordinator_of(card: dict) -> str | None:
+    """The bot that checks the card's finished work, when one is set."""
+    return _bot(card, "coordinatorBotId")
 
 
 def waits_on(card: dict, kind: str) -> bool:
@@ -109,5 +119,5 @@ def missing(card: dict) -> str:
 
 
 __all__ = ["CHECKED_STATUSES", "Evidence", "NAMED_WAITS", "TRACKED_WAITS", "card_key", "card_refs",
-           "is_checked", "missing", "next_event", "owner", "running",
+           "coordinator_of", "is_checked", "missing", "next_event", "owner", "running",
            "waits_on"]

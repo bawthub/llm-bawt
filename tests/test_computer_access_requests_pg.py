@@ -125,7 +125,7 @@ def test_a_cards_request_puts_the_card_under_needs_you_and_hands_it_back(world):
     turn = world.turn(task=CARD)
     assert world.ask(turn)["task"] == CARD
     card = world.cards[CARD]
-    assert card["status"] == "REVIEW"
+    assert card["status"] == "NEEDS_USER"
     assert [link["path"] for link in card["checkLinks"]] == [
         f"/chat/loopy?message=r-{turn[-8:]}&part=computer-access", "/tasks/board"]
     asyncio.run(changes.set_allowed(True, actor="sam"))

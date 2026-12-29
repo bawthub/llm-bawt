@@ -57,13 +57,16 @@ def _state_fields(task: dict) -> dict:
     # TASK-1368: a BLOCKED row is the user's action item; its reason is the point.
     if task.get("status") == "BLOCKED":
         fields["blockedReason"] = task.get("blockedReason")
+    # TASK-4685: the bot that checks the card when it reaches REVIEW.
+    if task.get("coordinatorBotId"):
+        fields["coordinatorBotId"] = task.get("coordinatorBotId")
     # TASK-2115: a WAITING row's point is the event it waits on and since when.
     if task.get("status") == "WAITING":
         fields["waitingOn"] = task.get("waitingOn")
         fields["waitingReason"] = task.get("waitingReason")
         fields["waitingSince"] = task.get("waitingSince")
-    # TASK-1422: a REVIEW row's "Where to look" pages are what the reviewer opens.
-    if task.get("status") == "REVIEW" and task.get("checkLinks"):
+    # TASK-1422: a NEEDS_USER row's "Where to look" pages are what the user opens.
+    if task.get("status") == "NEEDS_USER" and task.get("checkLinks"):
         fields["checkLinks"] = task.get("checkLinks")
     # TASK-1380: a focused task carries its place in the user's ordered focus list.
     if task.get("focusRank") is not None:

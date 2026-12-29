@@ -39,6 +39,14 @@ def test_card_lines_order_status_and_waiting_kind():
     ]
 
 
+def test_a_coordinator_sees_the_reviews_waiting_on_its_check():
+    rows = [row(1, "REVIEW", bot="vex", coordinatorBotId="al"), row(2, "IN_PROGRESS", bot="vex", coordinatorBotId="al"),
+            row(3, "REVIEW", bot="vex", coordinatorBotId="lead"), row(4, "NEEDS_USER")]
+    cards, _ = acn.render(rows, "al", coordinator=False)
+    assert cards.splitlines() == ["- TASK-4 NEEDS_USER: Do the thing",
+                                  "- TASK-1 REVIEW, yours to check (done by vex): Do the thing"]
+
+
 def test_card_lines_cap_and_title_trim():
     rows = [row(n, "QUEUED", title="x" * 200) for n in range(1, 20)]
     lines = acn.card_lines(rows, "al")
