@@ -127,7 +127,7 @@ class Handoff:
             for event in events:
                 if event["type"] in ("down", "move", "up"):
                     held = event["type"] == "down" or pressed and event["type"] == "move"
-                    pressed = {"x": event["x"], "y": event["y"]} if held else None
+                    pressed = {name: event[name] for name in ("x", "y", "t")} if held else None
             try:
                 page = await self.browser.live(events)
             except BrowseError:

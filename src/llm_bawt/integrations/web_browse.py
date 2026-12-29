@@ -127,49 +127,74 @@ _LIVE = r"""async (first) => {
   const page = first.context().pages().at(-1) || first;
   const now = page.viewportSize();
   if (!now || now.width !== ask.width || now.height !== ask.height) await page.setViewportSize({ width: ask.width, height: ask.height });
-  // The browser says a move is done only at its next frame. Waiting for each would fall behind
-  // the hand; a frame's moves reach the page together, as a real mouse's do.
+  // A drag goes on at the pace of the user's hand: what arrives late is done later, never faster.
+  let played = ask.played;
+  const inTime = async (did) => {
+    const due = did.type === 'down' || !played ? 0 : played.due + Math.min(1000, Math.max(0, did.t - played.t));
+    const wait = due - Date.now();
+    // An event nobody waits for: the service has no setTimeout, and waitForTimeout is 30 ms late.
+    if (wait > 0) await page.waitForEvent('close', { timeout: wait }).catch(() => {});
+    // The page hears of moves once a frame, so being a frame late changes nothing for it.
+    played = { t: did.t, due: Date.now() - due > 17 ? Date.now() : due };
+  };
   const moves = [];
-  for (const did of ask.events) {
-    const at = [did.x * ask.width, did.y * ask.height];
-    if (did.type !== 'text' && did.type !== 'key') moves.push(page.mouse.move(...at));
-    if (did.type === 'move') continue;
-    await Promise.all(moves.splice(0));
-    if (did.type === 'text') await page.keyboard.type(did.text);
-    else if (did.type === 'key') await page.keyboard.press(did.key);
-    else if (did.type === 'down') await page.mouse.down();
-    else if (did.type === 'up') await page.mouse.up();
-    else if (did.type === 'wheel') await page.mouse.wheel(0, Math.round(did.dy * ask.height));
-  }
-  await Promise.all(moves);
-  // Where its check is: a known service's frame, or a box or slider of the page's own.
-  const frames = [];
-  for (const frame of page.mainFrame().childFrames()) {
-    if (!/captcha|challenges\.cloudflare|arkoselabs|geetest|datadome|\/challenge/i.test(frame.url())) continue;
-    const holder = await frame.frameElement().catch(() => null);
-    if (!holder) continue;
-    const box = await holder.isVisible().catch(() => false) && await holder.boundingBox().catch(() => null);
-    if (box) frames.push(box);
-    await holder.dispose().catch(() => {}); // a page is looked at thousands of times
-  }
-  const { text, own } = await page.evaluate(() => {
-    const text = (document.body ? document.body.innerText : '').slice(0, 2000);
-    const own = [];
-    for (const el of document.querySelectorAll('#px-captcha, input[type=checkbox], [role=checkbox], input[type=range], [role=slider]')) {
-      const labels = [...(el.labels || [])];
-      const words = [el.getAttribute('aria-label'), ...labels.map((label) => label.innerText), (el.parentElement?.innerText || '').slice(0, 200)].join(' ');
-      const slider = el.matches('input[type=range], [role=slider]');
-      if (!el.checkVisibility?.() || !(el.id === 'px-captcha' || (slider ? text.length < 1500 : /human|robot/i.test(words)))) continue;
-      for (const part of [el, ...labels]) {
-        const { x, y, width, height } = part.getBoundingClientRect();
-        own.push({ x, y, width, height });
+  const play = async () => {
+    for (const did of ask.events) {
+      const at = [did.x * ask.width, did.y * ask.height];
+      if (did.t !== undefined) await inTime(did);
+      if (did.type === 'move') {
+        // The browser says a move is done only at its next frame, too late for the one after it.
+        moves.push(page.mouse.move(...at).catch(() => {}));
+        continue;
+      }
+      await Promise.all(moves.splice(0));
+      if (did.type === 'text') await page.keyboard.type(did.text);
+      else if (did.type === 'key') await page.keyboard.press(did.key);
+      else {
+        await page.mouse.move(...at);
+        if (did.type === 'down') await page.mouse.down();
+        else if (did.type === 'up') await page.mouse.up();
+        else if (did.type === 'wheel') await page.mouse.wheel(0, Math.round(did.dy * ask.height));
       }
     }
-    return { text, own };
-  });
-  const shot = await page.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 });
-  throw new Error('SEEN ' + JSON.stringify(
-    { url: page.url(), title: await page.title(), text, picture: shot.toString('base64'), boxes: frames.length ? frames : own }));
+  };
+  const look = async () => {
+    // Where its check is: a known service's frame, or a box or slider of the page's own.
+    const frames = [];
+    for (const frame of page.mainFrame().childFrames()) {
+      if (!/captcha|challenges\.cloudflare|arkoselabs|geetest|datadome|\/challenge/i.test(frame.url())) continue;
+      const holder = await frame.frameElement().catch(() => null);
+      if (!holder) continue;
+      const box = await holder.isVisible().catch(() => false) && await holder.boundingBox().catch(() => null);
+      if (box) frames.push(box);
+      await holder.dispose().catch(() => {}); // a page is looked at thousands of times
+    }
+    const { text, own } = await page.evaluate(() => {
+      const text = (document.body ? document.body.innerText : '').slice(0, 2000);
+      const own = [];
+      for (const el of document.querySelectorAll('#px-captcha, input[type=checkbox], [role=checkbox], input[type=range], [role=slider]')) {
+        const labels = [...(el.labels || [])];
+        const words = [el.getAttribute('aria-label'), ...labels.map((label) => label.innerText), (el.parentElement?.innerText || '').slice(0, 200)].join(' ');
+        const slider = el.matches('input[type=range], [role=slider]');
+        if (!el.checkVisibility?.() || !(el.id === 'px-captcha' || (slider ? text.length < 1500 : /human|robot/i.test(words)))) continue;
+        for (const part of [el, ...labels]) {
+          const { x, y, width, height } = part.getBoundingClientRect();
+          own.push({ x, y, width, height });
+        }
+      }
+      return { text, own };
+    });
+    const shot = await page.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 });
+    return { url: page.url(), title: await page.title(), text, picture: shot.toString('base64'), boxes: frames.length ? frames : own };
+  };
+  let seen;
+  // In the middle of a drag, looking first would hold up the user's hand; the next look shows the rest.
+  if (ask.events.length && ask.events.every((did) => did.type === 'move')) [seen] = await Promise.all([look(), play()]);
+  else {
+    await play();
+    seen = await look();
+  }
+  throw new Error('SEEN ' + JSON.stringify({ ...seen, played }));
 }"""
 PAGE_SIZE = {"width": 1280, "height": 720}
 #: While the user has the page: readable on a phone without zooming.
@@ -238,6 +263,7 @@ class HiddenBrowser:
         self._steps: asyncio.Queue = asyncio.Queue()
         self._task = asyncio.create_task(self._serve())
         self._last: tuple[str, str] | None = None
+        self._played: dict[str, float] | None = None  # when the user last moved, and when that reached the page
 
     @property
     def closed(self) -> bool:
@@ -317,11 +343,12 @@ class HiddenBrowser:
 
     async def live(self, events: list[dict[str, Any]]) -> dict[str, Any]:
         """Do what the user did, then look. An error never says what they typed."""
-        raw, _threw = await self._answer(_LIVE % json.dumps(HANDED_SIZE | {"events": events}))
+        raw, _threw = await self._answer(_LIVE % json.dumps(HANDED_SIZE | {"events": events, "played": self._played}))
         try:
             found = json.JSONDecoder().raw_decode(raw.partition("SEEN ")[2])[0]
         except ValueError:
             raise BrowseError("The page couldn't be shown.") from None
+        self._played = found["played"]
         return {"title": found["title"], "url": found["url"], "text": tidy(found["text"]),
                 "picture": base64.b64decode(found["picture"]), "check": check_spot(found["boxes"])}
 

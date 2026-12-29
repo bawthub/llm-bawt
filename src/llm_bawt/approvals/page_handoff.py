@@ -44,21 +44,23 @@ Share = Annotated[float, Field(ge=0, lt=1, allow_inf_nan=False)]
 
 
 class Input(BaseModel):
-    """One thing the user did. ``x`` and ``y`` are shares of the picture's width and height."""
+    """One thing the user did. ``x`` and ``y`` are shares of the picture's width and height;
+    ``t`` is when a pointer did it, in milliseconds on the clock of their window."""
 
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["down", "move", "up", "wheel", "text", "key"]
     x: Share | None = None
     y: Share | None = None
+    t: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     dy: Annotated[float, Field(ge=-3, le=3, allow_inf_nan=False)] | None = None
     text: Annotated[str, StringConstraints(min_length=1, max_length=500)] | None = None
     key: Literal[KEYS] | None = None
 
     @model_validator(mode="after")
     def _complete(self) -> Input:
-        needs = {"wheel": ("x", "y", "dy"), "text": ("text",), "key": ("key",)}.get(self.type, ("x", "y"))
-        given = {name for name in ("x", "y", "dy", "text", "key") if getattr(self, name) is not None}
+        needs = {"wheel": ("x", "y", "dy"), "text": ("text",), "key": ("key",)}.get(self.type, ("x", "y", "t"))
+        given = {name for name in ("x", "y", "t", "dy", "text", "key") if getattr(self, name) is not None}
         if given != set(needs):
             raise ValueError(f"{self.type} takes {', '.join(needs)}")
         if self.text and not self.text.isprintable():

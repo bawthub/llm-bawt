@@ -111,7 +111,7 @@ def act(handoff_id, actor, message):
 
 
 def tap(x=0.5, y=0.5):
-    return {"type": "input", "events": [{"type": kind, "x": x, "y": y} for kind in ("down", "up")]}
+    return {"type": "input", "events": [{"type": kind, "x": x, "y": y, "t": 5} for kind in ("down", "up")]}
 
 
 async def ended(browser):
@@ -248,10 +248,10 @@ def test_a_window_that_goes_away_mid_press_lets_go_of_the_button(world, monkeypa
     async def scenario():
         browser = Page()
         given = (await start(browser))["handoff"]
-        await act(given["id"], "ann", {"type": "input", "events": [{"type": "down", "x": 0.1, "y": 0.2}]})
+        await act(given["id"], "ann", {"type": "input", "events": [{"type": "down", "x": 0.1, "y": 0.2, "t": 5}]})
         while len(browser.did) < 2:
             await asyncio.sleep(0.01)
-        assert browser.did[-1] == {"type": "up", "x": 0.1, "y": 0.2}
+        assert browser.did[-1] == {"type": "up", "x": 0.1, "y": 0.2, "t": 5}
         await page_handoffs.cancel(browser)
         assert len(browser.did) == 2
     asyncio.run(scenario())
@@ -335,8 +335,9 @@ def test_the_part_shown_stays_while_the_site_moves_on():
 
 
 @pytest.mark.parametrize("given", [
-    {"type": "down", "x": 1.0, "y": 0}, {"type": "down", "x": -0.1, "y": 0}, {"type": "down"},
-    {"type": "down", "x": 0.1, "y": 0.1, "text": "a"}, {"type": "text", "text": "a\nb"}, {"type": "text", "text": ""},
+    {"type": "down", "x": 1.0, "y": 0, "t": 5}, {"type": "down", "x": -0.1, "y": 0, "t": 5}, {"type": "down", "t": 5},
+    {"type": "move", "x": 0.1, "y": 0.1}, {"type": "move", "x": 0.1, "y": 0.1, "t": -1},
+    {"type": "down", "x": 0.1, "y": 0.1, "t": 5, "text": "a"}, {"type": "text", "text": "a\nb"}, {"type": "text", "text": ""},
     {"type": "key", "key": "Control+t"}, {"type": "key", "key": "F12"}, {"type": "wheel", "x": 0.1, "y": 0.1, "dy": 99},
     {"type": "script", "text": "x"}, {"type": "move", "x": float("nan"), "y": 0.1}])
 def test_only_plain_input_passes(given):
@@ -359,7 +360,7 @@ def test_the_hidden_page_gets_the_users_input_and_its_size_back(monkeypatch):
 
     async def scenario():
         browser = object.__new__(HiddenBrowser)
-        browser._last = ("x", "y")
+        browser._last, browser._played = ("x", "y"), None
 
         async def run(code):
             ran.append(code)
@@ -367,7 +368,7 @@ def test_the_hidden_page_gets_the_users_input_and_its_size_back(monkeypatch):
                 return "### Result", False
             if len(ran) > 1:
                 return "### Error\nError: keyboard.type: hunter2", True
-            seen = CHECK | {"boxes": [], "picture": base64.b64encode(b"jpg").decode()}
+            seen = CHECK | {"played": {"t": 5, "due": 1000}, "boxes": [], "picture": base64.b64encode(b"jpg").decode()}
             return "### Error\nError: SEEN " + json.dumps(seen) + "\n    at eval", True
 
         browser._answer = run
@@ -375,6 +376,7 @@ def test_the_hidden_page_gets_the_users_input_and_its_size_back(monkeypatch):
         with pytest.raises(BrowseError) as error:
             await browser.live([{"type": "text", "text": "hunter2"}])
         assert "hunter2" not in str(error.value)
+        assert '"played": null' in ran[0] and '"played": {"t": 5, "due": 1000}' in ran[1]  # a drag's pace goes on
         await browser.take_back(keep=True)
         assert '{"width": 1280, "height": 720}' in ran[-1] and browser._last is None
     asyncio.run(scenario())
