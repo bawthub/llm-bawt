@@ -253,7 +253,7 @@ class WriteUnconfirmed(httpx.TransportError):
 
 
 #: Transport errors raised before BawtHub could receive the request.
-NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol)
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol)
 
 
 @contextmanager
@@ -265,7 +265,7 @@ def _write_outcome(method: str, url: str) -> Iterator[None]:
     """
     try:
         yield
-    except NOT_SENT as error:
+    except _NOT_SENT as error:
         raise WriteUnconfirmed(
             f"BawtHub could not be reached ({type(error).__name__}); {method} {url} changed nothing. "
             "Try again shortly."
