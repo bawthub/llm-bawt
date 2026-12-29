@@ -77,7 +77,7 @@ def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
               AND u.created_at >= :start - interval '2 seconds' AND u.created_at < :end + interval '10 seconds'
         ), matched AS (  -- a call several charges point at says nothing sure about any of them
             SELECT min(turn_id) AS turn_id, min(caller) AS caller FROM candidates
-            WHERE nearest = 1 AND one_job GROUP BY id HAVING count(*) = 1
+            WHERE nearest = 1 GROUP BY id HAVING count(*) = 1 AND bool_and(one_job)
         )
         SELECT r.access_path_key AS path, r.background, r.facts ->> 'model' AS model, r.facts ->> 'bot_id' AS bot_id,
                COALESCE(r.facts ->> 'job', r.facts ->> 'kind', m.caller,
