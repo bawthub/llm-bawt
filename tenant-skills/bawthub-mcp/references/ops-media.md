@@ -133,6 +133,15 @@ can't read images gets a notice instead. SVGs, PDFs, video and other files retur
 their title and note. It never marks an item read. A private bot's items are visible only to that bot. To edit
 an item, use `bh-playground pull` below.
 
+To see what a page looks like, add `picture=true` with its `id` (`width=390` for a phone,
+default 1280). That returns the top of the page, saved when it was sent, so it is quick.
+To read all of a long page, pass `part=1`: it comes as full-width parts, top to bottom,
+at most 8 a call, each labelled "Part 2 of 5"; when the result has `next_part`, pass it
+as `part` for the rest. Uploads in the page that you may not see are left out and counted
+in the notice. A long picture attached to a chat arrives in the same parts; if some
+aren't shown, its last part says how to get them: `<mcp>attachment_get(ref, part=N)`.
+Other pictures arrive whole.
+
 Revise as a file, never by retyping it inline. Inline `content` is only for a
 small first send. For any later change, to your artifact or another bot's:
 
@@ -292,59 +301,57 @@ reuse the Home Assistant integration record.
 
 ## Web search
 
-web_search uses configured local search providers; omit provider for parallel
-fan-out or select brave/reddit/tavily/duckduckgo. max_results is PER provider,
-not a total output cap. Results include source attribution. An empty result plus
-error can mean no provider is configured. Use crawl4ai tools to fetch a specific
-page rather than treating snippets as the full document.
+`<mcp>web_search` is the only search tool. Its description and `source` list name what is
+connected right now, so a source you don't see there can't be searched: say so, and point to
+**Settings → Integrations → Search** (`/settings/integrations#integration-accounts-search`).
 
-Reddit gives out no new API keys and closes API access in March 2027, so never
-send a user to get one. `provider=reddit` works only where a key is already
-saved; otherwise search normally with `site:reddit.com` in the query.
+| Option | Use |
+|---|---|
+| `source` | Left out, everything connected is searched. Name one (`web`, `news`, `reddit`, `youtube`, `x`) for that source only; nothing else stands in for it |
+| `within` | One site (web, news), subreddit, YouTube channel or X account. Needs `source` |
+| `recency` | `day`, `week` or `month`. X goes back a week at most |
+| `sort` | `relevance`, `newest`, or `popular` where a source counts votes, views or likes |
+| `min_popularity` | At least this many upvotes, views or likes |
+| `max_results` | Total for one source, from each source otherwise when quick |
 
-### X public-post search
+`depth="deep"` (the usual, unless Search settings say otherwise): ask one full question, as
+the user would put it. It opens the best pages and a cheap model picks the passages. You get
+up to 10 exact quotes, each with its link, source and date, in 4–10 seconds. Don't split the
+question into several searches; search again only for what `not_found` lists. Quotes are the
+page's own words, so cite their links; open a page with `<mcp>web_fetch` when you need more of
+it (a YouTube link gives the transcript). Reddit comes as previews, never whole threads. A
+`note` saying "unsorted" means the picking step failed and you have plain results.
 
-`<mcp>x_search(query, max_results=10, start_time?, end_time?, next_token?, sort_order="recency", include_authors=false)`
-and `<mcp>x_counts(query, granularity="hour", start_time?, end_time?, next_token?)` use the
-X API directly, not web indexing. Connect **X (Twitter)** under **Settings →
-Integrations → Search** (`/settings/integrations#integration-accounts-search`),
-or during optional first-run setup. Get an app-only bearer token from the
-[X Developer Console](https://console.x.com/) and enter it in the provider card;
-it is not an xAI/Grok key. The connection check uses `/2/usage/tweets`, not a
-paid post search.
+`depth="quick"`: plain snippets, for one simple fact.
 
-For `not_connected`, say “I couldn’t search X because it isn’t connected” and
-point to that card. A web search may find indexed posts, but cannot stand in
-for the requested X API search or confirm no posts matched.
+An empty result plus `error` means the search couldn't run, not that nothing exists.
+`errors` names each provider that failed.
 
-- Paid, explicit only: not part of automatic `web_search` fan-out. One page per
-  call; max_results is 10–100 (X's minimum is 10). Never automatically paginate
-  or retry. `next_token` requests another paid page.
-- Searches the last seven days. `sort_order`: `recency` (newest first, default)
-  or `relevancy` (X-ranked). Newest-first pages cover minutes on busy topics;
-  use `relevancy` plus an engagement floor for "what happened" summaries.
-  ISO-8601 time bounds must have a timezone, be within seven days and at least
-  10 seconds ago.
-- API operators: `from:`, quoted phrases, `OR`, `-is:retweet`, `-is:reply`,
-  `lang:en`, `has:links`, `is:verified`, `min_likes:N`, `min_reposts:N`,
-  `min_replies:N`. The x.com web names `min_faves:`/`min_retweets:` are rejected
-  by the API (400 → `invalid_query`).
-- Returns post text, IDs, author IDs, timestamps, source URLs and
-  likes/reposts/replies/quotes (post fields, no extra resource).
-  `include_authors=true` adds `author {username, name, verified, followers}` and
-  handle URLs, but X bills returned user objects separately — opt in only when
-  attribution matters (news credibility, "who said it").
-- `<mcp>x_counts` returns volume buckets (`minute|hour|day`), `total`, and the top-5
-  `peaks`, no posts. Efficient larger-period pattern: counts over the window →
-  pick peak buckets → `<mcp>x_search` each peak's `start_time`/`end_time` with
-  `sort_order=relevancy`, `-is:retweet` and a `min_reposts:` floor. Counts can
-  differ slightly from search results (search applies extra compliance filtering).
-- Missing credentials, invalid token, exhausted credits, forbidden access,
-  rate limits and transport failures return explicit error codes. An empty
-  successful result is not an error; no fallback to another provider occurs.
-- No posting, DMs, background monitoring, bulk archive or model-training path.
-  Set credit/spending limits in console.x.com. Health polling checks stored
-  credentials only; it does not prove live search entitlement or credit balance.
+For news, or anything "today", "latest" or "past 24 hours", pass `recency`. Each result gives
+its `published` time in UTC, or `undated`; don't call an undated story recent. When `note` says
+nothing was found, tell the user that instead of offering older stories.
+
+Reddit gives out no new API keys and closes API access in March 2027, so never send a user to
+get one. Without `reddit` in the source list, use `source="web", within="reddit.com"`.
+
+### X
+
+`source="x"` uses the paid X API: public posts from the last seven days. Whether a search
+without a source includes X is the installation's choice in Search settings.
+
+- Operators work in `query`: `from:`, quoted phrases, `OR`, `-is:retweet`, `-is:reply`,
+  `lang:en`, `has:links`, `is:verified`, `min_reposts:N`. The x.com names `min_faves:` and
+  `min_retweets:` are rejected.
+- `sort="newest"` covers only minutes on a busy topic; for "what happened", use
+  `sort="popular"` or `min_popularity`.
+- `output="counts"` returns how many posts matched over time (`total`, `peaks`, `buckets`) and
+  no posts. Use it for "how much is X talking about this". Counts can differ slightly from
+  search results.
+- Each call is one paid request; never repeat one to page or retry.
+- To connect it, get an app-only bearer token from the [X Developer Console](https://console.x.com/)
+  and enter it in the X card; it is not an xAI key. Set spending limits there too. A healthy
+  card means the key is saved and accepted, not that there is credit left.
+- A web search may find indexed posts, but can't confirm that no post matched.
 
 ## Browser-check sessions (`<mcp>browser_check_session`, TASK-1659)
 
@@ -397,11 +404,39 @@ await page.waitForTimeout(9000);   // the page then reads "<Bot> · <Model>"
 // afterwards: await page.unroute('**/api/preferences')
 ```
 
+## Browsing the web (`<mcp>web_browse`)
+
+One call per step: `open` a url, then `read`, `click`, `type`, `key`, `scroll`, `back`, and `done`
+when finished. Every step's picture shows in the user's chat by itself, so don't take
+screenshots for them or describe the page. For one page's text with no steps, `web_fetch` is cheaper.
+
+- **What you get back:** the title, the page's boxes, and up to 4,000 characters of text. `read`
+  gives 8,000 at a time: go on with `offset`, or jump with `target` (words to find). After a step on
+  the same page you get only the new text. `look` alone shows you the picture, so save it for when
+  the text isn't enough.
+- **Pointing:** `target` is the words on the link or button, or a box's label. If it isn't
+  found, `look` and use `x` and `y` from that picture. `enter=true` submits after typing.
+- **Each `open` chooses the browser.** Without `signed_in` it is a private one with no accounts, closed
+  after 5 minutes without a step. `signed_in=true` is the user's own browser, only when what
+  they asked needs their account: one bot at a time, it ends when they touch the mouse, and
+  typing there needs `x` and `y`. Not every installation has one.
+- **A check for a human** is theirs, in either browser: `handoff` with `text`, which finishes "The site
+  needs a human check to …" (`show your delivery date`). They get a notification and answer the
+  check in your card, on the live page.
+  End your turn; you are told how it ended, and the page stays open for you once it is cleared.
+- No buying, posting, sending or changing settings unless they asked for exactly that.
+
+To test our own UI, use the Playwright tools: they have scripts, sizes and sign-in cookies.
+
 ## The user's computer (`<mcp>computer_use`)
 
 One bot at a time per computer: `busy` names the bot that has it, and it is free when that bot's turn ends or 2 minutes after its last action. Do other work and try later.
 
 ## Throwaway test bots
+
+Always make one with `bawt-testbot`, never `<mcp>bots_create`: only its bots start hidden in
+the user's bot lists (Show hidden still lists them), so they don't crowd out the real ones.
+Delete it as soon as the check is done, before you hand off.
 
 If this installation's own skill names a model for test bots, use that. Otherwise don't spend
 the operator's prepaid API credit on work that doesn't need it: when the harness doesn't

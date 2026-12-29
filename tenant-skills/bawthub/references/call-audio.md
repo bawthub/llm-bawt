@@ -16,6 +16,14 @@ Each reply has exactly one speaker, and the route changes only when Android's ca
 
 `mark_call_turn(user_message_id)` registers a call turn in the backend process. The backend is one uvicorn process, so chat voice sees the same registry. A new worker or process split breaks this and needs a shared store.
 
+## Chat voice: whose bubble is next
+
+- The unit in line is one bubble: the text a bot writes between tool calls. Never a whole reply, a sentence or an audio segment.
+- Bubbles play in the order they arrived, across bots. When one has been read to its end the next starts at once, even if its bot is still working. There is no wait for silence (the operator rejected one).
+- The server marks a bubble's end with `bubble_end`. Text followed only by thinking has no end mark until the next tool or the end of the reply; `ARRIVAL_GAP_MS` is the safety net for that.
+- Inside a page `outputArbiter.ts` keeps the order. Between windows on one computer `bawthub/speech_turns.py` does, ranking by when the bubble was ready, not by when the window asked. A waiting avatar window goes first.
+- While a user is on a call, chat voice is silent for that user in every window. Checks share the `browser-check` account, so another bot's test call silences yours and looks like lost audio: look for `/v1/realtime` in the voice backend log before blaming the queue.
+
 ## Order and hang-up
 
 - A call never speaks a reply older than one the caller has already heard, even partly (`handler._heard_up_to`). Once free it speaks the waiting ones oldest first (`_next_delivered`). A reply that was talked over or landed mid-speech is therefore still spoken when nothing newer was heard first. Compare turn start times, not when a reply finished or arrived. Chat voice, outside a call, goes by `is_out_of_order` in `call_turns.py`: the newest turn the user started or reply the call spoke.
