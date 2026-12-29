@@ -313,9 +313,10 @@ its own (stamped `restart_retried`); the retry sends one if it fails.
 
 A turn an ops job's quiesce stopped isn't a failure while its bot will be
 resumed. The messages that turn had started on, batched ones included, wait for
-the job and its `OPS_RESUME`, then settle silently (stamped `resumed`) once the
-bot has it. Their senders are told if the resume fails or never comes, or if the
-turn never started.
+the job and its `OPS_RESUME` (for the job's own caller, its receipt or approval
+result), then settle silently (stamped `resumed`) once the bot has started on
+it; sent or accepted isn't enough. Their senders are told if it fails or never
+comes, or if the turn never started.
 
 Steer acceptance means a message was persisted, not that its work completed.
 The current shared-run lifecycle has no command-specific failure cause. A

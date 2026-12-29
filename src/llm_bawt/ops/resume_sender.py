@@ -37,6 +37,10 @@ from typing import Any
 
 from sqlalchemy import text
 
+from ..approvals.models import (
+    CONT_DELIVERED, CONT_DISPATCHING, CONT_FAILED, CONT_PENDING, CONT_SUPPRESSED,
+)
+from ..bot_identities import SYSTEM_BOT_ID
 from ..bot_tags.grants import capability_holders
 from ..delivery.notice import send_system_notice, with_facts
 from ..prompts.text import prompt_text
@@ -91,6 +95,18 @@ _HELD = f"""
 """
 
 _TERMINAL_SQL = ", ".join(f"'{state}'" for state in sorted(JOB_TERMINAL_STATES))
+# The same caller ``_receipt_bot`` skips, in SQL, and how its approval's result
+# reached it: in that approval's own finished turn, or by a steer it started.
+# "delivered" alone also covers a steer nobody saw land.
+_RECEIPT_BOT = """CASE WHEN COALESCE(j.receipt_callback_json, '') <> ''
+        THEN CAST(j.receipt_callback_json AS json)->>'bot_id'
+        WHEN j.approval_request_id IS NOT NULL THEN j.caller_bot_id END"""
+_APPROVAL_READ = f"""EXISTS (SELECT 1 FROM turn_logs at WHERE at.id = 'turn-' || a.continuation_id)
+        OR EXISTS (SELECT 1 FROM inter_bot_deliveries s
+                   JOIN delivery_events se ON se.delivery_id = s.id AND se.kind = 'STARTED'
+                   WHERE s.author_entity_type = 'bot' AND s.author_entity_id = '{SYSTEM_BOT_ID}'
+                     AND s.sender_bot_id = '{SYSTEM_BOT_ID}' AND s.target_bot_id = m.bot_id
+                     AND s.idempotency_key = 'approval-cont-steer' || chr(58) || a.id)"""
 
 
 def resume_of_turn(turn: str) -> str:
@@ -98,31 +114,41 @@ def resume_of_turn(turn: str) -> str:
 
     One ``resume`` column, no row for a turn no quiesce job ever held:
 
-    * ``waiting``: the job is still open, or its resume isn't sent or read yet.
-    * ``resumed``: the bot picks its session up again. It got the note, the
-      job's receipt woke it, or it had said nothing was left.
+    * ``waiting``: the job is still open, or what wakes the bot isn't read yet.
+    * ``resumed``: the bot has its session back: it started on its resume note
+      or, for the job's own caller, on the job's result. Or it had said nothing
+      was left to resume.
     * ``none``: nothing brings this turn's work back.
 
-    Until the job ends every member counts, because the marks that make a turn
-    held are written just after the turn's own ending.
+    Being sent or accepted is not being read: an accepted note can still die in
+    the queue. Until the job ends every member counts, because the marks that
+    make a turn held are written just after the turn's own ending.
     """
     return f"""
         SELECT CASE
             WHEN j.state NOT IN ({_TERMINAL_SQL}) THEN 'waiting'
             WHEN ({_HELD_MEMBER}) IS NOT TRUE THEN 'none'
-            WHEN o.status='DELIVERED' OR o.transport_accepted_at IS NOT NULL THEN 'resumed'
+            WHEN m.ack_status='{ACK_FINISHED}' THEN 'resumed'
+            WHEN (o.status='DELIVERED' AND o.delivery_mode <> 'steer') OR EXISTS (
+                SELECT 1 FROM delivery_events oe WHERE oe.kind='STARTED'
+                  AND oe.delivery_id=COALESCE(o.batch_head_id, o.id)) THEN 'resumed'
             WHEN o.status IN ('QUEUED','STEERING','DISPATCHING') THEN 'waiting'
-            WHEN n.job_id IS NOT NULL THEN 'none'
-            WHEN dn.job_id IS NULL THEN CASE
-                WHEN j.finished_at > now() - make_interval(secs => {RECENT_SECONDS}) THEN 'waiting'
-                ELSE 'none' END
-            WHEN j.state='{JOB_SUCCEEDED}' OR j.dispatched_at IS NULL THEN 'resumed'
+            WHEN o.status IN ('FAILED','CANCELLED') THEN 'none'
+            WHEN a.continuation_state IN ('{CONT_PENDING}','{CONT_DISPATCHING}') THEN 'waiting'
+            WHEN a.continuation_state='{CONT_DELIVERED}' AND ({_APPROVAL_READ}) THEN 'resumed'
+            WHEN a.continuation_state IN ('{CONT_DELIVERED}','{CONT_FAILED}','{CONT_SUPPRESSED}') THEN 'none'
+            WHEN dn.job_id IS NOT NULL AND o.id IS NULL
+                 AND m.bot_id IS DISTINCT FROM ({_RECEIPT_BOT}) THEN 'none'
+            WHEN j.finished_at > now() - make_interval(secs => {RECENT_SECONDS}) THEN 'waiting'
             ELSE 'none' END AS resume
         FROM gate_members m
         JOIN system_gates g ON g.id=m.gate_id AND g.owner_kind='job'
         JOIN ops_jobs j ON j.id=g.owner_id
         LEFT JOIN ops_resume_notices n ON n.job_id=j.id AND n.bot_id=m.bot_id AND n.kind='resume'
-        LEFT JOIN inter_bot_deliveries o ON o.id=n.delivery_id
+        LEFT JOIN inter_bot_deliveries o ON o.id=COALESCE(n.delivery_id,
+            CASE WHEN m.bot_id=({_RECEIPT_BOT}) THEN j.receipt_callback_delivery_id END)
+        LEFT JOIN tool_approval_requests a ON a.id=j.approval_request_id AND m.bot_id=j.caller_bot_id
+            AND COALESCE(j.receipt_callback_json, '')=''
         LEFT JOIN ops_resume_notices dn ON dn.job_id=j.id AND dn.bot_id='{DONE_BOT}' AND dn.kind='done'
         WHERE m.turn_id={turn}
         ORDER BY m.id DESC LIMIT 1"""

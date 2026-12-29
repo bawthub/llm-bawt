@@ -658,8 +658,7 @@ def _quiesced_batch(notices, *, started=True, held=True):
     assert notices.deliveries.mark_transport_accepted(claim.id, claim.claim_token)
     _sql(notices, "UPDATE turn_logs SET status='streaming' WHERE id=:t", t=claim.turn_id)
     if started:
-        _sql(notices, "INSERT INTO delivery_events (delivery_id, attempt_no, kind) VALUES (:d, 1, 'STARTED')"
-                      " ON CONFLICT DO NOTHING", d=head.id)
+        _started(notices, head.id)
     job = notices.owner()
     _sql(notices, """
         INSERT INTO ops_jobs (id, operation_slug, operation_version, operation_script_hash, args_json,
@@ -676,6 +675,11 @@ def _quiesced_batch(notices, *, started=True, held=True):
         notices.deliveries, claim, claim.claim_token, "target turn ended unsuccessfully")
     assert (failed.status, child, _row(notices, rider.id)["status"]) == ("FAILED", None, "FAILED")
     return head, rider, job
+
+
+def _started(notices, delivery_id):
+    _sql(notices, "INSERT INTO delivery_events (delivery_id, attempt_no, kind) VALUES (:d, 1, 'STARTED')"
+                  " ON CONFLICT DO NOTHING", d=delivery_id)
 
 
 def _job_ends(notices, job, state="succeeded", *, ago="0 hours"):
@@ -714,6 +718,9 @@ def test_a_turn_a_quiesce_ended_is_decided_by_its_resume(notices, ends):
     if ends == "read":
         claim = _claim(notices, note)
         assert notices.deliveries.mark_transport_accepted(claim.id, claim.claim_token)
+        assert _notified_of(notices) == set()  # accepted, but it can still die unread
+        assert _decision(notices, rider.id) is None
+        _started(notices, note.id)
         assert _notified_of(notices) == set()
         assert _decision(notices, head.id)["outcome"] == _decision(notices, rider.id)["outcome"] == "resumed"
     else:
@@ -725,16 +732,77 @@ def test_a_turn_a_quiesce_ended_is_decided_by_its_resume(notices, ends):
     assert _notified_of(notices) == set()
 
 
-@pytest.mark.parametrize("state, ago, done, told", [
-    ("succeeded", "0 hours", True, False),  # its receipt woke the bot, or nothing was left to do
-    ("failed", "0 hours", True, True),      # the target may be down: nobody is resumed
-    ("succeeded", "7 hours", False, True),  # too old for a resume to still come
+@pytest.mark.parametrize("state, ago, done, ack, told", [
+    ("succeeded", "0 hours", True, "finished", False),  # it said nothing was left to resume
+    ("succeeded", "0 hours", True, None, True),
+    ("failed", "0 hours", True, None, True),      # the target may be down: nobody is resumed
+    ("succeeded", "7 hours", False, None, True),  # too old for a resume to still come
 ])
-def test_a_quiesced_turn_without_a_resume_note(notices, state, ago, done, told):
+def test_a_quiesced_turn_without_a_resume_note(notices, state, ago, done, ack, told):
     head, rider, job = _quiesced_batch(notices)
+    _sql(notices, "UPDATE gate_members SET ack_status=:a WHERE bot_id=:b", a=ack, b=notices.target)
     _job_ends(notices, job, state, ago=ago)
     if done:
         _resume_mark(notices, job)
+    assert _notified_of(notices) == ({head.id, rider.id} if told else set())
+
+
+@pytest.mark.parametrize("read", [True, False])
+def test_the_jobs_own_caller_is_resumed_by_its_receipt(notices, read):
+    """The caller gets no resume note, and the job can be marked done before its receipt exists."""
+    head, rider, job = _quiesced_batch(notices)
+    _sql(notices, "UPDATE ops_jobs SET receipt_callback_json=:c WHERE id=:j", j=job,
+         c=json.dumps({"bot_id": notices.target}))
+    _job_ends(notices, job)
+    _resume_mark(notices, job)
+    assert _notified_of(notices) == set()  # no receipt yet
+    _sql(notices, "UPDATE system_gates SET released_at=now() WHERE owner_id=:j", j=job)
+    receipt, _ = notices.deliveries.enqueue(
+        sender_bot_id=SYSTEM_BOT_ID, target_bot_id=notices.target, message="receipt",
+        payload={"bot_id": notices.target, "user": "worker-owner", "stream": True,
+                 "messages": [{"role": "user", "content": "receipt"}]}, message_kind="OPS_RECEIPT")
+    _sql(notices, "UPDATE ops_jobs SET receipt_callback_delivery_id=:d WHERE id=:j", d=receipt.id, j=job)
+    assert _notified_of(notices) == set()  # sent, not read
+    assert _decision(notices, rider.id) is None
+    if read:
+        _started(notices, receipt.id)
+        assert _notified_of(notices) == set()
+        assert _decision(notices, rider.id)["outcome"] == "resumed"
+    else:
+        assert fail_queued(notices.deliveries, receipt.id, "model offline")
+        assert _notified_of(notices) == {head.id, rider.id}
+
+
+@pytest.mark.parametrize("state, turn, told", [
+    ("delivered", True, False),
+    ("delivered", False, True),  # a steer nobody saw land
+    ("failed", True, True),
+])
+def test_an_approved_jobs_caller_is_resumed_by_its_approval_result(notices, state, turn, told):
+    head, rider, job = _quiesced_batch(notices)
+    request = f"approval-{job}"
+    _sql(notices, """
+        INSERT INTO tool_approval_requests (id, created_at, bot_id, user_id, turn_id, backend, tool_name,
+            tool_arguments_json, subject, grant_key, severity, prompt, status, request_kind,
+            continuation_capable, execution_state, execution_attempts, continuation_state,
+            continuation_attempts, resolution_message, continuation_owner, continuation_id, grant_state,
+            resolved_via)
+        VALUES (:r, now(), :b, 'worker-owner', :t, 'demo', 'ops_run', '{}', 's', 'g', 'low', 'p', 'approved',
+            'mcp', true, 'succeeded', 1, 'pending', 0, '', 'server', :r, 'pending', 'user')
+    """, r=request, b=notices.target, t=head.turn_id)
+    _sql(notices, "UPDATE ops_jobs SET approval_request_id=:r, caller_bot_id=:b WHERE id=:j",
+         r=request, b=notices.target, j=job)
+    _job_ends(notices, job)
+    _resume_mark(notices, job)
+    assert _notified_of(notices) == set()  # its result isn't delivered yet
+    assert _decision(notices, rider.id) is None
+    if turn:
+        _sql(notices, """
+            INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status,
+                user_prompt, response_text)
+            VALUES (:t, now(), now(), '/test', true, :b, 'worker-owner', 'completed', 'result', '')
+        """, t=f"turn-{request}", b=notices.target)
+    _sql(notices, "UPDATE tool_approval_requests SET continuation_state=:s WHERE id=:r", s=state, r=request)
     assert _notified_of(notices) == ({head.id, rider.id} if told else set())
 
 
