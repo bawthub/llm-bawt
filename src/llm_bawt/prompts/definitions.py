@@ -1336,10 +1336,11 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="reports.topic_names",
         title="Names to Look For in a Typed Topic",
         category="reports",
-        required_vars=("topic", "max_names"),
+        required_vars=("topic",),
         metadata={"notes": (
             "One tool-less call on the reporting bot's own model, when a typed topic's own words find few "
-            "stories (TASK-4588). The app searches the news for each name; one that finds nothing is ignored."
+            "stories (TASK-4588). Each line is a part of the topic and its names (TASK-4724). The app searches "
+            "the news for a name of each part in turn; one that finds nothing is ignored."
         )},
     ),
     "setup.first_week": PromptDefinition(

@@ -11,7 +11,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -46,7 +46,8 @@ SEARCH_RESULTS = 30
 #: How long a feed or a checked topic is reused, so typing a topic and starting it is one look.
 KEEP_S = 600.0
 NAMES_PROMPT_KEY = "reports.topic_names"
-MAX_NAMES = 10
+#: Names searched for one report. A small model makes some up, and those find nothing.
+MAX_NAMES = 15
 #: A topic's names hardly change, and a small model takes a while to list them.
 KEEP_NAMES_S = 7 * 24 * 3600.0
 
@@ -149,20 +150,45 @@ def _of_name(name: str, stories: list[Story]) -> list[Story]:
             or len(last) >= 5 and last in f"{story.title} {story.summary}"]
 
 
-def names_for(ask: Callable[[str], str], label: str) -> tuple[str, ...]:
-    """The names a topic's stories go by, from the model behind ``ask``. Empty when it gave none."""
+def _whose(story: Story, names: list[str]) -> str:
+    """The one of ``names`` a story is about, by its headline before its summary. Empty when it has none."""
+    title = replace(story, summary="")
+    return next((name for name in names if _names(name, title)), None) or next(
+        (name for name in names if len(name.split()[-1]) >= 5 and _names(name.split()[-1], title)), None) or next(
+        (name for name in names if _names(name, story)), "")
+
+
+def _in_turn(groups: Iterable[list[Any]]) -> list[Any]:
+    """The first of each group, then the second of each."""
+    return [one for row in zip_longest(*groups) for one in row if one is not None]
+
+
+def names_for(ask: Callable[[str], str], label: str) -> tuple[tuple[str, ...], ...]:
+    """The names a topic's stories go by, for each part of the topic, from the model behind ``ask``.
+
+    Asked for one plain list, a small model names a few teams of the biggest sport and makes up the rest.
+    Empty when it gave none.
+    """
     from ..prompts.text import prompt_text
 
-    def listed() -> tuple[str, ...]:
-        found: dict[str, str] = {}
-        for line in (ask(prompt_text(NAMES_PROMPT_KEY, None, {"topic": label, "max_names": str(MAX_NAMES)})) or "").splitlines():
-            name = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*|\s*[(\[].*$|[*`\"“”]", "", line).strip(" .,;:")
-            if name == "NONE" or name.startswith("Topic:"):  # the prompt's own words
+    def listed() -> tuple[tuple[str, ...], ...]:
+        found: set[str] = set()
+        parts = []
+        for line in (ask(prompt_text(NAMES_PROMPT_KEY, None, {"topic": label})) or "").splitlines():
+            line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*|\([^()]*\)|\[[^\[\]]*\]|[*`\"“”]", "", line)
+            if line.startswith("Topic:"):  # the prompt's own words
                 continue
-            # A sentence around the list, or a general word, isn't a name.
-            if 2 <= len(name) <= 50 and len(name.split()) <= 6 and re.search(r"[^\W\d_]", name) and name != name.lower():
-                found.setdefault(name.casefold(), name)
-        return tuple(found.values())[:MAX_NAMES]
+            part = []
+            for name in re.split(r",(?:\s*and\s)?", line.rpartition(": ")[2]):
+                name = re.sub(r"(?:^|\s+)(?:Inc|Corp|Corporation|LLC|Ltd)$", "", name.strip(" .;:"))
+                # A sentence around the list, or a general word, isn't a name.
+                if (2 <= len(name) <= 50 and len(name.split()) <= 6 and re.search(r"[^\W\d_]", name)
+                        and name != name.lower() and name.casefold() not in found | {"none"}):
+                    found.add(name.casefold())
+                    part.append(name)
+            if part:
+                parts.append(tuple(part))
+        return tuple(parts)
 
     try:
         return _keep(("names", label.casefold()), listed, seconds=KEEP_NAMES_S, good=bool)
@@ -227,7 +253,7 @@ def search(config, label: str, *, weekly: bool = False) -> list[Story] | None:
     return None
 
 
-def _search_names(config, names: tuple[str, ...], *, weekly: bool) -> list[list[Story]]:
+def _search_names(config, names: list[str], *, weekly: bool) -> dict[str, list[Story]]:
     """Each name's stories, from the keyless search only: this many would add up on a paid one."""
     from ..search.base import SearchError
 
@@ -244,7 +270,7 @@ def _search_names(config, names: tuple[str, ...], *, weekly: bool) -> list[list[
                 break
             continue
         found[name] = _of_name(name, [story for result in results if (story := _story(result))])
-    return list(found.values())
+    return found
 
 
 # ---- together ------------------------------------------------------------------
@@ -321,25 +347,28 @@ def collect(config, topic: Topic, *, now: datetime, window: timedelta,
 
     on_topic = [story for story in fed if about(story, label)]
     (full,) = once([on_topic + [story for story in searched or () if about(story, label)]])
-    names = names_for(ask, label) if ask is not None and len(full) < MAX_OFFERED else ()
+    parts = names_for(ask, label) if ask is not None and len(full) < MAX_OFFERED else ()
     telling = _telling(label, fed)
     (loose,) = once([on_topic + [story for story in searched or ()
                                  if about(story, label) or about(story, telling, loosely=True)]])
     by_words = Found(ranked(list(loose.values()), label), searched is not None)
-    if not names:
+    if not parts:
         return by_words
+    names = _in_turn(parts)[:MAX_NAMES]
 
     def named(story: Story) -> bool:
         return any(_names(name, story) for name in names)
 
     by_name = _search_names(config, names, weekly=weekly)
     groups = once([[story for story in fed if about(story, label) or named(story)]
-                   + [story for story in searched or () if _mostly(story, label) or named(story)], *by_name])
-    order = ranked([story for group in groups for story in group.values()], label)
-    # One from each name in turn, so the team with the most stories doesn't take every place.
-    rows = zip_longest(*([story for story in order if story_key(story) in group] for group in groups))
-    stories = [story for row in rows for story in row if story is not None]
-    return Found(stories, searched is not None or any(by_name)) if stories else by_words
+                   + [story for story in searched or () if _mostly(story, label) or named(story)], *by_name.values()])
+    order = ranked([replace(story, name=_whose(story, names) or name)
+                    for name, group in zip(("", *by_name), groups, strict=True) for story in group.values()], label)
+    # One from each part in turn, and in a part one from each name: the team or the sport with the
+    # most stories doesn't take every place.
+    stories = _in_turn(_in_turn([story for story in order if story.name == name] for name in part)
+                       for part in (("",), *parts))
+    return Found(stories, searched is not None or any(by_name.values())) if stories else by_words
 
 
 def check(config, topic: Topic, *, now: datetime, window: timedelta, ask: Callable[[str], str] | None = None) -> Found:

@@ -52,6 +52,8 @@ class Story:
     summary: str
     url: str
     published: datetime | None
+    #: The team, company or person of a typed topic it is about, so one doesn't fill a report.
+    name: str = ""
 
 
 TOPICS: dict[str, Topic] = {topic.id: topic for topic in (

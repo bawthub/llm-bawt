@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -204,6 +205,24 @@ def test_a_short_report_is_filled_with_headlines_of_other_events():
     assert filled(2, repeats=[3, 4, 5, 6]) == ([], [[], []])
     assert filled(3) == ([], [[], [4, 5, 6]]), "long enough as it is"
     assert filled(0) == ([], [[], [1, 2, 3, 4, 5, 6]]), "the headlines page has its own words"
+
+
+def test_one_name_does_not_fill_a_report_while_others_have_news():
+    def report(names, picked, **more):
+        """The names a report shows, when the model picked these stories; a headline it didn't write is in brackets."""
+        stories = [replace(story(f"{chr(65 + n) * 5} {chr(75 + n) * 5} {n}", url=f"https://news.example/{n}"), name=name)
+                   for n, name in enumerate(names.split())]
+        rows = [{"id": n, "text": ""} for n in picked]
+        items, left_out, unmentioned = writer.write(lambda _: json.dumps({"items": rows, **more}), topic=SPACE,
+                                                    stories=stories, reported=[])
+        by_url = {one.url: one.name for one in stories}
+        told = [f"({by_url[item['url']]})" if item.get("headline") else by_url[item["url"]] for item in items]
+        return " ".join(told), len(left_out)
+
+    assert report("Hawks Hawks Hawks Hawks Owls Bears Wolves", [1, 2, 3, 4, 5]) == ("Hawks Hawks Owls (Bears) (Wolves)", 2)
+    assert report("Hawks Hawks Hawks Owls Bears", [1, 2, 3]) == ("Hawks Hawks (Owls)", 1)
+    assert report("Hawks Hawks Hawks Hawks", [1, 2, 3, 4]) == ("Hawks Hawks Hawks Hawks", 0), "nobody else has news"
+    assert report("Hawks Hawks Hawks Owls Bears", [1]) == ("Hawks (Hawks) (Owls) (Bears) (Hawks)", 0)
 
 
 def test_the_model_may_find_nothing_worth_telling():
@@ -528,6 +547,23 @@ def test_a_broad_topic_finds_its_teams_and_drops_what_shares_one_word(look):
     assert sorted(titles) == ["Cowboys rule out two", "Cowboys sign a kicker", "Houston Astros trade a pitcher",
                               "Texas college sports budget grows"]
     assert titles.index("Houston Astros trade a pitcher") < 3, "the team with most stories doesn't take every place"
+
+
+def test_every_part_of_a_topic_gets_a_turn_before_any_gets_a_second(look):
+    """TASK-4724: a report on a state's sports had only its football teams."""
+    def games(team, count):
+        return [row(f"{team} game {n}", url=f"https://p.example/{team.split()[-1]}/{n}") for n in range(count)]
+
+    search = Search(**{"Dallas Cowboys": games("Dallas Cowboys", 5), "Houston Texans": games("Houston Texans", 5),
+                       "Dallas Mavericks": games("Dallas Mavericks", 2), "Dallas Stars": [
+                           row("Late goal wins it", url="https://p.example/s", body="The Dallas Stars beat Utah.")]})
+    listed = ("Football: Dallas Cowboys, and Houston Texans\n- **Basketball:** Dallas Mavericks (NBA, West), dallas cowboys\n"
+              "Hockey: Dallas Stars, Inc.\nOther: none, None")
+    found = look(TEXAS, [], search, model=lambda _: listed).stories
+    assert search.asked[2:] == ["Dallas Cowboys", "Dallas Mavericks", "Dallas Stars", "Houston Texans"]
+    assert [one.name for one in found[:5]] == [
+        "Dallas Cowboys", "Dallas Mavericks", "Dallas Stars", "Houston Texans", "Dallas Mavericks"]
+    assert len(found) == 13
 
 
 def test_a_name_no_story_gives_in_full_finds_nothing(look):

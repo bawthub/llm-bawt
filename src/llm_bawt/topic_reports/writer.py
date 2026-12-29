@@ -14,6 +14,8 @@ from .titles import is_cut
 
 PROMPT_KEY = "reports.topic"
 MAX_ITEMS = 5
+#: Of those, how many can be about one team, company or person while others have news.
+MAX_PER_NAME = 2
 #: Earlier stories shown on a day with nothing new.
 MAX_EARLIER = 3
 #: A report this short gets more headlines, or says that is all there was.
@@ -91,14 +93,28 @@ def is_earlier(items: list[dict[str, Any]]) -> bool:
     return any(item.get("earlier") for item in items)
 
 
-def _more(told: list[Story], left: list[Story]) -> list[Story]:
-    """Stories from ``left`` to fill a short report with, none about an event that is already in it."""
-    more: list[Story] = []
-    for story in sorted(left, key=lambda story: is_cut(story.title)) if len(told) <= FEW else ():
-        if len(told) + len(more) < MAX_ITEMS and not any(
-                same_story(story.title, other.title, shared=0.5) for other in [*told, *more]):
-            more.append(story)
-    return more
+def _shown(told: list[Story], left: list[Story]) -> list[Story]:
+    """The stories a report shows: those the model picked, and ``left`` in place of too many about one name.
+
+    A short report is filled from ``left`` too. None is about an event that is already in it.
+    """
+    def full(name: str) -> bool:
+        return bool(name) and sum(story.name == name for story in shown) >= MAX_PER_NAME
+
+    shown: list[Story] = []
+    for story in told:
+        if len(shown) < MAX_ITEMS and not full(story.name):
+            shown.append(story)
+    over = [story for story in told if story not in shown]
+    room = MAX_ITEMS if len(told) <= FEW else min(MAX_ITEMS, len(told))
+    left = sorted(left, key=lambda story: is_cut(story.title))
+    # When nothing else has news, more about the same name is still better than less.
+    for stories, spread in ((left, True), (over, False), (left, False)):
+        for story in stories:
+            if len(shown) < room and story not in shown and not (spread and full(story.name)) and (
+                    story in over or not any(same_story(story.title, other.title, shared=0.5) for other in shown)):
+                shown.append(story)
+    return shown
 
 
 def write(ask:Callable[[str], str], *, topic: Topic, stories: list[Story],
@@ -146,12 +162,13 @@ def write(ask:Callable[[str], str], *, topic: Topic, stories: list[Story],
     repeats, later = (value if isinstance(value, list) else [] for value in (report.get("repeats"), report.get("later")))
     repeated = [stories[number - 1] for number in repeats if type(number) is int and 1 <= number <= len(stories)]
     told = [item.pop("story") for item in items]
-    left_out = told[MAX_ITEMS:] + list(filter(None, map(named, later)))
-    left_out = [story for story in left_out if story not in repeated]
+    later = [story for story in filter(None, map(named, later)) if story not in repeated]
     unmentioned = [story for number, story in enumerate(stories, start=1) if number not in used and story not in repeated]
-    more = _more(told, left_out + unmentioned) if told else []
-    items = items[:MAX_ITEMS] + [{**headline(story), "headline": True} for story in more]
-    return items, *([story for story in left if story not in more] for left in (left_out, unmentioned))
+    shown = _shown(told, later + unmentioned) if told else []
+    items = [item for item, story in zip(items, told, strict=True) if story in shown] + [
+        {**headline(story), "headline": True} for story in shown if story not in told]
+    left_out = [story for story in told if story not in repeated] + later
+    return items, *([story for story in left if story not in shown] for left in (left_out, unmentioned))
 
 
 # ---- what the app says ---------------------------------------------------------
