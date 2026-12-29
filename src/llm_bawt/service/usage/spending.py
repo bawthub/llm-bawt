@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -27,6 +28,9 @@ DELETED_CHAT_MODEL = "not kept (the chat was deleted)"
 #: What a second or later API key adds to its provider and access path.
 NUMBERED_KEY = r"-[0-9]+$"
 OTHER_JOBS = "other background work"
+TEST_SCRIPTS = "bot test scripts"
+#: A script a bot wrote for a task names itself after it: "task-3470-check", "robin-4435-trial".
+_SCRIPT = re.compile(r"[a-z][-_]?\d{3,}")
 #: BawtHub's own jobs in plain words. ``caller`` is free text on /v1/llm/complete
 #: and may name a bot or a project, so any other value is only ever "other".
 JOB_NAMES = {
@@ -36,19 +40,30 @@ JOB_NAMES = {
     "guidance-run": "guidance",
     "history_summarization": "chat summaries",
     "history_summary_rebuild": "chat summaries",
+    "image": "pictures",
     "image_captions": "image descriptions",
+    "live_voice": "live calls",
     "memory_update": "memory upkeep",
     "profile_maintenance": "profile upkeep",
     "profile_summary": "profile upkeep",
     "prompt_expansion": "picture prompts",
     "recall": "looking up past chats",
+    "refine": "polishing messages",
     "session_seed_summary": "chat summaries",
     "stt-cleanup": "speech cleanup",
     "task_regenerate": "task writing",
     "title": "chat titles",
     "topic_reports": "news reports",
+    "video": "videos",
     "web_search": "web search",
 }
+
+
+def job_name(caller: str | None) -> str | None:
+    """A recorded job in plain words; None when the call named none."""
+    if caller is None or caller == "llm_complete":  # what a call that names no job is stored under
+        return None
+    return JOB_NAMES.get(caller) or (TEST_SCRIPTS if _SCRIPT.search(caller) else OTHER_JOBS)
 
 
 def _moment(raw: str, zone: ZoneInfo, *, end: bool) -> datetime:
@@ -136,7 +151,7 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str],
 
     by_job: dict[str, list] = {}
     for row in jobs:
-        total = by_job.setdefault(JOB_NAMES.get(row["job"], OTHER_JOBS), [0, 0])
+        total = by_job.setdefault(job_name(row["job"]) or OTHER_JOBS, [0, 0])
         total[0] += row["calls"]
         total[1] += row["cost"]
 

@@ -12,6 +12,7 @@ from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.service.usage import get_adapter
 from llm_bawt.service.usage.balance import SOURCE_CHAT, SOURCE_MAINTENANCE, charge_ledger_entry
 from llm_bawt.service.usage.charges import charges
+from llm_bawt.service.usage.spending import job_name
 from tests.pg_isolation import require_test_db_config
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -24,7 +25,7 @@ START, END = NOW - timedelta(days=3), NOW + timedelta(hours=1)
 def conn():
     engine = TurnLogStore(require_test_db_config()).engine
     with engine.connect() as connection:
-        for table in ("api_balance_ledger", "utility_usage", "turn_logs"):
+        for table in ("api_balance_ledger", "utility_usage", "turn_logs", "media_models"):
             connection.execute(text(f"DELETE FROM {table}"))
         connection.execute(text("DELETE FROM runtime_settings WHERE key LIKE 'provider_connection:%'"))
         connection.execute(text("DELETE FROM access_paths"))
@@ -88,6 +89,50 @@ def test_a_path_without_a_ledger_is_read_from_the_call_records(conn):
     found, rows = _read(conn)
 
     assert rows == {("mine", "robin"): (1, 0, 0.0), ("s", None): (1, 1, None), ("mine", "private"): (1, 0, 0.0)}
+
+
+def test_background_work_is_listed_by_job_and_still_adds_up(conn):
+    def charge(entry, cost, model="m", **facts):
+        charge_ledger_entry(conn, entry_id=entry, adapter=get_adapter("openrouter"), path="openrouter-chat",
+                            created_at=NOW, cost=Decimal(cost), source=SOURCE_MAINTENANCE,
+                            usage_json=json.dumps({"model": model, **facts}))
+
+    def used(caller, tokens, *, late=0, estimated=False):
+        conn.execute(text("INSERT INTO utility_usage (created_at, caller, model, input_tokens, output_tokens, estimated,"
+                          " elapsed_ms, outcome) VALUES (:at, :caller, 'm@openrouter-chat', :tokens, 7, :estimated, 1, 'ok')"),
+                     {"at": NOW + timedelta(seconds=late), "caller": caller, "tokens": tokens, "estimated": estimated})
+
+    def tokens(n):
+        return {"input_tokens": n, "cache_read_tokens": 0, "output_tokens": 7}
+
+    conn.execute(text("INSERT INTO media_models (kind, provider, model_id, display_name) VALUES ('image', 'p', 'painter', 'P')"))
+    charge("named", "0.01", job="recall", **tokens(1))  # its own name wins over any look-alike
+    charge("matched", "0.02", **tokens(1))
+    charge("script", "0.04", **tokens(2))
+    charge("call", "0.08", kind="live_voice")
+    charge("picture", "0.16", model="painter")
+    charge("too-late", "0.32", **tokens(3))
+    charge("guessed", "0.64", **tokens(4))
+    used("title", 1, late=1)
+    used("dreams", 1, late=4)
+    used("robin-4435-trial", 2)
+    used("title", 3, late=60)
+    used("title", 4, estimated=True)
+
+    by_job: dict = {}
+    for row in charges(conn, start=START, end=END)["background"]:
+        by_job[row["job"]] = by_job.get(row["job"], 0) + Decimal(row["cost_usd"])
+
+    assert {job: float(cost) for job, cost in by_job.items()} == {
+        "looking up past chats": 0.01, "chat titles": 0.02, "bot test scripts": 0.04, "live calls": 0.08,
+        "pictures": 0.16, None: 0.96}
+
+
+@pytest.mark.parametrize("caller, name", [
+    ("task2305_probe", "bot test scripts"), ("task-3470-check", "bot test scripts"), ("robin-4342", "bot test scripts"),
+    ("someones-app", "other background work"), ("llm_complete", None), (None, None)])
+def test_only_a_known_job_is_shown_by_its_own_name(caller, name):
+    assert job_name(caller) == name
 
 
 def test_only_deleted_chats_are_added_to_the_kept_ones(conn):
