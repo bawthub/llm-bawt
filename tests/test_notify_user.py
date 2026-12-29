@@ -134,7 +134,7 @@ def test_push_text_fits_every_channel():
     assert text.startswith("T" * 120 + "\nx")
 
 
-WHY = "\nNone of your devices can ring. Calls need the Android app, up to date and with notifications on."
+WHY = "\nNone of your devices can ring. Calls need the phone app, up to date and with notifications on."
 
 
 def test_a_call_no_device_can_ring_says_so_and_never_loses_the_reason():

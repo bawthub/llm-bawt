@@ -188,7 +188,7 @@ MAX_TEXT = 1000
 
 #: Around a call's text when none of the user's devices can ring (TASK-4341).
 UNRUNG = "Couldn't ring you. "
-UNRUNG_WHY = ("\nNone of your devices can ring. Calls need the Android app, up to date and with "
+UNRUNG_WHY = ("\nNone of your devices can ring. Calls need the phone app, up to date and with "
               "notifications on.")
 
 

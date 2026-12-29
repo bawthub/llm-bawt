@@ -83,7 +83,7 @@ def _is_reminder(store: NotifyStore, bot_id: str, user_id: str) -> bool:
 RING_NOT_ASKED = ("only the user can ask for a call, in a message of their own in this turn. "
                   "This turn has none: another bot, a system notice or a wake-up started it")
 RING_USED = "one message from the user is one call, and this one already has its call, now or scheduled"
-CANNOT_RING = ("none of the user's devices can ring (only the Android app can, once it is up to date "
+CANNOT_RING = ("none of the user's devices can ring (only the phone app can, once it is up to date "
                "and has notifications on)")
 
 
