@@ -41,7 +41,7 @@ from ...providers.base import (
 from ...providers.key_accounts import KeyChanged
 from ...providers.ollama import AUTH_ENDPOINT
 from ...providers.github import GitHubAdapter, GitHubConfigError, GitHubNotConnectedError, parse_repository
-from ...providers.registry import all_adapters, get_adapter
+from ...providers.registry import all_adapters, get_adapter, lists_every_account
 from .service_auth import WEB_USER_HEADER, LimitedTo, refuse_non_admin, require_service_token
 
 logger = logging.getLogger(__name__)
@@ -134,11 +134,15 @@ async def providers_health(limited: LimitedTo = None):
 
     No secrets, no PTY, no upstream calls — file/DB reads only. Registered
     BEFORE the ``{provider_id}`` route so "health" isn't captured as an id.
+
+    ``complete`` says the list holds every provider and account there is, so an
+    id missing from it no longer exists; BawtHub deletes that id's health check.
     """
     service = get_service()
 
-    def _collect() -> list[dict]:
+    def _collect() -> tuple[list[dict], bool]:
         out = []
+        complete = lists_every_account(service.config)
         for a in all_adapters(service.config):
             try:
                 h = a.health()
@@ -155,12 +159,12 @@ async def providers_health(limited: LimitedTo = None):
                 # TASK-2104: a server-URL provider's failures aren't credential problems.
                 "endpoint": AUTH_ENDPOINT in a.auth_methods,
             })
-        return out
+        return out, complete
 
-    providers = await run_in_threadpool(_collect)
+    providers, complete = await run_in_threadpool(_collect)
     # TASK-2105 S3: wake BawtHub when the next reported credential expires.
     health_changes().arm_expiry([p.get("expires_at") for p in providers])
-    return {"providers": providers}
+    return {"providers": providers, "complete": complete}
 
 
 @router.get("/v1/providers/{provider_id}")

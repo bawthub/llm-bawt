@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llm_bawt.providers import base
+from llm_bawt.providers import base, registry
 from llm_bawt.service.routes import providers as routes
 
 
@@ -28,6 +28,24 @@ def test_health_flags_endpoint_providers_and_reports_offline(monkeypatch):
     health = {p["id"]: p for p in TestClient(app).get("/v1/providers/health").json()["providers"]}
     assert health["ollama"]["endpoint"] is True and health["ollama"]["state"] == "offline"
     assert health["github"]["endpoint"] is False and health["github"]["state"] == "broken"
+
+
+def test_health_is_complete_only_when_every_account_can_be_listed(monkeypatch):
+    """TASK-4682: BawtHub deletes the check of an id missing from a complete list."""
+    def unreadable():
+        raise RuntimeError("database is starting")
+
+    monkeypatch.setattr(routes, "all_adapters", lambda _config: [_Adapter("github", ("device_oauth",), "ok")])
+    app = FastAPI()
+    app.include_router(routes.router)
+    for catalog, stored, expected in [
+        (lambda: object(), True, True), (lambda: None, True, False),
+        (lambda: object(), False, False), (unreadable, True, False),
+    ]:
+        config = SimpleNamespace(ensure_model_catalog=catalog)
+        monkeypatch.setattr(registry, "CredentialStore", lambda _config, stored=stored: SimpleNamespace(available=stored))
+        monkeypatch.setattr(routes, "get_service", lambda config=config: SimpleNamespace(config=config))
+        assert TestClient(app).get("/v1/providers/health").json()["complete"] is expected
 
 
 class _GuidedAdapter(_Adapter):

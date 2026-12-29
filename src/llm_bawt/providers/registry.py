@@ -19,6 +19,7 @@ from .base import (
     HEALTH_UNCONFIGURED,
     HEALTH_UNKNOWN,
     BillingMode,
+    CredentialStore,
     ProviderAdapter,
 )
 from .. import claude_accounts
@@ -155,6 +156,19 @@ def all_adapters(config: Config) -> list[ProviderAdapter]:
     classes = [*_ADAPTER_CLASSES.values(), *_extra_claude_classes(config),
                *(_key_adapter(provider_id) for provider_id in key_accounts.extra_key_ids(config))]
     return [cls(config) for cls in classes]
+
+
+def lists_every_account(config: Config) -> bool:
+    """Whether :func:`all_adapters` can see every extra account and key now.
+
+    Without the model catalog or the credential store it silently lists only the
+    built-in providers, so a missing id then doesn't mean the provider is gone.
+    """
+    try:
+        return config.ensure_model_catalog() is not None and CredentialStore(config).available
+    except Exception as exc:  # noqa: BLE001 — can't tell, so don't claim it
+        logger.warning("could not tell whether every provider account is listed: %s", exc)
+        return False
 
 
 def access_path_connections(config: Config, access_path_keys: Iterable[str]) -> dict[str, dict[str, Any] | None]:

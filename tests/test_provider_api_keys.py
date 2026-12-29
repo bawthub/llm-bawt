@@ -295,4 +295,4 @@ def test_providers_health_does_not_echo_a_probe_error(monkeypatch) -> None:
         "id": "broken", "label": "Broken", "state": "unknown",
         "detail": "health probe failed (RuntimeError)",
         "endpoint": False,
-    }]}
+    }], "complete": False}
