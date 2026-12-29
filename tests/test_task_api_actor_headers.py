@@ -1,9 +1,10 @@
 """Task API writes carry the signed calling bot, and ids stay one path segment."""
+import time
 from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.mcp_server import task_api, task_association
+from llm_bawt.mcp_server import bot_access_identity, task_api, task_association
 from llm_bawt.task_turn_context import TaskTurnContextError
 
 
@@ -21,6 +22,20 @@ def test_omitted_bot_id_uses_signed_turn_bot(monkeypatch):
         assert task_api.headers(" Example-Bot ") == {"X-Agent-Bot-Id": "example-bot"}
         # TASK-4114: another bot's name is ignored, not refused.
         assert task_api.headers("other-bot") == {"X-Agent-Bot-Id": "example-bot"}
+    finally:
+        task_association.reset_current_task_turn_capability(token)
+
+
+def test_a_signed_turn_names_the_person_it_is_for(monkeypatch):
+    """TASK-4689: a card handed over in the turn is answered in that person's chat."""
+    turn = SimpleNamespace(bot_id="example-bot", user_id="sam", issued_at=int(time.time()))
+    monkeypatch.setattr(task_association, "open_task_turn_context", lambda raw: turn)
+    monkeypatch.setattr(bot_access_identity, "open_task_turn_context", lambda raw: turn)
+    token = task_association.set_current_task_turn_capability("cap")
+    try:
+        expected = {"X-Agent-Bot-Id": "example-bot", "X-Agent-For-User": "sam"}
+        assert task_api.headers() == expected
+        assert task_api.headers("other-bot") == expected
     finally:
         task_association.reset_current_task_turn_capability(token)
 

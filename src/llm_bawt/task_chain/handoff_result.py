@@ -40,7 +40,9 @@ ANSWER_CHARS = 12_000
 # worker finished the card, or later. A worker that leaves the closing to the
 # assigner reports after the last status it set itself. The message is about this
 # card when it is filed under it or opens by naming it ("TASK-1 and TASK-2 are
-# done"); one that names no card counts only in the turn that just ended.
+# done"); one that names no card counts only in the turn that just ended. It must
+# be in the chat of the person who asked: a report in someone else's reached nobody
+# who is waiting (TASK-4689).
 _HANDOFF = text(f"""
     WITH h AS (
         SELECT * FROM inter_bot_deliveries d
@@ -64,6 +66,7 @@ _HANDOFF = text(f"""
       AND NOT EXISTS (SELECT 1 FROM inter_bot_deliveries r
                       WHERE r.sender_bot_id = h.target_bot_id AND r.target_bot_id = h.sender_bot_id
                         AND r.status <> 'CANCELLED'
+                        AND r.payload_json->>'user' = h.payload_json->>'user'
                         AND r.created_at >= COALESCE((SELECT since FROM last_status), h.created_at)
                         AND (r.task_id = :ref
                              OR r.message ~ ('^(TASK-[0-9]+(, and | and |, ))*' || :ref || '\\M')
@@ -89,10 +92,11 @@ _ASSIGNING_TURN = text(f"""
 """)
 
 # Everything the worker said on the card since it got it: the turn that closes a
-# card often says only that, after an earlier one gave the answer.
+# card often says only that, after an earlier one gave the answer. What it said
+# to anyone but the person who asked stays with them (TASK-4689).
 _ANSWER = text("""
     SELECT string_agg(btrim(response_text), E'\\n\\n' ORDER BY created_at) FROM turn_logs
-    WHERE bot_id = :worker AND created_at >= :handed_at AND btrim(response_text) <> ''
+    WHERE bot_id = :worker AND user_id = :user AND created_at >= :handed_at AND btrim(response_text) <> ''
       AND (id = :turn OR task_ref = :ref)
 """)
 
@@ -137,7 +141,7 @@ def report_back(store, turn: TurnTask, board: dict[str, dict], *, fetch: Callabl
         return None
     with store.engine.connect() as conn:
         answer = conn.execute(_ANSWER, {"worker": turn.bot_id.strip().lower(), "handed_at": handoff["created_at"],
-                                        "turn": turn.turn_id, "ref": ref}).scalar() or ""
+                                        "user": handoff["user_id"], "turn": turn.turn_id, "ref": ref}).scalar() or ""
     # The board leaves out what the worker wrote on the card, which may be the whole answer.
     on_card = ((card if "response" in card else fetch(ref) or card).get("response") or "").strip()
     facts = {"task": ref, "title": card.get("title"), "status": card.get("status"),

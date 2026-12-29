@@ -17,6 +17,7 @@ from agent_bridge.shared_tls import shared_tls
 
 from llm_bawt.bawthub_auth import service_auth
 from llm_bawt.bawthub_auth.task_api import API_PREFIX
+from llm_bawt.bot_access import BotAccessError
 from llm_bawt.service_urls import web_url
 
 from .inter_bot_sender import signed_actor
@@ -204,8 +205,20 @@ def headers(bot_id: str | None = None) -> dict[str, str]:
     # moving its own card back to IN_PROGRESS as a handoff and re-sent it the
     # "assigned to you" notice. A signed caller naming
     # another bot is still recorded as itself (TASK-4114).
+    from .bot_access_identity import trusted_caller  # it imports this module, through task_association
+
     actor = signed_actor(bot_id)
-    return {"X-Agent-Bot-Id": actor} if actor else {}
+    if not actor:
+        return {}
+    # TASK-4689: a card handed over in this turn runs, and is answered, in the
+    # chat of the person whose turn it is. Only the signed user counts.
+    try:
+        caller = trusted_caller()
+    except BotAccessError:
+        caller = None
+    if caller is None or caller.bot_id != actor or not caller.user_id:
+        return {"X-Agent-Bot-Id": actor}
+    return {"X-Agent-Bot-Id": actor, "X-Agent-For-User": caller.user_id}
 
 
 class NotJsonResponse(ValueError):

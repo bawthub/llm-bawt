@@ -644,6 +644,29 @@ def test_a_worker_that_reports_back_in_its_last_turn_is_not_repeated(chain, file
     assert _finish(chain, handoff) == []
 
 
+def test_only_the_person_who_asked_gets_the_answer(chain):
+    """TASK-4689: what the worker told someone else neither counts as the report nor is passed on."""
+    from llm_bawt.message_authorship import AuthorReference
+
+    handoff = _handed_over(chain)
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text, task_ref) VALUES (:id, now(), now(), '/test', true, :b, 'alex', 'completed', '',"
+              " 'Alex, yours is a kite.', :r)", id=f"turn-{uuid.uuid4().hex}", b=chain.owner, r=chain.short)
+    chain.checker.deliveries.enqueue(
+        sender_bot_id=chain.owner, target_bot_id=chain.lead, message=ANSWER, payload={"user": "alex"},
+        author=AuthorReference("bot", chain.owner), task_id=chain.short)
+    [notice] = _finish(chain, handoff)
+    assert notice["payload_json"]["user"] == "sam"
+    assert _facts(notice)["answer"] == ANSWER
+
+
+def test_a_card_handed_over_for_someone_who_did_not_ask_is_not_reported(chain):
+    handoff = _handed_over(chain)
+    chain.sql("UPDATE inter_bot_deliveries SET payload_json = jsonb_set(payload_json::jsonb, '{user}', '\"alex\"')"
+              " WHERE id = :id", id=handoff.id)
+    assert _finish(chain, handoff) == []
+
+
 @pytest.mark.parametrize("side", ["owner", "lead"])
 def test_a_protected_bot_on_either_side_stays_out_of_it(chain, side):
     chain.protected.add(getattr(chain, side))
