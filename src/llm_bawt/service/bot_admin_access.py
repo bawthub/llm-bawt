@@ -57,8 +57,9 @@ SEG = "[^/]+"
 class Loss:
     """What a call destroys or gives away for good, in the approval card's words.
 
-    For things people made or said that BawtHub keeps no copy of, and names others
-    can take. A setting that can be entered again is an ordinary change.
+    For things people wrote, made or said that BawtHub keeps no copy of, replaced
+    text included, and names others can take. A setting that can be entered again
+    is an ordinary change.
     """
     #: The approve button: what happens, not "Approve".
     action: str
@@ -89,6 +90,8 @@ class Rule:
     #: Set when the call can't be undone. Read the handler before deciding:
     #: some DELETEs keep a copy and some POSTs don't.
     loss: Loss | None = None
+    #: When given, the loss is only in replacing one of these body fields.
+    loss_fields: frozenset[str] = frozenset()
 
 
 def _rule(methods: str, path: str, titles: str, **options) -> Rule:
@@ -193,13 +196,20 @@ RULES: tuple[Rule, ...] = (
     _rule("GET", "/api/preferences/look-at", "See your Look at list"),
     _rule("POST", f"/api/preferences/look-at/{SEG}/dismiss", "Change one item on your Look at list"),
     _rule("GET POST", "/api/preferences/slash-commands", "See your slash commands|Add a slash command"),
-    _rule("PUT", f"/api/preferences/slash-commands/{SEG}", "Change a slash command"),
+    _rule("PUT", f"/api/preferences/slash-commands/{_seg('command')}", "Change a slash command",
+          loss=Loss("Replace text", "Slash command {command}",
+                    "The text it has now is replaced and BawtHub keeps no copy."),
+          loss_fields=frozenset({"template", "title", "description", "promptShort", "args"})),
     _rule("DELETE", f"/api/preferences/slash-commands/{_seg('command')}", "Remove a slash command",
           loss=Loss("Delete command", "Slash command {command}", "Its text is deleted and BawtHub keeps no copy.")),
     # What a saved avatar outfit is described as. Bots choose outfits by it
     # (TASK-3891); how the outfit looks stays with a person.
     _rule("GET", "/api/avatar/presets", "See your saved avatar outfits"),
-    _rule("PUT", f"/api/avatar/presets/{SEG}", "Describe a saved avatar outfit", only_fields=frozenset({"description"})),
+    _rule("PUT", f"/api/avatar/presets/{_seg('outfit')}", "Describe a saved avatar outfit",
+          only_fields=frozenset({"description"}),
+          loss=Loss("Replace description", "Avatar outfit {outfit}",
+                    "Any description it has now is replaced and BawtHub keeps no copy."),
+          loss_fields=frozenset({"description"})),
     # Voice server settings and the voice list.
     _rule("GET", "/api/v1/tts/admin/(?:capabilities|config)", "See the voice settings"),
     _rule("PATCH", f"/api/v1/tts/admin/settings/{_seg('engine')}", 'Change the settings of the voice engine "{engine}"'),
@@ -222,15 +232,18 @@ RULES: tuple[Rule, ...] = (
     _rule("POST", "/api/system/address/rename", 'Change this BawtHub\'s address to "{label}"'),
     _rule("GET", "/api/system/name-service", "See the address service"),
     _rule("PUT", "/api/system/name-service/policy", "Change the rules of the address service"),
-    _rule("POST", f"/api/system/name-service/names/{_seg('address')}/suspend", 'Suspend the address "{address}"'),
-    _rule("POST", f"/api/system/name-service/names/{_seg('address')}/restore", 'Bring back the address "{address}"'),
-    _rule("POST", f"/api/system/name-service/names/{_seg('address')}/release",
-          'Free the address "{address}" for anyone to take',
-          loss=Loss("Release address", "Address {address}",
-                    "It stops working now, and someone else can claim it.")),
-    _rule("DELETE", f"/api/system/name-service/names/{_seg('address')}", 'Delete the address "{address}"',
-          loss=Loss("Delete address", "Address {address}",
-                    "It stops working now and can't be brought back.")),
+    # One id stands for an install: each of these acts on every address it has, earlier ones included.
+    _rule("POST", f"/api/system/name-service/names/{_seg('install')}/suspend",
+          "Suspend every address of install {install}"),
+    _rule("POST", f"/api/system/name-service/names/{_seg('install')}/restore",
+          "Bring back the addresses of install {install}"),
+    _rule("POST", f"/api/system/name-service/names/{_seg('install')}/release",
+          "Free every address of install {install} for anyone to take",
+          loss=Loss("Release addresses", "Every address of install {install}, earlier ones included",
+                    "They all stop working now, and someone else can claim them.")),
+    _rule("DELETE", f"/api/system/name-service/names/{_seg('install')}", "Delete every address of install {install}",
+          loss=Loss("Delete addresses", "Every address of install {install}, earlier ones included",
+                    "They all stop working now and can't be brought back.")),
     # Browser logs, house previews and the freeze.
     _rule("GET", "/api/clog", "Read the browser logs"),
     _rule("DELETE", "/api/clog", "Clear the browser logs",
@@ -320,7 +333,7 @@ def effect_for(method: str, path: str, fields: Mapping[str, object]) -> dict[str
     if found is None:
         return None
     rule, match = found
-    if rule.loss is None:
+    if rule.loss is None or (rule.loss_fields and not rule.loss_fields & fields.keys()):
         return {"kind": "read" if method.upper() in SAFE_METHODS else "change"}
     known = {**fields, **match.groupdict()}
     return {"kind": "irreversible", "action": rule.loss.action, "target": _filled(rule.loss.target, known),

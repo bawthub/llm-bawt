@@ -194,7 +194,6 @@ def test_a_card_says_what_cannot_be_undone(desk):
     ("DELETE", "/api/v1/tts/admin/voices/pocket/v1", "irreversible"),
     ("DELETE", "/api/v1/tts/admin/voices/other/v1", "change"),
     ("PUT", "/api/v1/tts/admin/voices/pocket/v1", "change"),
-    ("PUT", "/api/preferences/slash-commands/c1", "change"),
     ("DELETE", "/api/preferences/slash-commands/c1", "irreversible"),
     ("POST", "/api/system/name-service/names/i1/release", "irreversible"),
     ("DELETE", "/api/system/name-service/names/i1", "irreversible"),
@@ -204,6 +203,22 @@ def test_each_call_is_a_read_a_change_or_irreversible(method, path, kind):
     assert effect["kind"] == kind
     assert "?" not in "".join(effect.values())
     assert (set(effect) == {"kind", "action", "target", "consequence"}) == (kind == "irreversible")
+
+
+@pytest.mark.parametrize("path, body, kind", [
+    ("/api/preferences/slash-commands/c1", {"template": "new"}, "irreversible"),
+    ("/api/preferences/slash-commands/c1", {"color": "text-white", "description": ""}, "irreversible"),
+    ("/api/preferences/slash-commands/c1", {"color": "text-white", "sortOrder": 2}, "change"),
+    ("/api/avatar/presets/o1", {"description": "new"}, "irreversible"),
+])
+def test_replacing_text_someone_wrote_is_irreversible(path, body, kind):
+    assert gated_effect("admin_change", {"method": "PUT", "path": path, "body": body})["kind"] == kind
+
+
+@pytest.mark.parametrize("method, end", [("DELETE", ""), ("POST", "/release"), ("POST", "/suspend")])
+def test_an_address_card_covers_every_name_of_the_install(method, end):
+    shown = tools.prompt({"method": method, "path": f"/api/system/name-service/names/i1{end}", "body": None})
+    assert "every address of install i1" in shown.split("\n")[0]
 
 
 def test_a_call_it_cannot_describe_is_never_called_safe():
