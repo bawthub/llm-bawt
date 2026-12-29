@@ -582,7 +582,7 @@ def test_overlap_failed_handoff_restores_old_then_removes_new(tmp_path):
 
 
 DB_DOWN = (22, {"status": "degraded", "db": {"status": "error", "latencyMs": None,
-                                             "message": "postgres://app:hunter2@db/app timed out"},
+                                             "message": "hunter", "pin": 4931},
                 "release": {"version": "1.4.2", "sourceSha": SOURCE, "workflowRunId": "123456"}})
 
 
@@ -591,6 +591,7 @@ def test_overlap_retries_a_failed_health_reply_after_the_handoff(tmp_path):
     api.reattached_replies = [DB_DOWN, DB_DOWN]
     record = json.loads(_deployer(api, tmp_path).run())
     assert record["phase"] == "done" and record["health_retries"] == 2
+    assert "failed_health" not in record  # recovered: not evidence for anything later
     assert api.by_name(NAME)["Id"] == record["deployed"]["container_id"]
 
 
@@ -603,9 +604,9 @@ def test_overlap_health_that_never_recovers_restores_old_and_keeps_why(tmp_path)
     assert caught.value.outcome_known is True and detail["failed_phase"] == "verify-handoff"
     assert 1 <= detail["health_retries"] < 10  # bounded
     assert detail["discarded"]["failed_health"] == {"exit_code": 22, "reply": {
-        "status": "degraded", "db": {"status": "error", "latencyMs": None}}}
+        "status": "degraded", "db_status": "error"}}
     assert detail["discarded"]["status"] == "running" and detail["discarded"]["health"] == "healthy"
-    assert "hunter2" not in caught.value.output
+    assert "hunter" not in caught.value.output and "4931" not in caught.value.output
     assert api.by_name(NAME)["Id"] == api.old_id
     assert not any(p.endswith(f"{api.old_id}/stop?t=20") for _m, p in api.calls)
 
@@ -613,11 +614,23 @@ def test_overlap_health_that_never_recovers_restores_old_and_keeps_why(tmp_path)
 @pytest.mark.parametrize("code, status", [(0, "healthy"), (22, "degraded")])
 def test_overlap_wrong_release_after_the_handoff_fails_at_once(tmp_path, code, status):
     api = FakeDocker()
-    wrong = {"version": "9.9.9", "sourceSha": SOURCE, "workflowRunId": "123456"}
+    wrong = {"version": "hunter", "sourceSha": SOURCE, "workflowRunId": "123456"}
     api.reattached_replies = [(code, {"status": status, "release": wrong})]
     with pytest.raises(DeployFailed, match="running release") as caught:
         _deployer(api, tmp_path).run()
+    assert "differs: version)" in str(caught.value) and "hunter" not in caught.value.output
     assert "health_retries" not in caught.value.detail and api.by_name(NAME)["Id"] == api.old_id
+
+
+def test_overlap_unknown_health_status_is_never_quoted(tmp_path):
+    api = FakeDocker()
+    api.reattached_replies = [(0, {"status": "hunter", "db": {"status": 4931}})] * 100
+    with pytest.raises(DeployFailed) as caught:
+        _deployer(api, tmp_path).run()
+    assert "health status unrecognized" in str(caught.value)
+    assert caught.value.detail["discarded"]["failed_health"]["reply"] == {
+        "status": "unrecognized", "db_status": "unrecognized"}
+    assert "hunter" not in caught.value.output and "4931" not in caught.value.output
 
 
 @pytest.mark.parametrize("failures, back", [(2, True), (100, False)])

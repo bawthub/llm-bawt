@@ -634,16 +634,18 @@ class ImageDeployer:
                 "version": baked.get("version"), "source_sha": baked.get("sourceSha"),
                 "workflow_run_id": baked.get("workflowRunId")}
             if got != expect:
-                raise StepError(f"running release {got} != expected {expect}")
+                # Names only: the reply's own values never reach a receipt.
+                wrong = [key for key in expect if got is None or got[key] != expect[key]]
+                raise StepError(f"running release is not the expected {expect} (differs: {', '.join(wrong)})")
         if code != 0:
             raise HealthNotReady(f"in-container health request exited {code}")
         if not ready:
-            raise HealthNotReady(f"health status {payload.get('status')!r}")
+            raise HealthNotReady(f"health status {health_facts(payload).get('status', 'missing')}")
         return {"status": payload.get("status"), "release": baked}
 
     def _request_health(self, container_id, probe):
         """``(curl exit code, parsed reply or None)``. A reply that is not
-        healthy leaves its facts in ``failed_health``."""
+        healthy leaves its facts in ``failed_health``; a healthy one clears them."""
         code, out = self._exec(container_id, http_exec_argv(probe))
         try:
             payload = json.loads(out)
@@ -651,6 +653,8 @@ class ImageDeployer:
             payload = None
         if code != 0 or not isinstance(payload, dict) or payload.get("status") != "healthy":
             self.detail["failed_health"] = {"exit_code": code, "reply": health_facts(payload)}
+        else:
+            self.detail.pop("failed_health", None)
         return code, payload
 
     def _verify_reattached(self, container_id, expect):
