@@ -4,7 +4,7 @@ One pass over every JSON reply and every live event for such a person, so a
 route added later is covered without touching this file. It leaves out:
 
 - anything a private bot owns, sent or received, as if the bot didn't exist;
-- a turn's copy of the instructions an admin wrote;
+- the instructions and backend settings an admin gave a bot, and a turn's copy of them;
 - the note a bot leaves when it pauses for a job;
 - the money on a connected account. Plan percentages stay.
 
@@ -37,9 +37,13 @@ MENTIONS = re.compile(r"^(?:creator|default|resolved_by|selected)_|^(?:agent|aut
 KIND_KEYS = ("entity_type", "author_entity_type", "author_type", "scope_type")
 #: A key holding bots: its strings, map keys and records' ``id``/``slug`` name them.
 HOLDS_BOTS = re.compile(r"bot|sender|recipient|target|used_by")
-#: A turn's copy of what an admin wrote to steer its bot, and what a bot wrote when it
-#: paused for a job, which can name any bot. No other person's reply carries them.
-WITHHELD_KEYS = frozenset({"ack_note", "system_prompt_pin"})
+#: What an admin wrote to steer a bot and how its backend is set up, a turn's copy of
+#: that, and what a bot wrote when it paused for a job, which can name any bot. They come
+#: back null, which a screen reads as "not yours to see", never as empty.
+WITHHELD_KEYS = frozenset({
+    "ack_note", "agent_backend_config", "last_choice_by_runtime", "nextcloud_config", "prompt_override_id",
+    "system_prompt", "system_prompt_overrides", "system_prompt_pin",
+})
 #: What a person or a bot said, whatever keys its JSON happens to use.
 SAID_KEYS = frozenset({"arguments", "content", "input", "tool_input"})
 #: A person's own files, which may themselves be JSON.

@@ -3,7 +3,7 @@
 from datetime import timezone
 from typing import Annotated, Any
 
-from sqlalchemy import func, or_
+from sqlalchemy import func
 from sqlmodel import Session, select
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -74,6 +74,8 @@ def _get_profile_detail(manager, entity_type_enum, entity_type: str, entity_id: 
 
 
 def _profile_detail_from(profile, attributes, entity_type: str, entity_id: str) -> ProfileDetail:
+    # A bot's summary and attributes go into its instructions, which only an admin sees.
+    withheld = entity_type == "bot" and current_view().limited
     return ProfileDetail(
         entity_type=entity_type,
         entity_id=entity_id,
@@ -84,10 +86,10 @@ def _profile_detail_from(profile, attributes, entity_type: str, entity_id: str) 
         color=profile.color,
         avatar=profile.avatar,
         avatar_render=profile.avatar_render,
-        summary=profile.summary,
+        summary=None if withheld else profile.summary,
         summary_updated_at=(profile.summary_updated_at.replace(tzinfo=timezone.utc).isoformat()
-                            if profile.summary_updated_at else None),
-        attributes=[attribute_to_response(attr) for attr in attributes],
+                            if profile.summary_updated_at and not withheld else None),
+        attributes=[] if withheld else [attribute_to_response(attr) for attr in attributes],
         created_at=profile.created_at.isoformat() if profile.created_at else None,
     )
 
@@ -192,11 +194,9 @@ def list_profile_attributes(
             target_type = EntityType.USER if normalized_entity_type == "user" else EntityType.BOT
             conditions.append(ProfileAttribute.entity_type == target_type)
         if limited is not None:
-            conditions.append(or_(ProfileAttribute.entity_type != EntityType.USER,
-                                  ProfileAttribute.entity_id == limited.strip().lower()))
-        if (seen := current_view().only) is not None:
-            conditions.append(or_(ProfileAttribute.entity_type != EntityType.BOT,
-                                  ProfileAttribute.entity_id.in_(seen)))
+            # Their own only: a bot's go into its instructions, which are an admin's.
+            conditions += [ProfileAttribute.entity_type == EntityType.USER,
+                           ProfileAttribute.entity_id == limited.strip().lower()]
         if entity_id:
             conditions.append(ProfileAttribute.entity_id == entity_id.strip().lower())
         if category:

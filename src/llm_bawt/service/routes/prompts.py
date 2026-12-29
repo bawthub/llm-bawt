@@ -241,7 +241,7 @@ def list_prompts(
     )
 
 
-@router.get("/v1/prompts/index", response_model=PromptTemplateIndexResponse, tags=["Admin"])
+@router.get("/v1/prompts/index", dependencies=_ADMIN, response_model=PromptTemplateIndexResponse, tags=["Admin"])
 def list_prompts_index(
     category: str | None = Query(None, description="Filter by prompt category"),
     scope_type: str = Query("global", description="Resolution scope: global or bot"),
@@ -581,7 +581,7 @@ def _persona_store():
     return resolver.store
 
 
-@router.get("/v1/personas", tags=["System"])
+@router.get("/v1/personas", dependencies=_ADMIN, tags=["System"])
 def list_personas():
     """List all global (shareable) personas."""
     store = _persona_store()
@@ -602,7 +602,7 @@ def create_persona(request: PersonaCreateRequest):
     return _persona_to_response(row)
 
 
-@router.get("/v1/personas/{persona_id}", tags=["System"])
+@router.get("/v1/personas/{persona_id}", dependencies=_ADMIN, tags=["System"])
 def get_persona(persona_id: int):
     """Get one persona by id."""
     from ...prompts.registry import PERSONA_CATEGORY

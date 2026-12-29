@@ -14,12 +14,17 @@ from fastapi import APIRouter, Body, Depends, FastAPI, Request
 from fastapi.responses import PlainTextResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from sqlalchemy.pool import StaticPool
+from sqlmodel import SQLModel, create_engine
 
 from llm_bawt.api_auth.middleware import WEB_SERVER
 from llm_bawt.bot_tags import TagSnapshot
 from llm_bawt.campus_events import BOT_LOCATION_CHANGED
 from llm_bawt.ops import live_jobs
-from llm_bawt.service.routes import event_stream, inter_bot_deliveries, media, ops, prompts, settings, turn_logs
+from llm_bawt.profiles import EntityProfile, EntityType, ProfileAttribute, ProfileManager
+from llm_bawt.service.routes import (
+    event_stream, inter_bot_deliveries, media, ops, profiles, prompts, settings, turn_logs,
+)
 from llm_bawt.service.routes.bot_visibility import BotView, SeenBots, bot_view, current_view, refuse_hidden_bot
 from llm_bawt.service.routes.service_auth import WEB_USER_HEADER
 from llm_bawt.service.viewer import bots as viewer_bots
@@ -250,6 +255,73 @@ def test_a_turns_copy_of_the_instructions_is_withheld():
     assert seen(turn) == {"id": "t1", "request": {"model": "m", "system_prompt_pin": None}}
 
 
+#: What an admin set up, as every reply that carries a bot names it.
+SET_UP = {
+    "system_prompt": "Be kind.", "prompt_override_id": 7, "agent_backend_config": {"effort": "high"},
+    "last_choice_by_runtime": {"codex": {"agent_backend_config": {"effort": "low"}}},
+    "nextcloud_config": {"room": "x"},
+}
+SHOWN = {
+    "slug": "helper", "name": "Helper", "avatar": "🌱", "color": "teal", "description": "Helps", "tags": ["coder"],
+    "default_model": "m", "default_voice": "v", "tts_mode": True, "uses_tools": True,
+}
+
+
+@everyone
+def test_a_bot_comes_without_its_instructions_or_backend_settings(caller):
+    router = APIRouter()
+    router.get("/v1/bots")(lambda: {"bots": [{**SHOWN, **SET_UP}, {**SHOWN, **SET_UP, "slug": "secretive"}]})
+    listed = client(router).get("/v1/bots", headers=CALLERS[caller]).json()["bots"]
+    if caller == "member":
+        assert listed == [{**SHOWN, **dict.fromkeys(SET_UP)}]
+    else:
+        assert listed == [{**SHOWN, **SET_UP}, {**SHOWN, **SET_UP, "slug": "secretive"}]
+
+
+@pytest.fixture
+def profile_api(monkeypatch):
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    SQLModel.metadata.create_all(engine, tables=[EntityProfile.__table__, ProfileAttribute.__table__])
+    manager = ProfileManager.__new__(ProfileManager)
+    manager.engine = engine
+    for kind, who in ((EntityType.USER, "bob"), (EntityType.USER, "alice"),
+                      (EntityType.BOT, "helper"), (EntityType.BOT, "secretive")):
+        manager.get_or_create_profile(kind, who)
+        manager.update_profile(kind, who, summary=f"{who} summary", description=f"{who} description")
+        manager.set_attribute(kind, who, "fact", "habit", f"{who} habit")
+    monkeypatch.setattr(profiles, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(profiles, "get_profile_manager", lambda _config: manager)
+    yield client(profiles.router)
+    engine.dispose()
+
+
+@everyone
+@pytest.mark.parametrize("path", [
+    "/v1/profiles", "/v1/profiles?entity_type=bot", "/v1/profiles/helper", "/v1/profiles/bot/helper",
+])
+def test_a_bots_summary_and_attributes_are_an_admins(profile_api, caller, path):
+    reply = profile_api.get(path, headers=CALLERS[caller])
+    assert "helper description" in reply.text
+    for said in ("helper summary", "helper habit"):
+        assert (said in reply.text) is (caller != "member")
+    if caller == "member":
+        assert "secretive" not in reply.text
+    if path == "/v1/profiles":
+        assert "bob summary" in reply.text and "bob habit" in reply.text
+
+
+@everyone
+def test_the_attribute_list_holds_a_persons_own(profile_api, caller):
+    def ask(**query):
+        return profile_api.get("/v1/profiles/attribute", params=query, headers=CALLERS[caller]).json()
+
+    reply = ask()
+    whose = {row["value"].removesuffix(" habit") for row in reply["attributes"]}
+    assert whose == ({"bob"} if caller == "member" else {"bob", "alice", "helper", "secretive"})
+    assert reply["total_count"] == len(whose)
+    assert ask(entity_type="bot", entity_id="helper")["total_count"] == (0 if caller == "member" else 1)
+
+
 @everyone
 def test_the_jobs_list_says_who_is_pausing_without_their_note(monkeypatch, caller):
     members = [{"bot_id": bot, "ack_status": "stopping", "ack_note": "Next: delete secretive."}
@@ -361,7 +433,8 @@ def test_a_lite_window_gets_no_checkpoint_naming_a_bot_made_private(monkeypatch,
 @everyone
 @pytest.mark.parametrize("path", [
     "/v1/prompts", "/v1/prompts/agents.docs", "/v1/prompts/agents.docs/versions",
-    "/v1/prompts/agents.docs/overrides",
+    "/v1/prompts/agents.docs/overrides", "/v1/prompts/index?scope_type=bot&scope_id=helper",
+    "/v1/personas", "/v1/personas/7",
     "/v1/prompts/refine.system_guard?scope_type=bot&scope_id=helper",
 ])
 def test_prompt_text_is_an_admins(monkeypatch, caller, path):
