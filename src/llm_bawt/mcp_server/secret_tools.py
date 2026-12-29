@@ -131,7 +131,7 @@ async def secret_request(name: str, purpose: str, expires: ExpiryChoice = "never
             return SecretRequestResult(status="invalid_provider", name=name, next_step=str(error))
         return SecretRequestResult(
             status="requested", name=name, **form,
-            next_step="The form is in the user's chat. End your turn; their next message says whether it was added.")
+            next_step="The request is in chat. Only an admin can enter the key. End your turn and wait for confirmation.")
     stored = await asyncio.to_thread(_stored, name)
     if stored is None:
         return SecretRequestResult(status="unavailable", name=name)
