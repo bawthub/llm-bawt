@@ -566,6 +566,39 @@ def test_every_part_of_a_topic_gets_a_turn_before_any_gets_a_second(look):
     assert len(found) == 13
 
 
+def test_a_part_the_reader_typed_is_asked_about_on_its_own(look):
+    """TASK-4724: a small model named no real college team until it was asked about college sports alone."""
+    def model(prompt):
+        if "Topic: Texas college sports" in prompt:
+            return "Texas Longhorns: football, basketball\nDallas Cowboys: football\nHome teams: none"
+        return "NONE" if "Topic: Texas pro sports" in prompt else "Football: Dallas Cowboys"
+
+    search = texas(**{"Texas Longhorns": [row("Texas Longhorns win", url="https://p.example/l")]})
+    found = look(TEXAS, [], search, model=model).stories
+    assert search.asked[2:] == ["Texas Longhorns", "Dallas Cowboys"]
+    assert "Texas Longhorns" in [one.name for one in found[:2]]
+
+
+def test_a_long_formal_name_is_also_searched_the_way_headlines_say_it(look):
+    search = Search(**{"Horned Frogs": [row("Horned Frogs win", url="https://p.example/h"),
+                                        row("Frogs return to the pond", url="https://p.example/f")]})
+    listed = "College: Texas Christian University Horned Frogs, Liberal Party of Texas"
+    found = look("Texas sports", [], search, model=lambda _: listed).stories
+    assert [(one.title, one.name) for one in found] == [
+        ("Horned Frogs win", "Texas Christian University Horned Frogs")]
+    assert search.asked[2:] == ["Texas Christian University Horned Frogs", "Horned Frogs", "Liberal Party of Texas"]
+
+
+@pytest.mark.parametrize("label,parts", [
+    (TEXAS, ["Texas pro sports", "Texas college sports"]),
+    ("electric cars and batteries", ["electric cars", "electric batteries"]),
+    ("football, hockey, and golf in Ohio", ["football in Ohio", "hockey in Ohio", "golf in Ohio"]),
+    ("streaming TV and movies", ["streaming TV", "streaming movies"]),
+    ("Dungeons and Dragons", []), ("home gardening", [])])
+def test_the_parts_a_topic_lists(label, parts):
+    assert news._typed_parts(label) == parts
+
+
 def test_a_name_no_story_gives_in_full_finds_nothing(look):
     search = texas(**{"Dallas Reading Cowboys": [row("Cowboys sign a kicker"), row("Reading is fun")]})
     titles = [s.title for s in look(TEXAS, [], search, model=lambda _: "Dallas Reading Cowboys").stories]
@@ -594,7 +627,7 @@ def test_names_are_asked_for_once_and_never_searched_on_a_paid_search(look):
     paid.REQUIRES_API_KEY = True
     for _ in range(2):
         look(TEXAS, [], paid, free, model=lambda prompt: asked.append(prompt) or "Dallas Cowboys")
-    assert len(asked) == 1 and TEXAS in asked[0]
+    assert len(asked) == 3 and TEXAS in asked[0], "the topic, then the two parts it lists"
     assert "Dallas Cowboys" not in paid.asked and free.asked == ["Dallas Cowboys"] * 2
 
 

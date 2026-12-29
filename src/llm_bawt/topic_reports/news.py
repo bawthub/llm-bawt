@@ -150,6 +150,12 @@ def _of_name(name: str, stories: list[Story]) -> list[Story]:
             or len(last) >= 5 and last in f"{story.title} {story.summary}"]
 
 
+def _nickname(name: str) -> str:
+    """What headlines call a long formal name: "Pennsylvania State University Nittany Lions" is "Nittany Lions"."""
+    said = name.split()
+    return " ".join(said[-2:]) if len(said) > 3 and all(word[0].isupper() for word in said[-2:]) else ""
+
+
 def _whose(story: Story, names: list[str]) -> str:
     """The one of ``names`` a story is about, by its headline before its summary. Empty when it has none."""
     title = replace(story, summary="")
@@ -163,11 +169,36 @@ def _in_turn(groups: Iterable[list[Any]]) -> list[Any]:
     return [one for row in zip_longest(*groups) for one in row if one is not None]
 
 
+def _typed_parts(label: str) -> list[str]:
+    """The topic once for each part its own words list: "Ohio pro and college sports" is Ohio pro sports
+    and Ohio college sports. Two capitalized words can be one name, as in "Dungeons and Dragons"."""
+    listed = re.search(r"([\w-]+(?:, [\w-]+)*),? (?:and|or|&) ([\w-]+)", label)
+    parts = [*listed[1].split(", "), listed[2]] if listed else []
+    if all(part[0].isupper() for part in parts):
+        return []
+    return [" ".join(f"{label[:listed.start()]}{part}{label[listed.end():]}".split()) for part in parts]
+
+
 def names_for(ask: Callable[[str], str], label: str) -> tuple[tuple[str, ...], ...]:
     """The names a topic's stories go by, for each part of the topic, from the model behind ``ask``.
 
+    A small model can miss a part the reader typed, so each of those is asked about on its own too, and
+    the names only that gave come first. Empty when the topic as a whole has no names.
+    """
+    whole = _names_of(ask, label)
+    found = {name.casefold() for part in whole for name in part}
+    typed = []
+    for part in _typed_parts(label) if whole else ():
+        new = tuple(name for names in _names_of(ask, part) for name in names if name.casefold() not in found)
+        found.update(name.casefold() for name in new)
+        typed += [new] if new else []
+    return (*typed, *whole)
+
+
+def _names_of(ask: Callable[[str], str], label: str) -> tuple[tuple[str, ...], ...]:
+    """The model's names for each part it splits ``label`` into.
+
     Asked for one plain list, a small model names a few teams of the biggest sport and makes up the rest.
-    Empty when it gave none.
     """
     from ..prompts.text import prompt_text
 
@@ -179,7 +210,11 @@ def names_for(ask: Callable[[str], str], label: str) -> tuple[tuple[str, ...], .
             if line.startswith("Topic:"):  # the prompt's own words
                 continue
             part = []
-            for name in re.split(r",(?:\s*and\s)?", line.rpartition(": ")[2]):
+            before, _, given = line.rpartition(": ")
+            # A small model can turn the line around: "Temple Owls: basketball".
+            if len(before.split()) > 1 and given == given.lower() and given.strip(" .") != "none":
+                given = before
+            for name in re.split(r",(?:\s*and\s)?", given):
                 name = re.sub(r"(?:^|\s+)(?:Inc|Corp|Corporation|LLC|Ltd)$", "", name.strip(" .;:"))
                 # A sentence around the list, or a general word, isn't a name.
                 if (2 <= len(name) <= 50 and len(name.split()) <= 6 and re.search(r"[^\W\d_]", name)
@@ -261,15 +296,20 @@ def _search_names(config, names: list[str], *, weekly: bool) -> dict[str, list[S
     found: dict[str, list[Story]] = {name: [] for name in names}
     failed = 0
     for name in names if client is not None else ():
-        try:
-            results = client.search_news(name, max_results=SEARCH_RESULTS, time_range="w" if weekly else "d")
-        except SearchError as error:
-            logger.warning("Topic name search failed: %s", error)
-            failed += 1
-            if failed == 2:  # it is down or limiting us, and each try can take a while
+        for query in (name, _nickname(name)):
+            if not query or found[name]:
+                continue
+            try:
+                results = client.search_news(query, max_results=SEARCH_RESULTS, time_range="w" if weekly else "d")
+            except SearchError as error:
+                logger.warning("Topic name search failed: %s", error)
+                failed += 1
+                if failed == 2:  # it is down or limiting us, and each try can take a while
+                    return found
                 break
-            continue
-        found[name] = _of_name(name, [story for result in results if (story := _story(result))])
+            stories = [story for result in results if (story := _story(result))]
+            found[name] = (_of_name(name, stories) if query == name
+                           else [story for story in stories if _names(query, story)])
     return found
 
 
