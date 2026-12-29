@@ -175,12 +175,16 @@ def encode_token_usage(
     """
     if not isinstance(token_usage, dict):
         return None
+    from .route_switch import finishing_part, name_routes
+
+    # After a move to the fallback route, that route is the turn's own (TASK-4798).
+    token_usage, model_ref = name_routes(token_usage, model_ref=model_ref, catalog=catalog)
     if "access_path" not in token_usage:
         snapshot = access_path_snapshot(catalog, model_ref)
         if snapshot is not None:
             token_usage = {**token_usage, "access_path": snapshot}
     if token_usage.get("total_cost_usd") is None:
-        priced = catalog_turn_cost(token_usage, catalog, model_ref)
+        priced = catalog_turn_cost(finishing_part(token_usage), catalog, model_ref)
         if priced is not None:
             token_usage = {**token_usage, "total_cost_usd": priced, "cost_source": "catalog_pricing"}
     return json.dumps(classify_turn_cost(token_usage), ensure_ascii=False, default=str)

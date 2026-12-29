@@ -85,6 +85,8 @@ class SendAttempt:
         # counters. The last AssistantMessage's usage reflects the actual final
         # API call's view of the context.
         self._assistant_usage: dict | None = None
+        # What the run's own result reported, with its cost.
+        self._result_usage: dict | None = None
         # Some providers / SDK paths terminate after an AssistantMessage
         # snapshot with text/tool_use content and NEVER emit a trailing
         # ResultMessage. Capture the latest assistant text snapshot so a clean
@@ -141,8 +143,13 @@ class SendAttempt:
             compact_threshold=req.compact_threshold,
             prompt_cache=self._prompt_cache,
             # Requests a failed attempt already made still count toward the
-            # turn's totals after an auth/session retry.
-            request_usages=turn.live_usage.request_usages if turn.live_usage is not None else [],
+            # turn's totals after an auth/session retry. After a move to the
+            # fallback route they are counted there, on the route that made them.
+            request_usages=(
+                turn.live_usage.request_usages
+                if turn.live_usage is not None and turn.route_switch is None else []
+            ),
+            route_switch=turn.route_switch,
             # A proxy turn's CLI guesses the window; the catalog knows it.
             limits=None if route.use_proxy else TurnNativeLimits(
                 self.bridge._native_limits, route.model, req.compact_threshold,
@@ -563,12 +570,21 @@ class SendAttempt:
         """What the run used so far, when no result reports it."""
         return self.bridge._compute_interrupted_usage(**self._usage_inputs())
 
+    def used_so_far(self) -> tuple[dict | None, dict | None]:
+        """This refused run's request totals and cost, handed over once: the
+        provider's cost counter then starts again for the next run."""
+        reported = self.bridge.proxy.reported_costs.pop(self.turn.request_id, None)
+        cost = self._result_usage if reported is None else {
+            "total_cost_usd": reported, "cost_source": "provider_reported",
+        }
+        return self._usage.request_totals(), cost
+
     async def _on_result(self, msg: ResultMessage) -> bool:
         turn, session, usage = self.turn, self.turn.session, self._usage
         result_usage, _, _ = self.bridge._compute_result_usage(
             msg, **self._usage_inputs(), cost_baseline_usd=self._cost_baseline_usd,
         )
-        turn.interrupted_usage = apply_provider_reported_cost(
+        turn.interrupted_usage = self._result_usage = apply_provider_reported_cost(
             self.bridge.proxy, turn.request_id, result_usage,
         )
         if turn.cancelled:
@@ -597,7 +613,7 @@ class SendAttempt:
             api_last_error=self._api_last_error,
             cost_baseline_usd=self._cost_baseline_usd,
             capture_usage=lambda captured: final_usage.__setitem__(0, captured),
-            turn_request_totals=usage.request_totals(),
+            request_record=usage.request_record(),
             prompt_cache=self._prompt_cache.snapshot(),
             estimate_reasoning=usage.reasoning_tokens,
             limits=usage.limits,

@@ -196,9 +196,9 @@ def test_result_usage_keeps_cost_accounting_and_turn_totals():
         compact_error_msg=None,
         turn_session_id="sdk-1",
         turn_screenshot_assets=[],
-        turn_request_totals={"requests": 3, "input_tokens": 9000,
+        request_record={"turn_request_totals": {"requests": 3, "input_tokens": 9000,
                              "cache_read_tokens": 2000, "cache_creation_tokens": 0,
-                             "requests_with_cache_read": 1},
+                             "requests_with_cache_read": 1}},
     ))
     assert seq == 1
     event = harness.events[-1][3]

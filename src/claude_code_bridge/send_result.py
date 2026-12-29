@@ -45,7 +45,7 @@ class ClaudeResultMixin:
         reset_ack: dict | None = None,
         compact_threshold: int | None = None,
         capture_usage: Callable[[dict | None], None] | None = None,
-        turn_request_totals: dict | None = None,
+        request_record: dict | None = None,
         prompt_cache: dict | None = None,
         estimate_reasoning: Callable[[int], tuple[int, str] | None] | None = None,
         limits: TurnNativeLimits | None = None,
@@ -153,9 +153,9 @@ class ClaudeResultMixin:
 
         if limits is not None:
             token_usage_payload = limits.apply(token_usage_payload)
-        if token_usage_payload and turn_request_totals:
+        if token_usage_payload and request_record:
             # TASK-1961: every upstream request in the turn, not just the last.
-            token_usage_payload = {**token_usage_payload, "turn_request_totals": turn_request_totals}
+            token_usage_payload = {**token_usage_payload, **request_record}
         if token_usage_payload and estimate_reasoning is not None:
             # TASK-1586: Anthropic doesn't split thinking out of output_tokens.
             reasoning = estimate_reasoning(int(token_usage_payload.get("output_tokens") or 0))

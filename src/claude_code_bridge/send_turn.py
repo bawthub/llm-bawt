@@ -16,6 +16,7 @@ from agent_bridge.user_scope import session_user
 import llm_bawt.claude_accounts as claude_accounts
 
 from .key_steps import KeySteps
+from .route_switch import RouteSwitch
 from .send_errors import classify_terminal_error
 from agent_bridge.chat_command import ChatSendCommand
 from .send_route import TurnRoute
@@ -95,6 +96,8 @@ class SendTurn:
         self.key_steps = KeySteps()
         self.interrupted_usage: dict | None = None
         self.live_usage: LiveUsagePublisher | None = None
+        # Set once the turn moves to the bot's fallback route (TASK-4798).
+        self.route_switch: RouteSwitch | None = None
         # This send already published its terminal event (ASSISTANT_DONE or
         # ERROR); a later cancel must not add a cancelled one.
         self.terminal_published = False

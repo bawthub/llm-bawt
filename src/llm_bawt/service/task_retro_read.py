@@ -6,7 +6,7 @@ from datetime import datetime
 
 from sqlalchemy import text
 
-from .task_retro_accounting import usage_facts, usage_totals
+from .task_retro_accounting import earlier_usage_facts, usage_facts, usage_totals
 
 MAX_RETRO_TURNS = 20_000
 MAX_RETRO_LINKS = 20_000
@@ -94,6 +94,8 @@ def read_retro_turns(conn, *, links, refs=None, start=None, end=None):
             ]))),
             "status": row["status"], "model": row["model"],
             "message_kind": row["message_kind"], **usage_facts(row["usage"]),
+            # Used before the turn moved to the bot's fallback account; not in the facts above.
+            "earlier": earlier_usage_facts(row["usage"]),
         })
     return {"turns": turns, "truncated": truncated, "limit": MAX_RETRO_TURNS}
 
@@ -118,7 +120,8 @@ def read_quota_fleet(conn, *, start, end, access_path, window=None):
             read = read_retro_turns(conn, links=[], start=gap_start, end=gap_end)
             turns += read["turns"]
             truncated = truncated or read["truncated"]
-    totals = usage_totals([t for t in turns if t["billing_mode"] == "subscription"
+    parts = [part for t in turns for part in (t["earlier"], t) if part]
+    totals = usage_totals([t for t in parts if t["billing_mode"] == "subscription"
                            and (t["model"] or "").endswith(f"@{access_path}")])
     return {"fleet": {"turns": totals["turns"], "priced_turns": totals["measured_turns"]["cost_usd"],
                       "cost_usd": totals["cost_usd"]},

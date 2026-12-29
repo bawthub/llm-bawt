@@ -8,6 +8,7 @@ import logging
 from agent_bridge.bridge_prompts import bridge_prompt
 
 from ._bridge_helpers import _is_cli_crash
+from .route_switch import RouteSwitch
 from .secondary_fallback import is_usage_exhausted, mark_transcript, plan_flip, prompt_text
 from .send_attempt import SendAttempt
 from .send_errors import AuthRetryPolicy, TerminalSDKResultError, is_auth_failure_text
@@ -77,8 +78,13 @@ class TurnRetry:
         route = turn.route.secondary(turn.bridge, turn.request_id, target)
         if route is None:
             raise error
+        refused = turn.route
         turn.use_route(route)
         turn.route = route.resolve(target.get("access_path_provider"))
+        totals, cost = failed.used_so_far()
+        turn.route_switch = RouteSwitch.between(
+            refused, route, totals=totals, cost=cost, endpoint_id=target.get("endpoint_id"),
+        )
         self._auth = AuthRetryPolicy()
         turn.session.resume_id = plan.resume_id
         turn.session.session_start = None

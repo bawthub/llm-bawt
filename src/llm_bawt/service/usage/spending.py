@@ -124,10 +124,14 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str],
         SELECT l.provider, l.source = :maint AS background,
                CASE WHEN l.source = :maint THEN l.usage_json::jsonb ->> 'model'
                     WHEN t.id IS NULL THEN :deleted
-                    ELSE split_part(t.model, '@', 1) END AS model,
+                    ELSE COALESCE(l.usage_json::jsonb ->> 'model', split_part(t.model, '@', 1)) END AS model,
                COUNT(*) AS calls, COALESCE(SUM(l.cost_usd), 0) AS cost,
-               COUNT(*) FILTER (WHERE l.cost_usd IS NULL) AS unpriced
-        FROM api_balance_ledger l LEFT JOIN turn_logs t ON t.id = l.turn_id AND l.source <> :maint
+               COUNT(*) FILTER (WHERE l.cost_usd IS NULL) AS unpriced,
+               -- A reply that moved between two paid routes has two charges and is one reply.
+               COUNT(*) FILTER (WHERE split_part(l.turn_id, '#', 1) <> l.turn_id AND EXISTS (
+                   SELECT 1 FROM api_balance_ledger o WHERE o.turn_id = split_part(l.turn_id, '#', 1))) AS repeats
+        FROM api_balance_ledger l
+        LEFT JOIN turn_logs t ON t.id = split_part(l.turn_id, '#', 1) AND l.source <> :maint
         WHERE regexp_replace(l.provider, :numbered, '') = ANY(:providers) AND l.turn_created_at >= :start AND l.turn_created_at < :end
         GROUP BY 1, 2, 3 ORDER BY cost DESC, calls DESC
     """), {**span, "deleted": DELETED_CHAT_MODEL, "providers": list_providers()}).mappings().all()
@@ -158,7 +162,7 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str],
     def part(background: bool, count: str, table: str) -> dict[str, Any]:
         mine = [r for r in rows if r["background"] is background]
         return {"cost_usd": _usd(sum(r["cost"] for r in mine)),
-                count: sum(r["calls"] for r in mine) + unknown[table],
+                count: sum(r["calls"] - r["repeats"] for r in mine) + unknown[table],
                 "without_a_known_price": sum(r["unpriced"] for r in mine) + unknown[table]}
 
     by_provider: dict[str, Any] = {}

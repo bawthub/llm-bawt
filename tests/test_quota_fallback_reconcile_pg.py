@@ -13,6 +13,7 @@ from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.service import quota_fallback as qf
 from llm_bawt.service.quota_fallback_reconcile import QuotaFallbackReconcile
 from tests.support.gates import gated  # noqa: F401 -- shared fixture
+from tests.support.terminal_turns import end_turn, insert_turn, read
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 _EXIT = {"backend": "codex", "request_id": "r1", "source": "a", "exited": True}
@@ -98,6 +99,31 @@ def test_lost_enqueue_is_admitted_once_and_late_proof_waits(recon):
         digest = conn.execute(text("SELECT fallback_digest_json FROM turn_logs WHERE id=:id"),
                               {"id": lost}).scalar_one()
     assert json.loads(digest)["reply"] == "fixed it"
+
+
+def test_a_follow_up_points_at_the_turn_that_ran_out(recon):
+    from llm_bawt.service.task_retro_accounting import earlier_usage_facts, usage_facts
+
+    store = recon.store
+    failed = _turn(store, recon.bot_id)
+    with store.engine.begin() as conn:
+        conn.execute(text("UPDATE turn_logs SET model='gpt@openai-oauth' WHERE id=:id"), {"id": failed})
+    QuotaFallbackReconcile(recon.service).run_pass()
+    [(delivery_id, _meta)] = _followups(store, failed)
+    turn = insert_turn(store.engine, bot_id=recon.bot_id, user_id="u1", model="claude@anthropic-oauth")
+    with store.engine.begin() as conn:
+        conn.execute(text("UPDATE inter_bot_deliveries SET turn_id=:t WHERE id=:id"),
+                     {"t": turn, "id": delivery_id})
+
+    end_turn(store, turn, token_usage={"total_cost_usd": 1, "turn_request_totals": {"requests": 3}})
+
+    row = read(store.engine, turn)
+    switch = json.loads(row.token_usage_json)["route_switch"]
+    assert row.model == "claude@anthropic-oauth" and switch["at_ms"] > 0
+    assert switch["from"] == {"turn_id": failed, "ref": "gpt@openai-oauth", "access_path": {"key": "openai-oauth"}}
+    # The failed turn keeps its own usage; it is not counted here again.
+    assert earlier_usage_facts(row.token_usage_json) is None
+    assert usage_facts(row.token_usage_json)["model_requests"] == 3
 
 
 def _tool(store, turn_id, name, *, ended):

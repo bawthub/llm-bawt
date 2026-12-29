@@ -190,6 +190,7 @@ def test_only_deleted_chats_are_added_to_the_kept_ones(conn):
     conn.execute(text("INSERT INTO turn_logs (id, created_at, path, stream, status, model, bot_id)"
                       " VALUES ('kept', :at, '/', false, 'ok', 'm@openrouter-chat', 'robin')"), {"at": NOW})
     _charge(conn, "kept", "3")
+    _charge(conn, "kept#earlier", "2")  # the same turn, before it moved to the fallback account
     _charge(conn, "gone", "0.04")
     _charge(conn, "gone-unpriced", None)
 

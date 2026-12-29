@@ -46,6 +46,9 @@ BALANCE_PROVIDER = "provider"
 _CENT_FRACTION = Decimal("0.00000001")  # NUMERIC(18,8): compare at stored precision
 SOURCE_CHAT = "chat"
 SOURCE_MAINTENANCE = "maintenance"
+#: Ends the ledger ID of what a turn cost before it moved to the bot's fallback route (TASK-4798).
+#: Readers find the turn as the part before "#", which no other ID contains.
+EARLIER_ENTRY = "#earlier"
 
 
 def balance_adapter_for_path(key: Any):
@@ -117,13 +120,20 @@ def record_turn_charge(conn, *, turn_id: str, created_at: datetime, token_usage_
     """
     if conn.dialect.name != "postgresql":
         return
+    from ..route_switch import earlier_part
+
     usage = _usage(token_usage_json)
-    path = _frozen_path(usage)
-    adapter = balance_adapter_for_path(path)
-    if adapter is None:
-        return
-    charge_ledger_entry(conn, entry_id=turn_id, adapter=adapter, path=path,
-                        created_at=created_at, cost=_cost(usage))
+    entries = [(turn_id, usage, None)]
+    if (before := earlier_part(usage)) is not None:
+        # The turn's row can name only the model that finished it, so this entry names its own.
+        model = (before.get("ref") or "").partition("@")[0]
+        entries.append((turn_id + EARLIER_ENTRY, before, json.dumps({"model": model})))
+    found = [(adapter, path, *entry) for entry in entries
+             if (adapter := balance_adapter_for_path(path := _frozen_path(entry[1]))) is not None]
+    # Each charge locks its provider: always in the same order, so two turns can't deadlock.
+    for adapter, path, entry_id, part, facts in sorted(found, key=lambda item: item[0].provider):
+        charge_ledger_entry(conn, entry_id=entry_id, adapter=adapter, path=path,
+                            created_at=created_at, cost=_cost(part), usage_json=facts)
 
 
 def charge_ledger_entry(conn, *, entry_id: str, adapter: Any, path: str, created_at: datetime,
