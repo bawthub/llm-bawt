@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from .core import PROGRESS, QUIET, SPEECH_CPS, Ask, Narrator, spoken_line
+from .core import HEARD, HEARD_WAIT_SEC, PROGRESS, QUIET, SPEECH_CPS, Ask, Narrator
 from .events import Event
 
 TICK_SEC = 0.1
@@ -33,6 +33,7 @@ class Line:
     outcome: str  # spoken | quiet | dropped | failed
     prompt: str = ""
     own: bool = False  # the reply's own words, no model
+    model: str = ""  # the model's answer, before it was made speakable
 
 
 @dataclass
@@ -58,7 +59,10 @@ def _timed(stream: Stream, ask: Ask) -> tuple[float, str]:
             first = time.perf_counter() - began
     if ask.kind == PROGRESS:  # said only once it is known to be new, so whole
         first = None
-    return (first if first is not None else time.perf_counter() - began), text.strip()
+    first = first if first is not None else time.perf_counter() - began
+    if ask.kind == HEARD and first > HEARD_WAIT_SEC:  # a live call stops waiting too
+        return HEARD_WAIT_SEC, ""
+    return first, text.strip()
 
 
 def replay(events: list[tuple[float, Event]], stream: Stream, narrator: Narrator | None = None) -> Replay:
@@ -83,25 +87,25 @@ def replay(events: list[tuple[float, Event]], stream: Stream, narrator: Narrator
             continue
         prompt = ask.messages[-1]["content"]
         try:
-            latency, text = _timed(stream, ask)
+            latency, answer = _timed(stream, ask)
         except Exception as error:  # noqa: BLE001 - one failed line never ends a replay
             narrator.failed(now)
             out.lines.append(Line(ask.kind, now, now, now, now, str(error)[:200], "failed", prompt))
             now += TICK_SEC
             continue
         first = now + latency
-        text = ask.line or spoken_line(ask.kind, text, narrator.mentioned)
+        text = narrator.words(answer)
         catch_up(first)
         starts = max(first, narrator.free_at)
         if text == QUIET:
             narrator.spoke(QUIET, first)
-            out.lines.append(Line(ask.kind, now, first, first, first, "", "quiet", prompt))
-        elif not narrator.wanted(first, text):
+            out.lines.append(Line(ask.kind, now, first, first, first, "", "quiet", prompt, model=answer))
+        elif not narrator.wanted(first):
             narrator.drop()
-            out.lines.append(Line(ask.kind, now, first, first, first, text, "dropped", prompt))
+            out.lines.append(Line(ask.kind, now, first, first, first, text, "dropped", prompt, model=answer))
         else:
             narrator.spoke(text, first)
             out.lines.append(Line(ask.kind, now, first, starts, starts + len(text) / SPEECH_CPS,
-                                  text, "spoken", prompt, ask.line is not None))
+                                  text, "spoken", prompt, ask.line is not None, answer))
         now = max(now + TICK_SEC, first)
     return out

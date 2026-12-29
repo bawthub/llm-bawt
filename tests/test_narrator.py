@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import pytest
 
-from llm_bawt.narrator.core import HEARD, PROGRESS, QUIET, REPLY, Narrator, own_words, plain, spoken_line
+from llm_bawt.narrator.core import (
+    HEARD, HEARD_CUES, HEARD_WAIT_SEC, PROGRESS, QUIET, QUIET_GAPS_SEC, REPLY, WAIT_CUES, Narrator, own_words, plain,
+    spoken_line,
+)
 from llm_bawt.narrator.events import StepEnded, StepStarted, StepWriting, TextDelta, TurnEnded, UserSaid
+from llm_bawt.narrator import replay as replay_module
 from llm_bawt.narrator.replay import replay
 
 
@@ -48,41 +52,62 @@ def test_a_call_still_being_written_is_told() -> None:
     n = _greeted()
     n.feed(StepWriting("1", "tasks_create", {"title": "Fix the login page"}), 5.0)
     at, ask = _until_ask(n, 5.0, 12.0)
-    assert ask.kind == PROGRESS and at >= 6.5
+    assert ask.kind == PROGRESS and "writing it" in ask.messages[-1]["content"]
     assert "Fix the login page" in ask.messages[-1]["content"]
 
 
-def test_a_quick_call_alone_is_never_told_but_several_are() -> None:
+def test_a_silence_is_always_filled_with_or_without_a_step() -> None:
     n = _greeted()
-    n.feed(StepStarted("1", "read"), 5.0)
-    n.feed(StepEnded("1"), 5.2)
-    assert _until_ask(n, 5.0, 30.0) == (None, None)
-    for i in "23":
-        n.feed(StepStarted(i, "read"), 30.0)
-        n.feed(StepEnded(i), 30.2)
-    _, ask = _until_ask(n, 30.3, 40.0)
-    assert ask.kind == PROGRESS and ask.steps == ("1", "2", "3")
+    at, said = 0.0, []
+    while at < 60:
+        if ask := n.poll(at):
+            assert ask.kind == PROGRESS
+            assert "you are thinking" in ask.messages[-1]["content"]
+            n.spoke(f"Words {len(said)}.", at)
+            said.append(at)
+        at += 0.1
+    gaps = [b - a for a, b in zip([0.0, *said], said)]
+    assert max(gaps) <= QUIET_GAPS_SEC[-1] + 2.0  # and the time a line takes
 
 
-def test_progress_that_is_over_or_overtaken_is_not_said() -> None:
-    for later in (StepEnded("1"), TextDelta("It is fixed now, have a look. "), UserSaid("stop")):
+def test_progress_that_is_overtaken_is_not_said() -> None:
+    for later in (TurnEnded(), TextDelta("It is fixed now, have a look. "), UserSaid("stop")):
         n = _greeted()
         n.feed(StepStarted("1", "run_tests"), 5.0)
         at, ask = _until_ask(n, 5.0, 12.0)
-        assert ask.kind == PROGRESS and n.wanted(at, "I'm running the tests.")
+        assert ask.kind == PROGRESS and n.wanted(at)
+        assert not n.wanted(at + 10)  # too late to be about now
         n.feed(later, at)
-        assert not n.wanted(at, "I'm running the tests.")
+        assert not n.wanted(at)
 
 
-def test_the_same_progress_is_said_once() -> None:
+def test_what_was_already_said_becomes_a_cue_and_cues_take_turns() -> None:
     n = _greeted()
     n.feed(StepStarted("1", "run_tests"), 5.0)
-    at, _ = _until_ask(n, 5.0, 12.0)
-    n.spoke("I'm running the tests now.", at)
-    again, ask = _until_ask(n, at, at + 60)
-    assert ask.kind == PROGRESS and again - at >= 30
-    assert not n.wanted(again, "Still running the tests.")
-    assert n.wanted(again, "I'm uploading the pictures.")
+    at, heard = 5.0, []
+    for _ in range(4):
+        at, _ask = _until_ask(n, at, at + 60)
+        heard.append(n.words("Tests are running now."))
+        n.spoke(heard[-1], at)
+    assert heard == ["Tests are running now.", *WAIT_CUES[:3]]
+
+
+def test_the_user_is_never_left_without_a_first_line() -> None:
+    for answer in ("", "-", "``"):
+        n = Narrator()
+        n.feed(UserSaid("hi"), 0.0)
+        assert n.poll(0.0).line is None and n.words(answer) == HEARD_CUES[0]
+    n.failed(0.2)
+    assert n.poll(0.2).line == HEARD_CUES[0]
+
+
+def test_the_model_is_told_which_first_words_were_just_used() -> None:
+    n = _greeted()
+    for line in ("Checking the page.", "I'm reading it."):
+        at, _ = _until_ask(n, n.free_at, n.free_at + 30)
+        n.spoke(line, at)
+    _, ask = _until_ask(n, n.free_at, n.free_at + 30)
+    assert ask.messages[-1]["content"].endswith("Don't start with Okay, Checking, I'm, any other -ing word")
 
 
 def test_a_short_reply_is_said_in_its_own_words_and_a_long_one_is_retold() -> None:
@@ -93,7 +118,17 @@ def test_a_short_reply_is_said_in_its_own_words_and_a_long_one_is_retold() -> No
     n.feed(TextDelta("The form drops the address. " * 12 + "Shall I fix it?"), 5.1)
     n.feed(TurnEnded(), 5.2)
     _, ask = _until_ask(n, 5.2, 12.0)
-    assert ask.line is None and "asks them" in ask.messages[-1]["content"]
+    assert ask.line is None and "what it asks them or" in ask.messages[-1]["content"]
+
+
+def test_the_bots_own_words_are_retold_when_they_open_alike() -> None:
+    n = _greeted()
+    n.feed(TextDelta("I’ll check the shoes. "), 5.0)
+    assert n.poll(5.0).line == "I’ll check the shoes."
+    n.spoke("I’ll check the shoes.", 5.0)
+    n.feed(TextDelta("I'll compare the socks. "), 9.0)
+    ask = n.poll(9.0)
+    assert ask.line is None and "I'll compare the socks." in ask.messages[-1]["content"]
 
 
 def test_a_reply_waits_for_the_end_of_a_sentence() -> None:
@@ -109,6 +144,22 @@ def test_a_list_number_does_not_end_a_sentence() -> None:
     n = _greeted()
     n.feed(TextDelta("Please check two things.\n\n1. "), 5.0)
     assert n.poll(5.0).line == "Please check two things."
+
+
+def test_cues_and_the_bots_own_words_go_on_while_the_model_fails() -> None:
+    n = _greeted()
+    n.feed(StepStarted("1", "read"), 2.0)
+    at, _ = _until_ask(n, 2.0, 20.0)
+    for _ in range(4):
+        n.failed(at)
+    at, ask = _until_ask(n, at, at + 8.0)
+    assert ask.kind == PROGRESS and ask.line in WAIT_CUES and n.wanted(at)
+    n.spoke(ask.line, at)
+    n.feed(TextDelta("I'll check the shoes. I'll compare the socks. " + "word " * 40 + "."), at)
+    for said in ("I'll check the shoes.", "I'll compare the socks."):
+        at, ask = _until_ask(n, at, at + 4.0)
+        assert ask.line == said
+        n.spoke(said, at)
 
 
 def test_a_failing_model_is_asked_less_and_less() -> None:
@@ -144,17 +195,26 @@ def test_plain_leaves_out_what_is_only_for_the_eye() -> None:
     assert plain("Run `make x --all`, then:\n```\nls\n```") == "Run the command on screen, then:\nthe command on screen"
 
 
-@pytest.mark.parametrize("kind, model, mentioned, said", [
-    (HEARD, "Okay, the login page.", True, "Okay, the login page."),
-    (HEARD, "Yes, I can hear you.", True, QUIET),  # an answer, before there is one
-    (PROGRESS, "I'm running the tests. They look fine.", True, "I'm running the tests."),
-    (PROGRESS, "Still running the tests.", False, "I'm running the tests."),
-    (PROGRESS, "Still running the tests.", True, "Still running the tests."),
-    (PROGRESS, "word " * 20, True, QUIET),
-    (REPLY, " - ", True, QUIET),
+@pytest.mark.parametrize("kind, model, said", [
+    (HEARD, "Hey, good to hear you.", "Hey, good to hear you."),
+    (HEARD, '"Hm, it came back?', "Hm, it came back?"),
+    (HEARD, '"How" to what?', '"How" to what?'),
+    (PROGRESS, "Hm. Let me see. It could be the page.", "Hm. Let me see."),
+    (PROGRESS, "word " * 20, ("word " * 20).strip()),
+    (PROGRESS, "...", QUIET),
+    (REPLY, " - ", QUIET),
+    (REPLY, "The command on screen.", QUIET),
 ])
-def test_spoken_line(kind: str, model: str, mentioned: bool, said: str) -> None:
-    assert spoken_line(kind, model, mentioned) == said
+def test_spoken_line(kind: str, model: str, said: str) -> None:
+    assert spoken_line(kind, model) == said
+
+
+def test_replay_stops_waiting_for_a_slow_first_line(monkeypatch) -> None:
+    clock = iter([0.0, 5.0, 5.0, 5.0])
+    monkeypatch.setattr(replay_module.time, "perf_counter", lambda: next(clock))
+    out = replay([(0.0, UserSaid("the login page"))], lambda messages: iter(["Okay, the login page."]))
+    first = out.spoken[0]
+    assert (first.text, first.starts) == (HEARD_CUES[0], HEARD_WAIT_SEC)
 
 
 def test_replay_adds_the_models_latency_to_the_turns_own_clock() -> None:
@@ -173,4 +233,5 @@ def test_replay_goes_on_after_a_failed_call() -> None:
         yield
 
     out = replay([(0.0, UserSaid("hi")), (1.0, TextDelta("It works again now.")), (1.1, TurnEnded())], stream)
-    assert [line.outcome for line in out.lines] == ["failed", "spoken"]
+    assert [(line.outcome, line.text) for line in out.lines] == [
+        ("failed", "down"), ("spoken", HEARD_CUES[0]), ("spoken", "It works again now.")]
