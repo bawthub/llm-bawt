@@ -1288,6 +1288,16 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "{answering} is chat.live_voice_waits or chat.live_voice_answers, by the bot's setting."
         )},
     ),
+    "calls.narrator": PromptDefinition(
+        key="calls.narrator",
+        title="Narrator: What to Say While a Bot Works",
+        category="calls",
+        required_vars=("bot_name",),
+        metadata={"notes": (
+            "Instructions for the small text model that turns a running turn into short spoken lines "
+            "(TASK-4752, llm_bawt/narrator). Kept byte-stable so it stays cached; what is new comes in each message."
+        )},
+    ),
     "chat.live_voice_waits": PromptDefinition(
         key="chat.live_voice_waits",
         title="OpenAI Narrator: Wait for the Bot",
