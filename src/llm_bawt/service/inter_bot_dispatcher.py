@@ -766,6 +766,7 @@ class InterBotDeliveryDispatcher:
             wire_suffix=wire_suffix, control=control,
             content_delivery_id=record.id,
             **({"send_now_delivery_id": record.id} if send_now else {}),
+            **({"spoken": True} if payload.get("voice_input") else {}),
         )
 
     async def _settle_steer_response(self, record: DeliveryRecord, response, control) -> None:

@@ -1150,6 +1150,17 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "default body; if that can't render either, the steer is refused. Not used for system control steers. Target-bot overrides supported."
         )},
     ),
+    "chat.steer.next_aside_spoken": PromptDefinition(
+        key="chat.steer.next_aside_spoken",
+        title="Mid-turn Message Spoken on a Call",
+        category="agent_execution",
+        required_vars=("message",),
+        metadata={"notes": (
+            "Used instead of chat.steer.next_aside when the user said the message on a live "
+            "call: they hear nothing until the bot writes, so it must ask for an answer before "
+            "more work. {message} is what they said. Same fallback rules. TASK-4754."
+        )},
+    ),
     "chat.steer.interrupt_replacement": PromptDefinition(
         key="chat.steer.interrupt_replacement",
         title="Mid-turn Interruption (replacement query)",

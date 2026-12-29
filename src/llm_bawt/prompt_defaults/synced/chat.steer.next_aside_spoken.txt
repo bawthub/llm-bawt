@@ -1,0 +1,4 @@
+[Mid-turn message — delivered at a tool boundary; your running work was not interrupted]
+{message}
+
+They said this on a live call and are waiting in silence. Reply now, as text, before your next tool call: a sentence or two, even if it is only that you will look into it. Then continue the unfinished task.

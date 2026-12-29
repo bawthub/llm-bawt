@@ -398,6 +398,8 @@ def test_the_steer_prompts_are_registered_with_their_seeds():
     from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 
     for key, slot, seed in ((steer_prompts.NEXT_ASIDE_KEY, "message", shipped_body("chat.steer.next_aside")),
+                            (steer_prompts.NEXT_ASIDE_SPOKEN_KEY, "message",
+                             shipped_body("chat.steer.next_aside_spoken")),
                             (steer_prompts.INTERRUPT_REPLACEMENT_KEY, "messages",
                              shipped_body("chat.steer.interrupt_replacement"))):
         definition = DEFAULT_PROMPT_DEFINITIONS[key]
@@ -470,6 +472,9 @@ def test_steer_framing_by_origin_and_priority(registry):
     bot = "Message from bot 'snark': hi"
     assert _steer_framing(bot, origin="bot", priority="next", **kw) == {
         "framed_message": f"<next>{bot}</next>", "interrupt_item": bot}
+    registry.bodies[steer_prompts.NEXT_ASIDE_SPOKEN_KEY] = "<call>{message}</call>"
+    assert _steer_framing("hi", origin="user", priority="next", spoken=True, **kw) == {
+        "framed_message": "<call>hi</call>", "interrupt_item": "Message from user 'operator': hi"}
 
 
 @pytest.mark.parametrize("live", ["", "[live] {message}"])
