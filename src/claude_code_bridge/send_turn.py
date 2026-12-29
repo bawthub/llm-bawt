@@ -180,14 +180,15 @@ class SendTurn:
                 claude_accounts.provider_for_access_path(self.route.access_path) or "claude"
             ),
         )
-        usage = self.interrupted_usage
         self.publish(
-            AgentEventKind.ERROR,
-            text=text,
-            token_usage=self.live_usage.with_totals(usage) if self.live_usage is not None else usage,
-            extra_raw=raw,
+            AgentEventKind.ERROR, text=text, token_usage=self.usage_so_far(), extra_raw=raw,
         )
         self.terminal_published = True
+
+    def usage_so_far(self) -> dict | None:
+        """What the turn used, when it ends between runs or without a result."""
+        usage = self.interrupted_usage
+        return self.live_usage.with_totals(usage) if self.live_usage is not None else usage
 
 
 __all__ = ["SendTurn"]

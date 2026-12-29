@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from types import SimpleNamespace
 
@@ -35,12 +36,12 @@ def _result(cost, *, error=None):
         total_cost_usd=cost, usage={"input_tokens": 1, "output_tokens": 30})
 
 
-def _send(monkeypatch, runs, *, harness=None, **fields):
+def _send(monkeypatch, runs, *, harness=None,
+          plan=lambda **_: FlipPlan(resume_id="sdk-session", nudge=True), **fields):
     """Play one scripted CLI run after another; the terminal event of the turn."""
     monkeypatch.setattr("claude_code_bridge.send_retry.mark_transcript",
                         lambda session: TranscriptMark(session, 0))
-    monkeypatch.setattr("claude_code_bridge.send_retry.plan_flip",
-                        lambda **_: FlipPlan(resume_id="sdk-session", nudge=True))
+    monkeypatch.setattr("claude_code_bridge.send_retry.plan_flip", plan)
     # The CLI's own total runs on over the whole session.
     spent = iter([1.0, 1.25])
     monkeypatch.setattr("claude_code_bridge.send_attempt.turn_session_ledger",
@@ -62,7 +63,8 @@ def _send(monkeypatch, runs, *, harness=None, **fields):
         await harness.send(access_path=FIRST, secondary_route=json.dumps(
             {"model": MODEL, "access_path": SECOND, "endpoint_id": 2}), **fields)
 
-    asyncio.run(run())
+    with contextlib.suppress(asyncio.CancelledError):
+        asyncio.run(run())
     return [e for e in harness.events
             if e.kind in (AgentEventKind.ASSISTANT_DONE, AgentEventKind.ERROR)][-1]
 
@@ -117,6 +119,39 @@ def test_a_failure_on_the_second_account_is_recorded_there(monkeypatch):
     assert failed.kind == AgentEventKind.ERROR
     switch = failed.token_usage["route_switch"]
     assert [switch[side]["turn_request_totals"]["requests"] for side in ("from", "to")] == [1, 1]
+
+
+@pytest.mark.parametrize("ending, kind", [
+    (RuntimeError("no credential"), AgentEventKind.ERROR),
+    (asyncio.CancelledError(), AgentEventKind.ASSISTANT_DONE),
+])
+def test_a_turn_that_ends_while_the_second_account_is_set_up_keeps_the_first(monkeypatch, ending, kind):
+    harness = _SendHarness()
+    harness._build_sdk_env.side_effect = [{}, ending]
+    seqs = []
+    publish = harness._publish_event
+    harness._publish_event = lambda run, session, seq, **fields: (
+        seqs.append(seq), publish(run, session, seq, **fields))[1]
+
+    ended = _send(monkeypatch, [[*_request(100, 900, 20), _result(1.25, error=LIMIT)]], harness=harness)
+
+    assert ended.kind == kind
+    assert seqs[-1] == max(seqs) and seqs.count(seqs[-1]) == 1
+    stored = encode_token_usage(ended.token_usage, model_ref=f"sample@{FIRST}", catalog=_catalog())
+    late, early = usage_facts(stored), earlier_usage_facts(stored)
+    assert (early["model_requests"], early["output_tokens"], float(early["cost_usd"])) == (1, 20, 0.25)
+    assert (late["model_requests"], late["output_tokens"], float(late["cost_usd"])) == (0, 0, 0)
+
+
+def test_a_move_that_is_refused_keeps_what_the_turn_used(monkeypatch):
+    def refuse(**_):
+        raise asyncio.CancelledError
+
+    ended = _send(monkeypatch, [[*_request(100, 900, 20), _result(1.25, error=LIMIT)]], plan=refuse)
+
+    assert "route_switch" not in ended.token_usage
+    assert ended.token_usage["turn_request_totals"]["requests"] == 1
+    assert ended.token_usage["output_tokens"]
 
 
 def test_an_ordinary_turn_has_no_split(monkeypatch):

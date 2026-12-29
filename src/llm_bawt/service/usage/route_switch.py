@@ -65,6 +65,10 @@ def _path_facts(catalog: Any, ref: str | None, path: Any) -> dict:
     return path if isinstance(path, dict) else access_path_snapshot(catalog, ref) or {"key": path}
 
 
+def _nothing_sent(part: dict) -> bool:
+    return _as_dict(part.get("turn_request_totals")).get("requests") == 0
+
+
 def name_routes(usage: dict, *, model_ref: str | None, catalog: Any) -> tuple[dict, str | None]:
     """The switched turn with both routes named and its first part priced, and the finishing route.
 
@@ -80,11 +84,13 @@ def name_routes(usage: dict, *, model_ref: str | None, catalog: Any) -> tuple[di
     target["access_path"] = _path_facts(catalog, target["ref"], target.get("access_path"))
     if not before.get("turn_id"):
         if before.get("total_cost_usd") is None:
-            nothing_sent = _as_dict(before.get("turn_request_totals")).get("requests") == 0
-            priced = 0.0 if nothing_sent else catalog_turn_cost(before, catalog, before["ref"])
+            priced = 0.0 if _nothing_sent(before) else catalog_turn_cost(before, catalog, before["ref"])
             if priced is not None:
                 before.update(total_cost_usd=priced, cost_source="catalog_pricing")
         before = classify_turn_cost(before)
+    if usage.get("total_cost_usd") is None and _nothing_sent(target):
+        # The turn ended before its fallback run asked for anything.
+        usage = {**usage, "total_cost_usd": 0.0, "cost_source": "catalog_pricing"}
     return {
         **usage, "access_path": target["access_path"],
         "route_switch": {**switch, "from": before, "to": target},

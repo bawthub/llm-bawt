@@ -143,12 +143,9 @@ class SendAttempt:
             compact_threshold=req.compact_threshold,
             prompt_cache=self._prompt_cache,
             # Requests a failed attempt already made still count toward the
-            # turn's totals after an auth/session retry. After a move to the
-            # fallback route they are counted there, on the route that made them.
-            request_usages=(
-                turn.live_usage.request_usages
-                if turn.live_usage is not None and turn.route_switch is None else []
-            ),
+            # turn's totals after an auth/session retry. A move to the fallback
+            # route starts the list again: ``route_switch`` holds the earlier ones.
+            request_usages=turn.live_usage.request_usages if turn.live_usage is not None else [],
             route_switch=turn.route_switch,
             # A proxy turn's CLI guesses the window; the catalog knows it.
             limits=None if route.use_proxy else TurnNativeLimits(

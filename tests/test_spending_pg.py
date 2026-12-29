@@ -89,6 +89,22 @@ def test_a_reply_paid_on_two_accounts_is_one_reply_under_both_models(conn):
     assert [(m["model"], m["cost_usd"]) for m in found["by_model"]] == [("m2", 0.03), ("m1", 0.01)]
 
 
+@pytest.mark.parametrize("late, early", [(None, None), (None, "0.01"), ("0.03", None)])
+def test_a_reply_missing_a_price_on_either_account_is_one_reply_without_a_price(conn, late, early):
+    _turn(conn, "moved", "m2@openrouter-chat")
+    _charge(conn, "moved", late)
+    charge_ledger_entry(
+        conn, entry_id="moved#earlier", adapter=get_adapter("openrouter"), path="openrouter-chat",
+        created_at=NOW, cost=early and Decimal(early), usage_json='{"model": "m1"}')
+
+    found = spending.spending(conn, start=NOW - timedelta(hours=1), end=NOW + timedelta(hours=1),
+                              unknown_refs=[], paths=[])
+
+    assert (found["chat"]["replies"], found["chat"]["without_a_known_price"]) == (1, 1)
+    assert {m["model"]: m["without_a_known_price"] for m in found["by_model"]} == {
+        "m2": int(late is None), "m1": int(early is None)}
+
+
 def test_nothing_spent_is_zero(conn):
     found = spending.spending(conn, start=NOW - timedelta(hours=1), end=NOW, unknown_refs=[], paths=[])
     assert found["recorded_total_usd"] == 0 and found["chat"]["replies"] == 0 and found["by_model"] == []

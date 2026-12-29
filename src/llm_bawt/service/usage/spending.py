@@ -129,7 +129,10 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str],
                COUNT(*) FILTER (WHERE l.cost_usd IS NULL) AS unpriced,
                -- A reply that moved between two paid routes has two charges and is one reply.
                COUNT(*) FILTER (WHERE split_part(l.turn_id, '#', 1) <> l.turn_id AND EXISTS (
-                   SELECT 1 FROM api_balance_ledger o WHERE o.turn_id = split_part(l.turn_id, '#', 1))) AS repeats
+                   SELECT 1 FROM api_balance_ledger o WHERE o.turn_id = split_part(l.turn_id, '#', 1))) AS repeats,
+               COUNT(*) FILTER (WHERE l.cost_usd IS NULL AND split_part(l.turn_id, '#', 1) <> l.turn_id AND EXISTS (
+                   SELECT 1 FROM api_balance_ledger o WHERE o.turn_id = split_part(l.turn_id, '#', 1)
+                      AND o.cost_usd IS NULL)) AS unpriced_repeats
         FROM api_balance_ledger l
         LEFT JOIN turn_logs t ON t.id = split_part(l.turn_id, '#', 1) AND l.source <> :maint
         WHERE regexp_replace(l.provider, :numbered, '') = ANY(:providers) AND l.turn_created_at >= :start AND l.turn_created_at < :end
@@ -163,7 +166,7 @@ def spending(conn, *, start: datetime, end: datetime, unknown_refs: list[str],
         mine = [r for r in rows if r["background"] is background]
         return {"cost_usd": _usd(sum(r["cost"] for r in mine)),
                 count: sum(r["calls"] - r["repeats"] for r in mine) + unknown[table],
-                "without_a_known_price": sum(r["unpriced"] for r in mine) + unknown[table]}
+                "without_a_known_price": sum(r["unpriced"] - r["unpriced_repeats"] for r in mine) + unknown[table]}
 
     by_provider: dict[str, Any] = {}
     for row in rows:
