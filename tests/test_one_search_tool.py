@@ -231,9 +231,12 @@ def test_an_impossible_account_is_refused():
 @pytest.fixture
 def youtube(monkeypatch):
     """yt-dlp, faked: ``info`` is what it extracts, ``captions`` what a caption address holds."""
-    y = SimpleNamespace(info={}, captions={}, opened=[], options=[])
+    y = SimpleNamespace(info={}, captions={}, opened=[], options=[], extractor=SimpleNamespace())
 
     class YoutubeDL:
+        def get_info_extractor(self, _name):
+            return y.extractor
+
         def __init__(self, options):
             y.options.append(options)
 
@@ -307,6 +310,7 @@ def test_reading_a_video_address_gives_what_is_said_in_it(youtube):
     youtube.captions["yes"] = {"events": [{"segs": [{"utf8": "The copper"}, {"utf8": " one"}]}, {"segs": [{"utf8": "won."}]}, {}]}
     page = open_public_page("https://youtu.be/aaaaaaaaaaa")
     assert page.transcript and page.text == "The copper one won." and page.published == "2026-03-01"
+    assert youtube.extractor._SUBTITLE_FORMATS == ("json3",)
 
     youtube.info = {**youtube.info, "automatic_captions": {}}
     page = open_public_page("https://youtu.be/aaaaaaaaaaa")

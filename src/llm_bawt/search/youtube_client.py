@@ -123,6 +123,9 @@ def read_video(video: str) -> PublicPage:
     url = f"https://www.youtube.com/watch?v={video}"
     try:
         with _reader(noplaylist=True, ignore_no_formats_error=True) as youtube:
+            # yt-dlp addresses every translation of every dub in seven formats, a second of work for one video.
+            # Only json3 is read; without this, eight videos at once outlast deep search's limit.
+            youtube.get_info_extractor("Youtube")._SUBTITLE_FORMATS = ("json3",)
             about = youtube.extract_info(url, download=False) or {}
             said = _transcript(youtube, about)
     except Exception as error:  # noqa: BLE001 - as above
