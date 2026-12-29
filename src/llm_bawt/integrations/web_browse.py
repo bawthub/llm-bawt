@@ -141,7 +141,10 @@ _LIVE = r"""async (first) => {
   for (const frame of page.mainFrame().childFrames()) {
     if (!/captcha|challenges\.cloudflare|arkoselabs|geetest|datadome|\/challenge/i.test(frame.url())) continue;
     const holder = await frame.frameElement().catch(() => null);
-    if (holder && await holder.isVisible().catch(() => false)) frames.push(await holder.boundingBox().catch(() => null));
+    if (!holder) continue;
+    const box = await holder.isVisible().catch(() => false) && await holder.boundingBox().catch(() => null);
+    if (box) frames.push(box);
+    await holder.dispose().catch(() => {}); // a page is looked at thousands of times
   }
   const { text, own } = await page.evaluate(() => {
     const text = (document.body ? document.body.innerText : '').slice(0, 2000);
@@ -159,7 +162,7 @@ _LIVE = r"""async (first) => {
     return { text, own };
   });
   const shot = await page.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 });
-  return { url: page.url(), title: await page.title(), text, picture: shot.toString('base64'), boxes: frames.filter(Boolean).length ? frames.filter(Boolean) : own };
+  return { url: page.url(), title: await page.title(), text, picture: shot.toString('base64'), boxes: frames.length ? frames : own };
 }"""
 PAGE_SIZE = {"width": 1280, "height": 720}
 #: While the user has the page: readable on a phone without zooming.
