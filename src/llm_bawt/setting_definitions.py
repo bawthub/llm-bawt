@@ -1094,8 +1094,10 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,  # unset: the call speaks the reply itself
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
+        group=GROUP_VOICE,
         label="Narrator model",
-        help="Fast model that writes what this bot says aloud on a call while it works. Unset, Narrator is off.",
+        help="Fast model that writes the short version Narrator says aloud on calls. It is sent what the bot writes. Unset, the call reads the full reply.",
+        ui_widget="model",
     ),
     # TASK-4246: read when a call starts, by calls/live_voice and the voice backend.
     "live_voice_model": SettingDefinition(
