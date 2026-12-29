@@ -18,7 +18,7 @@ from .tool_access import Access
 _URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/") + "/v1/topic-reports"
 #: Searching every source more than once may take two minutes.
 _FIND_S, _CALL_S = 140, 40
-_ENDED = {"nothing_new": "It found nothing new.", "no_sources": "The news sources didn't answer.",
+_ENDED = {"nothing_new": "It found nothing new.", "no_sources": "The searches gave nothing, so there may be news it missed.",
           "failed": "The turn failed, so there is no report."}
 _BILLING = {"subscription": "covered by a subscription, no charge of its own", "local": "none, it ran on this computer",
             "unknown": "not known"}
@@ -84,7 +84,8 @@ def _whole(report: dict[str, Any]) -> dict[str, Any]:
         "searched": [source["label"] for source in report["sources"] if source["found"]],
         "didnt_answer": report["missing"],
         "cost": None if used is None else {
-            "charged": _BILLING.get(used["billing"]) or f"${used['cost_usd']:.4f}",
+            "charged": _BILLING.get(used["billing"]) or (
+                _BILLING["unknown"] if used["cost_usd"] is None else f"${used['cost_usd']:.4f}"),
             **({"paid_searches": used["paid_searches"], "paid_searches_note": "their price isn't recorded"}
                if used["paid_searches"] else {}),
             "model": used["model"], "tokens_in": used["tokens_in"], "tokens_out": used["tokens_out"],

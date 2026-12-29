@@ -13,6 +13,14 @@ _LINK = re.compile(r"(?:\[([^\[\]]*)\]\(<?)?(https?://[^\s<>()\[\]\"`]+(?:\([^\s
 MAX_TEXT = 260
 
 
+def _site(url: str) -> str | None:
+    """The site a link leads to, or None when it leads nowhere: a model can write any link."""
+    try:
+        return (urlsplit(url).hostname or "").removeprefix("www.") or None
+    except ValueError:
+        return None
+
+
 def told(reply: str, stories: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], set[int]]:
     """The stories in ``reply`` in its order, and the numbers of the ones it was given.
 
@@ -30,7 +38,7 @@ def told(reply: str, stories: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
             items.append(item(story))
 
     for line in reply.splitlines():
-        found = [(name, url.rstrip(".,;:!?*'")) for name, url in _LINK.findall(line)]
+        found = [(name, link) for name, url in _LINK.findall(line) if _site(link := url.rstrip(".,;:!?*'"))]
         known = [story for _, url in found if (story := by_link.get(link_key(url)))]
         for story in known:
             add(story)
@@ -41,7 +49,7 @@ def told(reply: str, stories: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
             links |= {link_key(url) for _, url in found}
             said = plain(re.sub(r"[*_`#>|]", " ", _LINK.sub(" ", line)).strip(" -–—:()[]\t"), MAX_TEXT)
             items.append({"text": said or plain(name, MAX_TEXT) or url, "update": False,
-                          "source": (urlsplit(url).hostname or "").removeprefix("www."), "url": url})
+                          "source": _site(url), "url": url})
         elif not found:
             for story in stories:
                 if same_story(line, story["title"]):

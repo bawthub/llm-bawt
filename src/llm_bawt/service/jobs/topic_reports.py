@@ -26,6 +26,7 @@ from ...topic_reports.gather import FEED_WINDOW, MAX_OFFERED, Gathered, gather
 from ...topic_reports.match import Event
 from ...topic_reports.packet import link_key, same_story
 from ...topic_reports.titles import is_cut
+from ...utils.usage_call import collected
 from .. import coming_up
 
 log = logging.getLogger(__name__)
@@ -96,22 +97,37 @@ def _earlier(conn, watch, seen: list[tuple[str, str]], reported: list[str], now:
     return stories
 
 
+def _reported(conn, watch) -> list[str]:
+    return [item["text"] for told in store.recent_told(conn, watch["id"]) for item in told["items"]]
+
+
 def _look(service, engine, bot, watch) -> tuple[dict[str, Any], list[dict], list[str]]:
     """``(stories and whether the sources answered, what each source did, headlines reported before)``."""
     now = datetime.now(UTC)
     with engine.connect() as conn:
         seen = store.seen_stories(conn, watch["id"])
-        reported = [item["text"] for told in store.recent_told(conn, watch["id"]) for item in told["items"]]
-    found: Gathered = asyncio.run(gather(
-        service.config, sources.resolve(watch["topic"]), now=now, cadence=watch["cadence"],
-        ask=_own_model(service, bot), seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen]))
+        reported = _reported(conn, watch)
+    with collected() as calls:
+        found: Gathered = asyncio.run(gather(
+            service.config, sources.resolve(watch["topic"]), now=now, cadence=watch["cadence"],
+            ask=_own_model(service, bot), seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen]))
     # News on a story already told comes first: the reader is following it.
     offered = [*((event, True) for event in found.told), *((event, False) for event in found.events)][:MAX_OFFERED]
     stories = [_story(number, event, update=update) for number, (event, update) in enumerate(offered, start=1)]
     if not stories and found.answered:
         with engine.connect() as conn:
             stories = _earlier(conn, watch, seen, reported, now)
-    return {"answered": found.answered, "stories": stories}, found.used(), reported
+    return {"answered": found.answered, "stories": stories, "calls": _cost(calls)}, found.used(), reported
+
+
+def _cost(calls: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What the bot's model used while the stories were collected; ``cost_usd`` is None when it isn't known."""
+    if not calls:
+        return None
+    costs = [call["cost_usd"] for call in calls]
+    return {"input_tokens": sum(call[key] for call in calls for key in ("input_tokens", "cache_read_tokens", "cache_write_tokens")),
+            "output_tokens": sum(call["output_tokens"] for call in calls),
+            "cost_usd": None if None in costs else float(sum(costs))}
 
 
 def _given(gathered: dict[str, Any], used: list[dict], reported: list[str]) -> dict[str, Any]:
@@ -123,7 +139,7 @@ def _given(gathered: dict[str, Any], used: list[dict], reported: list[str]) -> d
         "already_reported": reported,
         "sources": {"used": [source["label"] for source in used if source["found"]],
                     "failed": {source["label"]: source["error"] for source in used if source["error"]}},
-        **({} if gathered["answered"] else {"problem": "The news sources didn't answer, so there may be news this missed."}),
+        **({} if gathered["answered"] else {"problem": "The searches gave nothing at all, so there may be news this missed."}),
     }
 
 
@@ -145,6 +161,10 @@ def find_stories(service: Any, bot_id: str, user_id: str, turn_id: str | None) -
     report = making[1] if making else None
     if report:
         watch = {**watch, "topic": report["topic"]}  # it may have been changed since the request
+        if report["gathered"]:  # it looked before in this turn
+            with engine.connect() as conn:
+                reported = _reported(conn, watch)
+            return {"topic": sources.resolve(watch["topic"]).label, **_given(report["gathered"], report["sources"], reported)}
     gathered, used, reported = _look(service, engine, BotManager(service.config).get_bot(bot_id), watch)
     if report:
         with engine.begin() as conn:
@@ -243,6 +263,14 @@ def ask_for_report(service: Any, bot_id: str, user_id: str) -> bool:
 
 def _outcome(row: dict[str, Any], now: datetime) -> dict[str, Any] | None:
     """How a report ended, for ``store.finish``, or None while it is still being made."""
+    try:
+        return _ending(row, now)
+    except Exception:  # noqa: BLE001 - one report that can't be read must not hold up the others
+        log.exception("Topic report %s could not be read", row["id"])
+        return {"turn_id": row["turn_id"], "message_id": None, "status": "failed", "again": True}
+
+
+def _ending(row: dict[str, Any], now: datetime) -> dict[str, Any] | None:
     turn = {"turn_id": row["turn_id"], "message_id": None}
     if row["delivery_id"] is None:
         # Its stories are still being collected, unless the app was restarted meanwhile.

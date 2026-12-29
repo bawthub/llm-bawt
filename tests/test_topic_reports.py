@@ -302,6 +302,16 @@ def test_a_search_that_gave_nothing_never_says_there_is_no_news(look, answers):
     assert not look("ferrets", [story("Football results")], Search(*answers)).answered
 
 
+def test_a_connected_search_that_found_nothing_did_answer(look):
+    assert look("ferrets", [], Search([], provider="brave")).answered
+    assert not look("ferrets", [], Search(None, None, provider="brave")).answered
+
+
+def test_a_link_that_leads_nowhere_is_no_story():
+    items, used = reply.told("1. Ferrets win [A](https://a\uff1ab.example/x) and [B](https://b.example/y)", [])
+    assert [item["url"] for item in items] == ["https://b.example/y"] and not used
+
+
 def test_a_search_with_only_old_stories_did_answer(look):
     found = look("ferrets", [], Search([row("Ferrets", date="2026-01-01T10:00:00+00:00")]))
     assert found.answered and not found.events

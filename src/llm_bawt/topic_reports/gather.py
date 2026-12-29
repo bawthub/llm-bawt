@@ -359,8 +359,15 @@ async def gather(config, topic: Topic, *, now: datetime, cadence: str = "daily",
     own = any(look.fed.get(source) for source in topic.sources)
     logger.info("Report stories: %d events from %s", len(events),
                 ", ".join(f"{use.id} ({use.searches} searches, {use.found} found)" for use in look.uses.values()))
-    return Gathered(fresh, told, uses, own or any(look.uses[provider].found for provider in look.uses
-                                                  if provider is not SearchProvider.FEEDS))
+    return Gathered(fresh, told, uses, own or any(_answered(provider, use) for provider, use in look.uses.items()))
+
+
+def _answered(provider: SearchProvider, use: SourceUse) -> bool:
+    """Whether an empty search means there is no news. One without a key also comes back empty when it is
+    turned away, and the feeds aren't about the topic."""
+    if provider is SearchProvider.FEEDS:
+        return False
+    return use.found > 0 or provider in KEYED_WEB and use.searches > 0 and use.error is None
 
 
 def _events(look: _Look, parts: tuple[tuple[str, ...], ...], now: datetime, cadence: str) -> list[Event]:

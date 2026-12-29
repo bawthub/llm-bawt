@@ -15,12 +15,16 @@ from llm_bawt.topic_reports import gather, history, store
 from llm_bawt.topic_reports.match import Event
 from llm_bawt.topic_reports.sources import Story
 from llm_bawt.utils.db import get_shared_engine
+from llm_bawt.utils.usage_call import ROWS
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("one_connection_at_a_time")]
 BOT, USER = "reporter", "sam"
 USAGE = {"input_tokens": 100, "cache_read_tokens": 900, "output_tokens": 50, "total_cost_usd": 0.02,
          "turn_request_totals": {"input_tokens": 3000, "output_tokens": 200, "cache_read_tokens": 1000}}
+
+
+CALL = {"input_tokens": 30, "cache_read_tokens": 10, "cache_write_tokens": 0, "output_tokens": 10, "cost_usd": 0.001}
 
 
 def link(title):
@@ -36,8 +40,11 @@ class Env:
         self.service = SimpleNamespace(config=config, dispatcher=SimpleNamespace(
             store=self.store, wake=lambda bot: None, announce_admitted=lambda record: None))
         self.titles, self.down, self.events, self.turns = ["Station loses a cooling loop"], False, [], 0
+        self.calls = [CALL]
 
     async def gather(self, config, topic, *, now, cadence, ask, seen_keys, seen_titles):
+        for call in self.calls:
+            ROWS.get().append(call)
         if self.down:
             return gather.Gathered(sources=[gather.SourceUse("brave", "Brave", "used", True, 2, 0, "Brave is down.")])
         events = [Event(Story("Example", title, "", link(title), now)) for title in self.titles]
@@ -273,7 +280,7 @@ def test_looking_between_reports_changes_nothing(env):
 def test_sources_that_do_not_answer_are_never_called_no_news(env):
     env.down = True
     found = env.make("I couldn't get the news just now.")
-    assert "didn't answer" in found["problem"] and found["sources"]["failed"] == {"Brave": "Brave is down."}
+    assert "gave nothing at all" in found["problem"] and found["sources"]["failed"] == {"Brave": "Brave is down."}
     first = env.report
     assert (first["status"], first["missing"]) == ("no_sources", ["Brave"]) and first["message_id"]
     env.down = False
@@ -449,8 +456,9 @@ def access(vendor, billing):
 def test_a_report_says_what_its_turn_used_and_never_makes_up_a_price(env, path, kind, billing, cost):
     turn = env.turn(env.ask())
     job.find_stories(env.service, BOT, USER, turn)
-    env.sql("INSERT INTO utility_usage (created_at, caller, bot_id, input_tokens, output_tokens, estimated, elapsed_ms,"
-            " outcome, cost_usd) VALUES (now(), 'topic_reports', :bot, 40, 10, false, 5, 'ok', 0.001)", bot=BOT)
+    env.calls.append({**CALL, "input_tokens": 9000})  # looking again in the same turn searches nothing
+    assert job.find_stories(env.service, BOT, USER, turn)["stories"][0]["url"] == link(env.titles[0])
+    job.find_stories(env.service, BOT, USER, "another-turn")
     env.end(turn, link(env.titles[0]), usage={**USAGE, **path, "cost_kind": kind})
     (report,) = week(env)
     assert (report["turn_id"], report["message_id"], report["bot_name"]) == (turn, f"said-{turn}", BOT)
@@ -477,3 +485,22 @@ def test_a_report_kept_from_before_is_still_there(env):
     assert report["items"][0]["text"] == "Old story" and report["source_count"] == 4
     (kept,) = week(env)
     assert kept["usage"] is None and kept["reply"] is None
+    env.sql("CREATE TABLE IF NOT EXISTS messages_of_reporter PARTITION OF messages FOR VALUES IN ('reporter')")
+    env.sql("INSERT INTO messages (id, bot_id, role, content, timestamp) VALUES ('m-old', :bot, 'assistant', 'As it was.', 0)", bot=BOT)
+    env.sql("UPDATE topic_reports SET message_id = 'm-old'")
+    assert week(env)[0]["reply"] == "As it was."
+
+
+def test_what_collecting_cost_counts_for_a_bot_that_got_its_stories_with_the_request(env, monkeypatch):
+    monkeypatch.setattr(job, "_calls_tools", lambda service, bot: False)
+    turn = env.turn(env.ask())
+    env.end(turn, link(env.titles[0]), usage={**USAGE, **access("example", "api"), "cost_kind": "billed"})
+    assert (week(env)[0]["usage"]["tokens_in"], week(env)[0]["usage"]["cost_usd"]) == (3040, 0.021)
+
+
+def test_a_reply_that_cannot_be_read_ends_its_report_and_holds_up_nobody(env, monkeypatch):
+    turn = env.turn(env.ask())
+    job.find_stories(env.service, BOT, USER, turn)
+    monkeypatch.setattr(job.reply, "told", lambda *_: 1 / 0)
+    env.end(turn, "A report.")
+    assert env.report["status"] == "failed" and not job.any_due(env.service)
