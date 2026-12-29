@@ -63,7 +63,7 @@ def adapter(monkeypatch):
     monkeypatch.setattr(github.httpx, "get", Mock(side_effect=AssertionError("unexpected upstream GET")))
     monkeypatch.setattr(github.httpx, "post", Mock(side_effect=AssertionError("unexpected upstream POST")))
     result = object.__new__(github.GitHubAdapter)
-    result.store = MemoryStore()
+    result.config, result.store = None, MemoryStore()
     return result
 
 

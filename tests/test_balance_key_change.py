@@ -37,7 +37,7 @@ class SampleKeyAdapter(ApiKeyAdapter):
 
 def _adapter(record: ConnectionRecord | None = None) -> tuple[SampleKeyAdapter, FakeStore]:
     adapter = object.__new__(SampleKeyAdapter)
-    adapter.store = FakeStore(record)
+    adapter.config, adapter.store = None, FakeStore(record)
     return adapter, adapter.store
 
 

@@ -27,7 +27,7 @@ class FakeStore:
 
 def _adapter(cls):
     adapter = object.__new__(cls)
-    adapter.store = FakeStore()
+    adapter.config, adapter.store = None, FakeStore()
     return adapter
 
 

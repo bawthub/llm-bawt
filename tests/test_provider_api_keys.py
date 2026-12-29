@@ -46,7 +46,7 @@ class DummyKeyAdapter(ApiKeyAdapter):
 def _adapter(record: ConnectionRecord | None = None) -> tuple[DummyKeyAdapter, FakeStore]:
     adapter = object.__new__(DummyKeyAdapter)
     store = FakeStore(record)
-    adapter.store = store
+    adapter.config, adapter.store = None, store
     return adapter, store
 
 
@@ -69,7 +69,7 @@ def test_every_api_key_provider_keeps_its_connection_date_when_the_same_key_is_s
     monkeypatch.setattr(OpenRouterAdapter, "_probe", lambda self, key: ("label", None))
     for cls, key in ((DummyKeyAdapter, "valid-key"), (OpenRouterAdapter, "sk-or-synthetic")):
         adapter = object.__new__(cls)
-        adapter.store = FakeStore()
+        adapter.config, adapter.store = None, FakeStore()
         adapter.set_api_key(key)
         adapter.store.record.connected_at = "2026-01-01T00:00:00+00:00"
         adapter.set_api_key(key)
