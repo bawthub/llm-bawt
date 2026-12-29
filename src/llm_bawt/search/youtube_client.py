@@ -161,7 +161,11 @@ def _captions(about: dict[str, Any]) -> list[list[dict[str, Any]]]:
     """Up to two sets worth trying: written ones before automatic ones, English or the spoken language."""
     written = {name: found for name, found in (about.get("subtitles") or {}).items() if name != "live_chat"}
     automatic = about.get("automatic_captions") or {}
-    names = [(written, lambda name: name.split("-")[0] == "en"), (automatic, lambda name: name.endswith("-orig")),
+    # A dubbed video has an "-orig" for every dub, so its own language picks the one really spoken.
+    spoken = (about.get("language") or "").split("-")[0]
+    dubbed = sum(name.endswith("-orig") for name in automatic) > 1
+    names = [(written, lambda name: name.split("-")[0] == "en"),
+             (automatic, lambda name: name.endswith("-orig") and (not dubbed or name.split("-")[0] == spoken)),
              (automatic, lambda name: name == "en"), (written, lambda name: True)]
     return [found for group, fits in names for name, found in group.items() if fits(name)][:2]
 

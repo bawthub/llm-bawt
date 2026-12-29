@@ -311,3 +311,14 @@ def test_reading_a_video_address_gives_what_is_said_in_it(youtube):
     youtube.info = {**youtube.info, "automatic_captions": {}}
     page = open_public_page("https://youtu.be/aaaaaaaaaaa")
     assert not page.transcript and page.text == "Links below." and any("no transcript" in note for note in page.notes)
+
+
+@pytest.mark.parametrize(("language", "tracks", "first"), [
+    ("es-US", ["ar-orig", "en", "en-orig", "es-orig"], "es-orig"),
+    ("en-US", ["ar-orig", "en", "en-orig"], "en-orig"),
+    (None, ["ar-orig", "en", "en-orig"], "en"),
+    (None, ["de-orig", "en"], "de-orig"),
+])
+def test_a_dubbed_video_is_read_in_the_language_really_spoken(language, tracks, first):
+    about = {"language": language, "automatic_captions": {name: [{"url": name}] for name in tracks}}
+    assert youtube_client._captions(about)[0] == [{"url": first}]
