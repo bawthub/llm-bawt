@@ -57,7 +57,8 @@ _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 #: Registry keys of the texts these hooks answer with; the bridge puts the
 #: saved ones in the CLI's env.
 HOOK_PROMPT_KEYS = ("bridge.git_skill_required", "bridge.room_freeze_git", "bridge.skills_dropped",
-                    "bridge.skills_dropped_injected", "bridge.host_environment_blocked")
+                    "bridge.skills_dropped_injected", "bridge.host_environment_blocked",
+                    "bridge.admin_password_needed", "bridge.admin_password_maybe")
 
 
 
@@ -273,13 +274,14 @@ def git_gate(data: Mapping, env: Mapping[str, str]) -> dict | None:
 
 
 def command_gates(data: Mapping, env: Mapping[str, str]) -> dict | None:
-    """The first deny from the git and shared-environment gates for a Bash command.
+    """The first deny from the git, shared-environment and admin-password gates.
 
     They are accident guards, so a broken one is logged and lets the command run.
     """
+    from .admin_password_gate import admin_password_gate
     from .environment_guard import environment_gate
 
-    for gate in (git_gate, environment_gate):
+    for gate in (git_gate, environment_gate, admin_password_gate):
         try:
             denied = gate(data, env)
         except Exception:
