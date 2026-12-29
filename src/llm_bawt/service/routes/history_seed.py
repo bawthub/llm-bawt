@@ -11,6 +11,8 @@ from .bot_visibility import current_view
 
 router = APIRouter()
 log = get_service_logger(__name__)
+#: How the bot's settings size its seed, an admin's to see. The messages are the person's own.
+SIZING = ("binding_limit", "budget", "budget_tokens", "sizing")
 
 
 @router.get("/v1/history/context-seed", tags=["History"])
@@ -73,4 +75,4 @@ def get_context_seed(
     except Exception:
         log.warning("working memory preview unavailable for %s", effective_bot_id, exc_info=True)
         seed["working_memory"] = None
-    return seed
+    return {**seed, **dict.fromkeys(SIZING)} if current_view().limited else seed

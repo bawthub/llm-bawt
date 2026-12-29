@@ -17,13 +17,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, create_engine
 
+import llm_bawt.bots as bots_module
+from llm_bawt import runtime_settings
 from llm_bawt.api_auth.middleware import WEB_SERVER
 from llm_bawt.bot_tags import TagSnapshot
 from llm_bawt.campus_events import BOT_LOCATION_CHANGED
 from llm_bawt.ops import live_jobs
 from llm_bawt.profiles import EntityProfile, EntityType, ProfileAttribute, ProfileManager
 from llm_bawt.service.routes import (
-    event_stream, inter_bot_deliveries, media, ops, profiles, prompts, settings, turn_logs,
+    config, event_stream, history_seed, inter_bot_deliveries, media, ops, profiles, prompts, settings, turn_logs,
 )
 from llm_bawt.service.routes.bot_visibility import BotView, SeenBots, bot_view, current_view, refuse_hidden_bot
 from llm_bawt.service.routes.service_auth import WEB_USER_HEADER
@@ -276,6 +278,77 @@ def test_a_bot_comes_without_its_instructions_or_backend_settings(caller):
         assert listed == [{**SHOWN, **dict.fromkeys(SET_UP)}]
     else:
         assert listed == [{**SHOWN, **SET_UP}, {**SHOWN, **SET_UP, "slug": "secretive"}]
+
+
+#: One bot's rows: the first two shape a person's chat with it, the rest are its backend's.
+CHAT_ROWS = {"history_scope": "summaries", "companion_memory": False}
+TUNING_ROWS = {"history_tokens": 777, "temperature": 0.3, "agent_compact_size": 9000, "added_later": "x"}
+
+
+@pytest.fixture
+def settings_api(monkeypatch):
+    store = settings_store()
+    for key, value in {**CHAT_ROWS, **TUNING_ROWS}.items():
+        store.set_value("bot", "helper", key, value)
+    profile = runtime_settings.BotProfile(slug="helper", name="Helper", description="", system_prompt="Be kind.")
+    bots = SimpleNamespace(engine=store.engine, get=lambda _slug: profile, list_all=lambda: [profile])
+    monkeypatch.setattr(runtime_settings, "RuntimeSettingsStore", lambda _config: store)
+    monkeypatch.setattr(bots_module, "BotManager", lambda _config: SimpleNamespace(
+        get_bot=lambda _slug: SimpleNamespace(settings={"top_p": 0.4})))
+    monkeypatch.setattr(settings, "get_service", lambda: ServiceStub(config=None, _default_bot="helper"))
+    monkeypatch.setattr(settings, "get_runtime_settings_store", lambda _config: store)
+    monkeypatch.setattr(settings, "get_bot_profile_store", lambda _config: bots)
+    monkeypatch.setattr(settings, "_profile_tags", lambda *_args: {})
+    monkeypatch.setattr(settings, "_coming_ids", lambda _engine: {})
+    monkeypatch.setattr(settings, "last_choice_by_runtime", lambda *_args: {})
+    return client(settings.router)
+
+
+@everyone
+@pytest.mark.parametrize("path", [
+    "/v1/settings?scope_type=bot&scope_id=helper", "/v1/settings/all?scope_type=bot", "/v1/bots/helper/profile",
+])
+def test_a_bots_tuning_is_an_admins_and_what_shapes_a_chat_is_everyones(settings_api, caller, path):
+    reply = settings_api.get(path, headers=CALLERS[caller]).json()
+    got = reply["settings"]
+    shown = got if isinstance(got, dict) else {row["key"]: row["value"] for row in got}
+    if caller == "member":
+        assert shown == CHAT_ROWS
+    else:
+        assert {**CHAT_ROWS, **TUNING_ROWS}.items() <= shown.items()
+    assert reply.get("total_count", len(shown)) == len(shown)
+
+
+@everyone
+def test_the_resolved_configuration_is_an_admins(monkeypatch, caller):
+    bot = SimpleNamespace(describe_effective_config=lambda _prompt: {"settings": [{"key": "temperature", "value": 0.3}]})
+    monkeypatch.setattr(config, "get_service", lambda: SimpleNamespace(
+        config=None, _resolve_request_model=lambda *_args: ("m", []), _get_llm_bawt=lambda *_args, **_kwargs: bot))
+    reply = client(config.router).get("/v1/config/effective?bot=helper&user=bob", headers=CALLERS[caller])
+    if caller == "member":
+        assert reply.status_code == 403 and reply.json()["detail"]["code"] == "admin_required"
+    else:
+        assert reply.json()["settings"] == [{"key": "temperature", "value": 0.3}]
+
+
+@everyone
+def test_a_new_chats_preview_keeps_the_messages_and_withholds_how_it_was_sized(monkeypatch, caller):
+    seed = {"bot_id": "helper", "model": "m", "messages": [{"role": "user", "content": "hi"}],
+            "stats": {"message_count": 1}, "budget_tokens": 9000, "binding_limit": "raw_cap",
+            "budget": {"effective_reserve": 500}, "sizing": {"history_tokens": {"value": 777, "source": "bot"}}}
+    monkeypatch.setattr(history_seed, "get_service", lambda: SimpleNamespace(_default_bot="helper"))
+    monkeypatch.setattr(history_seed, "build_context_seed", lambda *_args, **_kwargs: dict(seed))
+    reply = client(history_seed.router).get(
+        "/v1/history/context-seed?bot_id=helper&user_id=bob", headers=CALLERS[caller]).json()
+    withheld = dict.fromkeys(history_seed.SIZING) if caller == "member" else {}
+    assert reply == {**seed, "working_memory": None, **withheld}
+
+
+def test_a_sessions_record_of_its_settings_keeps_what_carried_over():
+    started = {"message_count": 3, "settings": {"history_scope": "inline", "history_tokens": 777}}
+    kept = {"message_count": 3, "settings": {"history_scope": "inline"}}
+    assert seen({"session": {"session_metadata": {"continuity": started}}, "continuity": started}) == {
+        "session": {"session_metadata": {"continuity": kept}}, "continuity": kept}
 
 
 @pytest.fixture

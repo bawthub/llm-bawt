@@ -72,7 +72,8 @@ from ..schemas import (
     RuntimeSettingsResponse,
     RuntimeSettingUpsertRequest,
 )
-from .bot_visibility import EVERY_BOT, SeenBots
+from ..viewer.projection import CHAT_BOT_SETTINGS, chat_settings
+from .bot_visibility import EVERY_BOT, SeenBots, current_view
 from .service_auth import LimitedTo, require_service_token
 from .bot_profile_validation import (
     _humanize_bot_constraint_error,
@@ -281,7 +282,7 @@ def _to_profile_response(profile, settings: dict[str, object] | None = None,
         agent_backend_config=profile.agent_backend_config,
         house=getattr(profile, "house", None),
         house_pinned=bool(getattr(profile, "house_pinned", False)),
-        settings=settings or {},
+        settings=chat_settings(settings or {}) if current_view().limited else settings or {},
         created_at=profile.created_at,
         updated_at=profile.updated_at,
         renaming_to=(coming_ids or {}).get(profile.slug),
@@ -816,10 +817,11 @@ def list_runtime_settings(
     if store.engine is None:
         raise HTTPException(status_code=503, detail="Runtime settings DB unavailable")
     data = store.get_scope_settings(st, sid)
+    shared = SHARED_GLOBAL_KEYS if st == "global" else CHAT_BOT_SETTINGS
     items = [
         RuntimeSettingItem(key=k, value=v)
         for k, v in sorted(data.items())
-        if not is_credential_setting_key(k) and (limited is None or st != "global" or k in SHARED_GLOBAL_KEYS)
+        if not is_credential_setting_key(k) and (limited is None or k in shared)
     ]
     return RuntimeSettingsResponse(scope_type=st, scope_id=sid, settings=items)
 
@@ -835,7 +837,7 @@ def list_all_runtime_settings(
     limited: LimitedTo = None,
     bots: SeenBots = EVERY_BOT,
 ):
-    """List runtime settings across all scopes, without other people's own ones or hidden bots'."""
+    """List runtime settings across all scopes, without other people's own ones, hidden bots' or backend tuning."""
     service = get_service()
     store = get_runtime_settings_store(service.config)
     if store.engine is None:
@@ -857,7 +859,8 @@ def list_all_runtime_settings(
     if limited is not None:
         conditions.append(or_(RuntimeSetting.scope_type != "user",
                               RuntimeSetting.scope_id == limited.strip().lower()))
-        conditions.append(or_(RuntimeSetting.scope_type != "bot", RuntimeSetting.scope_id.in_(bots.only)))
+        conditions.append(or_(RuntimeSetting.scope_type != "bot",
+                              RuntimeSetting.scope_id.in_(bots.only) & RuntimeSetting.key.in_(CHAT_BOT_SETTINGS)))
         conditions.append(or_(RuntimeSetting.scope_type != "global", RuntimeSetting.key.in_(SHARED_GLOBAL_KEYS)))
     if normalized_scope_type:
         conditions.append(RuntimeSetting.scope_type == normalized_scope_type)

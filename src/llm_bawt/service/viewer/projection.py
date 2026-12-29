@@ -44,6 +44,12 @@ WITHHELD_KEYS = frozenset({
     "ack_note", "agent_backend_config", "last_choice_by_runtime", "nextcloud_config", "prompt_override_id",
     "system_prompt", "system_prompt_overrides", "system_prompt_pin",
 })
+#: The settings of a bot that shape a person's own chat with it: what carries over, what it
+#: remembers, how it talks. The rest is how an admin tuned its backend; a new one stays withheld.
+CHAT_BOT_SETTINGS = frozenset({
+    "companion_memory", "companion_style", "default_voice", "history_scope", "session_memory_continuity",
+    "working_memory_enabled",
+})
 #: What a person or a bot said, whatever keys its JSON happens to use.
 SAID_KEYS = frozenset({"arguments", "content", "input", "tool_input"})
 #: A person's own files, which may themselves be JSON.
@@ -55,6 +61,11 @@ HIDDEN = object()
 def for_viewer(value: Any, bots: BotView) -> Any:
     """``value`` without what this caller may not see; ``HIDDEN`` when that is all of it."""
     return _project(value, bots, "") if bots.limited else value
+
+
+def chat_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    """A bot's settings as someone who isn't an admin gets them."""
+    return {key: value for key, value in settings.items() if key in CHAT_BOT_SETTINGS}
 
 
 def _private(value: Any, bots: BotView) -> bool:
@@ -90,6 +101,8 @@ def _project(value: Any, bots: BotView, held_by: str) -> Any:
             out[key] = None
         elif key == "hidden_tenants":
             out[key] = 0  # Campus counts the bots it doesn't name, and that says there are some.
+        elif key == "settings" and held_by == "continuity" and isinstance(item, dict):
+            out[key] = chat_settings(item)  # what a session started from
         elif key in SAID_KEYS:
             out[key] = item
         elif account and key == "limits":

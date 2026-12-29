@@ -8,18 +8,19 @@ verifies against.
 
 import logging
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ...default_user import default_user_id
 from ..dependencies import get_service
 from ..http_errors import internal_error
+from .service_auth import refuse_non_admin
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 
-@router.get("/v1/config/effective", tags=["System"])
+@router.get("/v1/config/effective", dependencies=[Depends(refuse_non_admin)], tags=["System"])
 def get_effective_config(
     bot: str = Query(..., description="Bot slug (e.g. helper)"),
     user: str | None = Query(None, description="User id; defaults to the default user"),
