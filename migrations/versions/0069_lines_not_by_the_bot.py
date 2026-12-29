@@ -4,8 +4,8 @@ New ones get their author when they are written. Of the old ones, only those
 that can be told for certain change: a reply that also holds the bot's own
 words, thoughts, tool calls or files stays the bot's.
 
-Revision ID: 0068_lines_not_by_the_bot
-Revises: 0067_version_check_off
+Revision ID: 0069_lines_not_by_the_bot
+Revises: 0068_usage_summary_switch
 Create Date: 2026-12-29
 """
 
@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0068_lines_not_by_the_bot"
-down_revision = "0067_version_check_off"
+revision = "0069_lines_not_by_the_bot"
+down_revision = "0068_usage_summary_switch"
 branch_labels = None
 depends_on = None
 

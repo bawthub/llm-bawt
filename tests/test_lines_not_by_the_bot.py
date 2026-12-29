@@ -147,7 +147,7 @@ def test_old_rows_change_only_where_it_is_certain(make_db):  # noqa: F811
         ensure_bot_partitions(conn, "pat")
         for at, (mid, (_, content, turn, extra)) in enumerate(OLD.items(), 1):
             _save(conn, at, mid, content, turn, extra)
-    stamp(engine, "0067_version_check_off")
+    stamp(engine, "0068_usage_summary_switch")
     alembic_state._reset_cache_for_tests()
     alembic_state.upgrade_on_startup(engine)
     with engine.connect() as conn:
