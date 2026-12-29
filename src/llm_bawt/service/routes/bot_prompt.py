@@ -23,6 +23,8 @@ class BotPromptRequest(BaseModel):
     change: str | None = Field(
         default=None, max_length=4_000,
         description="What to change. Omit it to write a new prompt from text.")
+    # The bot whose prompt this is; a signed turn's own bot wins.
+    usage_bot_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
 
     @field_validator("text", "change")
     @classmethod
@@ -39,7 +41,7 @@ class BotPromptResponse(BaseModel):
 
 @router.post("/v1/bots/prompt/write", response_model=BotPromptResponse, tags=["Bots"])
 def write_prompt(request: BotPromptRequest, http_request: Request) -> BotPromptResponse:
-    bot_id = signed_bot(http_request)
+    bot_id = signed_bot(http_request) or request.usage_bot_id
 
     def complete(prompt: str, max_tokens: int) -> ModelReply:
         done = complete_utility(

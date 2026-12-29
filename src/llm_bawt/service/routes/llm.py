@@ -20,5 +20,5 @@ router.include_router(transcript_cleanup_router)
 
 @router.post("/v1/llm/complete", response_model=RawCompletionResponse, tags=["LLM"])
 def raw_completion(request: RawCompletionRequest, http_request: Request):
-    """One-shot completion without history, tools or agent execution. A bot's call is charged to it."""
-    return complete_utility(request, bot_id=signed_bot(http_request))
+    """One-shot completion without history, tools or agent execution. A bot's call, or one about its text, is charged to it."""
+    return complete_utility(request, bot_id=signed_bot(http_request) or request.usage_bot_id)

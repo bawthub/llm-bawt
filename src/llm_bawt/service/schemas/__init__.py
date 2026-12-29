@@ -581,6 +581,9 @@ class RawCompletionRequest(BaseModel):
     temperature: float = 0.7
     # Usage-rollup label for the calling feature (TASK-1538); no effect on the call.
     caller: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9_.-]+$")
+    # The bot whose text this is: the call is charged to it, and a model BawtHub
+    # picked by itself must be one that may see its chats (TASK-4773).
+    usage_bot_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
 
 
 class RawCompletionResponse(BaseModel):

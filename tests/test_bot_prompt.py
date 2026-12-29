@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from llm_bawt.prompts.bot_prompt import CHANGE_KEY, WRITE_KEY, BotPromptError, ModelReply, write_bot_prompt
 from llm_bawt.prompts.registry import PromptResolver
-from llm_bawt.service.routes import bot_prompt
+from llm_bawt.service.routes import bot_prompt, llm
 from llm_bawt.service.schemas import RawCompletionResponse
 
 
@@ -72,9 +72,9 @@ def test_a_cut_off_or_empty_reply_is_refused():
         write_bot_prompt("x", complete=_model("```\n\n```")[0])
 
 
-def _client():
+def _client(module=bot_prompt):
     app = FastAPI()
-    app.include_router(bot_prompt.router)
+    app.include_router(module.router)
     return TestClient(app)
 
 
@@ -86,6 +86,20 @@ def test_route_uses_the_maintenance_model_and_names_its_caller():
     assert answer.json() == {"prompt": "You are Ada.", "model": "maint"}
     assert call.call_args.args[0].model is None
     assert call.call_args.kwargs == {"caller": "bot_prompt", "bot_id": "robin"}
+
+
+@pytest.mark.parametrize("path, module, body", [
+    ("/v1/bots/prompt/write", bot_prompt, {"text": "Help me"}),
+    ("/v1/llm/complete", llm, {"prompt": "Help me"}),
+])
+def test_a_prompt_sent_from_the_app_names_the_bot_it_belongs_to(path, module, body):
+    """A private bot's prompt goes only to a model that may see its chats (TASK-4773)."""
+    done = RawCompletionResponse(content="You are Ada.", model="maint", tokens=5, elapsed_ms=1.0)
+    for signed, serves in ((None, "ada"), ("robin", "robin")):
+        with patch.object(module, "complete_utility", return_value=done) as call, \
+             patch.object(module, "signed_bot", return_value=signed):
+            assert _client(module).post(path, json={**body, "usage_bot_id": "ada"}).status_code == 200
+        assert call.call_args.kwargs["bot_id"] == serves
 
 
 @pytest.mark.parametrize("raised, status, words", [
