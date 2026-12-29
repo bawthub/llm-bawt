@@ -1335,6 +1335,75 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "(TASK-4752, llm_bawt/narrator). Kept byte-stable so it stays cached; what is new comes in each message."
         )},
     ),
+    "agents.call_screen_notice": PromptDefinition(
+        key="agents.call_screen_notice",
+        title="Opened by the Call Itself",
+        category="agents",
+        required_vars=("lines",),
+        metadata={"notes": (
+            "Added to an agent's next turn with what the call showed the user by itself, which the "
+            "agent's own transcript never saw (TASK-4746)."
+        )},
+    ),
+    "calls.screen": PromptDefinition(
+        key="calls.screen",
+        title="On a Call: What They Want to See",
+        category="calls",
+        required_vars=("bot_name",),
+        metadata={"notes": (
+            "Instructions for the small text model that picks what a caller asked to see, by number "
+            "(TASK-4746, llm_bawt/calls/screen.py). The code takes only the answers named here."
+        )},
+    ),
+    "calls.screen_opened": PromptDefinition(
+        key="calls.screen_opened",
+        title="On a Call, Said Aloud: It Opened",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the app showed it (TASK-4746)."},
+    ),
+    "calls.screen_back": PromptDefinition(
+        key="calls.screen_back",
+        title="On a Call, Said Aloud: Went Back",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the app went back a page (TASK-4746)."},
+    ),
+    "calls.screen_closed": PromptDefinition(
+        key="calls.screen_closed",
+        title="On a Call, Said Aloud: Closing a Popup",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the app closed the topmost popup, which may ask about unsaved edits first (TASK-4746)."},
+    ),
+    "calls.screen_link": PromptDefinition(
+        key="calls.screen_link",
+        title="On a Call, Said Aloud: Only the Link",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the device on the call can't be moved; the link is added to the line in the chat (TASK-4746)."},
+    ),
+    "calls.screen_unsure": PromptDefinition(
+        key="calls.screen_unsure",
+        title="On a Call, Said Aloud: No Confirmation",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the app took the request but never confirmed it (TASK-4746)."},
+    ),
+    "calls.screen_missing": PromptDefinition(
+        key="calls.screen_missing",
+        title="On a Call, Said Aloud: No Such Page",
+        category="calls",
+        metadata={"notes": "Spoken word for word when the app has no such page (TASK-4746)."},
+    ),
+    "calls.screen_nothing": PromptDefinition(
+        key="calls.screen_nothing",
+        title="On a Call, Said Aloud: Nothing Changed",
+        category="calls",
+        metadata={"notes": "Spoken word for word when there was nothing to close or go back to (TASK-4746)."},
+    ),
+    "calls.screen_which": PromptDefinition(
+        key="calls.screen_which",
+        title="On a Call, Said Aloud: Which One?",
+        category="calls",
+        required_vars=("first", "second"),
+        metadata={"notes": "Spoken word for word when two things fit equally well (TASK-4746)."},
+    ),
     "chat.live_voice_waits": PromptDefinition(
         key="chat.live_voice_waits",
         title="OpenAI Narrator: Wait for the Bot",

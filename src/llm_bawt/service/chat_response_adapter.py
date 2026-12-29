@@ -26,7 +26,7 @@ from .schemas import (
 )
 from ..narrator.events import TextDelta, TurnEnded
 from ..statuses import DELIVERY_REPLY_PENDING
-from .narration import start_narration
+from .calls.narration import start_narration
 
 REPLY_TIMEOUT_SECONDS = 300.0
 # TASK-1418: how long a public stream may hold its headers waiting for the

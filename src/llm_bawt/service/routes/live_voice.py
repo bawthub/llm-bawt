@@ -9,10 +9,14 @@ The rest are for the voice backend, service bearer only:
 * ``POST /v1/internal/live-voice/start``: who to be and the recent chat; 404 when
   the bot isn't set up for it and the call didn't ask with ``narrator: true``.
 * ``POST /v1/internal/live-voice/lines``: keep one line no turn saved.
+* ``POST /v1/internal/live-voice/screen/decide``: what the words ask to see, if the call
+  can do that itself. Changes nothing.
+* ``POST /v1/internal/live-voice/screen/act``: do it, keep both lines, and give what to say.
 * ``POST /v1/internal/live-voice/usage``: the call's running time, charged.
 """
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import asdict
 from typing import Literal
@@ -21,14 +25,19 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from llm_bawt.calls import handover, live_voice, live_voices
+from llm_bawt.calls import handover, live_voice, live_voices, screen
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.service.dependencies import get_service, require_known_bot
+from llm_bawt.service.calls.narration import answer_once
 from llm_bawt.service.usage.live_voice import ACCESS_PATH, USD_PER_MINUTE, charge_call
 from llm_bawt.sessions.persistence import persistence_for_session
 from llm_bawt.sessions.private_streams import NotListed, writing_turn
 
 from .service_auth import read_body, require_service_token
+
+log = logging.getLogger(__name__)
+
+DECIDE_SECONDS = 1.5  # then the bot has the words
 
 router = APIRouter(prefix="/v1/internal/live-voice", dependencies=[Depends(require_service_token)],
                    tags=["Internal"])
@@ -80,6 +89,15 @@ class CallLine(CallScope):
     tells: str | None = Field(None, max_length=36)  # the message whose reply it tells
 
 
+class ScreenWords(CallScope):
+    text: str = Field(min_length=1, max_length=20_000)
+
+
+class ScreenAct(ScreenWords):
+    id: str = Field(pattern=r"^[0-9a-f]{27}$")  # both lines' ids come from it, so a repeat saves nothing twice
+    choice: screen.Choice
+
+
 class CallUsage(BaseModel):
     call_id: str = Field(min_length=1, max_length=58)
     bot_id: str = Field(min_length=1, max_length=128)
@@ -113,19 +131,67 @@ async def start(request: Request):
 @router.post("/lines")
 async def save_line(request: Request):
     line = await read_body(request, CallLine)
-    scope = await _checked(line)
+    await _keep(await _checked(line), message_id=line.id, role=line.role, content=line.content,
+                timestamp=min(line.timestamp, time.time()), after=line.after, tells=line.tells)
+    return {"id": line.id}
+
+
+async def _keep(scope: dict, **line) -> None:
     sink = await run_in_threadpool(persistence_for_session, scope["session_id"])
     try:
         async with writing_turn(sink, live_voice.call_turn(scope["session_id"])) as is_open:
             if is_open:  # a private session that has ended keeps nothing more
                 await run_in_threadpool(lambda: live_voice.save_line(
-                    get_service(), **scope, message_id=line.id, role=line.role, content=line.content,
-                    timestamp=min(line.timestamp, time.time()), after=line.after, tells=line.tells))
+                    get_service(), **scope, **line))
     except SessionOwnerDenied:
         raise HTTPException(404, "Session not found") from None
     except NotListed:
         raise HTTPException(503, "Try again") from None
-    return {"id": line.id}
+
+
+def _listed(scope: dict, rows: list, pages: list) -> list[screen.Item]:
+    """What this caller could mean. Other private bots are left out."""
+    from llm_bawt.bot_tags import BotTags
+    from llm_bawt.playground.store import PlaygroundStore
+
+    bot_id, engine = scope["bot_id"], get_service()._turn_log_store.engine
+    tags = BotTags(engine).snapshot()
+    return screen.listed(
+        rows, bot_id=bot_id, pages=pages,
+        artifacts=PlaygroundStore(engine).list(scope["user_id"], bot_id=bot_id, limit=screen.MAX_ARTIFACTS),
+        bots=handover.display_names(engine, (tags.known_bots - tags.private_bots) | {bot_id}))
+
+
+@router.post("/screen/decide")
+async def decide_screen(request: Request):
+    body = await read_body(request, ScreenWords)
+    scope = await _checked(body)
+    rows = [row for row in await run_in_threadpool(lambda: live_voice.chat_rows(get_service(), **scope))
+            if screen.from_the_bot(row)]
+    if not screen.may_ask(body.text, rows):
+        return {"choice": None}
+    items = await run_in_threadpool(_listed, scope, rows, await screen.app_pages())
+    answer = await answer_once(get_service(), scope["bot_id"], screen.PROMPT_KEY,
+                               screen.question(body.text, rows, items), seconds=DECIDE_SECONDS)
+    choice = screen.parse(answer, items)
+    return {"choice": choice.model_dump() if choice else None}
+
+
+@router.post("/screen/act")
+async def act_on_screen(request: Request):
+    body = await read_body(request, ScreenAct)
+    scope = await _checked(body)
+
+    async def keep(number: int, role: str, content: str) -> None:
+        try:
+            await _keep(scope, message_id=f"lv-app-{body.id}{number}", role=role, content=content, timestamp=time.time())
+        except Exception as error:  # noqa: BLE001 - the caller must still get, and hear, what they asked for
+            log.warning("What was asked of a call was not kept: %s", type(error).__name__)
+
+    await keep(0, "user", body.text)
+    said, kept = await screen.act(body.choice, bot_id=scope["bot_id"], user_id=scope["user_id"])
+    await keep(1, "assistant", kept)
+    return {"say": said}
 
 
 @router.post("/usage")

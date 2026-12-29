@@ -269,6 +269,120 @@ def test_an_agent_hears_the_call_lines_since_its_last_reply(env):
     assert notice() == "do that one"
 
 
+PALETTE = "pg_" + "A" * 26
+
+
+@pytest.fixture
+def seen(env, monkeypatch):
+    """The model's answer and the window's, both set by the test; and what each was asked."""
+    from llm_bawt import ui_navigation as nav
+    from llm_bawt.calls import screen
+
+    state = SimpleNamespace(answer="open 1", outcome=nav.NAVIGATED, asked=[], moved=[])
+
+    async def pages():
+        return [{"path": "/settings/models", "label": "Models"}]
+
+    async def answer(_service, _bot, _prompt, message, *, seconds):
+        state.asked.append(message)
+        return state.answer
+
+    async def with_redis(ask):
+        return await ask(None)
+
+    async def window(_client, event):
+        state.moved.append(event)
+        return state.outcome, None
+
+    monkeypatch.setattr(screen, "app_pages", pages)
+    monkeypatch.setattr(route, "answer_once", answer)
+    monkeypatch.setattr(screen, "_with_redis", with_redis)
+    monkeypatch.setattr(nav, "publish_and_wait", window)
+    return state
+
+
+def show(env, words, number="0"):
+    """What the call says to ``words``, or None when they are the bot's to answer."""
+    choice = env.client.post(f"{URL}/screen/decide", json={**WHO, "text": words}).json()["choice"]
+    if choice is None:
+        return None
+    done = env.client.post(f"{URL}/screen/act", json={**WHO, "text": words, "id": number * 27, "choice": choice})
+    assert done.status_code == 200, done.text
+    return done.json()["say"]
+
+
+def test_the_call_opens_what_the_chat_has_and_keeps_both_lines(env, seen):
+    """TASK-4746"""
+    env.memory.add_message("assistant", f"[Palette](/bots/playground?open={PALETTE})", author_entity_type="bot",
+                           author_entity_id=BOT)
+    asked = {**WHO, "text": "Show me the mockup"}
+    choice = env.client.post(f"{URL}/screen/decide", json=asked).json()["choice"]
+    assert not seen.moved and not env.shown and len(env.memory.get_messages(limit=9)) == 1  # choosing changes nothing
+    act = {**asked, "id": "0" * 27, "choice": choice}
+    for _ in range(2):  # a repeat keeps nothing twice
+        assert env.client.post(f"{URL}/screen/act", json=act).json() == {"say": "It's open."}
+    assert "1. Palette" in seen.asked[0] and seen.moved[0]["path"] == f"/bots/playground?open={PALETTE}"
+    rows = env.memory.get_messages(limit=9)[1:]
+    assert [(r["role"], r["content"], r["author"]["entity_id"]) for r in rows] == [
+        ("user", "Show me the mockup", USER), ("assistant", "It's open.", BOT)]
+    assert all(r["id"].startswith("lv-app-") for r in rows)
+
+
+def test_other_words_and_a_model_that_cannot_say_are_the_bots(env, seen):
+    assert show(env, "Did the tests pass?") is None and not seen.asked
+    seen.answer = None
+    assert show(env, "Show me the mockup") is None
+    assert not seen.moved and not env.memory.get_messages(limit=9)
+
+
+def test_a_device_that_cannot_be_moved_gets_the_link_in_the_chat(env, seen):
+    from llm_bawt import ui_navigation as nav
+
+    seen.outcome = nav.NO_CLIENT
+    said = show(env, "open the models page")
+    [_, row] = env.memory.get_messages(limit=9)
+    assert "link is in our chat" in said and row["content"] == f"{said} [Models](/settings/models)"
+
+
+def test_screen_routes_need_the_service_bearer(env):
+    for path in ("decide", "act"):
+        assert env.client.post(f"{URL}/screen/{path}", json={}, headers={"Authorization": "Bearer no"}).status_code == 401
+
+
+def test_a_busy_agent_hears_next_turn_what_was_opened_meanwhile(env, seen):
+    def notice():
+        said = live_voice.add_call_lines([Message("user", "make it blue")], env.engine, bot_id=BOT,
+                                         session_id=thread, user_prompt="make it blue")
+        return said[-1].content
+
+    thread = env.memory.get_short_term_manager().get_or_create_active_session()
+    ask = {"author_entity_type": "user", "author_entity_id": USER}
+    env.memory.add_message("user", "Fix the header", timestamp=time.time() - 20, **ask)
+    show(env, "open the models page")
+    steered = env.memory.add_message("user", "and the footer", timestamp=time.time() + 1, **ask)
+    with env.engine.begin() as conn:  # sent into the running turn
+        conn.execute(text("UPDATE messages SET interrupt_source_message_id = 'm1' WHERE id = :id"), {"id": steered})
+    env.memory.add_message("assistant", "Fixed.", timestamp=time.time() + 2, author_entity_type="bot", author_entity_id=BOT)
+    env.memory.add_message("user", "make it blue", timestamp=time.time() + 3, **ask)
+    heard = notice()
+    assert "User: open the models page\nYou, aloud: It's open." in heard and "OpenAI Narrator" not in heard
+    env.memory.add_message("assistant", "Blue now.", timestamp=time.time() + 4, author_entity_type="bot", author_entity_id=BOT)
+    assert notice() == "make it blue"
+
+
+def test_a_private_bots_chat_goes_only_to_a_model_chosen_for_it(env, monkeypatch):
+    from llm_bawt import bot_tags
+    from llm_bawt.service.calls import narration
+
+    service, settings = route.get_service(), RuntimeSettingsStore(env.config)
+    settings.set_value("global", "*", narration.MODEL_KEY, "shared-model")
+    for private, chosen in ((False, "shared-model"), (True, "")):
+        monkeypatch.setattr(bot_tags.BotTags, "has", lambda *_, private=private, **__: private)
+        assert narration._model_for(service, BOT) == chosen
+    settings.set_value("bot", BOT, narration.MODEL_KEY, "its-own")
+    assert narration._model_for(service, BOT) == "its-own"
+
+
 def charged(env):
     with env.engine.connect() as conn:
         return conn.execute(text("SELECT turn_id, provider, cost_usd, usage_json::jsonb ->> 'bot_id' AS bot FROM api_balance_ledger")).all()

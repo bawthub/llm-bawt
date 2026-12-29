@@ -13,7 +13,9 @@ pre-existing (role-trusting) behaviour, not new inference.
 A live voice that answers calls for a bot saves what it said, and what only it
 heard, as ordinary assistant and user rows. Their ids start ``lv-``; nothing
 else tells them from the bot's own words (TASK-4670). Ids starting ``lv-own-`` are
-the short version of a reply that the bot said aloud itself (TASK-4751).
+the short version of a reply that the bot said aloud itself (TASK-4751). With
+``lv-app-`` they are what the call did on screen by itself (TASK-4746): the user's
+own words to the bot, and what was said back in the bot's voice.
 """
 from __future__ import annotations
 
@@ -29,7 +31,8 @@ TOOL = "tool"
 SYSTEM_AUTHOR_TYPE = "system"
 LIVE_VOICE_ID_PREFIX = "lv-"
 OWN_LINE_ID_PREFIX = "lv-own-"
-#: The same for the bot's own short version of a reply.
+SCREEN_LINE_ID_PREFIX = "lv-app-"
+#: The same for what the bot's own voice said that isn't in a reply.
 OWN_LINE_SPEAKER = "assistant_aloud"
 #: Who spoke a live voice's row, by its role, as the message tools and recall name it.
 _LIVE_VOICE_SPEAKERS = {ASSISTANT: "live_voice", USER: "user_to_live_voice"}
@@ -39,6 +42,8 @@ def live_voice_speaker(message_id: Any, role: str | None) -> str | None:
     """Who spoke a live voice's row, or None for any other row."""
     if not str(message_id or "").startswith(LIVE_VOICE_ID_PREFIX):
         return None
+    if is_screen_line(message_id):
+        return OWN_LINE_SPEAKER if role == ASSISTANT else None
     if is_own_line(message_id):
         return OWN_LINE_SPEAKER
     return _LIVE_VOICE_SPEAKERS.get(role or "")
@@ -48,10 +53,16 @@ def is_own_line(message_id: Any) -> bool:
     return str(message_id or "").startswith(OWN_LINE_ID_PREFIX)
 
 
+def is_screen_line(message_id: Any) -> bool:
+    return str(message_id or "").startswith(SCREEN_LINE_ID_PREFIX)
+
+
 def live_voice_label(message_id: Any, role: str | None, *, bot: str = "you", user: str = "User") -> str | None:
     """The same as a transcript label. ``bot`` and ``user`` are how the reader knows them."""
     if live_voice_speaker(message_id, role) is None:
         return None
+    if is_screen_line(message_id):
+        return f"{bot[:1].upper()}{bot[1:]}, aloud on a call"
     if is_own_line(message_id):
         return f"{bot[:1].upper()}{bot[1:]}, aloud on a call (short version of the written reply)"
     return f"OpenAI Narrator (not {bot}, on a call)" if role == ASSISTANT else f"{user} (to OpenAI Narrator on a call)"
@@ -61,6 +72,8 @@ def live_voice_sql(alias: str) -> str:
     """:func:`live_voice_speaker` for a ``messages`` row; NULL for any other row."""
     names = " ".join(f"WHEN '{role}' THEN '{name}'" for role, name in _LIVE_VOICE_SPEAKERS.items())
     return f"CASE WHEN {alias}.id LIKE '{OWN_LINE_ID_PREFIX}%' THEN '{OWN_LINE_SPEAKER}' " \
+           f"WHEN {alias}.id LIKE '{SCREEN_LINE_ID_PREFIX}%' THEN CASE {alias}.role WHEN '{ASSISTANT}' " \
+           f"THEN '{OWN_LINE_SPEAKER}' END " \
            f"WHEN {alias}.id LIKE '{LIVE_VOICE_ID_PREFIX}%' THEN CASE {alias}.role {names} END END"
 
 

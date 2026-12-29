@@ -1087,7 +1087,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         label="Narrator on calls",
         help="On this bot's calls it writes its full reply and says a short version aloud while it works. OpenAI Narrator, when set, goes first.",
     ),
-    # TASK-4751: read at each spoken message, by service/narration.
+    # TASK-4751: read at each spoken message, by service/calls/narration.
     "narrator_model": SettingDefinition(
         key="narrator_model",
         type="str",
