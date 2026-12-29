@@ -1,10 +1,12 @@
 """The web search settings and their sources (TASK-4679), for the Search settings page.
 
-``GET`` lists every source in the registry, so a new one needs nothing here.
+``GET`` lists every source in the registry, so a new one needs nothing here. A save or a
+source test reaches every open window as ``search_settings_changed``, with the settings.
 """
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -20,6 +22,7 @@ from ..background_clients import resolve_background_model
 from ..dependencies import get_service
 from .service_auth import NO_STORE, read_body, require_service_token
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/search", tags=["Search"])
 _WRITE = [Depends(require_service_token)]
 TEST_QUERY = "weather"
@@ -58,6 +61,16 @@ def _view(config: Any) -> dict[str, Any]:
     }
 
 
+async def _publish(view: dict[str, Any]) -> None:
+    subscriber = getattr(get_service(), "_redis_subscriber", None)
+    if subscriber is None:
+        return
+    try:
+        await subscriber.publish_global_config_event({"_type": "search_settings_changed", "settings": view})
+    except Exception:  # noqa: BLE001 - the change is saved; windows read it again on reconnect
+        logger.warning("search_settings_changed publish failed", exc_info=True)
+
+
 @router.get("/settings")
 def read_settings() -> dict[str, Any]:
     return _view(get_service().config)
@@ -92,7 +105,9 @@ def _save(config: Any, change: SettingsWrite) -> dict[str, Any]:
 @router.put("/settings", dependencies=_WRITE)
 async def write_settings(request: Request) -> dict[str, Any]:
     change = await read_body(request, SettingsWrite)
-    return await asyncio.to_thread(_save, get_service().config, change)
+    view = await asyncio.to_thread(_save, get_service().config, change)
+    await _publish(view)
+    return view
 
 
 @router.post("/providers/{provider_id}/test", dependencies=_WRITE)
@@ -109,4 +124,5 @@ async def test_provider(provider_id: str) -> dict[str, Any]:
     forget_outcome(provider.value)
     await search_all_detailed(config, TEST_QUERY, providers=[provider], max_results=1)
     view = await asyncio.to_thread(_view, config)
+    await _publish(view)
     return next(source for source in view["providers"] if source["id"] == provider.value)

@@ -139,6 +139,31 @@ def test_testing_a_source_runs_one_search_and_records_how_it_went(api, monkeypat
     assert api.post("/v1/search/providers/altavista/test").status_code == 404
 
 
+def test_a_save_and_a_source_test_reach_open_windows_with_the_settings(api, monkeypatch):
+    from llm_bawt.search import multi
+
+    sent, down = [], []
+
+    class Stream:
+        async def publish_global_config_event(self, event):
+            if down:
+                raise ConnectionError
+            sent.append(event)
+
+    monkeypatch.setattr(search_settings, "get_service",
+                        lambda: SimpleNamespace(config=api.config, _redis_subscriber=Stream()))
+    monkeypatch.setattr(multi, "get_search_client", lambda *_a, **_k: SimpleNamespace(
+        find=lambda query, **_: [SearchResult(title="t", url="https://example.com", snippet="s")]))
+    saved = api.put("/v1/search/settings", json={"default_depth": "quick"}).json()
+    assert sent == [{"_type": "search_settings_changed", "settings": saved}]
+    tested = api.post("/v1/search/providers/brave/test").json()
+    assert len(sent) == 2 and _source(sent[1]["settings"], "brave") == tested and tested["working"] is True
+    assert api.put("/v1/search/settings", json={"default_depth": "deeper"}).status_code == 422
+    assert len(sent) == 2, "nothing was saved"
+    down.append(True)
+    assert api.put("/v1/search/settings", json={"default_depth": "deep"}).json()["default_depth"] == "deep"
+
+
 def test_the_model_steps_use_the_search_model_and_their_own_schema(monkeypatch):
     seen = {}
 
