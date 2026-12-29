@@ -46,6 +46,7 @@ def store(monkeypatch):
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE bot_portraits (bot_id TEXT PRIMARY KEY, image BLOB, sha256 TEXT,"
+                          " previous_image BLOB, previous_sha256 TEXT,"
                           " updated_at TEXT DEFAULT CURRENT_TIMESTAMP)"))
     made = bot_portraits.BotPortraitStore(engine)
     monkeypatch.setattr(bot_portraits, "portrait_store", lambda config=None: made)
@@ -64,6 +65,20 @@ def test_a_portrait_is_kept_as_webp_replaced_and_removed(store):
     assert store.get("pixel").sha256 != first.sha256
     assert store.exists("pixel") and not store.exists("other")
     assert store.delete("pixel") and not store.exists("pixel")
+
+
+def test_undo_swaps_back_to_the_portrait_that_was_replaced(store):
+    assert not store.undo("pixel")
+    store.save("pixel", picture("red"))
+    assert not store.undo("pixel") and store.exists("pixel")
+    red = store.get("pixel")
+    store.save("pixel", picture("blue"))
+    store.save("pixel", picture("blue"))
+    blue = store.get("pixel")
+    assert store.undo("pixel") and store.get("pixel") == red
+    assert store.undo("pixel") and store.get("pixel") == blue
+    store.delete("pixel")
+    assert not store.undo("pixel")
 
 
 @pytest.fixture
@@ -90,6 +105,10 @@ def test_the_profile_page_can_set_see_and_remove_it(api):
     assert api.put(url, json=_data_url(picture())).status_code == 200
     seen = api.get(url)
     assert seen.headers["content-type"] == "image/webp" and seen.headers["cache-control"] == "no-store"
+    assert api.post(f"{url}/undo").status_code == 409
+    api.put(url, json=_data_url(picture("blue")))
+    assert api.post(f"{url}/undo").json() == {"ok": True}
+    assert api.get(url).content == seen.content
     assert api.delete(url).json() == {"ok": True}
     assert api.get(url).status_code == 404
 
@@ -106,7 +125,7 @@ def test_a_private_bots_portrait_is_out_of_other_bots_reach(api, store):
     url = "/v1/profiles/bot/quiet/portrait"
     api.caller[0] = "pixel"
     assert api.get(url).status_code == api.put(url, json=_data_url(picture())).status_code == 403
-    assert api.delete(url).status_code == 403
+    assert api.delete(url).status_code == api.post(f"{url}/undo").status_code == 403
     api.caller[0] = "quiet"
     assert api.get(url).status_code == 200
 
@@ -268,6 +287,8 @@ def test_only_removing_it_or_deleting_the_profile_takes_the_portrait(full_store_
             conn.execute(text("INSERT INTO bot_profile_tags (bot_slug, tag_slug) VALUES (:b, 'private')"), {"b": slug})
     for slug in bots:
         portraits.save(slug, picture())
+        portraits.save(slug, picture("blue"))
+        assert portraits.undo(slug)
 
     def purge(slug, delete_profile):
         digest = preview_bot_purge(engine, slug, delete_profile=delete_profile)["manifest_digest"]

@@ -278,6 +278,7 @@ OPEN_WRITES = {
     # profiles
     "DELETE PATCH /v1/profiles/attribute/{attribute_id}",
     "DELETE PUT /v1/profiles/bot/{slug}/portrait",
+    "POST /v1/profiles/bot/{slug}/portrait/undo",
     "PATCH /v1/profiles/{entity_type}/{entity_id}",
     "POST /v1/profiles/attribute",
     # recall_completion

@@ -26,6 +26,7 @@ LLM_SPEC = {"paths": {
     "/v1/bots": {"get": {"summary": "List Bots"}},
 }}
 HUB_SPEC = {"paths": {"/api/tasks/{id}": {"get": {"responses": {}}}}}
+PICTURE = b"RIFF\x9a\xff\x00\x00WEBP\n"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -46,9 +47,10 @@ class Handler(BaseHTTPRequestHandler):
             status, out = 403, {"detail": "nope"}
         else:
             status, out = 200, {"ok": True}
-        data = json.dumps(out).encode()
+        picture = self.path == "/v1/picture"
+        data = PICTURE if picture else json.dumps(out).encode()
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", "image/webp" if picture else "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -111,6 +113,11 @@ class BhApiTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("HTTP 403", err)
         self.assertIn("nope", err)
+
+    def test_a_picture_arrives_byte_for_byte(self):
+        for flags in ([], ["--raw"]):
+            done = subprocess.run(["sh", str(WRAPPER), "api", "get", "/v1/picture", *flags], capture_output=True)
+            self.assertEqual((done.returncode, done.stdout), (0, PICTURE))
 
     def test_describe_matches_real_path(self):
         code, out, _ = self.run_cli("describe", "post", "/v1/playground/pg_1/state")

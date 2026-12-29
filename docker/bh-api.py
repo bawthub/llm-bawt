@@ -353,8 +353,11 @@ def cmd_call(method: str, args: list[str]) -> int:
             print(text[:4000], file=sys.stderr)
         return 1
     if raw or "json" not in ctype:
+        if not sys.stdout.isatty():  # a picture or other file must arrive byte for byte
+            sys.stdout.buffer.write(data)
+            return 0
         sys.stdout.write(text)
-        if text and not text.endswith("\n") and sys.stdout.isatty():
+        if text and not text.endswith("\n"):
             sys.stdout.write("\n")
         return 0
     try:

@@ -356,6 +356,16 @@ def put_bot_portrait(slug: str, body: PortraitUpload, request: Request):
     return {"ok": True}
 
 
+@router.post("/v1/profiles/bot/{slug}/portrait/undo", tags=["Profiles"])
+def undo_bot_portrait(slug: str, request: Request):
+    """Put back the portrait the current one replaced. A second undo returns to the newer one."""
+    from ...media.bot_portraits import portrait_store
+
+    if not portrait_store(get_service().config).undo(_portrait_bot(slug, request)):
+        raise HTTPException(status_code=409, detail="There is no earlier portrait to go back to")
+    return {"ok": True}
+
+
 @router.delete("/v1/profiles/bot/{slug}/portrait", tags=["Profiles"])
 def delete_bot_portrait(slug: str, request: Request):
     """Remove the portrait; the bot can't send selfies any more."""

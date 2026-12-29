@@ -2,7 +2,7 @@
 
 Kept out of ``media_assets`` on purpose: it belongs to the bot's profile, so it
 is never in the media library, never captioned and has no id to pass around.
-Migration 0043 owns the table.
+Migration 0043 owns the table; 0066 added the one it replaced, for undo.
 """
 
 from __future__ import annotations
@@ -33,16 +33,34 @@ class BotPortraitStore:
         self.engine = engine
 
     def save(self, bot_id: str, raw: bytes) -> BotPortrait:
-        """Replace the bot's portrait. ValueError when ``raw`` isn't a readable picture."""
+        """Replace the bot's portrait, keeping the old one for :meth:`undo`.
+
+        ValueError when ``raw`` isn't a readable picture. Saving the same picture
+        again leaves the one before it in place.
+        """
         image = model_image(raw)
         portrait = BotPortrait(image, hashlib.sha256(image).hexdigest())
         with self.engine.begin() as conn:
             conn.execute(text("""
                 INSERT INTO bot_portraits (bot_id, image, sha256) VALUES (:bot, :image, :sha)
                 ON CONFLICT (bot_id) DO UPDATE
-                SET image = EXCLUDED.image, sha256 = EXCLUDED.sha256, updated_at = CURRENT_TIMESTAMP
+                SET previous_image = CASE WHEN bot_portraits.sha256 = EXCLUDED.sha256
+                        THEN bot_portraits.previous_image ELSE bot_portraits.image END,
+                    previous_sha256 = CASE WHEN bot_portraits.sha256 = EXCLUDED.sha256
+                        THEN bot_portraits.previous_sha256 ELSE bot_portraits.sha256 END,
+                    image = EXCLUDED.image, sha256 = EXCLUDED.sha256, updated_at = CURRENT_TIMESTAMP
             """), {"bot": bot_id, "image": image, "sha": portrait.sha256})
         return portrait
+
+    def undo(self, bot_id: str) -> bool:
+        """Swap back to the portrait the current one replaced; False when there is none."""
+        with self.engine.begin() as conn:
+            return conn.execute(text("""
+                UPDATE bot_portraits
+                SET image = previous_image, sha256 = previous_sha256,
+                    previous_image = image, previous_sha256 = sha256, updated_at = CURRENT_TIMESTAMP
+                WHERE bot_id = :bot AND previous_image IS NOT NULL
+            """), {"bot": bot_id}).rowcount > 0
 
     def get(self, bot_id: str) -> BotPortrait | None:
         with self.engine.connect() as conn:
