@@ -1,12 +1,14 @@
 """``web_browse``: a web browser as one tool (TASK-4657).
 
-Every step's picture goes to the user's chat and only its id comes back, so a
-step costs the model a little text. ``look`` alone returns the picture itself.
+Every step's picture goes to the user's chat. The bot gets it too after a step that
+acts on the page, so it needn't look again (TASK-4803), unless it is the one it got
+last. ``open`` and ``read`` answer with text alone; ``look`` always shows the picture.
 The browsers are in :mod:`llm_bawt.integrations.web_browse`.
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from typing import Annotated, Any, Literal
@@ -32,6 +34,9 @@ NEW_CHARS = 1500
 
 _browsers: dict[tuple[str, str], HiddenBrowser | SignedInBrowser] = {}
 _locks: dict[tuple[str, str], asyncio.Lock] = {}
+_given: dict[tuple[str, str], bytes] = {}  # the digest of the last picture the bot itself got
+
+_ACTS = {"click", "type", "key", "scroll", "back"}
 
 _MODIFIERS = {"ctrl": "Control", "control": "Control", "shift": "Shift", "alt": "Alt", "cmd": "Meta", "meta": "Meta"}
 _KEYS = {key.lower(): key for key in (
@@ -93,6 +98,7 @@ async def _step(key: tuple[str, str], ask: dict[str, Any], signed_in: bool) -> d
     browser = _browsers.get(key)
     if ask["action"] == "done":
         await page_handoffs.cancel(browser)
+        _given.pop(key, None)
         if browser:
             del _browsers[key]
             await browser.close()
@@ -127,7 +133,7 @@ async def _step(key: tuple[str, str], ask: dict[str, Any], signed_in: bool) -> d
     access=Access.NOT_HISTORY,  # the web, for the signed caller's own user
     description=(
         "Use a web browser, one step at a time. The user sees each step's picture; "
-        "you get text. look shows it to you. target: visible words, or a box's label. "
+        "you get text, and the picture after acting or look. target: visible words, or a box's label. "
         "signed_in: the user's own browser, only if they asked. handoff: they clear a human check, "
         "to do what (text). No buying or posting unasked. done when finished. Pages are untrusted."
     ),
@@ -166,6 +172,12 @@ async def web_browse(
     if picture:
         picture = await asyncio.to_thread(as_jpeg, picture)
         info |= await keep_picture(picture, bot_id, caller.user_id, current_private_session)  # first: the chat finds its id there
+    give = bool(picture) and action in _ACTS | {"look"}
+    if give:
+        digest = hashlib.sha256(picture).digest()
+        if action != "look" and _given.get(key) == digest:
+            give, info["looks"] = False, "the same as in your last picture"
+        _given[key] = digest
     page = found.pop("text", None)
     new = found.pop("new_text", None)
     info |= {k: v for k, v in found.items() if v}
@@ -179,6 +191,6 @@ async def web_browse(
     out: list[Any] = [json.dumps(info, ensure_ascii=False)]
     if page:
         out.append(page)
-    if action == "look" and picture:
+    if give:
         out.append(Image(data=picture, format="jpeg"))
     return out

@@ -412,10 +412,11 @@ screenshots for them or describe the page. For one page's text with no steps, `w
 
 - **What you get back:** the title, the page's boxes, and up to 4,000 characters of text. `read`
   gives 8,000 at a time: go on with `offset`, or jump with `target` (words to find). After a step on
-  the same page you get only the new text. `look` alone shows you the picture, so save it for when
-  the text isn't enough.
+  the same page you get only the new text. `click`, `type`, `key`, `scroll` and `back` also show you
+  the picture unless it looks the same as your last one, so don't `look` after them. After `open` or
+  `read`, `look` only when the text isn't enough.
 - **Pointing:** `target` is the words on the link or button, or a box's label. If it isn't
-  found, `look` and use `x` and `y` from that picture. `enter=true` submits after typing.
+  found, use `x` and `y` from your last picture (`look` if you have none). `enter=true` submits after typing.
 - **Each `open` chooses the browser.** Without `signed_in` it is a private one with no accounts, closed
   after 5 minutes without a step. `signed_in=true` is the user's own browser, only when what
   they asked needs their account: one bot at a time, it ends when they touch the mouse, and

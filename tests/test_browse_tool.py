@@ -52,6 +52,7 @@ def web(monkeypatch):
     monkeypatch.setattr(browse_tools, "signed_caller", lambda bot: SimpleNamespace(bot_id=bot, user_id="ann"))
     monkeypatch.setattr(browse_tools, "_browsers", {})
     monkeypatch.setattr(browse_tools, "_locks", {})
+    monkeypatch.setattr(browse_tools, "_given", {})
 
     async def idle(self):
         await asyncio.Event().wait()
@@ -67,14 +68,19 @@ def web(monkeypatch):
     return start
 
 
-def test_every_step_shows_a_picture_and_only_look_costs_one(web):
-    chat = web(_page(text="Hello\n\n  big   world "), _page(text="Hello\nbig world\nA menu"), _page(text="Hello"))
-    opened, clicked, looked = chat.run(
-        {"action": "open", "url": "https://a.example/"}, {"action": "click", "target": "Menu"}, {"action": "look"})
+def test_every_step_shows_a_picture_and_the_bot_gets_it_after_acting(web):
+    menu = {"picture": base64.b64encode(JPEG + b"menu").decode()}
+    chat = web(_page(text="Hello\n\n  big   world "), _page(text="Hello\nbig world\nA menu", **menu),
+               _page(text="Hello\nbig world\nA menu", **menu), _page(text="Hello", **menu), _page())
+    opened, clicked, again, looked, scrolled = chat.run(
+        {"action": "open", "url": "https://a.example/"}, {"action": "click", "target": "Menu"},
+        {"action": "key", "text": "j"}, {"action": "look"}, {"action": "scroll"})
     assert json.loads(opened[0])["asset_id"] == ASSET and opened[1:] == ["Hello\nbig world"]
-    assert clicked[1:] == ["A menu"]  # only what the click added
+    assert clicked[1] == "A menu" and clicked[2].data == JPEG + b"menu"  # only the text the click added
+    assert len(again) == 1 and "same" in json.loads(again[0])["looks"]
+    assert scrolled[1].data == JPEG
     assert [type(block).__name__ for block in looked] == ["str", "Image"]
-    assert chat.kept == [(JPEG, "vex", "ann")] * 3
+    assert len(chat.kept) == 5 and chat.kept[0] == (JPEG, "vex", "ann")
     assert len(opened[0]) < 200
 
 
