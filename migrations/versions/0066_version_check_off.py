@@ -22,7 +22,7 @@ depends_on = None
 def upgrade() -> None:
     op.execute("""
         UPDATE scheduled_jobs SET enabled = false
-        WHERE job_type = 'HARNESS_VERSION_CHECK' AND enabled
+        WHERE job_type::text = 'HARNESS_VERSION_CHECK' AND enabled
           AND COALESCE(NULLIF(config_json, '')::jsonb ->> 'agent_bot_id', '') = ''
     """)
 
