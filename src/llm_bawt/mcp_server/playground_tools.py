@@ -282,22 +282,25 @@ def _show(data: bytes, result: dict, part: int, *, page: bool = False, notes: tu
             {**result, "notice": " ".join((notice, *notes))}]
 
 
-def _read_upload(user_id: str, asset_id: str, variant: str) -> tuple[bytes, str] | None:
-    """An upload a page shows, or None when it's gone, someone else's or a private bot's."""
+def _read_upload(owners: frozenset[str], asset_id: str, variant: str) -> tuple[bytes, str] | None:
+    """An upload a page shows, or None when it's gone, another person's or a private bot's.
+
+    ``owners``: the page's user and the bots the caller may read; a bot's upload is its own.
+    """
     store = get_media_store()
     try:
         asset = store.stat(asset_id)
-        if asset is None or asset.owner_user_id not in (None, user_id) or not may_read_asset(store, asset_id):
+        if asset is None or (asset.owner_user_id or None) not in owners | {None} or not may_read_asset(store, asset_id):
             return None
         return store.read_variant(asset_id, variant)
     except (LookupError, FileNotFoundError, UnsupportedVariant):
         return None
 
 
-async def _draw(row: dict, source: str, result: dict, part: int, width: int) -> list[Any] | dict:
+async def _draw(row: dict, source: str, bots: frozenset[str], result: dict, part: int, width: int) -> list[Any] | dict:
     """What a page, document or text looks like in the viewer."""
     try:
-        made = await draw_page(row["kind"], source, partial(_read_upload, row["user_id"]), width=width)
+        made = await draw_page(row["kind"], source, partial(_read_upload, bots | {row["user_id"]}), width=width)
         notes = (f"{made.missing} picture(s) on the page couldn't be included.",) if made.missing else ()
         return await asyncio.to_thread(_show, made.data, result, part, page=True, notes=notes)
     except (PictureUnavailable, ValueError) as error:
@@ -317,8 +320,8 @@ def _picture(playground, row: dict, result: dict, part: int) -> list[Any] | dict
 
 
 def _read(caller, artifact_id: str | None, query: str, offset: int, picture: bool = False,
-          part: int = 1) -> dict | list[Any] | tuple[dict, str, dict]:
-    """The answer; or ``(row, source, result)`` of a page whose picture must be drawn."""
+          part: int = 1) -> dict | list[Any] | tuple[dict, str, frozenset[str], dict]:
+    """The answer; or ``(row, source, readable bots, result)`` of a page whose picture must be drawn."""
     bots = _readable_bots(caller)
     playground = get_playground()
     if artifact_id is None:
@@ -345,7 +348,7 @@ def _read(caller, artifact_id: str | None, query: str, offset: int, picture: boo
     if picture:
         if (row["size_bytes"] or 0) > MAX_READ_BYTES:
             return {**result, "error": "no_picture", "notice": "This page is too large to draw; read it without picture."}
-        return row, _source(playground, row), result
+        return row, _source(playground, row), bots, result
     text, notice = _text(playground, row)
     end = offset + READ_CHARS
     result.update(text=text[offset:end], total_chars=len(text))
