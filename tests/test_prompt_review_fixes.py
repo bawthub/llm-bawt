@@ -107,7 +107,7 @@ def test_ordinary_delivery_cancel_remains_available(delivery_api):
     client, store, dispatcher = delivery_api
     store.cancel.return_value = replace(store.get("ordinary"), status="CANCELLED")
     assert client.post("/v1/inter-bot-deliveries/ordinary/cancel").status_code == 200
-    store.cancel.assert_called_once_with("ordinary")
+    store.cancel.assert_called_once_with("ordinary", notify=True)
     dispatcher._emit.assert_awaited_once()
 
 
