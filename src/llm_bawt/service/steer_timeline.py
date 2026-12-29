@@ -68,6 +68,10 @@ class SteerTimeline:
             presentations = await asyncio.to_thread(
                 EntityPresentationResolver(self.engine).resolve_many_safe, [author]
             )
+            from .message_sent_times import sent_times
+
+            sent = {} if author.entity_type != "user" else await asyncio.to_thread(
+                sent_times, self.engine, [self.message_id])
             event = {
                 "_type": "steer_message",
                 "bot_id": self.bot_id,
@@ -80,6 +84,7 @@ class SteerTimeline:
                 "interrupt_source_message_id": message["interrupt_source_message_id"],
                 "interrupt_content_offset": message["interrupt_content_offset"],
                 "ts": message["timestamp"],
+                "sent_at": sent.get(self.message_id),
             }
             if not await subscriber.publish_tool_event(self.bot_id, self.user_id, event):
                 log.warning("Could not publish timeline event for steer %s", self.message_id)

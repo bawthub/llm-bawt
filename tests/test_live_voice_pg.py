@@ -14,6 +14,7 @@ from sqlalchemy import text
 
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
 from llm_bawt.calls import live_voice, live_voices
+from llm_bawt.delivery import live_call_hold
 from llm_bawt.memory.client import get_memory_client
 from llm_bawt.models.message import Message
 from llm_bawt.runtime_settings import RuntimeSettingsStore
@@ -82,8 +83,20 @@ def test_one_call_can_ask_for_narrator_without_the_setting(env):
 
 
 def test_every_route_needs_the_service_bearer(env):
-    for path in ("start", "lines", "usage"):
+    for path in ("start", "lines", "usage", "hold"):
         assert env.client.post(f"{URL}/{path}", json={}, headers={"Authorization": "Bearer no"}).status_code == 401
+
+
+def test_a_call_holds_its_bot_and_wakes_the_queue_when_it_lets_go(env, monkeypatch):
+    """TASK-4807"""
+    woken = []
+    monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(dispatcher=SimpleNamespace(wake=woken.append)))
+    ask = {"bot_id": f" {BOT.upper()} ", "call_id": "call-1"}
+    assert env.client.post(f"{URL}/hold", json={**ask, "seconds": 60}).json() == {"held": True}
+    assert live_call_hold.held(BOT) and woken == []
+    assert env.client.post(f"{URL}/hold", json={**ask, "seconds": 0}).json() == {"held": False}
+    assert not live_call_hold.held(BOT) and woken == [BOT]
+    assert env.client.post(f"{URL}/hold", json={**ask, "seconds": 9999}).status_code == 422
 
 
 def test_the_bots_setting_says_what_narrator_may_answer(env):

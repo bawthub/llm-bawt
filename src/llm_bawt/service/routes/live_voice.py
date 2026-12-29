@@ -10,6 +10,8 @@ The rest are for the voice backend, service bearer only:
   the bot isn't set up for it and the call didn't ask with ``narrator: true``.
 * ``POST /v1/internal/live-voice/lines``: keep one line no turn saved.
 * ``POST /v1/internal/live-voice/usage``: the call's running time, charged.
+* ``POST /v1/internal/live-voice/hold``: any call, live model or not: keep new
+  work from other bots back while the caller talks or waits for an answer.
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from llm_bawt.calls import handover, live_voice, live_voices
+from llm_bawt.delivery import live_call_hold
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.service.dependencies import get_service, require_known_bot
 from llm_bawt.service.usage.live_voice import ACCESS_PATH, USD_PER_MINUTE, charge_call
@@ -88,6 +91,12 @@ class CallUsage(BaseModel):
     started_at: float = Field(gt=0, allow_inf_nan=False)
 
 
+class CallHold(BaseModel):
+    bot_id: str = Field(min_length=1, max_length=128)
+    call_id: str = Field(min_length=1, max_length=64)
+    seconds: float = Field(ge=0, le=live_call_hold.MAX_SECONDS, allow_inf_nan=False)  # 0 lets go
+
+
 async def _checked(scope: CallScope) -> dict:
     """The scope as arguments, once its bot is known and its thread is the caller's."""
     from .sessions import _owned_session_or_404
@@ -135,3 +144,13 @@ async def report_usage(request: Request):
     facts = {**usage.model_dump(), "bot_id": usage.bot_id.strip().lower()}
     cost = await run_in_threadpool(lambda: charge_call(engine, **facts))
     return {"cost_usd": None if cost is None else float(cost)}
+
+
+@router.post("/hold")
+async def hold_deliveries(request: Request):
+    body = await read_body(request, CallHold)
+    bot_id = body.bot_id.strip().lower()
+    free = live_call_hold.hold(bot_id, body.call_id, body.seconds)
+    if free:
+        get_service().dispatcher.wake(bot_id)
+    return {"held": not free}

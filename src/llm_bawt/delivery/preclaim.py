@@ -310,12 +310,16 @@ def load_steer_jumper(conn, held_head, config):
     fence (review DESIGN r1 B1). That fence still holds for the author's other
     earlier rows (a reset, a scheduled prompt, a delayed steer), and no row
     passes while a steer or an unaccepted dispatch is in flight, so one pass
-    happens at a time.
+    happens at a time. While the user is on a live call only their own rows
+    may pass (TASK-4807).
     """
+    from .live_call_hold import held
+
+    users_only = "AND d.author_entity_type='user'" if held(held_head["target_bot_id"]) else ""
     candidate = conn.execute(text(f"""
         SELECT d.* FROM inter_bot_deliveries d
         WHERE d.target_bot_id=:target AND d.lane='normal' AND d.status='QUEUED'
-          AND d.ordinal > :ordinal AND d.available_at <= CURRENT_TIMESTAMP
+          AND d.ordinal > :ordinal AND d.available_at <= CURRENT_TIMESTAMP {users_only}
           AND COALESCE(d.session_policy, 'continue') = 'continue'
           AND d.metadata_json->'prompt_schedule' IS NULL
           AND COALESCE(d.payload_json->>'prefer_steer', 'true') <> 'false'
@@ -374,11 +378,11 @@ def load_steer_jumper(conn, held_head, config):
 WAITING_FOR_TURN_END = "Waiting for the target's running turn to end"
 
 
-def mark_waiting_for_turn_end(conn, head_id: str) -> None:
+def mark_waiting(conn, head_id: str, reason: str) -> None:
     conn.execute(text("""
         UPDATE inter_bot_deliveries SET last_error=:reason, updated_at=CURRENT_TIMESTAMP
         WHERE id=:id AND status='QUEUED' AND last_error IS DISTINCT FROM :reason
-    """), {"id": head_id, "reason": WAITING_FOR_TURN_END})
+    """), {"id": head_id, "reason": reason})
 
 
 def _lock_delivery(conn, delivery_id):

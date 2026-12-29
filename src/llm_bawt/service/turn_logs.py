@@ -38,6 +38,7 @@ from ..delivery.turn_admission import (
     reserve_turn,
 )
 from ..utils.bot_lock import lock_target
+from ..utils.commit_wake import notify_in_transaction
 from ..delivery.turn_gates import GateActor, gate_blocks, pin_member_request
 from ..statuses import TURN_RUNNING
 
@@ -363,6 +364,7 @@ class TurnLogStore(DatabaseStore):
             row.agent_steer_caps = steer_caps  # TASK-1243: None = recorded before caps existed
             session.add(row)
             pin_member_request(session.connection(), turn_id, request_id, steer_caps)  # TASK-1233 test_Z (a)
+            notify_in_transaction(session.connection())  # a waiting message may now steer into this run
             session.commit()
 
     def record_command_sending(self, *, turn_id: str, request_id: str, follower_lease) -> None:

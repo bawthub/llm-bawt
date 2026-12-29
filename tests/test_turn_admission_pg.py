@@ -663,7 +663,8 @@ def test_voice_receipt_and_claim_fail_closed_for_unsafe_targets(rig, case):
     if case == "ambiguous":
         _open(turns, rig.bot)
     _, decision = _voice_send(rig, queue, voice_input=True, session_id=selected)
-    assert decision.receipt()["steer_capable"] is False
+    # TASK-4807: a run still starting may take them; until it is ready the claim waits.
+    assert decision.receipt()["steer_capable"] is (case == "unready")
     assert decision.receipt()["busy"] is (case != "idle")
     claimed = deliveries.claim_next(rig.bot, claim_owner="voice-worker", steer_capable=True)
     if case == "idle":
@@ -683,17 +684,31 @@ def test_voice_receipt_without_steer_stays_its_own_turn_when_target_readies(rig)
     # that becomes steer-ready before the claim must not convert it to a steer.
     turns, deliveries, queue = _voice_queue(rig)
     with rig.engine.begin() as conn:
-        conn.execute(sa_text("UPDATE turn_logs SET agent_request_id=NULL WHERE id=:id"), {"id": rig.turn_id})
+        conn.execute(sa_text("UPDATE turn_logs SET agent_steer_caps='' WHERE id=:id"), {"id": rig.turn_id})
     _, decision = _voice_send(rig, queue, voice_input=True, session_id=rig.session_id)
     assert decision.receipt()["busy"] is True and decision.receipt()["steer_capable"] is False
     with rig.engine.begin() as conn:
-        conn.execute(sa_text("UPDATE turn_logs SET agent_request_id='req-active' WHERE id=:id"), {"id": rig.turn_id})
+        conn.execute(sa_text("UPDATE turn_logs SET agent_steer_caps='next' WHERE id=:id"), {"id": rig.turn_id})
     assert deliveries.claim_next(rig.bot, claim_owner="voice-worker", steer_capable=True) is None
     assert deliveries.get(decision.delivery_id).delivery_mode != "steer"
     with rig.engine.begin() as conn:
         conn.execute(sa_text("UPDATE turn_logs SET status='ok',ended_at=now() WHERE bot_id=:bot"), {"bot": rig.bot})
     claimed = deliveries.claim_next(rig.bot, claim_owner="voice-fallback", steer_capable=True)
     assert claimed.id == decision.delivery_id and claimed.delivery_mode == "turn"
+
+
+@pytest.mark.integration
+def test_words_said_as_a_run_starts_join_it_once_it_is_ready(rig):
+    """TASK-4807"""
+    _, deliveries, queue = _voice_queue(rig)
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET agent_request_id=NULL WHERE id=:id"), {"id": rig.turn_id})
+    _, decision = _voice_send(rig, queue, voice_input=True, session_id=rig.session_id)
+    assert deliveries.claim_next(rig.bot, claim_owner="voice-worker", steer_capable=True) is None
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET agent_request_id='req-active' WHERE id=:id"), {"id": rig.turn_id})
+    claimed = deliveries.claim_next(rig.bot, claim_owner="voice-worker", steer_capable=True)
+    assert claimed.id == decision.delivery_id and claimed.target_turn_id == rig.turn_id
 
 
 @pytest.mark.integration
