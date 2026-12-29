@@ -311,6 +311,12 @@ but not their parent's notice-decision marker; this feature creates no retries.
 A delivery the server already resent with a restart retry sends no notice of
 its own (stamped `restart_retried`); the retry sends one if it fails.
 
+A turn an ops job's quiesce stopped isn't a failure while its bot will be
+resumed. The messages that turn had started on, batched ones included, wait for
+the job and its `OPS_RESUME`, then settle silently (stamped `resumed`) once the
+bot has it. Their senders are told if the resume fails or never comes, or if the
+turn never started.
+
 Steer acceptance means a message was persisted, not that its work completed.
 The current shared-run lifecycle has no command-specific failure cause. A
 failed shared turn therefore notifies its proven original owning delegation,

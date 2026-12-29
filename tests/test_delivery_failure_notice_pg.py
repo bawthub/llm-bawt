@@ -23,7 +23,7 @@ from llm_bawt.delivery.failure_notice import PROMPT_KEY
 from llm_bawt.task_turn_context import TaskTurnContext
 from tests.bot_tag_fixtures import PRIVATE_MODES, clear_tags, make_private
 from tests.delivery_support import fail_queued
-from tests.support.gates import gated  # noqa: F401 -- shared fixture
+from tests.support.gates import _activate, _spec, gated  # noqa: F401 -- shared fixture
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
 SECRET = "private-secret-do-not-forward"
@@ -638,6 +638,116 @@ def test_a_sender_cannot_mark_its_own_message_as_carried(notices):
     source, _ = _send(notices, metadata={"batch_carried_by": other.id})
     assert fail_queued(notices.deliveries, source.id, "failure")
     assert len(notices.pump.run_pass().notified) == 1
+
+
+def _sql(ctx, statement, **params):
+    with ctx.store.engine.begin() as conn:
+        return conn.execute(text(statement), params)
+
+
+def _quiesced_batch(notices, *, started=True, held=True):
+    """Two senders' messages ride one turn, which an ops job's quiesce ends: (head, rider, job id)."""
+    from llm_bawt.delivery.retry import fail_claim_with_restart_retry
+    from llm_bawt.delivery.turn_gates import GateScope
+    from llm_bawt.runtime_settings import RuntimeSettingsStore
+
+    RuntimeSettingsStore(notices.store.config).set_value("bot", notices.target, "inbox_batch", True)
+    head, _ = _send(notices)
+    rider, _ = _send(notices, caller=_origin(notices, notices.bot()))
+    claim = _claim(notices, head)
+    assert notices.deliveries.mark_transport_accepted(claim.id, claim.claim_token)
+    _sql(notices, "UPDATE turn_logs SET status='streaming' WHERE id=:t", t=claim.turn_id)
+    if started:
+        _sql(notices, "INSERT INTO delivery_events (delivery_id, attempt_no, kind) VALUES (:d, 1, 'STARTED')"
+                      " ON CONFLICT DO NOTHING", d=head.id)
+    job = notices.owner()
+    _sql(notices, """
+        INSERT INTO ops_jobs (id, operation_slug, operation_version, operation_script_hash, args_json,
+            display_args_json, state, submitted_at, dispatched_at, idempotency_key, retry_count)
+        VALUES (:j, 'demo.restart', 1, 'h', '{}', '{}', 'running', now(), now(), :j, 0)""", j=job)
+    _activate(notices.store, _spec(job, GateScope.for_bots(notices.target)))
+    assert _sql(notices, """
+        UPDATE gate_members SET disposition='running', control_state=:state WHERE turn_id=:t
+    """, t=claim.turn_id, state="cancelled" if held else "not_needed").rowcount == 1
+    _end(notices, claim.turn_id, status="aborted", error="")
+    _sql(notices, "UPDATE turn_logs SET request_json=:audit WHERE id=:t", t=claim.turn_id,
+         audit=json.dumps({"abort_request": {"source": "quiesce_abort", "outcome": "cancelled"}}))
+    failed, child = fail_claim_with_restart_retry(
+        notices.deliveries, claim, claim.claim_token, "target turn ended unsuccessfully")
+    assert (failed.status, child, _row(notices, rider.id)["status"]) == ("FAILED", None, "FAILED")
+    return head, rider, job
+
+
+def _job_ends(notices, job, state="succeeded", *, ago="0 hours"):
+    _sql(notices, "UPDATE ops_jobs SET state=:s, finished_at=now() - CAST(:ago AS interval) WHERE id=:j",
+         s=state, j=job, ago=ago)
+
+
+def _resume_mark(notices, job, *, delivery_id=None):
+    bot, kind = (notices.target, "resume") if delivery_id else ("*", "done")
+    _sql(notices, "INSERT INTO ops_resume_notices (job_id, bot_id, kind, delivery_id) VALUES (:j, :b, :k, :d)",
+         j=job, b=bot, k=kind, d=delivery_id)
+
+
+def _notified_of(notices):
+    return {_row(notices, notice.id)["metadata_json"]["failed_delivery_id"]
+            for notice in notices.pump.run_pass().notified}
+
+
+@pytest.mark.parametrize("ends", ["read", "failed", "cancelled"])
+def test_a_turn_a_quiesce_ended_is_decided_by_its_resume(notices, ends):
+    """TASK-4706: every message in a turn a restart stopped told its sender it had failed."""
+    head, rider, job = _quiesced_batch(notices)
+    assert _notified_of(notices) == set()  # the job is still running
+    _job_ends(notices, job)
+    assert _notified_of(notices) == set()  # its resume isn't sent yet
+    _sql(notices, "UPDATE system_gates SET released_at=now() WHERE owner_id=:j", j=job)
+    note, _ = notices.deliveries.enqueue(
+        sender_bot_id=SYSTEM_BOT_ID, target_bot_id=notices.target, message="resume",
+        payload={"bot_id": notices.target, "user": "worker-owner", "stream": True,
+                 "messages": [{"role": "user", "content": "resume"}]}, message_kind="OPS_RESUME")
+    _resume_mark(notices, job, delivery_id=note.id)
+    _resume_mark(notices, job)
+    assert _notified_of(notices) == set()  # sent, not read
+    assert _decision(notices, rider.id) is None
+
+    if ends == "read":
+        claim = _claim(notices, note)
+        assert notices.deliveries.mark_transport_accepted(claim.id, claim.claim_token)
+        assert _notified_of(notices) == set()
+        assert _decision(notices, head.id)["outcome"] == _decision(notices, rider.id)["outcome"] == "resumed"
+    else:
+        if ends == "failed":
+            assert fail_queued(notices.deliveries, note.id, "model offline")
+        else:
+            assert notices.deliveries.cancel(note.id).status == "CANCELLED"
+        assert _notified_of(notices) == {head.id, rider.id}
+    assert _notified_of(notices) == set()
+
+
+@pytest.mark.parametrize("state, ago, done, told", [
+    ("succeeded", "0 hours", True, False),  # its receipt woke the bot, or nothing was left to do
+    ("failed", "0 hours", True, True),      # the target may be down: nobody is resumed
+    ("succeeded", "7 hours", False, True),  # too old for a resume to still come
+])
+def test_a_quiesced_turn_without_a_resume_note(notices, state, ago, done, told):
+    head, rider, job = _quiesced_batch(notices)
+    _job_ends(notices, job, state, ago=ago)
+    if done:
+        _resume_mark(notices, job)
+    assert _notified_of(notices) == ({head.id, rider.id} if told else set())
+
+
+@pytest.mark.parametrize("case", [{"started": False}, {"held": False}])
+def test_a_quiesce_excuses_only_a_turn_it_stopped_and_the_bot_had_read(notices, case):
+    head, rider, job = _quiesced_batch(notices, **case)
+    _job_ends(notices, job)
+    _resume_mark(notices, job)
+    sent = notices.pump.run_pass().notified
+    named = {_row(notices, n.id)["metadata_json"]["failed_delivery_id"]: _row(notices, n.id)["metadata_json"]
+             for n in sent}
+    assert set(named) == {head.id, rider.id}
+    assert named[rider.id]["failed_turn_id"] == head.turn_id  # the turn it rode, not its own unused one
 
 
 @pytest.mark.parametrize("deferred", [False, True])

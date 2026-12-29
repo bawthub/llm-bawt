@@ -66,13 +66,19 @@ _DUE = """
     ORDER BY j.finished_at, j.id LIMIT :limit
 """
 
-# One row per held bot: its latest ack across every generation of the job.
 # Held means the job actually stopped that turn: its control ask was sent
 # (steering/cancelled), the bot acked "stopping", or the holdout abort
 # stopped it (TASK-3045). A turn that ended on its
 # own (not_needed), the job caller's own turn (self) and an unstarted turn the
 # hold requeued (revoked_unstarted: it gets its work back) are not held.
-_HELD = """
+_HELD_MEMBER = """m.disposition <> 'revoked_unstarted' AND m.control_state <> 'self'
+      AND (m.control_state IN ('steering', 'cancelled') OR m.ack_status = 'stopping'
+           OR EXISTS (SELECT 1 FROM gate_escalations e WHERE e.gate_id = m.gate_id
+                      AND e.kind = 'quiesce_abort' AND e.subject = CAST(m.id AS TEXT)
+                      AND e.outcome LIKE 'aborted%'))"""
+
+# One row per held bot: its latest ack across every generation of the job.
+_HELD = f"""
     SELECT DISTINCT ON (m.bot_id) m.bot_id, m.ack_status, m.ack_note, t.user_id,
            (SELECT e.outcome FROM gate_escalations e WHERE e.gate_id = m.gate_id
               AND e.kind = 'quiesce_abort' AND e.subject = CAST(m.id AS TEXT)
@@ -80,13 +86,46 @@ _HELD = """
     FROM system_gates g JOIN gate_members m ON m.gate_id = g.id
     LEFT JOIN turn_logs t ON t.id = m.turn_id
     WHERE g.owner_kind = 'job' AND g.owner_id = :job
-      AND m.disposition <> 'revoked_unstarted' AND m.control_state <> 'self'
-      AND (m.control_state IN ('steering', 'cancelled') OR m.ack_status = 'stopping'
-           OR EXISTS (SELECT 1 FROM gate_escalations e WHERE e.gate_id = m.gate_id
-                      AND e.kind = 'quiesce_abort' AND e.subject = CAST(m.id AS TEXT)
-                      AND e.outcome LIKE 'aborted%'))
+      AND {_HELD_MEMBER}
     ORDER BY m.bot_id, m.acked_at DESC NULLS LAST, m.id DESC
 """
+
+_TERMINAL_SQL = ", ".join(f"'{state}'" for state in sorted(JOB_TERMINAL_STATES))
+
+
+def resume_of_turn(turn: str) -> str:
+    """SQL: how the quiesce that held turn ``turn`` (a SQL expression) left its bot.
+
+    One ``resume`` column, no row for a turn no quiesce job ever held:
+
+    * ``waiting``: the job is still open, or its resume isn't sent or read yet.
+    * ``resumed``: the bot picks its session up again. It got the note, the
+      job's receipt woke it, or it had said nothing was left.
+    * ``none``: nothing brings this turn's work back.
+
+    Until the job ends every member counts, because the marks that make a turn
+    held are written just after the turn's own ending.
+    """
+    return f"""
+        SELECT CASE
+            WHEN j.state NOT IN ({_TERMINAL_SQL}) THEN 'waiting'
+            WHEN ({_HELD_MEMBER}) IS NOT TRUE THEN 'none'
+            WHEN o.status='DELIVERED' OR o.transport_accepted_at IS NOT NULL THEN 'resumed'
+            WHEN o.status IN ('QUEUED','STEERING','DISPATCHING') THEN 'waiting'
+            WHEN n.job_id IS NOT NULL THEN 'none'
+            WHEN dn.job_id IS NULL THEN CASE
+                WHEN j.finished_at > now() - make_interval(secs => {RECENT_SECONDS}) THEN 'waiting'
+                ELSE 'none' END
+            WHEN j.state='{JOB_SUCCEEDED}' OR j.dispatched_at IS NULL THEN 'resumed'
+            ELSE 'none' END AS resume
+        FROM gate_members m
+        JOIN system_gates g ON g.id=m.gate_id AND g.owner_kind='job'
+        JOIN ops_jobs j ON j.id=g.owner_id
+        LEFT JOIN ops_resume_notices n ON n.job_id=j.id AND n.bot_id=m.bot_id AND n.kind='resume'
+        LEFT JOIN inter_bot_deliveries o ON o.id=n.delivery_id
+        LEFT JOIN ops_resume_notices dn ON dn.job_id=j.id AND dn.bot_id='{DONE_BOT}' AND dn.kind='done'
+        WHERE m.turn_id={turn}
+        ORDER BY m.id DESC LIMIT 1"""
 
 
 def resumable(job) -> bool:
@@ -228,4 +267,5 @@ class QuiesceResumeSender:
             ), {"job": job_id, "bot": bot_id, "kind": kind, "delivery": delivery_id})
 
 
-__all__ = ["COORDINATOR_CAPABILITY_SETTING", "QuiesceResumeSender", "RECENT_SECONDS", "resumable"]
+__all__ = ["COORDINATOR_CAPABILITY_SETTING", "QuiesceResumeSender", "RECENT_SECONDS", "resumable",
+           "resume_of_turn"]

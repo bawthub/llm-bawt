@@ -25,6 +25,8 @@ from .notice import NoticePump, PassResult, send_system_notice
 from .record import DeliveryRecord
 from .failure import DECISION, NOTICE_KEY_PREFIX, NOTICE_KIND, ORIGIN, FailureOrigin, failure_code
 from ..memory.postgresql import _sanitize_table_name
+from ..ops.quiesce import ABORT_MARKER
+from ..ops.resume_sender import resume_of_turn
 from ..task_refs import task_ref
 from ..utils.db import prefer_indexes
 
@@ -53,6 +55,20 @@ _CARRIER = """
           AND k.metadata_json->'batch_carried_ids' ? d.id) c ON true
     LEFT JOIN turn_logs ct ON ct.id=c.turn_id
 """
+# TASK-4706: a quiesce ends the turn a message was read in, then the bot is
+# resumed in the same session, so nothing failed. ``h.resume`` says where that
+# stands for the turn the message rode (see ``resume_of_turn``). It counts only
+# with STARTED evidence for that turn: a message the bot never read is lost
+# with it. A steer's failure is its own send's, never its target turn's.
+_RIDES = """CASE COALESCE(c.delivery_mode, d.delivery_mode)
+        WHEN 'turn' THEN COALESCE(c.turn_id, d.turn_id)
+        WHEN 'batched' THEN CASE WHEN c.id IS NULL THEN d.target_turn_id ELSE c.target_turn_id END END"""
+_HEAD = """CASE WHEN c.id IS NULL THEN COALESCE(d.batch_head_id, d.id)
+        ELSE COALESCE(c.batch_head_id, c.id) END"""
+_RESUME = f"""
+    LEFT JOIN LATERAL ({resume_of_turn(_RIDES)}) h ON EXISTS (
+        SELECT 1 FROM delivery_events se WHERE se.kind='STARTED' AND se.delivery_id={_HEAD})
+"""
 # Fixed SQL identifiers only; caller-shaped values remain bound parameters.
 # A row whose restart retry is undecided waits for that decision, unless the
 # retry already errored and is backing off (TASK-3758).
@@ -68,6 +84,7 @@ _PENDING = f"""
         ELSE d.status='FAILED' AND (c.status='CANCELLED' OR ({_failed("c", "ct")}
              AND NOT (c.metadata_json ? 'restart_retry_pending'
                       AND NOT (c.metadata_json ? 'restart_retry_deferred_until')))) END
+    AND h.resume IS DISTINCT FROM 'waiting'
 """
 _SENDER_ALLOWED, _SENDER_PARAMS = sql_allowed(
     "d.sender_bot_id", {BehaviorTag.PRIVATE}, prefix="failure_sender")
@@ -122,7 +139,7 @@ _SETTLE_BATCH = 500
 
 # Never select the request message, payload or response/tool body.
 _SELECT = f"""
-    SELECT d.id, c.id AS carrier_id, d.sender_bot_id, d.target_bot_id, d.author_entity_type,
+    SELECT d.id, c.id AS carrier_id, h.resume, d.sender_bot_id, d.target_bot_id, d.author_entity_type,
            d.author_entity_id, d.sender_turn_id, d.turn_id, d.target_turn_id,
            d.user_message_id, d.delivery_mode, d.status, d.metadata_json,
            d.task_id, d.project_id, d.last_error, d.payload_json->>'user' AS delivery_user,
@@ -131,9 +148,9 @@ _SELECT = f"""
            t.trigger_message_id AS execution_trigger_id, t.ended_at AS execution_ended_at,
            t.error_text AS execution_error, t.request_json AS execution_request
     FROM inter_bot_deliveries d
-    LEFT JOIN turn_logs t ON t.id=CASE WHEN d.delivery_mode='steer'
+    LEFT JOIN turn_logs t ON t.id=CASE WHEN d.delivery_mode IN ('steer','batched')
                                      THEN d.target_turn_id ELSE d.turn_id END
-    {_CARRIER}
+    {_CARRIER} {_RESUME}
 """
 _SAFE_DELIVERY = re.compile(r"delivery-[0-9a-f]{32}\Z")
 
@@ -148,7 +165,7 @@ class FailureNoticePump(NoticePump):
             candidates = conn.execute(sa_text(f"""
                 SELECT d.id, d.sender_bot_id, d.target_bot_id FROM inter_bot_deliveries d
                 LEFT JOIN turn_logs t ON t.id=d.turn_id
-                {_CARRIER}
+                {_CARRIER} {_RESUME}
                 WHERE {_PENDING} AND {_ALLOWED} AND d.id <> ALL(:waiting)
                 ORDER BY d.updated_at, d.ordinal LIMIT :limit
             """), {**_PARAMS, "waiting": self.backing_off(), "limit": self.batch_size}).mappings().all()
@@ -189,6 +206,9 @@ class FailureNoticePump(NoticePump):
             origin = FailureOrigin.from_row(row)
             if origin is None or not self._owned_origin(conn, origin) or self._user_stopped(failed):
                 self._stamp(conn, row["id"], "ineligible")
+                return True
+            if row["resume"] == "resumed":
+                self._stamp(conn, row["id"], "resumed")
                 return True
             # A shared turn's terminal state does not confer failure on every
             # accepted steer. FAILED here is this delivery's own send failure.
@@ -263,7 +283,9 @@ class FailureNoticePump(NoticePump):
             request = None
         # Any explicit abort request is conservative Stop evidence; do not turn
         # it into a failure/restart request, regardless of final status spelling.
-        return isinstance(request, dict) and bool(request.get("abort_request"))
+        # Only a quiesce's own abort is nobody's Stop: its resume decides.
+        audit = request.get("abort_request") if isinstance(request, dict) else None
+        return bool(audit) and not (isinstance(audit, dict) and audit.get("source") == ABORT_MARKER)
 
     @staticmethod
     def _variables(row, failed, origin):
@@ -283,7 +305,7 @@ class FailureNoticePump(NoticePump):
             # Stable fallback identity remains inspectable even before a turn
             # was reserved. A steer has only a shared target, not a failed
             # command-specific turn, and is explicitly labelled unattributed.
-            "failed_turn_id": (failed.get("target_turn_id") or "unavailable") if failed["delivery_mode"] == "steer" else failed["turn_id"],
+            "failed_turn_id": (failed.get("target_turn_id") or "unavailable") if failed["delivery_mode"] in ("steer", "batched") else failed["turn_id"],
             "initiating_turn_id": origin.turn_id,
             "delivery_status": failed["status"],
             "turn_status": failed["execution_status"] if owns_turn else "unattributed",
