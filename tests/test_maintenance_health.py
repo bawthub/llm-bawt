@@ -245,13 +245,14 @@ def test_raw_error_text_never_reaches_reason_or_log(caplog):
 def test_unset_utility_model_needs_attention_but_is_not_a_failure(monkeypatch):
     from fastapi import HTTPException
     from llm_bawt.service import utility_completion as uc
+    from llm_bawt.service.schemas import RawCompletionRequest
 
     health = MaintenanceHealth()
     monkeypatch.setattr(mh, "_registry", health)
     monkeypatch.setattr(uc, "get_service", lambda: SimpleNamespace(config=SimpleNamespace()))
     monkeypatch.setattr("llm_bawt.runtime_settings.resolve_job_model", lambda *_a, **_k: None)
     with pytest.raises(HTTPException):
-        uc.complete_utility(SimpleNamespace(model=None))
+        uc.complete_utility(RawCompletionRequest(prompt="hello"))
     assert _only(health) == [{
         "name": "utility_completion", "status": "degraded",
         "reason": "not configured (maintenance_model is not set); off until a model is set. "

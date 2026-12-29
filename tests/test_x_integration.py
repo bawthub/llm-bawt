@@ -15,27 +15,12 @@ from llm_bawt.providers.registry import get_adapter
 from llm_bawt.providers.x import XAdapter
 from llm_bawt.service.routes import providers as routes
 from llm_bawt.service.routes.service_auth import require_service_token
+from tests.support.stores import settings_store
 
 
 @pytest.fixture
 def store(monkeypatch):
-    class MemorySettings:
-        engine = object()
-        values = {}
-
-        def get_scope_settings(self, *_args):
-            return dict(self.values)
-
-        def get_value(self, _scope, _id, key, **_):
-            return self.values.get(key)
-
-        def set_value(self, _scope, _id, key, value):
-            self.values[key] = value
-
-        def delete_value(self, _scope, _id, key):
-            return self.values.pop(key, None) is not None
-
-    settings = MemorySettings()
+    settings = settings_store()
     monkeypatch.setattr("llm_bawt.providers.base.RuntimeSettingsStore", lambda _: settings)
     from cryptography.fernet import Fernet
     monkeypatch.setattr(crypto, "_get_fernet", lambda: fernet)
@@ -60,7 +45,7 @@ def test_connect_route_encrypts_and_disconnect_removes_token(monkeypatch, store)
     result = client.post("/v1/providers/x/connect/api-key", json={"api_key": secret})
     assert result.status_code == 200
     assert secret not in result.text
-    raw = store.values["provider_connection:x"]
+    raw = store.get_value("global", "*", "provider_connection:x")
     assert crypto.is_encrypted(raw["secret_enc"])
     assert secret not in str(raw)
     assert CredentialStore(config).load("x").secret == {"api_key": secret}
@@ -99,7 +84,7 @@ def test_bad_reconnect_preserves_existing_token(monkeypatch, store):
 def test_probe_rejects_malformed_success(monkeypatch, store, payload):
     monkeypatch.setattr(x_api.httpx, "get", lambda *a, **kw: httpx.Response(200, json=payload))
     assert not XAdapter(SimpleNamespace()).set_api_key("token").ok
-    assert store.values == {}
+    assert store.get_scope_settings("global", "*") == {}
 
 
 def test_timeout_is_sanitized(monkeypatch):
