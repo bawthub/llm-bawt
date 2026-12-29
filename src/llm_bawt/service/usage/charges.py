@@ -62,8 +62,11 @@ def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
             WHERE l.turn_created_at >= :start AND l.turn_created_at < :end
               AND (l.source = :maint
                    OR l.source = :chat AND NOT EXISTS (SELECT 1 FROM turn_logs t WHERE t.id = l.turn_id))
-        ), matched AS (
-            SELECT DISTINCT ON (r.turn_id) r.turn_id, u.caller
+        ), candidates AS (
+            SELECT r.turn_id, u.id, u.caller,
+                   row_number() OVER (PARTITION BY r.turn_id
+                                      ORDER BY abs(extract(epoch FROM u.created_at - r.turn_created_at)), u.id) AS nearest,
+                   min(u.caller) OVER (PARTITION BY r.turn_id) = max(u.caller) OVER (PARTITION BY r.turn_id) AS one_job
             FROM rows r JOIN utility_usage u
               ON u.model = (r.facts ->> 'model') || '@' || r.access_path_key
              AND u.input_tokens::text = r.facts ->> 'input_tokens'
@@ -72,7 +75,9 @@ def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
              AND u.created_at BETWEEN r.turn_created_at - interval '2 seconds' AND r.turn_created_at + interval '10 seconds'
             WHERE NOT r.facts ? 'job' AND NOT u.estimated
               AND u.created_at >= :start - interval '2 seconds' AND u.created_at < :end + interval '10 seconds'
-            ORDER BY r.turn_id, abs(extract(epoch FROM u.created_at - r.turn_created_at))
+        ), matched AS (  -- a call several charges point at says nothing sure about any of them
+            SELECT min(turn_id) AS turn_id, min(caller) AS caller FROM candidates
+            WHERE nearest = 1 AND one_job GROUP BY id HAVING count(*) = 1
         )
         SELECT r.access_path_key AS path, r.background, r.facts ->> 'model' AS model, r.facts ->> 'bot_id' AS bot_id,
                COALESCE(r.facts ->> 'job', r.facts ->> 'kind', m.caller,

@@ -128,6 +128,34 @@ def test_background_work_is_listed_by_job_and_still_adds_up(conn):
         "pictures": 0.16, None: 0.96}
 
 
+def test_an_older_charge_that_could_be_two_jobs_names_none(conn):
+    def pair(entry, tokens, at):
+        charge_ledger_entry(conn, entry_id=entry, adapter=get_adapter("openrouter"), path="openrouter-chat",
+                            created_at=at, cost=Decimal("0.01"), source=SOURCE_MAINTENANCE,
+                            usage_json=json.dumps({"model": "m", "input_tokens": tokens, "cache_read_tokens": 0,
+                                                   "output_tokens": 7}))
+
+    def used(caller, tokens, at):
+        conn.execute(text("INSERT INTO utility_usage (created_at, caller, model, input_tokens, output_tokens, estimated,"
+                          " elapsed_ms, outcome) VALUES (:at, :caller, 'm@openrouter-chat', :tokens, 7, false, 1, 'ok')"),
+                     {"at": at, "caller": caller, "tokens": tokens})
+
+    soon, late = NOW + timedelta(seconds=2), NOW + timedelta(seconds=40)
+    pair("either-job", 1, NOW)  # two jobs' calls look the same
+    used("title", 1, NOW)
+    used("dreams", 1, soon)
+    pair("first", 2, NOW)  # the second charge's own call was recorded too late to be seen
+    pair("second", 2, soon)
+    used("title", 2, soon)
+    used("dreams", 2, late)
+    pair("sure", 3, NOW)
+    used("recall", 3, soon)
+
+    calls = {row["job"]: row["calls"] for row in charges(conn, start=START, end=END)["background"]}
+
+    assert calls == {None: 3, "looking up past chats": 1}
+
+
 @pytest.mark.parametrize("caller, name", [
     ("task2305_probe", "bot test scripts"), ("task-3470-check", "bot test scripts"), ("robin-4342", "bot test scripts"),
     ("someones-app", "other background work"), ("llm_complete", None), (None, None)])
