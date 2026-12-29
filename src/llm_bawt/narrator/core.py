@@ -59,6 +59,8 @@ PROGRESS_WORDS = 14
 #: While the model fails, a part of the reply this short is read out.
 OWN_WORDS = 28
 _SAID_CHARS = 1500
+#: One turn's conversation with the model may grow to this; then its oldest half goes.
+HISTORY_CHARS = 45_000
 _SENTENCE = re.compile(r"(?s).*(?:(?:(?<!\s\d)(?<!\s\d\d)[.!?]|:(?=\n))[\"')\]*`]*(?=\s)|\n\n)")
 
 #: Code, links, paths, lists, headings and tables are for the eye.
@@ -226,6 +228,11 @@ class Narrator:
                 step.told_at, step.reported = ask.at, step.reported or step.error is not None
             return ask
         self.history = [*ask.messages, {"role": "assistant", "content": line}]
+        sizes = [len(message["content"]) for message in self.history]
+        if sum(sizes) > HISTORY_CHARS:
+            self.history = self.history[oldest_kept(sizes, HISTORY_CHARS // 2):]
+            while self.history and self.history[0]["role"] != "user":
+                self.history.pop(0)
         self._said = self._said[ask.said:]
         self._heard_due = bool(self._said)
         self._reply = self._reply[ask.reply_chars:]
@@ -326,6 +333,15 @@ class Narrator:
             say = f"SAY: {kind}, {PROGRESS_WORDS} words at most"
         parts.append(say + (". Don't start with " + ", ".join(openers) if openers else ""))
         return "\n".join(parts)
+
+
+def oldest_kept(sizes: list[int], keep: int) -> int:
+    """Where to start so that no more than ``keep`` is left; the last one always is."""
+    total, begin = 0, len(sizes)
+    while begin and (total + sizes[begin - 1] <= keep or begin == len(sizes)):
+        begin -= 1
+        total += sizes[begin]
+    return begin
 
 
 def reply_words(reply: str) -> int:
