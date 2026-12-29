@@ -228,6 +228,9 @@ async def start(bot_id: str, user_id: str, browser: HiddenBrowser | SignedInBrow
                     "url": address if address.startswith(("http://", "https://")) else None,
                     "check": page.get("check")},
         "notification": told,
-        "note": "The user sees the page here in chat and answers the check themselves. End your turn now, saying in one "
-                "line what you are waiting for. You are told when it is over, and the page stays open for you.",
+        "note": "The user sees the page here in chat and answers the check themselves. End your turn now with one "
+                "line on what you will do once the check clears, such as \"Once the check clears, I'll look up the "
+                "order.\" Don't say you are waiting or name the page's controls: your line stays in chat after the "
+                "check is over, and the card shows where it stands. You are told when it is over, and the page stays "
+                "open for you.",
     }
