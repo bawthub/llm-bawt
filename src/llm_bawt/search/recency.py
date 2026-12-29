@@ -45,6 +45,28 @@ _NO_TOPIC = re.compile(
     re.IGNORECASE)
 
 
+_ASKED = re.compile(r"\b(?:past|last)\s+(?:(\d+|few|couple\s+of)\s*)?(hour|hr|h|day|week|month)s?\b", re.IGNORECASE)
+_THIS = re.compile(r"\b(?:today|this\s+(morning|week|month)|latest|breaking)\b", re.IGNORECASE)
+_NEWS = re.compile(r"\b(?:news|headlines?|happen(?:ed|ing|s)?|announce(?:d|ments?)|stories|breaking)\b", re.IGNORECASE)
+
+
+def asked_for(question: str) -> str | None:
+    """The window a question names in its own words, as a letter: "AI news past 24 hours" is ``d``.
+
+    "Today" or "latest" counts only beside a word for news: today's weather isn't in the news.
+    """
+    if span := _ASKED.search(question):
+        count, unit = (span[1] or "1").lower(), span[2].lower()
+        many = int(count) if count.isdigit() else 3
+        length = many * _UNITS.get(unit, 3600)
+        return next((letter for letter in "dwm" if length <= WINDOWS[letter][1].total_seconds()), "y")
+    if (said := _THIS.search(question)) and _NEWS.search(question):
+        if said[1]:
+            return {"morning": "d", "week": "w", "month": "m"}[said[1].lower()]
+        return "w" if said[0].lower() == "latest" else "d"
+    return None
+
+
 def time_range(value: str | None) -> str | None:
     """``day`` or ``d`` as a client's letter; None for no window. Raises ValueError for anything else."""
     wanted = str(value or "").strip().lower()

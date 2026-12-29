@@ -50,7 +50,7 @@ SETTINGS: dict[str, dict[str, tuple[str, ...]]] = {
             "LLM_BAWT_AGENT_ORIGIN", "LLM_BAWT_APP_BASE_URL", "LLM_BAWT_USAGE_CACHE_TTL",
             "LLM_BAWT_HISTORY_RELOAD_TTL_SECONDS", "LLM_BAWT_LOG_DIR", "LLM_BAWT_LOG_PREFIX",
             "LLM_BAWT_MCP_SERVER_URL", "LLM_BAWT_MODEL_CACHE_DIR",
-            "LLM_BAWT_GID", "LLM_BAWT_SEARCH_PROVIDER", "LLM_BAWT_SERVICE_PORT", "LLM_BAWT_STORAGE_BACKEND",
+            "LLM_BAWT_GID", "LLM_BAWT_SERVICE_PORT", "LLM_BAWT_STORAGE_BACKEND",
             "LLM_BAWT_UID", "SERVICE_PORT",
         ),
         "optional integration or access the owner sets up": (

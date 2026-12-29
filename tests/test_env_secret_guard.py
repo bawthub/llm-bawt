@@ -144,7 +144,7 @@ def test_the_guard_scans_the_shipped_files():
     ("GIT_CONFIG_KEY_0", False),
     ("GIT_CONFIG_KEY_TOKEN", True),
     ("ENABLE_TOOL_SEARCH", False),
-    ("LLM_BAWT_SEARCH_PROVIDER", False),
+    ("LLM_BAWT_SEARCH_DEPTH", False),
     ("KEYBOARD_LAYOUT", False),
 ])
 def test_secret_shape(name, shaped):

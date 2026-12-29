@@ -22,9 +22,9 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
 from .base import SearchClient, SearchError, SearchProvider, SearchResult
-from .credentials import reddit_credentials, search_key
 from . import recency
-from .factory import get_search_client, get_search_unavailable_reason, is_search_available
+from .factory import PROVIDERS, get_search_client, get_search_unavailable_reason, is_search_available, usable
+from .settings import note_outcome, search_settings
 
 if TYPE_CHECKING:
     from ..utils.config import Config
@@ -39,28 +39,30 @@ _KEYED_WEB = (SearchProvider.BRAVE, SearchProvider.TAVILY)
 def available_providers(config: "Config") -> list[SearchProvider]:
     """Resolve the set of providers to fan out to, in a stable order.
 
-    Only genuinely-available providers are included (creds + library present).
+    Only the general ones that are switched on, connected and installed.
     DuckDuckGo is appended only when no keyed web provider is available, so it
-    acts as a fallback rather than a redundant second web source.
+    acts as a fallback rather than a redundant second web source. Its switch
+    doesn't stop that: something has to answer.
     """
-    provs: list[SearchProvider] = []
-
-    if search_key(config, SearchProvider.BRAVE) and is_search_available(SearchProvider.BRAVE):
-        provs.append(SearchProvider.BRAVE)
-    if search_key(config, SearchProvider.TAVILY) and is_search_available(SearchProvider.TAVILY):
-        provs.append(SearchProvider.TAVILY)
-
-    if reddit_credentials(config) and is_search_available(SearchProvider.REDDIT):
-        provs.append(SearchProvider.REDDIT)
-
-    has_keyed_web = any(p in _KEYED_WEB for p in provs)
-    if not has_keyed_web and is_search_available(SearchProvider.DUCKDUCKGO):
+    provs = [p for p, about in PROVIDERS.items() if about.credentials and about.general and usable(config, p)]
+    if not any(p in _KEYED_WEB for p in provs) and is_search_available(SearchProvider.DUCKDUCKGO):
         provs.append(SearchProvider.DUCKDUCKGO)
-
     return provs
 
 
-def _dedupe_key(url: str) -> str:
+def news_only(config: "Config") -> list[SearchProvider]:
+    """The usable sources only the deep search asks. X isn't one: it is paid, and asked by its own rule."""
+    return [p for p, about in PROVIDERS.items()
+            if not about.general and p != SearchProvider.X and usable(config, p)]
+
+
+def duckduckgo_on(config: "Config") -> bool:
+    """Whether DuckDuckGo may join in beside other web searches, not just stand in for them."""
+    return (search_settings(config).on(SearchProvider.DUCKDUCKGO.value)
+            and is_search_available(SearchProvider.DUCKDUCKGO))
+
+
+def dedupe_key(url: str) -> str:
     """Normalize a URL for cross-provider dedup (drop trailing slash / fragment)."""
     u = (url or "").strip()
     try:
@@ -126,7 +128,6 @@ async def search_all_detailed(
     *,
     max_results: int = 5,
     providers: list[SearchProvider | str] | None = None,
-    preferred: SearchProvider | None = None,
     time_range: str | None = None,
 ) -> SearchOutcome:
     """Fan ``query`` out to every configured provider in parallel and merge.
@@ -143,8 +144,6 @@ async def search_all_detailed(
             429), DuckDuckGo runs as a fallback: it answers under its own
             name, the failures stay in ``errors`` and ``fallbacks`` records
             what it stood in for.
-        preferred: Without ``providers``, ask only this one instead of every
-            configured provider. DuckDuckGo stands in for it, and says so.
         time_range: ``d``, ``w``, ``m`` or ``y`` asks each provider for news from
             that window instead, drops what is dated outside it and sorts newest
             first, undated last.
@@ -157,9 +156,7 @@ async def search_all_detailed(
     outcome = SearchOutcome()
     if time_range:
         query = recency.news_words(recency.topic_words(query, time_range))
-    if providers is None and preferred is not None:
-        provider_list = [preferred]
-    elif providers is None:
+    if providers is None:
         provider_list = await asyncio.to_thread(available_providers, config)
     else:
         provider_list = []
@@ -190,11 +187,14 @@ async def search_all_detailed(
                 results = await asyncio.to_thread(client.search, query, max_results=max_results)
         except SearchError as e:
             outcome.errors[prov.value] = str(e)
+            await asyncio.to_thread(note_outcome, config, prov.value, str(e))
             return None
         except Exception as e:  # noqa: BLE001 — one provider failing must not sink the rest
             logger.warning("Search provider %s failed (%s)", prov.value, type(e).__name__)
             outcome.errors[prov.value] = f"{prov.value} search failed ({type(e).__name__})."
+            await asyncio.to_thread(note_outcome, config, prov.value, outcome.errors[prov.value])
             return None
+        await asyncio.to_thread(note_outcome, config, prov.value, None)
         # Backfill source in case a client left it unset.
         for r in results:
             if r.source is None:
@@ -207,8 +207,7 @@ async def search_all_detailed(
 
     # Default fan-out only: keyed web providers bench DuckDuckGo, so when all
     # of them fail there'd be no web results at all. Run it as the fallback.
-    web = (*_KEYED_WEB, preferred)
-    failed_web = [p.value for p in provider_list if p in web and p.value in outcome.errors]
+    failed_web = [p.value for p in provider_list if p in _KEYED_WEB and p.value in outcome.errors]
     if (providers is None and failed_web
             and not any(p.value in outcome.providers for p in _KEYED_WEB)
             and SearchProvider.DUCKDUCKGO not in provider_list
@@ -233,7 +232,7 @@ async def search_all_detailed(
             if i >= len(g):
                 continue
             r = g[i]
-            key = _dedupe_key(r.url)
+            key = dedupe_key(r.url)
             if key and key not in seen:
                 seen.add(key)
                 merged.append(r)
@@ -244,9 +243,8 @@ async def search_all_detailed(
     return outcome
 
 
-def search_all(config: "Config", query: str, *, max_results: int,
-               preferred: SearchProvider | None = None, time_range: str | None = None) -> SearchOutcome:
+def search_all(config: "Config", query: str, *, max_results: int, time_range: str | None = None) -> SearchOutcome:
     """:func:`search_all_detailed` for a synchronous caller, on its own loop's thread."""
     with ThreadPoolExecutor(max_workers=1) as pool:
         return pool.submit(asyncio.run, search_all_detailed(
-            config, query, max_results=max_results, preferred=preferred, time_range=time_range)).result()
+            config, query, max_results=max_results, time_range=time_range)).result()

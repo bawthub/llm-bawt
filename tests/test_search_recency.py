@@ -107,7 +107,7 @@ def found(monkeypatch):
 def web_search(**arguments) -> dict:
     from llm_bawt.mcp_server import search_tools
 
-    return asyncio.run(search_tools.web_search("AI news past 24 hours", **arguments))
+    return asyncio.run(search_tools.web_search("AI news past 24 hours", depth="quick", **arguments))
 
 
 def test_a_day_window_drops_older_stories_and_puts_the_newest_first(found):
@@ -148,7 +148,7 @@ def test_the_keyless_search_stands_in_for_a_failed_one(found):
 def test_the_chat_bots_own_search_has_the_same_window(found, arguments, window):
     found.news[SearchProvider.BRAVE] = [story("ancient", 24 * 40), story("fresh", 2), story("undated", None)]
     result = ToolExecutor(user_id="u", config=SimpleNamespace()).execute(
-        ToolCall(name="search", arguments={"query": "AI news today", **arguments}, raw_text=""))
+        ToolCall(name="search", arguments={"query": "AI news today", "depth": "quick", **arguments}, raw_text=""))
 
     assert "fresh.example" in result and "ancient" not in result
     assert "Published: 20" in result and "Published: undated" in result
@@ -158,7 +158,7 @@ def test_the_chat_bots_own_search_has_the_same_window(found, arguments, window):
 def test_the_chat_bots_own_search_says_when_nothing_is_recent(found):
     found.news[SearchProvider.BRAVE] = [story("old", 30)]
     result = ToolExecutor(user_id="u", config=SimpleNamespace()).execute(
-        ToolCall(name="search", arguments={"query": "AI", "type": "news", "time_range": "d"}, raw_text=""))
+        ToolCall(name="search", arguments={"query": "AI", "type": "news", "time_range": "d", "depth": "quick"}, raw_text=""))
     assert "Nothing from the past day" in result and "old.example" not in result
 
 

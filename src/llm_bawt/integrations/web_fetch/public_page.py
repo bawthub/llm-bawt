@@ -11,11 +11,13 @@ from __future__ import annotations
 import ipaddress
 import re
 import zlib
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
 import httpx
 
+from ...search.recency import read_date
 from ...utils.public_http import Deadline, PrivateDestination, PublicIPv4Backend, final_response, public_transport
 from .client import DEFAULT_MAX_CONTENT_CHARS, WebFetchError, _bound_output
 
@@ -66,8 +68,36 @@ def _own_public_address(deadline: Deadline) -> str:
                         "might have been on the home network. Try again in a minute.")
 
 
+@dataclass(frozen=True)
+class PublicPage:
+    url: str
+    text: str
+    title: str = ""
+    #: The page's own publish date as it wrote it, or empty.
+    published: str = ""
+    notes: tuple[str, ...] = ()
+
+    @property
+    def sparse(self) -> bool:
+        return len(self.text) < SPARSE_CHARS
+
+
+#: Where pages say when they came out, most trusted first.
+_DATE_NAMES = ("article:published_time", "og:published_time", "datepublished", "parsely-pub-date", "pubdate",
+               "publishdate", "publish-date", "publish_date", "dc.date.issued", "date")
+_LD_DATE = re.compile(r"\"datePublished\"\s*:\s*\"([^\"\\]{8,40})\"")
+
+
 def read_public_page(url: str) -> str:
     """The page at ``url`` as text. Raises :class:`WebFetchError`, whose message is for the bot."""
+    page = open_public_page(url)
+    header = "\n".join([*([f"Title: {page.title}"] if page.title else []), f"URL: {page.url}",
+                        *([f"Published: {page.published}"] if page.published else []), *page.notes])
+    return _bound_output(f"{header}\n\n---\n\n", page.text, DEFAULT_MAX_CONTENT_CHARS)
+
+
+def open_public_page(url: str) -> PublicPage:
+    """The page at ``url`` in its parts. Raises :class:`WebFetchError`, whose message is for the bot."""
     url = (url or "").strip()
     if not url.lower().startswith(("http://", "https://")):
         raise WebFetchError(f"Invalid URL: {url}")
@@ -94,7 +124,7 @@ def read_public_page(url: str) -> str:
 
     text = _decode(data, charset)
     if "html" not in kind:
-        return _bound_output(f"URL: {final_url}\n\n---\n\n", text, DEFAULT_MAX_CONTENT_CHARS)
+        return PublicPage(final_url, text)
     page = _PageText(final_url)
     page.feed(text)
     page.close()
@@ -103,9 +133,17 @@ def read_public_page(url: str) -> str:
     if len(body) < SPARSE_CHARS:
         notes.append("Note: almost no text was found. The site probably builds this page with "
                      "scripts, which this reader doesn't run.")
-    title = " ".join("".join(page.title).split())
-    header = "\n".join([*([f"Title: {title}"] if title else []), f"URL: {final_url}", *notes])
-    return _bound_output(f"{header}\n\n---\n\n", body, DEFAULT_MAX_CONTENT_CHARS)
+    return PublicPage(final_url, body, " ".join("".join(page.title).split()), _published(page.meta, text),
+                      tuple(notes))
+
+
+def _published(meta: dict[str, str], html: str) -> str:
+    """The page's publish date, only when it reads as one: it goes in the header, above the page's text."""
+    found = _LD_DATE.search(html)
+    for value in (*(meta.get(name, "") for name in _DATE_NAMES), found.group(1) if found else ""):
+        if len(value) <= 40 and read_date(value):
+            return " ".join(value.split())
+    return ""
 
 
 def _body(response: httpx.Response) -> tuple[bytes, bool]:
@@ -151,6 +189,7 @@ class _PageText(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.base = base
         self.title: list[str] = []
+        self.meta: dict[str, str] = {}
         self._out: list[str] = []
         self._skipping: str | None = None
         self._depth = 0
@@ -164,6 +203,10 @@ class _PageText(HTMLParser):
             self._skipping, self._depth = tag, 1
         elif tag == "title":
             self._in_title = not self.title
+        elif tag == "meta":
+            said = dict(attrs)
+            name = said.get("property") or said.get("name") or said.get("itemprop") or ""
+            self.meta.setdefault(name.lower(), said.get("content") or "")
         elif tag == "a":
             self._end_link()
             self._link = (dict(attrs).get("href") or "", len(self._out))
@@ -215,4 +258,4 @@ class _PageText(HTMLParser):
         return re.sub(r"\n{3,}", "\n\n", "\n".join("" if line in ("-", "|") else line for line in lines)).strip()
 
 
-__all__ = ["read_public_page"]
+__all__ = ["PublicPage", "open_public_page", "read_public_page"]

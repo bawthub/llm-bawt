@@ -27,15 +27,18 @@ from llm_bawt.service.routes import (
     nextcloud_setup,
     ops,
     providers,
+    search_settings,
     service_auth,
     skills,
 )
 from llm_bawt.service.routes.service_auth import require_mutation_service_token, require_service_token
 
 ROUTERS = (approval_policies, ops, model_catalog, mcp_servers, nextcloud_setup, nextcloud,
-           integrations, providers, guidance, skills)
+           integrations, providers, guidance, skills, search_settings)
 
 PROTECTED = {
+    ("PUT", "/v1/search/settings"),
+    ("POST", "/v1/search/providers/{provider_id}/test"),
     ("POST", "/v1/tool-approval-policies"),
     ("POST", "/v1/tool-approval-policies/seed-defaults"),
     ("PATCH", "/v1/tool-approval-policies/{policy_id}"),
@@ -279,6 +282,7 @@ OPEN_WRITES = {
     "POST /v1/profiles/attribute",
     # recall_completion
     "POST /v1/llm/recall-complete",
+    "POST /v1/llm/search-complete",
     # transcript_cleanup
     "POST /v1/llm/transcript-cleanup",
     # bot_prompt: returns text for the form, stores nothing

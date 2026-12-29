@@ -19,6 +19,8 @@ class SearchProvider(str, Enum):
     TAVILY = "tavily"
     BRAVE = "brave"
     REDDIT = "reddit"
+    FEEDS = "feeds"
+    X = "x"
 
 
 class SearchError(Exception):

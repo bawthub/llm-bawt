@@ -47,6 +47,7 @@ JOB_NAMES = {
     "task_regenerate": "task writing",
     "title": "chat titles",
     "topic_reports": "news reports",
+    "web_search": "web search",
 }
 
 

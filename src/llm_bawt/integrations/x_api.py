@@ -70,6 +70,7 @@ GRANULARITIES = ("minute", "hour", "day")
 def _prepare(config, query: str, start_time: str | None, end_time: str | None, next_token: str | None) -> tuple[str, dict[str, Any]]:
     """Shared validation for every paid X read; rejects before resolving or spending."""
     from ..providers.api_key import resolve_api_key
+    from ..search.settings import search_settings
 
     query = (query or "").strip()
     if not query or len(query) > 512:
@@ -81,6 +82,8 @@ def _prepare(config, query: str, start_time: str | None, end_time: str | None, n
         raise XApiError("invalid_request", "start_time must be earlier than end_time.")
     if next_token is not None and (not next_token.strip() or len(next_token) > 4096):
         raise XApiError("invalid_request", "Invalid X pagination token.")
+    if not search_settings(config).on("x"):
+        raise XApiError("turned_off", "X is turned off in the web search settings.")
     token = resolve_api_key(config, "x")
     if not token:
         raise XApiError("not_connected", "Connect X (Twitter) in BawtHub provider accounts using an app-only bearer token.")

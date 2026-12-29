@@ -41,7 +41,7 @@ def _clean(monkeypatch):
 def _config(**fields):
     """A config with database credentials, so the record is consulted."""
     base = {"POSTGRES_PASSWORD": "synthetic", "BRAVE_API_KEY": "", "TAVILY_API_KEY": "",
-            "SEARCH_PROVIDER": None, "SEARCH_MAX_RESULTS": 5,
+            "SEARCH_MAX_RESULTS": 5,
             "SEARCH_TIMEOUT": 10, "SEARCH_INCLUDE_ANSWER": False, "SEARCH_DEPTH": "basic",
             "BRAVE_SAFESEARCH": "moderate", "REDDIT_CLIENT_ID": "", "REDDIT_CLIENT_SECRET": ""}
     return SimpleNamespace(**{**base, **fields})
@@ -246,7 +246,7 @@ def test_an_existing_executor_follows_a_disconnect_or_rotation(monkeypatch, nati
 
     outcomes = {"brave": "stored-key"}
     stub_stored_keys(monkeypatch, outcomes)
-    config = _config(SEARCH_PROVIDER="brave")
+    config = _config()
     calls = []
     monkeypatch.setattr(BraveSearchClient, "search",
                         lambda self, query, **_kw: calls.append(self._api_key) or [])
@@ -256,7 +256,7 @@ def test_an_existing_executor_follows_a_disconnect_or_rotation(monkeypatch, nati
                             **native_admission)
 
     def search():
-        executor.execute(ToolCall(name="search", arguments={"query": "q"}, raw_text=""))
+        executor.execute(ToolCall(name="search", arguments={"query": "q", "depth": "quick"}, raw_text=""))
 
     search()
     outcomes["brave"] = "rotated-key"
@@ -405,29 +405,3 @@ def test_get_search_client_without_fallback_returns_none(monkeypatch):
 
     assert factory.get_search_client(config, provider="brave", fallback=False) is None
     assert isinstance(factory.get_search_client(config, provider="brave"), DuckDuckGoClient)
-
-
-def test_the_search_tool_says_when_ddg_stood_in_for_the_configured_provider(monkeypatch, native_admission):
-    from llm_bawt.search.brave_client import BraveSearchClient
-    from llm_bawt.search.ddgs_client import DuckDuckGoClient
-    from llm_bawt.tools.executor import ToolExecutor
-    from llm_bawt.tools.parser import ToolCall
-
-    outcomes = {"brave": "stored-key"}
-    stub_stored_keys(monkeypatch, outcomes)
-    monkeypatch.setattr(BraveSearchClient, "search",
-                        lambda self, q, **kw: [_result("https://b.example", SearchProvider.BRAVE)])
-    monkeypatch.setattr(DuckDuckGoClient, "search",
-                        lambda self, q, **kw: [_result("https://d.example", SearchProvider.DUCKDUCKGO)])
-    executor = ToolExecutor(user_id="synthetic", config=_config(SEARCH_PROVIDER="brave"),
-                            **native_admission)
-
-    def search() -> str:
-        return executor.execute(ToolCall(name="search", arguments={"query": "q"}, raw_text=""))
-
-    assert "Note:" not in search()
-    outcomes["brave"] = ConnectionUnavailable("not_connected")
-    stood_in = search()
-    assert "https://d.example" in stood_in
-    assert "brave failed (see errors); these results are from duckduckgo instead." in stood_in
-    assert "Settings → Integrations (/settings/integrations)" in stood_in

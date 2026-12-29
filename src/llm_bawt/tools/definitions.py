@@ -83,6 +83,12 @@ SEARCH_TOOL = Tool(
             description="Only results from the past 'd' (day), 'w' (week), 'm' (month) or 'y' (year), newest first. Use 'd' for any today/latest/past 24 hours request. News and Reddit default to 'w'",
             required=False,
         ),
+        ToolParameter(
+            name="depth",
+            type="string",
+            description="'deep' reads pages from many sources and returns the best quotes; takes several seconds. 'quick' returns plain snippets, for one simple fact. Leave out for the usual",
+            required=False,
+        ),
     ]
 )
 

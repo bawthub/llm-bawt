@@ -263,6 +263,16 @@ def _feed_stories() -> list[Story]:
         return [story for answer in pool.map(attempt, FEEDS) for story in answer]
 
 
+def from_feeds(query: str, since: datetime) -> list[Story]:
+    """What the publishers' feeds have on ``query`` since then, the biggest first.
+
+    A question's words rarely all fit in a headline, so most of them are enough.
+    """
+    fed = {story_key(story): story for story in _feed_stories()
+           if story.published and story.published >= since and _mostly(story, query)}
+    return ranked(list(fed.values()), query)
+
+
 def ranked(stories: list[Story], label: str) -> list[Story]:
     """The stories several outlets carry first, then known publishers and full matches."""
     known = {source.name for source in FEEDS}

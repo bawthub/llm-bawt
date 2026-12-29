@@ -54,16 +54,29 @@ class UtilitySynthesizer(Synthesizer):
                 "max_tokens": min(output_tokens, 1600)}
         if bot_id := CALLING_BOT.get():
             body["usage_bot_id"] = bot_id
-        async with httpx.AsyncClient(verify=shared_tls(), timeout=22.0, follow_redirects=False) as client:
-            reader = BoundedHTTP(client, max_calls=1, max_bytes=MAX_MODEL_BYTES)
-            try:
-                result = await reader.json("POST", f"{self.base_url}/v1/llm/recall-complete",
-                                           byte_limit=MAX_MODEL_BYTES, json=body,
-                                           status_codes=_ROUTE_ERRORS,
-                                           error_details=_ROUTE_DETAILS)
-            except RecallError as error:
-                code = error.code if error.code in _PASSED_THROUGH else "model_unavailable"
-                raise RecallError(code) from error
-        if not isinstance(result, dict) or not isinstance(result.get("content"), str):
-            raise RecallError("invalid_synthesis")
-        return result["content"]
+        return await isolated_completion(f"{self.base_url}/v1/llm/recall-complete", body)
+
+
+def service_url(config) -> str:
+    """This service's own address, for a tool that asks one of its utility routes."""
+    host = config.SERVICE_HOST
+    if host in {"0.0.0.0", "::"}:
+        host = "127.0.0.1"
+    if ":" in host:
+        host = f"[{host}]"
+    return f"http://{host}:{config.SERVICE_PORT}"
+
+
+async def isolated_completion(url: str, body: dict) -> str:
+    """The reply of one utility route. Raises :class:`RecallError`."""
+    async with httpx.AsyncClient(verify=shared_tls(), timeout=22.0, follow_redirects=False) as client:
+        reader = BoundedHTTP(client, max_calls=1, max_bytes=MAX_MODEL_BYTES)
+        try:
+            result = await reader.json("POST", url, byte_limit=MAX_MODEL_BYTES, json=body,
+                                       status_codes=_ROUTE_ERRORS, error_details=_ROUTE_DETAILS)
+        except RecallError as error:
+            code = error.code if error.code in _PASSED_THROUGH else "model_unavailable"
+            raise RecallError(code) from error
+    if not isinstance(result, dict) or not isinstance(result.get("content"), str):
+        raise RecallError("invalid_synthesis")
+    return result["content"]

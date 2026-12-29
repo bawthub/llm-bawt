@@ -8,7 +8,7 @@ from functools import lru_cache
 from pydantic import ValidationError
 
 from llm_bawt.recall.budgets import compact_json
-from llm_bawt.recall.completion import UtilitySynthesizer
+from llm_bawt.recall.completion import UtilitySynthesizer, service_url
 from llm_bawt.recall.contracts import MAX_SECONDS, RecallError, RecallRequest
 from llm_bawt.recall.ledger import PostgresLedger
 from llm_bawt.recall.postgres import MessageSource, RecallDatabase, ToolEvidenceSource
@@ -29,15 +29,10 @@ def _runtime() -> tuple[RecallDatabase, RecallService]:
     from llm_bawt.utils.db import get_shared_engine
     config = Config()
     database = RecallDatabase(get_shared_engine(config))
-    host = config.SERVICE_HOST
-    if host in {"0.0.0.0", "::"}:
-        host = "127.0.0.1"
-    if ":" in host:
-        host = f"[{host}]"
     service = RecallService(
         [MessageSource(database), ToolEvidenceSource(database),
          ToolArgSource(database), TaskSource(), TaskDetailSource()],
-        UtilitySynthesizer(f"http://{host}:{config.SERVICE_PORT}"),
+        UtilitySynthesizer(service_url(config)),
         # UI drill-down references only (TASK-1519); never read back by bots.
         ledger=PostgresLedger(database.engine),
     )

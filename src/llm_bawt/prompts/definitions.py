@@ -729,6 +729,28 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "and ungrounded ones dropped. Bot-scoped overrides supported."
         )},
     ),
+    "search.deep_plan.system": PromptDefinition(
+        key="search.deep_plan.system",
+        title="Deep Web Search: Plan Searches",
+        category="agent_execution",
+        metadata={"notes": (
+            "System prompt for the first model step of a deep web_search. The user prompt is "
+            "JSON {question, today, only_from_the_past?}; used verbatim. Must keep the JSON "
+            "searches contract. At most 4,000 characters. When it fails, only the question "
+            "itself is searched."
+        )},
+    ),
+    "search.deep_sort.system": PromptDefinition(
+        key="search.deep_sort.system",
+        title="Deep Web Search: Pick The Answers",
+        category="agent_execution",
+        metadata={"notes": (
+            "System prompt for the second model step of a deep web_search, which reads the "
+            "opened pages. The user prompt is JSON with untrusted_sources; used verbatim. Must "
+            "keep the JSON findings contract: quotes are found again in the page by code and "
+            "the others dropped. At most 4,000 characters."
+        )},
+    ),
     "voice.stt_cleanup.system": PromptDefinition(
         key="voice.stt_cleanup.system",
         title="Speech Transcript Cleanup",

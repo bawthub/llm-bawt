@@ -526,6 +526,7 @@ class ToolExecutor:
     def _execute_search(self, tool_call: ToolCall) -> str:
         """Execute search tool - web, news, or reddit search."""
         from ..search.recency import time_range
+        from ..search.settings import search_settings
 
         args = tool_call.arguments
         search_type = args.get("type", "web").lower()
@@ -538,10 +539,13 @@ class ToolExecutor:
             return format_tool_result(
                 tool_call.name, None,
                 error=f"Invalid search type: '{search_type}'. Use 'web', 'news', or 'reddit'.")
+        depth = args.get("depth") or search_settings(self.config).default_depth
         try:
             window = time_range(args.get("time_range") or args.get("recency")) or ("w" if search_type != "web" else None)
             if search_type == "reddit":
                 formatted = self._search_reddit(query, max_results, window)
+            elif depth == "deep":
+                formatted = self._search_deep(query, window)
             else:
                 formatted = self._search_web(query, int(max_results), window)
         except Exception as e:
@@ -549,14 +553,21 @@ class ToolExecutor:
             return format_tool_result(tool_call.name, None, error=str(e))
         return format_tool_result(tool_call.name, formatted)
 
+    def _search_deep(self, query: str, window: str | None) -> str:
+        """The ``web_search`` MCP tool's deep search."""
+        from ..search.deep import deep_search_sync
+
+        outcome = deep_search_sync(self.config, query, window=window, bot_id=self.bot_id or None)
+        if outcome.problem:
+            raise RuntimeError(outcome.problem)
+        return outcome.to_text()
+
     def _search_web(self, query: str, max_results: int, window: str | None) -> str:
-        """The same fan-out the ``web_search`` MCP tool answers from, or ``SEARCH_PROVIDER`` alone."""
+        """The same fan-out the ``web_search`` MCP tool answers from."""
         from ..search.base import format_results_for_llm
-        from ..search.factory import configured_provider
         from ..search.multi import search_all
 
-        outcome = search_all(self.config, query, max_results=max_results,
-                             preferred=configured_provider(self.config), time_range=window)
+        outcome = search_all(self.config, query, max_results=max_results, time_range=window)
         problem = outcome.problem(self.config)
         if problem:
             raise RuntimeError(problem)
@@ -579,27 +590,7 @@ class ToolExecutor:
         results = newest_first(within(self.search_client.search_reddit(
             topic_words(query, window), max_results=max_results, time_range=window), window))
         logger.info(f"Reddit search ({len(query)} chars) returned {len(results)} results")
-        note = self._search_fallback_note()
-        formatted = format_results_for_llm(results, dated=True)
-        return f"{note}\n\n{formatted}" if note else formatted
-
-    def _search_fallback_note(self) -> str | None:
-        """Say so when a stand-in served the configured provider's search.
-
-        With SEARCH_PROVIDER set to a provider that can't be used (e.g. Brave
-        disconnected), ``get_search_client`` falls back to DuckDuckGo; the
-        results must not read as that provider's (TASK-1562).
-        """
-        preferred = str(getattr(self.config, "SEARCH_PROVIDER", None) or "").lower()
-        served = getattr(getattr(self.search_client, "PROVIDER", None), "value", None)
-        if not preferred or not served or served == preferred:
-            return None
-        try:
-            from ..search import get_search_unavailable_reason
-            reason = get_search_unavailable_reason(self.config, preferred)
-        except Exception:  # noqa: BLE001 — the note is advisory
-            reason = f"{preferred} is unavailable."
-        return f"Note: {reason} These results are from {served} instead."
+        return format_results_for_llm(results, dated=True)
 
     def _ensure_search_client(self) -> None:
         """Lazy-init the search client, and keep it on what the factory would serve now.

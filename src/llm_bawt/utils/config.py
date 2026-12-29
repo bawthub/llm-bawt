@@ -236,14 +236,6 @@ class Config(BaseSettings):
     )
 
     # --- Web Search Settings --- #
-    SEARCH_PROVIDER: Optional[str] = Field(
-        default=None,
-        description=(
-            "Search provider: 'duckduckgo' (free), 'tavily' (production), 'brave' "
-            "(privacy-focused), or 'reddit' (official Reddit OAuth API). "
-            "Auto-selects based on available keys."
-        ),
-    )
     TAVILY_API_KEY: str = Field(default="", description="Tavily API key for production search (get from tavily.com)")
     BRAVE_API_KEY: str = Field(default="", description="Brave Search API key")
     REDDIT_CLIENT_ID: str = Field(default="", description="Reddit OAuth app client ID for Reddit API search")

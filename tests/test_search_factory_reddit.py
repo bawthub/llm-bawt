@@ -12,7 +12,6 @@ from llm_bawt.search.factory import get_search_client, get_search_unavailable_re
 
 @dataclass
 class _Config:
-    SEARCH_PROVIDER: str | None = None
     SEARCH_MAX_RESULTS: int = 5
     SEARCH_TIMEOUT: int = 10
     SEARCH_INCLUDE_ANSWER: bool = False

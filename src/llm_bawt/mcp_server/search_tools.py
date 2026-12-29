@@ -108,15 +108,26 @@ async def x_counts(
         return _x_error(query, exc)
 
 
+def _caller_bot() -> str | None:
+    """The bot the model steps are charged to; None when the call isn't signed."""
+    from .bot_access_identity import trusted_caller
+
+    try:
+        caller = trusted_caller()
+    except Exception:  # noqa: BLE001 - a usage label only
+        return None
+    return (caller.bot_id or None) if caller else None
+
+
 # Allow clients to dispatch independent calls together; providers still enforce pacing.
 @mcp.tool(
     name="web_search",
     access=Access.NOT_HISTORY,
     description=(
-        "Search current web sources; provider: brave|reddit|tavily|duckduckgo, or omit for "
-        "configured fan-out. max_results is per provider. Snippets only: open a page with web_fetch. "
-        "Set recency for news or any today/latest/past 24 hours request: newest first, dated. "
-        "None found: say so."
+        "Search the web. depth=deep: ask one full question; every source is searched, pages read "
+        "and the best exact quotes returned, in several seconds. depth=quick: snippets, for one simple fact; "
+        "provider (brave|reddit|tavily|duckduckgo) and max_results are quick only. "
+        "Set recency for any news/today/latest/past 24 hours request. None found: say so."
     ),
     annotations=ToolAnnotations(readOnlyHint=True),
 )
@@ -125,10 +136,11 @@ async def web_search(
     max_results: int = 5,
     provider: str | None = None,
     recency: Literal["day", "week", "month"] | None = None,
+    depth: Literal["deep", "quick"] | None = None,
 ) -> dict:
-    """Search the live web via local providers (Brave / Reddit / Tavily).
+    """Search the live web, deeply (``search/deep.py``) or for quick snippets.
 
-    With no ``provider``, fans the query out to every configured provider in
+    A quick search with no ``provider`` fans the query out to every configured provider in
     parallel and merges the results, each tagged with its source. Use this for
     current events, docs, or anything outside the model's training data. For
     a page's contents, use ``web_fetch``.
@@ -141,6 +153,7 @@ async def web_search(
             to all configured providers.
         recency: Only news from the past ``day``, ``week`` or ``month``, newest
             first. Each result's ``published`` is its UTC time or "undated".
+        depth: Left out, it is the installation's own choice; naming a provider means quick.
 
     Returns:
         Dict with ``query``, ``providers`` (the providers that answered),
@@ -152,14 +165,25 @@ async def web_search(
         keyed web provider fails, DuckDuckGo answers under its own name and
         ``fallbacks``/``note`` say what it stood in for.
     """
+    import asyncio
+
+    from llm_bawt.search.deep import deep_search
     from llm_bawt.search.multi import search_all_detailed
     from llm_bawt.search.recency import time_range
+    from llm_bawt.search.settings import search_settings
     from llm_bawt.utils.config import config
 
     q = (query or "").strip()
     if not q:
         return {"query": query, "providers": [], "count": 0, "results": [],
                 "error": "Missing required parameter: query"}
+
+    try:
+        if not provider and (depth or (await asyncio.to_thread(search_settings, config)).default_depth) == "deep":
+            found = await deep_search(config, q, window=time_range(recency), bot_id=_caller_bot())
+            return found.to_dict(q)
+    except Exception as e:  # noqa: BLE001 — the quick search below still answers
+        logger.warning("Deep web_search (%d chars) failed (%s)", len(q), type(e).__name__)
 
     providers = [provider] if provider else None
     try:

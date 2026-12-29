@@ -214,13 +214,13 @@ def test_search_honours_n_results_alias_from_react(monkeypatch):
 
     seen = {}
 
-    def search_all(config, query, *, max_results, preferred, time_range):
+    def search_all(config, query, *, max_results, time_range):
         seen["max"] = max_results
         return multi.SearchOutcome(providers=["brave"])
 
     monkeypatch.setattr(multi, "search_all", search_all)
     ex = _executor()
-    ex.execute(ToolCall(name="search", arguments={"query": "tea", "n_results": 2}, raw_text=""))
+    ex.execute(ToolCall(name="search", arguments={"query": "tea", "n_results": 2, "depth": "quick"}, raw_text=""))
     assert seen["max"] == 2
 
 

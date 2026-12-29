@@ -725,6 +725,26 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         legacy_keys=("PROFILE_MAINTENANCE_MODEL",),
         ui_widget="model",
     ),
+    # TASK-4679: both are set on the Search settings page, so neither has a Tuning group.
+    "web_search": SettingDefinition(
+        key="web_search",
+        type="json",
+        default={"default_depth": "deep", "x_mode": "asked", "off": []},
+        applies_to=(),  # GLOBAL-ONLY
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Web search",
+        help="How bots search the web: the usual depth, when X is asked, and which sources are switched off.",
+    ),
+    "web_search_model": SettingDefinition(
+        key="web_search_model",
+        type="str",
+        default=None,
+        applies_to=(),  # GLOBAL-ONLY
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Web search sorting model",
+        help="Model that reads search results and keeps the useful parts. Empty uses the background job model.",
+        ui_widget="model",
+    ),
     # TASK-1704 slice B / TASK-1716: user-chosen backup for maintenance calls
     # whose provider hits a spending limit or is unreachable. Unset = no
     # backup (failures alert only).

@@ -203,7 +203,7 @@ class RedditSearchClient(SearchClient):
                 f"{REDDIT_API_BASE}/search",
                 params={
                     "q": query,
-                    "sort": "new",
+                    "sort": "new" if time_range else "relevance",
                     "limit": fetch_limit,
                     "raw_json": 1,
                     "restrict_sr": "false",

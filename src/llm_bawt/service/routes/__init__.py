@@ -40,6 +40,7 @@ from .provider_keys import router as provider_keys_router
 from .providers import router as providers_router
 from .integrations import router as integrations_router
 from .mcp_servers import router as mcp_servers_router
+from .search_settings import router as search_settings_router
 from .settings import router as settings_router
 from .bot_purge_preview import router as bot_purge_preview_router
 from .ready_tools import router as ready_tools_router
@@ -118,6 +119,7 @@ all_routers = [
     nextcloud_setup_router,  # Specific setup routes precede generic integration paths.
     mcp_servers_router,
     integrations_router,
+    search_settings_router,
     settings_router,
     bot_purge_preview_router,
     ready_tools_router,

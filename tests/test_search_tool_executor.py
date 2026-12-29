@@ -99,7 +99,7 @@ def test_legacy_reddit_search_alias_normalizes_to_search_tool() -> None:
     assert search_client.last_call == ("reddit", "local llm setup", "w")
 
 
-def _web(monkeypatch, found: dict, **config) -> tuple[str, list[SearchProvider]]:
+def _web(monkeypatch, found: dict) -> tuple[str, list[SearchProvider]]:
     """One web search through the real fan-out; ``found`` is each provider's results or error."""
     from types import SimpleNamespace
 
@@ -122,8 +122,8 @@ def _web(monkeypatch, found: dict, **config) -> tuple[str, list[SearchProvider]]
                         lambda config: [p for p in found if p is not SearchProvider.DUCKDUCKGO])
     monkeypatch.setattr(multi, "is_search_available", lambda provider=None: provider in found)
     monkeypatch.setattr(multi, "get_search_client", lambda config, provider, **_: Client(provider))
-    executor = ToolExecutor(user_id="test-user", config=SimpleNamespace(**config))
-    result = executor.execute(ToolCall(name="web_search", arguments={"query": "q", "max_results": 3}, raw_text=""))
+    executor = ToolExecutor(user_id="test-user", config=SimpleNamespace())
+    result = executor.execute(ToolCall(name="web_search", arguments={"query": "q", "max_results": 3, "depth": "quick"}, raw_text=""))
     return result, asked
 
 
@@ -135,17 +135,9 @@ def test_web_search_merges_every_connected_provider_up_to_max_results(monkeypatc
     assert all(url in result for url in ("a.example", "d.example", "b.example")) and "e.example" not in result
 
 
-def test_web_search_asks_only_the_configured_provider(monkeypatch) -> None:
-    result, asked = _web(monkeypatch, {SearchProvider.BRAVE: ["a"], SearchProvider.REDDIT: ["d"]},
-                         SEARCH_PROVIDER="brave")
-
-    assert asked == [SearchProvider.BRAVE]
-    assert "a.example" in result and "Note:" not in result
-
-
-def test_web_search_falls_back_for_the_configured_provider_and_says_so(monkeypatch) -> None:
-    down = {SearchProvider.REDDIT: RuntimeError("private"), SearchProvider.DUCKDUCKGO: ["z"]}
-    result, _asked = _web(monkeypatch, down, SEARCH_PROVIDER="reddit")
+def test_web_search_falls_back_and_says_so(monkeypatch) -> None:
+    down = {SearchProvider.BRAVE: RuntimeError("private"), SearchProvider.DUCKDUCKGO: ["z"]}
+    result, _asked = _web(monkeypatch, down)
 
     assert "z.example" in result and "these results are from duckduckgo instead" in result
     assert "private" not in result

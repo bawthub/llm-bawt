@@ -43,36 +43,49 @@ class RecallCompletionRequest(BaseModel):
         return value
 
 
-class RecallCompletionRoute(capped_route(MAX_REQUEST_BYTES, "recall_input_too_large")):
-    """Don't echo source text in 422 details."""
+def quiet_route(max_bytes: int) -> type:
+    """A route capped at ``max_bytes`` that doesn't echo source text in 422 details."""
 
-    def get_route_handler(self):
-        original = super().get_route_handler()
+    class QuietRoute(capped_route(max_bytes, "recall_input_too_large")):
+        def get_route_handler(self):
+            original = super().get_route_handler()
 
-        async def quiet_handler(request: Request):
-            try:
-                return await original(request)
-            except RequestValidationError:
-                return JSONResponse({"detail": "invalid_recall_request"}, status_code=422)
+            async def quiet_handler(request: Request):
+                try:
+                    return await original(request)
+                except RequestValidationError:
+                    return JSONResponse({"detail": "invalid_recall_request"}, status_code=422)
 
-        return quiet_handler
+            return quiet_handler
+
+    return QuietRoute
 
 
-router = APIRouter(route_class=RecallCompletionRoute)
+router = APIRouter(route_class=quiet_route(MAX_REQUEST_BYTES))
 
 
 class RecallCompletionRunner:
     """Bound running workers and reject excess work instead of queuing it."""
 
+    caller = "recall"
+    max_input_tokens = MAX_INPUT_TOKENS
+
     def __init__(self, capacity: int = 2):
-        self._worker = BoundedWorker(capacity, "recall-utility")
+        self._worker = BoundedWorker(capacity, f"{self.caller}-utility")
+
+    def schema(self, request: RecallCompletionRequest) -> dict:
+        return SYNTHESIS_SCHEMA
+
+    def model(self) -> str | None:
+        """A model of this caller's own; None is the maintenance model and its backup."""
+        return None
 
     def _complete(self, request: RecallCompletionRequest) -> dict[str, str]:
         response = complete_utility(
             RawCompletionRequest(prompt=request.prompt, system=request.system,
-                                 max_tokens=request.max_tokens, temperature=0.0),
-            timeout_seconds=COMPLETION_TIMEOUT_SECONDS, caller="recall", bot_id=request.usage_bot_id,
-            response_schema=SYNTHESIS_SCHEMA,
+                                 max_tokens=request.max_tokens, temperature=0.0, model=self.model()),
+            timeout_seconds=COMPLETION_TIMEOUT_SECONDS, caller=self.caller, bot_id=request.usage_bot_id,
+            response_schema=self.schema(request),
         )
         packet = {"content": response.content}
         if (tokens(response.content) > request.max_tokens
@@ -82,7 +95,7 @@ class RecallCompletionRunner:
 
     async def run(self, request: RecallCompletionRequest) -> dict[str, str]:
         try:
-            if tokens(request.system) + tokens(request.prompt) > MAX_INPUT_TOKENS:
+            if tokens(request.system) + tokens(request.prompt) > self.max_input_tokens:
                 raise HTTPException(status_code=413, detail="recall_input_too_large")
         except HTTPException:
             raise

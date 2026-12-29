@@ -83,6 +83,8 @@ RULES: tuple[Rule, ...] = (
     _rule("POST", "/v1/models/ollama/context(?:/try)?"),
     # Integration and tool-server settings that hold no credential.
     _rule("PUT", "/v1/integrations/home-assistant/speakers"),
+    _rule("PUT", "/v1/search/settings"),
+    _rule("POST", f"/v1/search/providers/{SEG}/test"),
     _rule("POST", "/v1/integrations/email/test"),
     _rule("POST", "/v1/integrations/mcp-servers", closed_fields=frozenset({"bearer_token"})),
     _rule("PATCH", f"/v1/integrations/mcp-servers/{SEG}"),

@@ -1,5 +1,6 @@
 """Brave Search client implementation."""
 
+import html
 import logging
 import re
 import threading
@@ -327,12 +328,12 @@ class BraveSearchClient(SearchClient):
     def _web_results(self, data: dict[str, Any], *, extra_snippets: bool = True) -> list[SearchResult]:
         results = []
         for raw in data.get("web", {}).get("results", []):
-            snippet = raw.get("description", "")
+            snippet = _text(raw.get("description"))
             extra = raw.get("extra_snippets", []) if extra_snippets else []
             if extra:
-                snippet = f"{snippet}\n{' '.join(extra[:2])}"
+                snippet = "\n".join([snippet, *map(_text, extra[:2])])
             results.append(SearchResult(
-                title=raw.get("title", ""),
+                title=_text(raw.get("title")),
                 url=raw.get("url", ""),
                 snippet=snippet,
                 score=self._normalize_score(raw),
@@ -371,9 +372,9 @@ class BraveSearchClient(SearchClient):
         results = []
         for raw in data.get("results", []):
             results.append(SearchResult(
-                title=raw.get("title", ""),
+                title=_text(raw.get("title")),
                 url=raw.get("url", ""),
-                snippet=raw.get("description", ""),
+                snippet=_text(raw.get("description")),
                 score=None,
                 source=self.PROVIDER,
                 raw=raw,
@@ -404,6 +405,11 @@ class BraveSearchClient(SearchClient):
         """Clean up HTTP client on deletion."""
         if self._client:
             self._client.close()
+
+
+def _text(value: str | None) -> str:
+    """Brave marks the matched words with ``<strong>`` and escapes the rest."""
+    return html.unescape(re.sub(r"</?(?:strong|b|em)>", "", value or ""))
 
 
 def _published(raw: dict[str, Any]) -> datetime | None:

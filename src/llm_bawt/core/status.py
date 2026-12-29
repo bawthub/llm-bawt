@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import logging
 import os
 from dataclasses import dataclass, field
@@ -305,36 +304,13 @@ def _collect_dependencies(config: Config) -> DependencyInfo:
         info.openai_key_set = False
 
     # Search provider
-    from ..search.credentials import resolve_key  # noqa: PLC0415
-
-    def _key_set(provider_id: str) -> bool:
-        try:
-            return bool(resolve_key(config, provider_id))
-        except Exception as e:  # noqa: BLE001 — status must render without the store
-            logger.debug("search key check failed for %s: %s", provider_id, e)
-            return False
-
-    search_provider = getattr(config, "SEARCH_PROVIDER", None)
-    tavily_key = _key_set("tavily")
-    brave_key = _key_set("brave")
     try:
-        from ..search.credentials import reddit_credentials  # noqa: PLC0415
+        from ..search.factory import default_provider  # noqa: PLC0415
 
-        reddit_set = bool(reddit_credentials(config))
+        provider = default_provider(config)
+        info.search_provider = provider.value if provider else info.search_provider
     except Exception as e:  # noqa: BLE001 — status must render without the store
-        logger.debug("Reddit credential check failed: %s", type(e).__name__)
-        reddit_set = False
-    if search_provider:
-        info.search_provider = search_provider
-    elif tavily_key:
-        info.search_provider = "tavily"
-    elif brave_key:
-        info.search_provider = "brave"
-    elif reddit_set:
-        info.search_provider = "reddit"
-    else:
-        if importlib.util.find_spec("ddgs"):
-            info.search_provider = "duckduckgo"
+        logger.debug("search provider check failed: %s", type(e).__name__)
 
     return info
 

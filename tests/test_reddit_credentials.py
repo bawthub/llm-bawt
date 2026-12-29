@@ -35,7 +35,7 @@ def _clean(monkeypatch):
 def _config(**fields):
     """A config with database credentials, so the record is consulted."""
     base = {"POSTGRES_PASSWORD": "synthetic", "BRAVE_API_KEY": "", "TAVILY_API_KEY": "",
-            "SEARCH_PROVIDER": None, "SEARCH_MAX_RESULTS": 5,
+            "SEARCH_MAX_RESULTS": 5,
             "SEARCH_TIMEOUT": 10, "SEARCH_INCLUDE_ANSWER": False, "SEARCH_DEPTH": "basic",
             "BRAVE_SAFESEARCH": "moderate", "REDDIT_CLIENT_ID": "", "REDDIT_CLIENT_SECRET": "",
             "REDDIT_USER_AGENT": "llm-bawt-test/1.0"}
@@ -210,7 +210,7 @@ def test_an_existing_executor_follows_a_reddit_disconnect_or_rotation(monkeypatc
     _every_search_available(monkeypatch)
     outcomes: dict[str, object] = {"reddit": STORED_REDDIT}
     stub_integrations(monkeypatch, outcomes)
-    config = _config(SEARCH_PROVIDER="reddit")
+    config = _config()
     calls = []
     monkeypatch.setattr(RedditSearchClient, "search",
                         lambda self, query, **_kw: calls.append(self._client_secret) or [])
@@ -220,7 +220,7 @@ def test_an_existing_executor_follows_a_reddit_disconnect_or_rotation(monkeypatc
                             **native_admission)
 
     def search():
-        executor.execute(ToolCall(name="search", arguments={"query": "q"}, raw_text=""))
+        executor.execute(ToolCall(name="search", arguments={"query": "q", "depth": "quick"}, raw_text=""))
 
     search()
     outcomes["reddit"] = {"client_id": "stored-id", "client_secret": "rotated-secret"}
@@ -228,7 +228,8 @@ def test_an_existing_executor_follows_a_reddit_disconnect_or_rotation(monkeypatc
     outcomes["reddit"] = ConnectionUnavailable("not_connected")
     search()
 
-    assert calls == [CLIENT_SECRET, "rotated-secret", "ddg"]
+    assert [call for call in calls if call != "ddg"] == [CLIENT_SECRET, "rotated-secret"]
+    assert calls[-1] == "ddg"
 
 
 def _executor_searches(monkeypatch, config, initial, admission):
@@ -250,8 +251,7 @@ def _executor_searches(monkeypatch, config, initial, admission):
     return search, calls
 
 
-@pytest.mark.parametrize("preferred", ["reddit", None])
-def test_an_existing_executor_returns_to_reddit_when_it_is_reconnected(monkeypatch, preferred, native_admission):
+def test_an_existing_executor_returns_to_reddit_when_it_is_reconnected(monkeypatch, native_admission):
     # Loopy r1 B1: the DuckDuckGo stand-in was "always current", so a long-lived
     # executor kept serving DuckDuckGo after Reddit was connected again.
     from llm_bawt.search.factory import get_search_client
@@ -259,7 +259,7 @@ def test_an_existing_executor_returns_to_reddit_when_it_is_reconnected(monkeypat
     _every_search_available(monkeypatch)
     outcomes: dict[str, object] = {"reddit": STORED_REDDIT}
     stub_integrations(monkeypatch, outcomes)
-    config = _config(SEARCH_PROVIDER=preferred)
+    config = _config()
     search, calls = _executor_searches(monkeypatch, config, get_search_client(config), native_admission)
 
     search()
@@ -287,18 +287,22 @@ def test_an_existing_executor_picks_up_a_first_reddit_connection(monkeypatch, na
     assert calls == ["ddg", CLIENT_SECRET]
 
 
-def test_an_existing_executor_follows_a_change_of_preferred_provider(monkeypatch, native_admission):
+def test_an_existing_executor_follows_the_source_switches(monkeypatch, native_admission):
+    from llm_bawt.search import factory
     from llm_bawt.search.factory import get_search_client
+    from llm_bawt.search.settings import SearchSettings
 
     _every_search_available(monkeypatch)
     stub_integrations(monkeypatch, {"reddit": STORED_REDDIT})
-    config = _config(SEARCH_PROVIDER="reddit")
+    off: set[str] = set()
+    monkeypatch.setattr(factory, "search_settings", lambda config: SearchSettings(off=frozenset(off)))
+    config = _config()
     search, calls = _executor_searches(monkeypatch, config, get_search_client(config), native_admission)
 
     search()
-    config.SEARCH_PROVIDER = "duckduckgo"
+    off.add("reddit")
     search()
-    config.SEARCH_PROVIDER = "reddit"
+    off.clear()
     search()
 
     assert calls == [CLIENT_SECRET, "ddg", CLIENT_SECRET]

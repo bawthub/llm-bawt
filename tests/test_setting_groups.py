@@ -7,6 +7,7 @@ from llm_bawt.setting_definitions import SETTING_DEFINITIONS, SETTING_GROUPS
 NOT_ON_TUNING = {
     "bawthub_mcp_tool_allowlist", "bots_house_assign_capability", "history_reload_ttl_seconds",
     "live_voice_model", "live_voice_name", "temperature", "top_p", "agent_compact_size",
+    "web_search", "web_search_model",  # their own page
 }
 
 

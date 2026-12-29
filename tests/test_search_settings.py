@@ -1,0 +1,135 @@
+"""TASK-4679: the one web search setting, its API, and the model route of the deep search."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from llm_bawt.search import factory, settings
+from llm_bawt.search.base import SearchProvider, SearchResult
+from llm_bawt.search.credentials import SearchKey
+from llm_bawt.service.routes import search_completion, search_settings
+from llm_bawt.service.routes.service_auth import require_service_token
+
+
+class Rows(dict):
+    """The settings table, global scope only."""
+
+    engine = object()
+
+    def __bool__(self):
+        return True
+
+    def get_value(self, _scope, _id, key, default=None):
+        return self.get(key, default)
+
+    def set_value(self, _scope, _id, key, value):
+        self[key] = value
+
+    def set_values(self, writes):
+        self.update({key: value for _, _, key, value in writes})
+
+    def get_scope_settings(self, _scope, _id):
+        return dict(self)
+
+
+@pytest.fixture
+def api(monkeypatch):
+    rows = Rows()
+    config = SimpleNamespace(get_model_options=lambda: ["cheap-model"])
+    monkeypatch.setattr(settings, "_store", lambda config: rows)
+    monkeypatch.setattr(settings, "_noted", {})
+    monkeypatch.setattr(search_settings, "RuntimeSettingsStore", lambda config: rows)
+    monkeypatch.setattr(search_settings, "get_service", lambda: SimpleNamespace(config=config))
+    monkeypatch.setattr(search_settings, "resolve_job_model",
+                        lambda config, key: rows.get(key) or ("house-model" if key == "maintenance_model" else None))
+    connected = {SearchProvider.BRAVE}
+    for provider, about in factory.PROVIDERS.items():
+        if about.credentials:
+            monkeypatch.setitem(factory.PROVIDERS, provider, about._replace(
+                credentials=lambda config, p=provider: SearchKey(value="k" if p in connected else None)))
+    app = FastAPI()
+    app.include_router(search_settings.router)
+    app.dependency_overrides[require_service_token] = lambda: None
+    client = TestClient(app)
+    client.rows, client.config = rows, config
+    return client
+
+
+def _source(body: dict, name: str) -> dict:
+    return next(one for one in body["providers"] if one["id"] == name)
+
+
+def test_a_new_install_is_deep_and_lists_every_source(api):
+    body = api.get("/v1/search/settings").json()
+    assert (body["default_depth"], body["x_mode"], body["sort_model"], body["sort_model_in_use"]) == (
+        "deep", "asked", "", "house-model")
+    assert {one["id"] for one in body["providers"]} == {provider.value for provider in SearchProvider}
+    assert _source(body, "brave") | {"description": "", "setup_url": ""} == {
+        "id": "brave", "label": "Brave Search", "description": "", "setup_url": "", "needs_key": True, "paid": True,
+        "connected": True, "enabled": True, "working": None, "last_error": None, "last_checked_at": None}
+    assert _source(body, "feeds")["connected"] and not _source(body, "x")["connected"]
+
+
+def test_a_write_changes_only_what_it_names(api):
+    api.put("/v1/search/settings", json={"sources": {"brave": False}, "sort_model": "cheap-model"})
+    body = api.put("/v1/search/settings", json={"default_depth": "quick", "sources": {"feeds": False}}).json()
+    assert body["default_depth"] == "quick" and body["sort_model_in_use"] == "cheap-model"
+    assert not _source(body, "brave")["enabled"] and not _source(body, "feeds")["enabled"]
+    assert not factory.usable(api.config, SearchProvider.BRAVE)
+    body = api.put("/v1/search/settings", json={"sources": {"brave": True}, "sort_model": ""}).json()
+    assert _source(body, "brave")["enabled"] and not _source(body, "feeds")["enabled"]
+    assert body["sort_model_in_use"] == "house-model"
+
+
+@pytest.mark.parametrize("change", [
+    {"default_depth": "deeper"}, {"x_mode": "always"}, {"sources": {"altavista": True}}, {"sources": {"x": True}},
+    {"sort_model": "no-such-model"}, {"unknown": 1},
+])
+def test_a_bad_write_changes_nothing(api, change):
+    assert api.put("/v1/search/settings", json=change).status_code == 422
+    assert not len(api.rows)
+
+
+def test_testing_a_source_runs_one_search_and_records_how_it_went(api, monkeypatch):
+    from llm_bawt.search import multi
+
+    failing = [True]
+
+    class Client:
+        def search(self, query, max_results):
+            if failing[0]:
+                raise RuntimeError("private detail")
+            return [SearchResult(title="t", url="https://example.com", snippet="s")]
+
+    monkeypatch.setattr(multi, "get_search_client", lambda *_a, **_k: Client())
+    body = api.post("/v1/search/providers/brave/test").json()
+    assert body["working"] is False and "private" not in body["last_error"] and body["last_checked_at"]
+    failing[0] = False
+    assert api.post("/v1/search/providers/brave/test").json()["working"] is True
+
+    assert api.post("/v1/search/providers/tavily/test").status_code == 409
+    assert api.post("/v1/search/providers/altavista/test").status_code == 404
+
+
+def test_the_model_steps_use_the_search_model_and_their_own_schema(monkeypatch):
+    seen = {}
+
+    def complete(request, **options):
+        seen.update(options, model=request.model)
+        return SimpleNamespace(content="{}")
+
+    monkeypatch.setattr("llm_bawt.service.routes.recall_completion.complete_utility", complete)
+    monkeypatch.setattr(search_completion, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(search_completion, "resolve_job_model", lambda config, key: {"web_search_model": "cheap"}[key])
+    app = FastAPI()
+    app.include_router(search_completion.router)
+    client = TestClient(app)
+    body = {"step": "sort", "system": "s", "prompt": "p", "usage_bot_id": "helper"}
+    assert client.post("/v1/llm/search-complete", json=body).json() == {"content": "{}"}
+    assert (seen["model"], seen["caller"], seen["bot_id"]) == ("cheap", "web_search", "helper")
+    assert "findings" in seen["response_schema"]["properties"]
+    assert client.post("/v1/llm/search-complete", json={**body, "step": "chat"}).status_code == 422
+    assert client.post("/v1/llm/search-complete", json={**body, "prompt": "word " * 15_000}).status_code == 413

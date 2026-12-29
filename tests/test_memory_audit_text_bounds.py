@@ -7,7 +7,7 @@ import pytest
 
 from llm_bawt.retrieval.context import _anchor_text
 from llm_bawt.retrieval.find import FindError, serialize
-from llm_bawt.search.multi import _dedupe_key
+from llm_bawt.search.multi import dedupe_key
 from llm_bawt.search.tavily_client import TavilyClient
 from llm_bawt.working_memory import render
 
@@ -59,11 +59,11 @@ def test_working_memory_exact_fit_needs_no_separator():
     ("https://User@example.com/path", "https://user@example.com/path"),
 ])
 def test_url_dedupe_preserves_case_sensitive_components(left, right):
-    assert _dedupe_key(left) != _dedupe_key(right)
+    assert dedupe_key(left) != dedupe_key(right)
 
 
 def test_url_dedupe_normalizes_host_scheme_fragment_and_trailing_slash():
-    assert _dedupe_key(" HTTPS://EXAMPLE.COM/Path/#section ") == _dedupe_key("https://example.com/Path")
+    assert dedupe_key(" HTTPS://EXAMPLE.COM/Path/#section ") == dedupe_key("https://example.com/Path")
 
 
 @pytest.mark.parametrize("time_range,expected", [("d", "day"), ("w", "week"), ("m", "month"), ("y", "year")])

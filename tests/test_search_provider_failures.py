@@ -232,7 +232,7 @@ def test_real_provider_failures_reach_direct_tool_as_errors(request, monkeypatch
     monkeypatch.setattr(multi, "get_search_client", lambda *args, **kwargs: client)
     executor = ToolExecutor(user_id="test-user", search_client=client)
     response = executor.execute(ToolCall(
-        name="search", arguments={"type": kind, "query": "query"}, raw_text=""))
+        name="search", arguments={"type": kind, "query": "query", "depth": "quick"}, raw_text=""))
     assert 'status="error"' in response
     assert "failed" in response and "No results found" not in response
     assert PRIVATE not in response

@@ -165,7 +165,7 @@ def test_mcp_web_search_is_advertised_as_read_only():
 def test_mcp_web_search_reports_the_fallback(clients):
     from llm_bawt.mcp_server.search_tools import web_search
 
-    res = asyncio.run(web_search("q"))
+    res = asyncio.run(web_search("q", depth="quick"))
     assert res["providers"] == ["duckduckgo"] and res["count"] == 1
     assert res["errors"] == {"brave": BRAVE_429}
     assert res["fallbacks"] == {"duckduckgo": ["brave"]}
