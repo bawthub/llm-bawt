@@ -56,7 +56,7 @@ class Tool:
 # Search tool - combines web_search, news_search
 SEARCH_TOOL = Tool(
     name="search",
-    description="Search the internet for information. Use type='web' for general search, 'news' for recent news, or 'reddit' for Reddit threads/posts.",
+    description="Search the internet for information. Use type='web' for general search, 'news' for recent news, or 'reddit' for Reddit threads/posts. If nothing recent is found, say so.",
     parameters=[
         ToolParameter(
             name="query",
@@ -80,9 +80,8 @@ SEARCH_TOOL = Tool(
         ToolParameter(
             name="time_range",
             type="string",
-            description="For news/reddit freshness filters when supported: 'd' (day), 'w' (week), 'm' (month), 'y' (year)",
+            description="Only results from the past 'd' (day), 'w' (week), 'm' (month) or 'y' (year), newest first. Use 'd' for any today/latest/past 24 hours request. News and Reddit default to 'w'",
             required=False,
-            default="w"
         ),
     ]
 )

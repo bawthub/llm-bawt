@@ -6,6 +6,7 @@ Defines the abstract SearchClient that all providers must implement.
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from typing import Any
 
@@ -45,6 +46,7 @@ class SearchResult:
         score: Optional relevance score (0.0-1.0) if provider supports it
         source: Which search provider returned this result
         raw: Optional raw data from the provider for debugging
+        published: When the page or post was published, if the provider says
     """
     title: str
     url: str
@@ -52,16 +54,24 @@ class SearchResult:
     score: float | None = None
     source: SearchProvider | None = None
     raw: dict[str, Any] | None = field(default=None, repr=False)
-    
-    def to_dict(self) -> dict[str, Any]:
-        """Convert to dictionary for serialization."""
+    published: datetime | None = None
+
+    def to_dict(self, *, dated: bool = False) -> dict[str, Any]:
+        """Convert to dictionary for serialization; ``dated`` marks a result without a date "undated"."""
+        published = self.published_text(dated=dated)
         return {
             "title": self.title,
             "url": self.url,
             "snippet": self.snippet,
             "score": self.score,
             "source": self.source.value if self.source else None,
+            **({"published": published} if published else {}),
         }
+
+    def published_text(self, *, dated: bool = False) -> str | None:
+        if self.published is None:
+            return "undated" if dated else None
+        return self.published.isoformat(timespec="minutes")
 
 
 class SearchClient(ABC):
@@ -158,7 +168,7 @@ class SearchClient(ABC):
         return True
 
 
-def format_results_for_llm(results: list[SearchResult]) -> str:
+def format_results_for_llm(results: list[SearchResult], *, dated: bool = False) -> str:
     """Search results as the numbered text a tool result carries."""
     if not results:
         return "No results found for your search query."
@@ -167,6 +177,8 @@ def format_results_for_llm(results: list[SearchResult]) -> str:
         lines.append(f"{i}. **{result.title}**")
         lines.append(f"   {result.snippet}")
         lines.append(f"   Source: {result.url}")
+        if published := result.published_text(dated=dated):
+            lines.append(f"   Published: {published}")
         if result.score is not None:
             lines.append(f"   Relevance: {result.score:.2f}")
         lines.append("")  # Blank line between results

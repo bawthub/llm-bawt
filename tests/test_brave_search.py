@@ -1,5 +1,6 @@
 """Tests for Brave Search client."""
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
 import httpx
@@ -157,7 +158,8 @@ class TestBraveSearchClient:
         results = client.search_news("test query", time_range="d")
 
         assert len(results) == 1
-        assert "2 hours ago" in results[0].snippet
+        assert results[0].snippet == "Breaking news"
+        assert timedelta(hours=1, minutes=59) < datetime.now(UTC) - results[0].published < timedelta(hours=2, minutes=1)
 
     @patch("llm_bawt.search.brave_client.httpx.Client")
     def test_search_reddit(self, mock_client_class):

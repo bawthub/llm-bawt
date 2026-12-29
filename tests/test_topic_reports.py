@@ -380,8 +380,9 @@ class Search:
 
 def row(title, url="https://paper.example/a", date="2026-01-05T10:00:00+00:00", **raw):
     from llm_bawt.search.base import SearchResult
+    from llm_bawt.search.recency import read_date
 
-    return SearchResult(title, url, "", raw={"date": date, "source": "Paper· via Yahoo News", **raw})
+    return SearchResult(title, url, "", raw={"source": "Paper· via Yahoo News", **raw}, published=read_date(date))
 
 
 @pytest.fixture

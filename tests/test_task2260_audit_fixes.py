@@ -214,7 +214,7 @@ def test_search_honours_n_results_alias_from_react(monkeypatch):
 
     seen = {}
 
-    def search_all(config, query, *, max_results, preferred):
+    def search_all(config, query, *, max_results, preferred, time_range):
         seen["max"] = max_results
         return multi.SearchOutcome(providers=["brave"])
 

@@ -127,11 +127,11 @@ class RedditSearchClient(SearchClient):
             meta_bits.append(f"score {score}")
         if comments is not None:
             meta_bits.append(f"{comments} comments")
+        published = None
         if created_utc:
             try:
-                ts = datetime.fromtimestamp(float(created_utc), tz=UTC).strftime("%Y-%m-%d")
-                meta_bits.append(ts)
-            except Exception:
+                published = datetime.fromtimestamp(float(created_utc), tz=UTC)
+            except (TypeError, ValueError, OverflowError, OSError):
                 pass
 
         title = str(raw.get("title") or "").strip()
@@ -151,6 +151,7 @@ class RedditSearchClient(SearchClient):
             score=None,
             source=self.PROVIDER,
             raw=raw,
+            published=published,
         )
 
     def search(
@@ -162,6 +163,15 @@ class RedditSearchClient(SearchClient):
         """Perform a Reddit search."""
         del region  # Reddit search does not support region.
         return self.search_reddit(query=query, max_results=max_results)
+
+    def search_news(
+        self,
+        query: str,
+        max_results: int | None = None,
+        time_range: str | None = None,
+    ) -> list[SearchResult]:
+        """Reddit has no news of its own: recent posts are its news."""
+        return self.search_reddit(query=query, max_results=max_results, time_range=time_range)
 
     def search_reddit(
         self,

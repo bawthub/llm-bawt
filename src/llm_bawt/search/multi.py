@@ -23,6 +23,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from .base import SearchClient, SearchError, SearchProvider, SearchResult
 from .credentials import reddit_credentials, search_key
+from . import recency
 from .factory import get_search_client, get_search_unavailable_reason, is_search_available
 
 if TYPE_CHECKING:
@@ -87,13 +88,17 @@ class SearchOutcome:
     errors: dict[str, str] = field(default_factory=dict)
     # Fallback provider -> the keyed web providers it stood in for (TASK-1619).
     fallbacks: dict[str, list[str]] = field(default_factory=dict)
+    #: The window asked for (``recency.WINDOWS``), when nothing in it was found.
+    empty_window: str | None = None
 
     @property
     def note(self) -> str | None:
-        """Says which provider stood in for which, when one did."""
-        return " ".join(
-            f"{', '.join(failed)} failed (see errors); these results are from {fb} instead."
-            for fb, failed in self.fallbacks.items()) or None
+        """Says which provider stood in for which, and that a time window came back empty."""
+        said = [f"{', '.join(failed)} failed (see errors); these results are from {fb} instead."
+                for fb, failed in self.fallbacks.items()]
+        if self.empty_window:
+            said.append(recency.nothing_recent(self.empty_window))
+        return " ".join(said) or None
 
     def problem(self, config: "Config") -> str | None:
         """Why there are no results, when that is a failure rather than an empty answer."""
@@ -122,6 +127,7 @@ async def search_all_detailed(
     max_results: int = 5,
     providers: list[SearchProvider | str] | None = None,
     preferred: SearchProvider | None = None,
+    time_range: str | None = None,
 ) -> SearchOutcome:
     """Fan ``query`` out to every configured provider in parallel and merge.
 
@@ -139,6 +145,9 @@ async def search_all_detailed(
             what it stood in for.
         preferred: Without ``providers``, ask only this one instead of every
             configured provider. DuckDuckGo stands in for it, and says so.
+        time_range: ``d``, ``w``, ``m`` or ``y`` asks each provider for news from
+            that window instead, drops what is dated outside it and sorts newest
+            first, undated last.
 
     Returns:
         A :class:`SearchOutcome`. Results are interleaved round-robin across
@@ -146,6 +155,8 @@ async def search_all_detailed(
         tagged with its ``source``.
     """
     outcome = SearchOutcome()
+    if time_range:
+        query = recency.topic_words(query, time_range)
     if providers is None and preferred is not None:
         provider_list = [preferred]
     elif providers is None:
@@ -171,7 +182,12 @@ async def search_all_detailed(
         try:
             # search() is blocking (httpx sync / ddgs) — offload to a thread so
             # all providers run concurrently.
-            results = await asyncio.to_thread(client.search, query, max_results=max_results)
+            if time_range:
+                found = await asyncio.to_thread(client.search_news, query, time_range=time_range,
+                                                max_results=max(max_results, recency.FETCH))
+                results = recency.within(found, time_range)[:max_results]
+            else:
+                results = await asyncio.to_thread(client.search, query, max_results=max_results)
         except SearchError as e:
             outcome.errors[prov.value] = str(e)
             return None
@@ -222,13 +238,15 @@ async def search_all_detailed(
                 seen.add(key)
                 merged.append(r)
 
-    outcome.results = merged
+    outcome.results = recency.newest_first(merged) if time_range else merged
+    if time_range and outcome.providers and not merged:
+        outcome.empty_window = time_range
     return outcome
 
 
 def search_all(config: "Config", query: str, *, max_results: int,
-               preferred: SearchProvider | None = None) -> SearchOutcome:
+               preferred: SearchProvider | None = None, time_range: str | None = None) -> SearchOutcome:
     """:func:`search_all_detailed` for a synchronous caller, on its own loop's thread."""
     with ThreadPoolExecutor(max_workers=1) as pool:
         return pool.submit(asyncio.run, search_all_detailed(
-            config, query, max_results=max_results, preferred=preferred)).result()
+            config, query, max_results=max_results, preferred=preferred, time_range=time_range)).result()

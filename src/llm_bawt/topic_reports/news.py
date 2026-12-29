@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .packet import MAX_OFFERED, story_key, words
-from .sources import TOPICS, Source, Story, Topic, _web_link, _when, fetch, plain
+from .sources import TOPICS, Source, Story, Topic, _web_link, fetch, plain
 from .titles import headline
 
 logger = logging.getLogger(__name__)
@@ -184,13 +184,11 @@ def _story(result) -> Story | None:
     raw = result.raw or {}
     url = _web_link(result.url)
     title = headline(plain(result.title, 200), f"{urlsplit(url or '').hostname} {_outlet(raw, url or '')}")
-    when = next((parsed for key in ("date", "published_date", "page_age")
-                 if (parsed := _when(raw.get(key) if isinstance(raw.get(key), str) else None))), None)
     # Without a date nobody can say it is from the last day.
-    if not url or not title or when is None:
+    if not url or not title or result.published is None:
         return None
     return Story(_outlet(raw, url), title, plain(raw.get("body") or raw.get("description") or result.snippet, 260),
-                 url, when)
+                 url, result.published)
 
 
 def _clients(config):

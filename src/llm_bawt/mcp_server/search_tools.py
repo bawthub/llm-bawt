@@ -14,6 +14,7 @@ the crawl4ai server is gone because its browser can reach the home network.
 from __future__ import annotations
 
 import logging
+from typing import Literal
 
 from mcp.types import ToolAnnotations
 
@@ -113,7 +114,9 @@ async def x_counts(
     access=Access.NOT_HISTORY,
     description=(
         "Search current web sources; provider: brave|reddit|tavily|duckduckgo, or omit for "
-        "configured fan-out. max_results is per provider. Snippets only: open a page with web_fetch."
+        "configured fan-out. max_results is per provider. Snippets only: open a page with web_fetch. "
+        "Set recency for news or any today/latest/past 24 hours request: newest first, dated. "
+        "None found: say so."
     ),
     annotations=ToolAnnotations(readOnlyHint=True),
 )
@@ -121,6 +124,7 @@ async def web_search(
     query: str,
     max_results: int = 5,
     provider: str | None = None,
+    recency: Literal["day", "week", "month"] | None = None,
 ) -> dict:
     """Search the live web via local providers (Brave / Reddit / Tavily).
 
@@ -135,11 +139,13 @@ async def web_search(
         provider: Optional single provider to restrict to — one of
             ``brave``, ``reddit``, ``tavily``, ``duckduckgo``. Omit to fan out
             to all configured providers.
+        recency: Only news from the past ``day``, ``week`` or ``month``, newest
+            first. Each result's ``published`` is its UTC time or "undated".
 
     Returns:
         Dict with ``query``, ``providers`` (the providers that answered),
         ``count``, and ``results`` (list of ``{title, url, snippet, score,
-        source}``). A named provider is never stood in for by another.
+        source}``, plus ``published`` when known). A named provider is never stood in for by another.
         ``errors`` maps each provider that couldn't be used or failed
         upstream (rejected key, rate limit, outage) to the reason; when
         nothing came back, ``error`` says why. With no ``provider``, if every
@@ -147,6 +153,7 @@ async def web_search(
         ``fallbacks``/``note`` say what it stood in for.
     """
     from llm_bawt.search.multi import search_all_detailed
+    from llm_bawt.search.recency import time_range
     from llm_bawt.utils.config import config
 
     q = (query or "").strip()
@@ -157,7 +164,7 @@ async def web_search(
     providers = [provider] if provider else None
     try:
         outcome = await search_all_detailed(
-            config, q, max_results=max_results, providers=providers
+            config, q, max_results=max_results, providers=providers, time_range=time_range(recency)
         )
     except Exception as e:  # noqa: BLE001
         logger.warning("web_search (%d chars) failed (%s)", len(q), type(e).__name__)
@@ -168,11 +175,12 @@ async def web_search(
         "query": q,
         "providers": outcome.providers,
         "count": len(outcome.results),
-        "results": [r.to_dict() for r in outcome.results],
+        "results": [r.to_dict(dated=bool(recency)) for r in outcome.results],
     }
     if outcome.fallbacks:
         response["fallbacks"] = outcome.fallbacks
-        response["note"] = outcome.note
+    if note := outcome.note:
+        response["note"] = note
     if outcome.errors:
         response["errors"] = outcome.errors
     if problem := outcome.problem(config):

@@ -7,13 +7,14 @@ import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
+from datetime import datetime
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 from xml.parsers import expat
 
 import httpx
+
+from ..search.recency import read_date
 
 logger = logging.getLogger(__name__)
 
@@ -133,19 +134,6 @@ def plain(value: str | None, limit: int) -> str:
     return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
 
 
-def _when(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    try:
-        parsed = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
-        try:
-            parsed = datetime.fromisoformat(value.strip())
-        except ValueError:
-            return None
-    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
-
-
 def _web_link(value: str | None) -> str | None:
     link = (value or "").strip()
     try:
@@ -184,7 +172,7 @@ def parse(source: Source, body: bytes) -> list[Story]:
             title, summary = item.findtext(f"{_ATOM}title"), item.findtext(f"{_ATOM}summary")
         url, title = _web_link(link), plain(title, 200)
         if url and title:
-            stories.append(Story(source.name, title, plain(summary, 260), url, _when(when)))
+            stories.append(Story(source.name, title, plain(summary, 260), url, read_date(when)))
     return stories
 
 

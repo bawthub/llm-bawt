@@ -11,6 +11,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from .base import SearchClient, SearchError, SearchResult, SearchProvider
+from .recency import read_date
 
 if TYPE_CHECKING:
     from tavily import TavilyClient as TavilyAPI
@@ -114,6 +115,7 @@ class TavilyClient(SearchClient):
                     score=raw.get("score"),  # Tavily provides relevance scores
                     source=self.PROVIDER,
                     raw=raw,
+                    published=read_date(raw.get("published_date")),
                 )
                 for raw in response.get("results", [])
             ]

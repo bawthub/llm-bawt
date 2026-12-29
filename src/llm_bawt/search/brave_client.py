@@ -5,11 +5,13 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import httpx
 
 from .base import SearchClient, SearchError, SearchProvider, SearchResult
+from .recency import read_date
 from llm_bawt.settings_locations import INTEGRATIONS_SETTINGS
 
 from ..redis_clients import connect
@@ -336,6 +338,7 @@ class BraveSearchClient(SearchClient):
                 score=self._normalize_score(raw),
                 source=self.PROVIDER,
                 raw=raw,
+                published=_published(raw),
             ))
         return results
 
@@ -367,17 +370,14 @@ class BraveSearchClient(SearchClient):
 
         results = []
         for raw in data.get("results", []):
-            snippet = raw.get("description", "")
-            age = raw.get("age", "")
-            if age:
-                snippet = f"[{age}] {snippet}"
             results.append(SearchResult(
                 title=raw.get("title", ""),
                 url=raw.get("url", ""),
-                snippet=snippet,
+                snippet=raw.get("description", ""),
                 score=None,
                 source=self.PROVIDER,
                 raw=raw,
+                published=_published(raw),
             ))
         return results[:max_results]
 
@@ -404,6 +404,10 @@ class BraveSearchClient(SearchClient):
         """Clean up HTTP client on deletion."""
         if self._client:
             self._client.close()
+
+
+def _published(raw: dict[str, Any]) -> datetime | None:
+    return read_date(raw.get("page_age")) or read_date(raw.get("age"))
 
 
 def _status_error(response: httpx.Response) -> SearchError:

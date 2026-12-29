@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from .base import SearchClient, SearchError, SearchResult, SearchProvider
+from .recency import read_date
 
 if TYPE_CHECKING:
     from ddgs import DDGS
@@ -149,6 +150,7 @@ class DuckDuckGoClient(SearchClient):
                     score=None,  # DuckDuckGo doesn't provide relevance scores
                     source=self.PROVIDER,
                     raw=raw,
+                    published=read_date(raw.get("date")),
                 )
                 for raw in raw_results
                 # ddgs has used both keys
