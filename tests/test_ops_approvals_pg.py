@@ -269,6 +269,23 @@ def test_a_bot_takes_back_its_own_gated_tool_call(ops):
     assert _withdraw(ops, REQUESTER, row.id).status_code == 409
 
 
+@pytest.mark.parametrize("tool", ["provider_key", "email_send", "youtube_delete_video"])
+def test_a_bot_takes_back_its_own_key_email_or_video_card(ops, tool):
+    """TASK-4728: and a later Approve runs nothing."""
+    from llm_bawt.approvals.models import EXEC_SKIPPED, REQ_CANCELLED
+
+    request_id = ops.card(tool=tool, snapshot=None, tool_arguments={})
+    assert _withdraw(ops, HOLDER, request_id).status_code == 404
+    assert ops.store.requests.get_request(request_id).status == REQ_PENDING
+    response = _withdraw(ops, REQUESTER, request_id)
+    assert response.status_code == 200, response.text
+    late = ops.api.client.post(f"/v1/chat/approvals/{request_id}/resolve",
+                               json={"decision": "approve", "user_id": USER})
+    assert late.status_code == 200 and late.json()["status"] == REQ_CANCELLED, late.text
+    row = ops.store.requests.get_request(request_id)
+    assert (row.status, row.execution_state) == (REQ_CANCELLED, EXEC_SKIPPED)
+
+
 def test_withdraw_obeys_the_winning_concurrent_approval(ops, monkeypatch):
     request_id = ops.card()
     stale = ops.store.requests.get_request(request_id)

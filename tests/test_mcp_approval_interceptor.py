@@ -484,6 +484,7 @@ def test_email_send_always_files_a_person_card_and_sends_nothing(capability, mai
     # The stored call is pinned to the mailbox connected when the card was filed.
     assert persisted["tool_arguments"] == {**clean, "from_address": "agent@example.com"}
     assert persisted["severity"] == "high"
+    assert persisted["subject"] == "Send email to friend@example.org: Plans"
     for shown in ("friend@example.org", "Hi", "From: agent@example.com", "an AI assistant"):
         assert shown in persisted["prompt"]
 

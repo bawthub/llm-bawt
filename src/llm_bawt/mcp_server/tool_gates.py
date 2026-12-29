@@ -14,8 +14,9 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from agent_bridge.approval import derive_subject
 from agent_bridge.mcp_call_context import canonical_invocation_hash
+
+from ..approvals.gated_titles import gated_title
 
 
 class GateRefused(Exception):
@@ -111,11 +112,11 @@ def _provider_key_consent(arguments: dict[str, Any], caller_context: dict[str, A
     return functools.partial(give_back, request) if request else None
 
 
-# tool name -> (label, severity, prompt builder, argument binder)
-GATED_TOOLS: dict[str, tuple[str, str, Any, Any]] = {
-    "email_send": ("Send email", "high", _email_prompt, _bind_email),
-    "youtube_delete_video": ("Delete YouTube video", "high", _youtube_delete_prompt, _bind_youtube_delete),
-    "provider_key": ("Change an API key", "high", _provider_key_prompt, _bind_provider_key),
+# tool name -> (severity, prompt builder, argument binder); its title is in approvals.gated_titles
+GATED_TOOLS: dict[str, tuple[str, Any, Any]] = {
+    "email_send": ("high", _email_prompt, _bind_email),
+    "youtube_delete_video": ("high", _youtube_delete_prompt, _bind_youtube_delete),
+    "provider_key": ("high", _provider_key_prompt, _bind_provider_key),
 }
 # Tools that skip the card when the person's own message asked for exactly this.
 # Each returns None, or what to call if the tool then fails.
@@ -135,7 +136,7 @@ def bound_arguments(name: str, received: dict[str, Any], caller_context: dict[st
     # The card and the signature name the sender: never take another bot's word for it.
     if "bot_id" in received and str(received["bot_id"] or "").strip().lower() != caller_context["bot_id"]:
         raise GateRefused("caller_mismatch: bot_id must be your own bot slug")
-    return GATED_TOOLS[name][3](dict(received))
+    return GATED_TOOLS[name][2](dict(received))
 
 
 def record_gate(store, name: str, arguments: dict[str, Any], caller_context: dict[str, Any]) -> dict[str, Any]:
@@ -143,14 +144,15 @@ def record_gate(store, name: str, arguments: dict[str, Any], caller_context: dic
 
     The approved replay is then the exact call the person saw.
     """
-    label, severity, prompt_for, _bind = GATED_TOOLS[name]
+    severity, prompt_for, _bind = GATED_TOOLS[name]
+    title = gated_title(name, arguments)
     invocation_hash = canonical_invocation_hash(name, arguments)
     row, created = store.mcp.record_mcp_request(
         request_id=request_id(caller_context["backend"], caller_context["tool_use_id"], invocation_hash),
         tool_use_id=caller_context["tool_use_id"], mcp_server="bawthub",
         bot_id=caller_context["bot_id"], user_id=caller_context["user_id"],
         turn_id=caller_context["turn_id"], backend=caller_context["backend"], tool_name=name,
-        tool_arguments=arguments, subject=derive_subject(name, arguments, None),
+        tool_arguments=arguments, subject=title,
         grant_key=invocation_hash, policy_id=None, severity=severity, prompt=prompt_for(arguments),
         invocation_hash=invocation_hash,
         caller_context_json=json.dumps(caller_context, ensure_ascii=False, sort_keys=True),
@@ -168,7 +170,7 @@ def record_gate(store, name: str, arguments: dict[str, Any], caller_context: dic
             "tool_use_id": row.tool_use_id, "turn_id": row.turn_id,
             "trigger_message_id": row.trigger_message_id, "bot_id": row.bot_id,
             "user_id": row.user_id, "tool_name": name, "arguments": arguments,
-            "subject": row.subject, "label": label, "prompt": row.prompt,
+            "subject": row.subject, "label": title, "prompt": row.prompt,
             "severity": row.severity, "policy_id": None, "session_key": row.session_key or "",
             "provider": row.backend, "request_kind": "mcp",
             "continuation_capable": bool(row.continuation_capable), "delegated": False,

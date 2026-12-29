@@ -32,7 +32,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from ...approvals.models import (BOT_RESOLVER_PREFIX, KIND_HARNESS, REQ_PENDING, RESOLVED_VIA_BOT_GRANT,
+from ...approvals.models import (BOT_RESOLVER_PREFIX, KIND_ORCHESTRATION, REQ_PENDING, RESOLVED_VIA_BOT_GRANT,
                                  RESOLVED_VIA_REQUESTER)
 from ...task_turn_context import (
     TASK_TURN_CONTEXT_HEADER,
@@ -216,8 +216,8 @@ async def withdraw_ops_approval(request_id: str, request: Request):
     row = await asyncio.to_thread(store.requests.get_request, request_id)
     if row is None or row.bot_id != caller.bot_id or row.user_id != caller.user_id:
         raise _refuse(404, "not_found", "no such approval request")
-    if not is_ops_card(row) and row.request_kind != KIND_HARNESS:
-        raise _refuse(409, "not_withdrawable", "only your ops_run approvals and gated tool calls can be withdrawn")
+    if row.request_kind == KIND_ORCHESTRATION:
+        raise _refuse(409, "not_withdrawable", "the server owns this request; it can't be withdrawn")
     if row.status != REQ_PENDING:
         raise _refuse(409, "already_resolved", "the request is already resolved",
                       **_result(row).model_dump())

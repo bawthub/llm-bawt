@@ -33,6 +33,8 @@ from agent_bridge.approval import (
     humanize_subject,
 )
 
+from .gated_titles import gated_title
+
 
 logger = logging.getLogger(__name__)
 
@@ -453,7 +455,7 @@ class ToolApprovalRequest(SQLModel, table=True):
             "tool_name": self.tool_name,
             "tool_arguments": args,
             "subject": self.subject,
-            "label": humanize_subject(self.subject or ""),
+            "label": gated_title(self.tool_name, args) or humanize_subject(self.subject or ""),
             "grant_key": self.grant_key,
             "policy_id": self.policy_id,
             "severity": self.severity,
