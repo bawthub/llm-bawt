@@ -338,12 +338,16 @@ class SignedInBrowser:
         except BrowseError:
             self._hang_up()
             raise
-        return page | {"url": self._url}
+        return page | self._address()
+
+    def _address(self) -> dict[str, Any]:
+        """The same on every look, since the desktop can't tell where the page went."""
+        return {"url": self._url}
 
     async def live(self, events: list[dict[str, Any]]) -> dict[str, Any]:
         if self._line is None:
             raise BrowseError("The page is gone.")
-        return await self._ask(*self._line, {"events": events})
+        return await self._ask(*self._line, {"events": events}) | self._address()
 
     async def take_back(self, keep: bool) -> None:
         if self._line is None:

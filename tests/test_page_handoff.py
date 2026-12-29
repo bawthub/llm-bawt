@@ -349,8 +349,12 @@ def test_the_users_own_browser_stays_on_one_connection(monkeypatch):
             async with await asyncio.start_unix_server(answer, os.path.join(folder, "ann.sock")):
                 browser = SignedInBrowser("vex", "ann")
                 await browser.step({"action": "open", "url": "https://shop.example/a"})
-                assert (await browser.hand_over())["url"] == "https://shop.example/a"
-                assert (await browser.live([{"type": "key", "key": "Enter"}]))["touched"] == 0
+                first = await browser.hand_over()
+                assert first["url"] == "https://shop.example/a"
+                look = await browser.live([{"type": "key", "key": "Enter"}])
+                assert look["touched"] == 0
+                progress = Progress(first | {"title": "Shop"}, 0)  # a check with an ordinary title
+                assert not any(progress.look(look | {"title": "Shop"}, now) for now in (1, 12, 60))
                 await browser.take_back(keep=True)
                 with pytest.raises(BrowseError):
                     await browser.live([])
