@@ -232,9 +232,14 @@ class ReviewNotices:
         return found
 
     def review(self, card: dict, key: str) -> DeliveryRecord | None:
-        """Tell the card's coordinator it entered REVIEW; None when the card can't be read or moved on."""
+        """Tell the card's coordinator it entered REVIEW; None when the card can't be read or moved on.
+
+        The board can be older than the card, so it must still be the same entry
+        with the same coordinator that ``key`` names; if not, the next pass sends.
+        """
         full = self.fetch(card_key(card))
-        if not full or full.get("status") != "REVIEW":
+        if (not full or full.get("status") != "REVIEW" or coordinator(full) != coordinator(card)
+                or full.get("statusSince") != card.get("statusSince")):
             return None
         waiting = person_waiting(self.store.engine, full, self.protected)
         return self._send(coordinator(card), prompts.REVIEW_KEY, _facts(full, waiting, self.reviews(card_key(card))),
@@ -244,12 +249,15 @@ class ReviewNotices:
                  pick: Callable[[list[str]], str | None]) -> DeliveryRecord | None:
         """After ``bot``'s turn: tell a coordinator, once per handoff, of a card it finished without a REVIEW.
 
-        ``card`` is the open card, None when it has left the board.
+        ``card`` is the open card, None when it has left the board. Raises when the
+        card can't be read, so the caller tries again.
         """
         if card is not None and (card.get("status") not in FINISHED or card.get("status") == "REVIEW"):
             return None
         full = self.fetch(ref)
-        if not full or full.get("status") not in FINISHED or full.get("status") == "REVIEW" or owner(full) != bot:
+        if full is None:
+            raise LookupError(f"{ref} can't be read")
+        if full.get("status") not in FINISHED or full.get("status") == "REVIEW" or owner(full) != bot:
             return None
         waiting = person_waiting(self.store.engine, full, self.protected)
         if waiting is None or self._told(full, waiting):

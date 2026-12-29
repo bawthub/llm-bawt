@@ -65,6 +65,8 @@ LOCK_KEY = "llm_bawt.task_chain"
 CHECK_BATCH = 500
 #: Only ops jobs that finished this recently become events.
 EVENT_WINDOW_HOURS = 24
+#: How long a turn's check stays pending when telling a coordinator of its finished card fails.
+RETRY_HOURS = 24
 BOARD_TIMEOUT_SECONDS = 10.0
 #: BawtHub verifies a bearer-only call as a caller only with sign-in sessions
 #: on; naming the checker as a cron job verifies it either way.
@@ -133,17 +135,25 @@ def post_activity(task_ref: str, kind: str, meta: dict[str, Any]) -> None:
         logger.warning("chain check activity %s on %s not recorded", kind, task_ref, exc_info=True)
 
 
-def patch_card(task_ref: str, fields: dict[str, Any]) -> None:
-    """Change the card as BawtHub itself, not as a bot."""
+def patch_card(task_ref: str, fields: dict[str, Any], expected: dict[str, Any] | None = None) -> bool:
+    """Change the card as BawtHub itself, not as a bot.
+
+    With ``expected`` (the values the change was decided from), False when the
+    card has moved on since and nothing was written.
+    """
     import httpx
 
     from ..bawthub_auth import service_auth
 
     resp = httpx.patch(f"{web_url()}{API_PREFIX}/tasks/{task_ref}",
-                       json=fields, auth=service_auth(),
+                       json=fields if expected is None else {**fields, "expected": expected}, auth=service_auth(),
                        headers={ACTIVITY_CALLER_HEADER: ACTIVITY_CALLER},
                        timeout=BOARD_TIMEOUT_SECONDS)
+    if expected is not None and resp.status_code == 409:
+        logger.info("%s not changed, it moved on: %s", task_ref, resp.text[:300])
+        return False
     resp.raise_for_status()
+    return True
 
 
 def block_card(task_ref: str, reason: str) -> None:
@@ -159,7 +169,7 @@ class ChainChecker:
                  board: Callable[[], list[dict]] = partial(board_rows, fresh=True),
                  activity: Callable[[str, str, dict], None] = post_activity,
                  block: Callable[[str, str], None] = block_card,
-                 patch: Callable[[str, dict[str, Any]], None] = patch_card,
+                 patch: Callable[[str, dict[str, Any], dict[str, Any]], bool] = patch_card,
                  fetch: Callable[[str], dict | None] = fetch_task,
                  reviews: Callable[[str], list[dict]] = fetch_reviews,
                  protected: Callable[[str], bool] | None = None):
@@ -244,17 +254,22 @@ class ChainChecker:
                 judged[key] = "error"
         woken = [result for kind in dict.fromkeys(e["kind"] for e in events)
                  for result in self._fire_events([e for e in events if e["kind"] == kind], board)]
-        self._report_finished(board, by_ref, worked, evidence)
+        untold = self._report_finished(board, by_ref, worked, evidence)
         if checks:
             with self.engine.begin() as conn:
-                conn.execute(text("UPDATE task_chain_checks SET processed_at = now()"
-                                  " WHERE id = ANY(:ids)"), {"ids": [c["id"] for c in checks]})
+                conn.execute(text("UPDATE task_chain_checks SET processed_at = now() WHERE id = ANY(:ids)"
+                                  " AND (turn_id <> ALL(:untold) OR created_at < now() - make_interval(hours => :hours))"),
+                             {"ids": [c["id"] for c in checks], "untold": untold, "hours": RETRY_HOURS})
         return {"checks": len(checks), "judged": judged, "events": woken}
 
     # -- finished work ---------------------------------------------------------------
 
-    def _report_finished(self, board: list[dict], by_ref: dict[str, dict], worked: list, evidence) -> None:
-        """Tell coordinators of the cards that entered REVIEW and of those finished without one."""
+    def _report_finished(self, board: list[dict], by_ref: dict[str, dict], worked: list, evidence) -> list[str]:
+        """Tell coordinators of the cards that entered REVIEW and of those finished without one.
+
+        Returns the turns whose finished card nobody could be told of. Their end is
+        the only trigger, so their checks stay pending and are tried again.
+        """
         notices = ReviewNotices(self.deliveries, fetch=self.fetch, reviews=self.reviews,
                                 protected=self.protected, announce=self.on_enqueued)
         load = Counter(coordinator(card) for card in board)
@@ -269,8 +284,11 @@ class ChainChecker:
                     self._leave_to_user(card, notices)
                     continue
                 if coordinator(card) not in holders:
-                    card["coordinatorBotId"] = self._pick(holders, evidence, load)
-                    self.patch(card_key(card), {"coordinatorBotId": card["coordinatorBotId"]})
+                    seen, picked = card.get("coordinatorBotId"), self._pick(holders, evidence, load)
+                    if not self.patch(card_key(card), {"coordinatorBotId": picked},
+                                      {"status": "REVIEW", "coordinatorBotId": seen}):
+                        continue  # judged afresh on the next pass
+                    card["coordinatorBotId"] = picked
                 ready.append(card)
             except Exception:  # retried on the next pass
                 logger.exception("finding a coordinator for %s failed", card_key(card))
@@ -279,6 +297,7 @@ class ChainChecker:
                 notices.review(card, key)
             except Exception:
                 logger.exception("telling %s that %s is in REVIEW failed", coordinator(card), card_key(card))
+        untold = []
         for turn in worked:
             try:
                 bot = turn.bot_id.strip().lower()
@@ -286,6 +305,8 @@ class ChainChecker:
                                  lambda holders: self._pick(holders, evidence, load))
             except Exception:
                 logger.exception("telling a coordinator that %s is finished failed", turn.task_ref)
+                untold.append(turn.turn_id)
+        return untold
 
     def _leave_to_user(self, card: dict, notices: ReviewNotices) -> None:
         """No bot can check the card, so the user does; the bot a person asked still gives them the result."""
@@ -296,7 +317,7 @@ class ChainChecker:
         notices.tell_asked(full)
         links = full.get("checkLinks") or [{"label": "Finished work", "path": f"/tasks/board?taskModal={key}",
                                             "steps": ["Read what the bot did, then close the card or send it back."]}]
-        self.patch(key, {"status": "NEEDS_USER", "checkLinks": links})
+        self.patch(key, {"status": "NEEDS_USER", "checkLinks": links}, {"status": "REVIEW"})
 
     # -- judging ---------------------------------------------------------------------
 

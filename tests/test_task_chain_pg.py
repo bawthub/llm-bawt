@@ -50,8 +50,11 @@ def chain(private_app_pg):
     blocked: list[tuple[str, str]] = []
     latest: dict[str, dict] = {}  # a closed card leaves the board but can still be read
 
-    def patch(ref, fields):
+    def patch(ref, fields, expected):
+        if any(latest[ref].get(name) != value for name, value in expected.items()):
+            return False
         latest[ref].update(fields)  # the board holds the same row
+        return True
 
     checker = ChainChecker(engine, deliveries, board=lambda: [dict(c) for c in board],
                            patch=patch, fetch=lambda ref: dict(latest[ref]) if ref in latest else None,
@@ -639,6 +642,62 @@ def test_a_reviewed_card_has_a_coordinator_who_is_told_once_per_entry(chain, nam
     chain.card(status="REVIEW", statusSince="2026-01-03T00:00:00.000Z", coordinatorBotId=coordinator)
     chain.checker.run_pass()
     assert [n["bot"] for n in _told(chain)] == [coordinator, coordinator]
+
+
+@pytest.mark.parametrize("moved", [{"coordinatorBotId": "other_lead"}, {"statusSince": "2026-01-05T00:00:00.000Z"}])
+def test_a_card_that_moved_since_the_board_was_read_waits_for_the_next_pass(chain, moved):
+    """Its new coordinator, or its new entry into REVIEW, is told once; the old one never is."""
+    moved = {name: getattr(chain, value, value) for name, value in moved.items()}
+    row = chain.card(status="REVIEW", statusSince="2026-01-01T00:00:00.000Z", coordinatorBotId=chain.lead)
+    chain.latest[chain.short] = {**row, **moved}
+    chain.checker.run_pass()
+    assert _told(chain) == []
+    chain.board[:] = [chain.latest[chain.short]]
+    chain.checker.run_pass()
+    chain.checker.run_pass()
+    [notice] = _told(chain)
+    assert notice["bot"] == moved.get("coordinatorBotId", chain.lead)
+
+
+@pytest.mark.parametrize("with_coordinators", [True, False])
+def test_a_card_sent_back_since_the_board_was_read_is_left_alone(chain, with_coordinators):
+    if not with_coordinators:
+        _no_coordinators(chain)
+    row = chain.card(status="REVIEW", statusSince="2026-01-01T00:00:00.000Z")
+    fetch = chain.checker.fetch
+
+    def fetch_then_sent_back(ref):
+        found = fetch(ref)
+        chain.latest[ref] = {**row, "status": "IN_PROGRESS"}
+        return found
+
+    if with_coordinators:
+        chain.latest[chain.short] = {**row, "status": "IN_PROGRESS"}
+    else:
+        chain.checker.fetch = fetch_then_sent_back
+    chain.checker.run_pass()
+    assert chain.latest[chain.short]["status"] == "IN_PROGRESS"
+    assert chain.latest[chain.short]["coordinatorBotId"] is None
+    assert _told(chain) == []
+
+
+@pytest.mark.parametrize("failing", ["send", "read"])
+def test_a_finished_card_nobody_could_be_told_of_is_tried_again(chain, monkeypatch, failing):
+    from llm_bawt.task_chain import review_notice
+
+    handoff = _handed_over(chain)
+    with monkeypatch.context() as broken:
+        if failing == "send":
+            broken.setattr(review_notice, "send_system_notice", lambda *a, **k: 1 / 0)
+        else:
+            broken.setattr(chain.checker, "fetch", lambda ref: None)
+        assert _finish(chain, handoff, "COMPLETED") == []
+    chain.checker.run_pass(recheck_breaks=False)
+    [notice] = _told(chain)
+    assert _facts(notice)["answer"] == ANSWER
+    pending = chain.sql("SELECT count(*) FROM task_chain_checks WHERE turn_id = :t AND processed_at IS NULL",
+                        t=f"turn-{handoff.id}").scalar()
+    assert pending == 0
 
 
 def test_a_new_coordinator_is_told_and_the_old_ones_notice_is_dropped(chain):
