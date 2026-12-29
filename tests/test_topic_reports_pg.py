@@ -485,10 +485,15 @@ def test_a_report_kept_from_before_is_still_there(env):
     assert report["items"][0]["text"] == "Old story" and report["source_count"] == 4
     (kept,) = week(env)
     assert kept["usage"] is None and kept["reply"] is None
-    env.sql("CREATE TABLE IF NOT EXISTS messages_of_reporter PARTITION OF messages FOR VALUES IN ('reporter')")
-    env.sql("INSERT INTO messages (id, bot_id, role, content, timestamp) VALUES ('m-old', :bot, 'assistant', 'As it was.', 0)", bot=BOT)
+    # Messages are kept under the bot's storage name, which has no hyphen.
+    env.sql("UPDATE topic_watches SET bot_id = 'news-bot'")
+    for stored, said in (("newsbot", "As it was."), ("reporter", "Another bot's.")):
+        env.sql(f"CREATE TABLE IF NOT EXISTS messages_of_{stored} PARTITION OF messages FOR VALUES IN ('{stored}')")
+        env.sql("INSERT INTO messages (id, bot_id, role, content, timestamp) VALUES ('m-old', :bot, 'assistant', :said, 0)",
+                bot=stored, said=said)
     env.sql("UPDATE topic_reports SET message_id = 'm-old'")
-    assert week(env)[0]["reply"] == "As it was."
+    (kept,) = week(env)
+    assert (kept["bot_id"], kept["reply"]) == ("news-bot", "As it was.")
 
 
 def test_what_collecting_cost_counts_for_a_bot_that_got_its_stories_with_the_request(env, monkeypatch):

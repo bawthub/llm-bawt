@@ -6,25 +6,24 @@ counted twice or worked out later, and a subscription or a local model has no pr
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
+from ..utils.bot_partition import sanitize_table_name
 from .sources import resolve
 from .store import KEPT_DAYS
 
 _REPORTS = """
     SELECT r.*, w.bot_id, w.timezone, coalesce(b.name, w.bot_id) AS bot_name,
            t.model, t.latency_ms, t.ended_at, t.token_usage_json,
-           coalesce(t.response_text, m.content) AS reply, t.error_text
+           t.response_text AS reply, t.error_text
     FROM topic_reports r JOIN topic_watches w ON w.id = r.watch_id
     LEFT JOIN bot_profiles b ON b.slug = w.bot_id
     LEFT JOIN turn_logs t ON t.id = r.turn_id
-    -- A report from before it was a turn is only in its message.
-    LEFT JOIN messages m ON r.turn_id IS NULL AND m.bot_id = w.bot_id AND m.id = r.message_id
     WHERE w.user_id = :user AND r.slot >= :since AND (CAST(:bots AS text[]) IS NULL OR w.bot_id = ANY(:bots))
       AND r.status NOT IN ('collecting', 'writing')
     ORDER BY r.slot DESC
@@ -35,8 +34,14 @@ def week(conn, user_id: str, *, now: datetime, bots: Collection[str] | None = No
     """The finished reports of the last days, newest first; ``bots`` limits whose."""
     rows = conn.execute(text(_REPORTS), {
         "user": user_id, "since": now - timedelta(days=KEPT_DAYS),
-        "bots": None if bots is None else sorted(bots)}).mappings()
-    return [_report(dict(row)) for row in rows]
+        "bots": None if bots is None else sorted(bots)}).mappings().all()
+    return [_report({**row, "reply": _message(conn, row) if row["turn_id"] is None else row["reply"]}) for row in rows]
+
+
+def _message(conn, row: Mapping[str, Any]) -> str | None:
+    """The text of a report from before it was a turn, which is only in its message."""
+    return conn.execute(text("SELECT content FROM messages WHERE bot_id = :stored AND id = :id"), {
+        "stored": sanitize_table_name(row["bot_id"]), "id": row["message_id"]}).scalar()
 
 
 def _report(row: dict[str, Any]) -> dict[str, Any]:
