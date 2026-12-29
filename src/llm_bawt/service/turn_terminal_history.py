@@ -6,7 +6,7 @@ import logging
 from sqlalchemy import select
 
 from ..memory.dreams import without_told
-from ..message_authorship import AuthorReference
+from ..message_authorship import reply_author
 from ..sessions.turn_log_schema import TurnLog
 from .turn_terminal_protocol import FollowerFenceLost
 from ..statuses import TURN_UNSUCCESSFUL
@@ -59,7 +59,7 @@ def project_terminal_history(snapshot: dict, rows) -> None:
                 message_id=snapshot["assistant_message_id"], role="assistant",
                 content=snapshot["response_text"], timestamp=timestamp, session_id=session,
                 attachments=snapshot.get("attachments"), reasoning=snapshot.get("reasoning"),
-                author=AuthorReference.bot(completion["bot_id"]), connection=connection,
+                author=reply_author(completion), connection=connection,
             )
 
 

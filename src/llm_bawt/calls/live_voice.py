@@ -20,7 +20,11 @@ from typing import Any
 from sqlalchemy import text
 
 from ..memory.cut_off_text import as_model_reads
-from ..memory.speaker_attribution import live_voice_speaker
+from ..entity_presentation import system_presentation
+from ..memory.speaker_attribution import live_voice_speaker, named_speaker
+from ..message_authorship import (
+    OPENAI_NARRATOR_AUTHOR_ID, AuthorReference, is_bawthub_line, not_bawthub_sql,
+)
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 from . import live_voices
@@ -46,14 +50,15 @@ NOTICE_LINES = 40
 ASKED_WAIT_SEC = 3.0
 
 # Only the lines since the bot last wrote something itself.
-_CALL_LINES = text("""
+_CALL_LINES = text(f"""
     SELECT role, content FROM (
         SELECT m.role, m.content, m.timestamp FROM messages m
         WHERE m.bot_id = :partition AND m.session_id = :session AND m.id LIKE 'lv-%'
           AND m.timestamp > COALESCE((
               SELECT max(own.timestamp) FROM messages own
               WHERE own.bot_id = :partition AND own.session_id = :session
-                AND own.role = 'assistant' AND own.id NOT LIKE 'lv-%'), 0)
+                AND own.role = 'assistant' AND own.id NOT LIKE 'lv-%'
+                AND {not_bawthub_sql('own')}), 0)
         ORDER BY m.timestamp DESC LIMIT :limit
     ) recent ORDER BY timestamp
 """)
@@ -69,12 +74,8 @@ def _field(row: Any, name: str) -> Any:
 
 
 def _of_bot(row: Any) -> bool:
-    """A reply of the bot's own, not a line Narrator said."""
-    return _field(row, "role") == "assistant" and live_voice_speaker(_row_id(row), "assistant") is None
-
-
-def _row_id(row: Any) -> Any:
-    return _field(row, "id") or _field(row, "db_id")
+    """A reply of the bot's own, not a line Narrator said or BawtHub wrote."""
+    return _field(row, "role") == "assistant" and named_speaker(row) is None
 
 
 def recent_lines(rows: list[Any], bot_name: str) -> list[dict[str, str]]:
@@ -99,6 +100,8 @@ def recent_lines(rows: list[Any], bot_name: str) -> list[dict[str, str]]:
         waiting = role == "user"
         if _of_bot(row):
             role, content = "user", f"[{bot_name} wrote in the chat] {content}"
+        elif is_bawthub_line(row):
+            role, content = "user", f"[BawtHub, the app, wrote in the chat] {content}"
         out.append({"role": role, "content": content})
         keep = keep if waiting else len(out)
     # Narrator would take up a waiting message the moment the call starts. The bot itself has it.
@@ -182,10 +185,11 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
     if after and not sink.private:  # a private session's messages are not in this table
         asked = _asked_at(service._turn_log_store.engine, bot_id, after)
         timestamp = max(timestamp, asked + 0.001) if asked is not None else timestamp
-    author = ("user", user_id) if role == "user" else ("bot", bot_id)
+    author = {"author_entity_type": "user", "author_entity_id": user_id} if role == "user" else {
+        "system_author": AuthorReference.system(OPENAI_NARRATOR_AUTHOR_ID)}
     turn = call_turn(session_id) if sink.private else None
     saved = sink.add_memory_message(
-        client, role, content, session_id, timestamp, message_id, None, None, *author,
+        client, role, content, session_id, timestamp, message_id, **author,
         **({"turn_id": turn} if turn else {}))
     if session_id is None:  # the chat it landed in
         with service._turn_log_store.engine.connect() as conn:
@@ -197,7 +201,9 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
                          {"tells": tells, "id": message_id, "partition": sanitize_table_name(bot_id)})
     publish_call_line(bot_id, user_id, {"id": message_id, "role": role, "content": content,
                                         "timestamp": timestamp, "session_id": session_id,
-                                        "tells_message_id": tells},
+                                        "tells_message_id": tells,
+                                        **({} if role == "user" else {
+                                            "author": system_presentation(OPENAI_NARRATOR_AUTHOR_ID)})},
                       **({"line_turn_id": turn, **private_turn_fields(turn)} if turn else {}))
     return saved
 

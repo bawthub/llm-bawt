@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlmodel import Session, select
 
 from agent_bridge.events import AgentEventKind
+from agent_bridge.maintenance import is_compact_receipt
 from ..approvals.models import ToolApprovalRequest
 from ..memory.cut_off_text import STOPPED_NOTE
 from ..sessions.chat_pending_questions import PendingQuestion
@@ -141,7 +142,9 @@ def recovery_candidate(evidence: RecoveryEvidence, content: ReplayContent | None
         status, reason = "error", "error"
         error = "Incomplete turn recovery: owner lost before history binding."
         question = approval = None
-    return dict(status=status, end_reason=reason, response_text=response,
+    app_wrote = (response == STOPPED_NOTE or is_compact_receipt(row.user_prompt, response)
+                 or (content is not None and incomplete_reason is None and content.app_wrote))
+    return dict(status=status, end_reason=reason, response_text=response, app_wrote=app_wrote,
                 reasoning=reasoning, token_usage=usage, attachments=attachments,
                 tool_context=tool_context, error_text=error,
                 abort_cause=content.abort_cause if content and status == "aborted" else None,

@@ -17,7 +17,7 @@ from sqlalchemy import text
 
 from llm_bawt.bot_tags import SNAPSHOT_SQL, TagPolicyUnavailable, TagSnapshot
 from llm_bawt.memory.read_scope import MESSAGE_AUTHORITY, PUBLIC_HISTORY_AUTHORITY
-from llm_bawt.memory.speaker_attribution import live_voice_sql
+from llm_bawt.memory.speaker_attribution import named_sql
 
 from .budgets import DATABASE_WORKER, compact_json
 from .db_errors import db_sqlstate, is_transient_db_error
@@ -410,7 +410,7 @@ class MessageSource(PostgresSource):
         )
         SELECT m.id, p.source_bot, m.session_id, {_MESSAGE_WINDOW[0]}, m.timestamp AS at,
                CASE WHEN p.ord > 0 THEN p.hit_id END AS follows, p.weak,
-               COALESCE({live_voice_sql('m')},
+               COALESCE({named_sql('m')},
                    CASE WHEN m.author_entity_type = 'bot' AND m.author_entity_id <> p.source_bot
                         THEN 'bot:' || m.author_entity_id ELSE m.role END) AS speaker
         FROM picked p JOIN messages m ON m.id = p.id AND m.bot_id = p.partition

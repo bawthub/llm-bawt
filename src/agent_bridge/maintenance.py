@@ -16,6 +16,16 @@ def is_compact_command(message: str | None) -> bool:
     return bool(parts and parts[0] == "/compact")
 
 
+# What the Claude bridge replies to a /compact that worked (send_result). A
+# compaction the bot wrote something after keeps the bot's text instead.
+COMPACT_RECEIPT_PREFIXES = ("✅ Compacted:", "✅ Conversation compacted.")
+
+
+def is_compact_receipt(command: str | None, reply: str | None) -> bool:
+    """Whether a turn's whole reply is the bridge's own line for its /compact."""
+    return is_compact_command(command) and (reply or "").strip().startswith(COMPACT_RECEIPT_PREFIXES)
+
+
 _SEED_SIZE = re.compile(r"(\d{1,6})([mhdwk])", re.IGNORECASE)
 _WINDOW_MINUTES = {"m": 1, "h": 60, "d": 24 * 60, "w": 7 * 24 * 60}
 

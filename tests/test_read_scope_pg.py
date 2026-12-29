@@ -27,6 +27,8 @@ ROWS = {  # id -> (session, role, author)
     "human": ("live", "user", HUMAN),
     "reply": ("live", "assistant", ("bot", "pub")),
     "blank_reply": ("live", "assistant", (None, None)),
+    "app_line": ("live", "assistant", ("system", "bawthub")),
+    "narrator_line": ("live", "assistant", ("system", "openai-narrator")),
     "mismatch": ("live", "assistant", HUMAN),
     "own_wakeup": ("live", "user", ("bot", "pub")),
     "delivery": ("live", "user", ("bot", "pub2")),
@@ -41,15 +43,16 @@ ROWS = {  # id -> (session, role, author)
 EVERYTHING_BUT_PRIVATE = set(ROWS) - {"in_private"}
 OWNED = EVERYTHING_BUT_PRIVATE - {"other_user", "no_session"}
 EVIDENCE = {"human", "reply", "in_archived"}
+IN_THE_BOTS_PLACE = {"app_line", "narrator_line"}
 EXPECTED = {
     "owner": OWNED,
     "owner, for a delete": OWNED | {"in_private"},
     "route owner": OWNED,
     "unowned": EVERYTHING_BUT_PRIVATE,
-    "public recall": EVIDENCE | {"delivery"},
+    "public recall": EVIDENCE | IN_THE_BOTS_PLACE | {"delivery"},
     "own trigger": EVIDENCE | {"mismatch", "own_wakeup"},
-    "find, searchable bot": EVIDENCE | {"delivery", "own_wakeup", "blank_reply"},
-    "find, own partition": EVIDENCE | {"delivery", "own_wakeup"},
+    "find, searchable bot": EVIDENCE | IN_THE_BOTS_PLACE | {"delivery", "own_wakeup", "blank_reply"},
+    "find, own partition": EVIDENCE | IN_THE_BOTS_PLACE | {"delivery", "own_wakeup"},
     "operator": EVERYTHING_BUT_PRIVATE,
 }
 

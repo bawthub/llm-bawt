@@ -28,7 +28,8 @@ def _operator_author(row: dict[str, Any], source: str) -> AuthorReference:
 
     ``bot``: the conversation's own bot (``source``, canonical slug); legacy
     when the row carries no author pair. ``user`` / ``delivery``: the stored
-    id, which the rule already matched. Anything else is Unknown.
+    id, which the rule already matched. ``app``: one of the app's own authors.
+    Anything else is Unknown.
     """
     author_class = row.get("author_class")
     stored_id = row.get("author_entity_id")
@@ -39,6 +40,8 @@ def _operator_author(row: dict[str, Any], source: str) -> AuthorReference:
         return AuthorReference.user(stored_id)
     if author_class == "delivery" and stored_id:
         return AuthorReference.bot(stored_id)
+    if author_class == "app" and stored_id:
+        return AuthorReference.system(stored_id)
     return AuthorReference.unknown()
 
 

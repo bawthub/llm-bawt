@@ -111,7 +111,7 @@ def test_policy_receipt_is_separate_and_task_reply_is_unchanged(rig, real_lifecy
         assert by_id[payload["assistant_message_id"]]["content"] == TASK_REPLY
         confirmation = by_id[receipt["message_id"]]
         assert confirmation["role"] == "assistant" and confirmation["content"] == RESET_CONFIRMATION
-        assert (confirmation["author_entity_type"], confirmation["author_entity_id"]) == ("bot", rig.bot)
+        assert (confirmation["author_entity_type"], confirmation["author_entity_id"]) == ("system", "bawthub")
         assert conn.execute(text("SELECT response_text FROM turn_logs WHERE id=:id"),
                             {"id": claim.turn_id}).scalar_one() == TASK_REPLY
         assert conn.execute(text("SELECT count(*) FROM new_session_event_outbox WHERE delivery_id=:id"),

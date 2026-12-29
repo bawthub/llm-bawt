@@ -347,8 +347,12 @@ class EphemeralSink(SessionPersistence):
 
     def add_memory_message(self, memory_client, role, content, session_id=None, _timestamp=None,
                            message_id=None, attachments=None, reasoning=None,
-                           author_entity_type=None, author_entity_id=None, *_, turn_id=None, **__):
+                           author_entity_type=None, author_entity_id=None, *_, turn_id=None,
+                           system_author=None, **__):
         from ..models.message import Message
+
+        if system_author is not None:
+            author_entity_type, author_entity_id = system_author.entity_type, system_author.entity_id
 
         self._append(Message(
             role, content, time.time(), db_id=message_id, session_id=self.session_id,
@@ -426,6 +430,7 @@ class EphemeralSink(SessionPersistence):
         # Imported here: the ops service loads this module and not the dream code.
         from ..memory.dreams import without_told
         from ..memory.heard_cut import PENDING_CUTS
+        from ..message_authorship import reply_author
 
         # A cut keeps the whole reply in the turn log so it can be undone; a
         # private turn logs no text, so its reply is never cut.
@@ -436,9 +441,10 @@ class EphemeralSink(SessionPersistence):
                 message_id=snapshot["tools_message_id"], turn_id=snapshot["turn_id"],
             )
         if snapshot.get("response_text"):
+            author = reply_author(snapshot["completion"])
             self.add_memory_message(
                 None, "assistant", snapshot["response_text"], message_id=snapshot["assistant_message_id"],
-                author_entity_type="bot", author_entity_id=snapshot["completion"]["bot_id"],
+                author_entity_type=author.entity_type, author_entity_id=author.entity_id,
                 turn_id=snapshot["turn_id"],
             )
 
