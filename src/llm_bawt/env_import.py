@@ -88,7 +88,6 @@ SPECS: tuple[Spec, ...] = (
     _api_key("zai", "ZAI_API_KEY"),
     _api_key("kimi-coding", "KIMI_CODING_API_KEY"),
     _api_key("brave", "LLM_BAWT_BRAVE_API_KEY"),
-    _api_key("newsapi", "LLM_BAWT_NEWSAPI_API_KEY"),
     Spec("object-store", INTEGRATION, (
         ("endpoint", ("LLM_BAWT_S3_ENDPOINT",)),
         ("region", ("LLM_BAWT_S3_REGION",)),

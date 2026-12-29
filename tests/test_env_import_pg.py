@@ -28,7 +28,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 ZAI = "zai-fixture-value-aaaa1111"
 KIMI = "kimi-fixture-value-bbbb2222"
 BRAVE = "brave-fixture-value-cccc3333"
-NEWS = "news-fixture-value-dddd4444"
 CLAW = "claw-fixture-value-eeee5555"
 CLAW_OTHER = "claw-fixture-value-ffff6666"
 S3_ACCESS = "s3-access-fixture-gggg7777"
@@ -40,14 +39,13 @@ UNMAPPED = "openai-fixture-value-llll2222"
 ANTHROPIC = "anthropic-fixture-value-mmmm3333"
 VAULT = "vault-fixture-value-nnnn4444"
 AZURE = "azure-fixture-value-oooo5555"
-SECRETS = (ZAI, KIMI, BRAVE, NEWS, CLAW, CLAW_OTHER, S3_ACCESS, S3_SECRET, SONARR, RADARR, SAB, UNMAPPED,
+SECRETS = (ZAI, KIMI, BRAVE, CLAW, CLAW_OTHER, S3_ACCESS, S3_SECRET, SONARR, RADARR, SAB, UNMAPPED,
            ANTHROPIC, VAULT)
 
 FULL_ENV = {
     "ZAI_API_KEY": ZAI,
     "KIMI_CODING_API_KEY": KIMI,
     "LLM_BAWT_BRAVE_API_KEY": BRAVE,
-    "LLM_BAWT_NEWSAPI_API_KEY": NEWS,
     "LLM_BAWT_S3_ENDPOINT": "https://s3.example",
     "LLM_BAWT_S3_REGION": "us-east-1",
     "LLM_BAWT_S3_BUCKET": "media",
@@ -102,7 +100,7 @@ def test_mapping_is_closed():
     assert ({name for spec in SPECS for name in spec.env_names}
             == set(FULL_ENV) - NOT_ADOPTABLE | {"AZURE_SPEECH_ENDPOINT"})
     assert {(spec.destination, spec.kind) for spec in SPECS} == {
-        ("zai", "provider"), ("kimi-coding", "provider"), ("brave", "provider"), ("newsapi", "provider"),
+        ("zai", "provider"), ("kimi-coding", "provider"), ("brave", "provider"),
         ("object-store", "integration"), ("sonarr", "integration"),
         ("radarr", "integration"), ("sabnzbd", "integration"),
         ("anthropic-api", "provider"), ("vaultwarden", "provider"), ("azure-speech", "integration")}
@@ -154,10 +152,10 @@ def test_unreadable_row_is_left_alone(env):
     engine, providers, integrations = env
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO runtime_settings(scope_type, scope_id, key, value_json, updated_at) "
-                          "VALUES ('global', '*', 'provider_connection:newsapi', '\"not-an-object\"', now())"))
-    result = run(providers, integrations, {"LLM_BAWT_NEWSAPI_API_KEY": NEWS})
-    assert (result["newsapi"].outcome, result["newsapi"].detail_code) == ("managed_elsewhere", "unreadable_record")
-    assert not result["newsapi"].removable
+                          "VALUES ('global', '*', 'provider_connection:brave', '\"not-an-object\"', now())"))
+    result = run(providers, integrations, {"LLM_BAWT_BRAVE_API_KEY": BRAVE})
+    assert (result["brave"].outcome, result["brave"].detail_code) == ("managed_elsewhere", "unreadable_record")
+    assert not result["brave"].removable
 
 
 def test_alias_conflict_writes_nothing_and_agreeing_aliases_import_once(env, monkeypatch):

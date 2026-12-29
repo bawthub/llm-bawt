@@ -38,6 +38,15 @@ def test_words_the_window_covers_are_left_out_of_the_search(query, topic):
     assert recency.topic_words(query, "d", NOW) == topic
 
 
+@pytest.mark.parametrize("query,topic", [
+    ("today's headlines", recency.HEADLINES), ("What are today's headlines?", recency.HEADLINES),
+    ("top news stories today", recency.HEADLINES), ("breaking news", recency.HEADLINES),
+    ("sports headlines today", "sports headlines"), ("US news", "US news"), ("what is new today", "what is new"),
+])
+def test_headlines_on_no_topic_search_for_the_main_stories(query, topic):
+    assert recency.news_words(recency.topic_words(query, "d", NOW)) == topic
+
+
 @pytest.mark.parametrize("value,date", [
     ("2026-03-09T23:34:58", datetime(2026, 3, 9, 23, 34, 58, tzinfo=UTC)),
     ("2026-03-09T18:00:00-05:00", datetime(2026, 3, 9, 23, tzinfo=UTC)),

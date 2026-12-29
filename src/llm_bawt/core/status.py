@@ -53,7 +53,6 @@ class DependencyInfo:
     loads no model, the local-model-bridge does."""
 
     openai_key_set: bool = False
-    newsapi_key_set: bool = False
     search_provider: str | None = None
 
 
@@ -305,7 +304,7 @@ def _collect_dependencies(config: Config) -> DependencyInfo:
     except Exception:  # noqa: BLE001 — status must render without the store
         info.openai_key_set = False
 
-    # NewsAPI
+    # Search provider
     from ..search.credentials import resolve_key  # noqa: PLC0415
 
     def _key_set(provider_id: str) -> bool:
@@ -315,9 +314,6 @@ def _collect_dependencies(config: Config) -> DependencyInfo:
             logger.debug("search key check failed for %s: %s", provider_id, e)
             return False
 
-    info.newsapi_key_set = _key_set("newsapi")
-
-    # Search provider
     search_provider = getattr(config, "SEARCH_PROVIDER", None)
     tavily_key = _key_set("tavily")
     brave_key = _key_set("brave")

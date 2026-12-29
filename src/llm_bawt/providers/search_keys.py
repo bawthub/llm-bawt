@@ -1,4 +1,4 @@
-"""Search-tool API keys: Brave, Tavily and NewsAPI (TASK-1476, TASK-826).
+"""Search-tool API keys: Brave and Tavily (TASK-1476, TASK-826).
 
 Each key is stored encrypted as ``provider_connection:<id>`` and read by
 :mod:`llm_bawt.search.credentials`. Their legacy env vars and ``Config``
@@ -90,29 +90,14 @@ class TavilySearchKeyAdapter(SearchKeyAdapter):
         return "https://api.tavily.com/usage", {"Authorization": f"Bearer {key}"}
 
 
-class NewsApiKeyAdapter(SearchKeyAdapter):
-    id = "newsapi"
-    label = "NewsAPI"
-    env_vars = ("LLM_BAWT_NEWSAPI_API_KEY", "NEWSAPI_API_KEY")
-    config_attr = "NEWSAPI_API_KEY"
-    setup_url = "https://newsapi.org/register"
-    description = "Optional news search and headlines tool (newsapi.org)."
-
-    @staticmethod
-    def _probe_request(key: str) -> tuple[str, dict[str, str]]:
-        return "https://newsapi.org/v2/top-headlines/sources", {"X-Api-Key": key}
-
-
 SEARCH_KEY_ADAPTERS: tuple[type[SearchKeyAdapter], ...] = (
     BraveSearchKeyAdapter,
     TavilySearchKeyAdapter,
-    NewsApiKeyAdapter,
 )
 
 __all__ = [
     "SEARCH_KEY_ADAPTERS",
     "BraveSearchKeyAdapter",
-    "NewsApiKeyAdapter",
     "SearchKeyAdapter",
     "TavilySearchKeyAdapter",
 ]

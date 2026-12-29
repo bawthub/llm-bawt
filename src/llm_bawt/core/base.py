@@ -130,7 +130,7 @@ def uses_tool_loop(bot, *, is_agent_backend: bool) -> bool:
         return False
     return bool(has_mcp_discovery(bot) or any(
         getattr(bot, name, None) for name in (
-            "memory", "search_client", "news_client", "web_fetch_client",
+            "memory", "search_client", "web_fetch_client",
             "ha_native_client", "model_lifecycle",
         )
     ))
@@ -379,7 +379,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                     for c in (
                         self.ha_native_client,
                         getattr(self, "search_client", None),
-                        getattr(self, "news_client", None),
                         getattr(self, "web_fetch_client", None),
                     )
                 )
@@ -399,7 +398,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                         client=self.client,
                         search_client=self.search_client,
                         ha_native_client=self.ha_native_client,
-                        news_client=self.news_client,
                         web_fetch_client=self.web_fetch_client,
                         model_lifecycle=self.model_lifecycle,
                         config=self.config,
@@ -884,7 +882,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
         demand through tool_search, on every tool loop.
         """
         include_search = self.search_client is not None
-        include_news = self.news_client is not None
         include_web_fetch = self.web_fetch_client is not None
         include_models = self.model_lifecycle is not None
 
@@ -896,7 +893,6 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
 
         tools = get_tools_list(
             include_search_tools=include_search,
-            include_news_tools=include_news,
             include_web_fetch_tools=include_web_fetch,
             include_model_tools=include_models,
             ha_native_tools=ha_native_tools,

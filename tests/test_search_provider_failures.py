@@ -320,25 +320,3 @@ def test_news_nobody_has_is_an_empty_answer_and_only_a_failure_asks_the_slow_eng
     assert client.search_news("cars") == [] and set(asked) == {"yahoo"} and len(asked) < 10
     client, asked = browsers(None)
     assert client.search_news("cars") == [] and asked == ["yahoo", "duckduckgo"]
-
-
-def test_newsapi_pages_until_it_has_enough_distinct_articles():
-    import httpx
-
-    from llm_bawt.integrations.newsapi.client import NEWSAPI_BASE, NewsAPIClient
-
-    pages = {"1": ["a", "b", "b"], "2": ["b", "c", "d"], "3": ["e"]}
-    asked = []
-
-    def answer(request):
-        asked.append((request.url.path, request.url.params["page"], request.url.params["pageSize"]))
-        names = pages[request.url.params["page"]]
-        return httpx.Response(200, json={"totalResults": 7, "articles": [
-            {"title": name, "url": f"https://news.example/{name}"} for name in names]})
-
-    client = NewsAPIClient(api_key="synthetic")
-    client._client = httpx.Client(base_url=NEWSAPI_BASE, transport=httpx.MockTransport(answer))
-    text = client.headlines(max_results=3)
-
-    assert asked == [("/v2/top-headlines", "1", "3"), ("/v2/top-headlines", "2", "3")]
-    assert [name for name in "abcde" if f"https://news.example/{name}" in text] == ["a", "b", "c"]

@@ -36,6 +36,14 @@ _SPAN = re.compile(
     r"|(?<!\busa )\btoday(?:['’]s)?\b(?!\s+show)|\b(?:latest|breaking)\b",
     re.IGNORECASE)
 
+#: Searched for when the question names no topic. News search matches words, so "headlines"
+#: finds "Star Headlines Trade Market"; the wire service's name finds its stories wherever they run.
+HEADLINES = "Reuters"
+_NO_TOPIC = re.compile(
+    r"(?:\W|\b(?:what|which|show|give|tell|me|s|is|are|the|a|of|in|on|for|and|any|all|some|top|main|major|big|biggest"
+    r"|important|current|recent|new|general|daily|day|now|right|happening|going|news|headlines?|stor(?:y|ies))\b)+",
+    re.IGNORECASE)
+
 
 def time_range(value: str | None) -> str | None:
     """``day`` or ``d`` as a client's letter; None for no window. Raises ValueError for anything else."""
@@ -84,6 +92,12 @@ def topic_words(query: str, window: str, now: datetime | None = None) -> str:
                       said, flags=re.IGNORECASE)
     said = re.sub(r"\s+", " ", re.sub(r"\(\s*\)|\"\s*\"", " ", said)).strip(" ,;:-?")
     return said if re.search(r"\w", said) else query
+
+
+def news_words(query: str) -> str:
+    """``query``, or the search that finds the day's main stories when it asks for headlines on no topic."""
+    asks_for_news = re.search(r"\b(?:news|headlines?|stor(?:y|ies))\b", query, re.IGNORECASE)
+    return HEADLINES if asks_for_news and _NO_TOPIC.fullmatch(query) else query
 
 
 def within(results: list[SearchResult], window: str, now: datetime | None = None) -> list[SearchResult]:

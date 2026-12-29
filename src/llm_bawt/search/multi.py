@@ -156,7 +156,7 @@ async def search_all_detailed(
     """
     outcome = SearchOutcome()
     if time_range:
-        query = recency.topic_words(query, time_range)
+        query = recency.news_words(recency.topic_words(query, time_range))
     if providers is None and preferred is not None:
         provider_list = [preferred]
     elif providers is None:

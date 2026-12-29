@@ -9,7 +9,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-NATIVE_EXTERNAL_TOOLS = frozenset({"search", "news", "web_fetch"})
+NATIVE_EXTERNAL_TOOLS = frozenset({"search", "web_fetch"})
 MCP_EXTERNAL_TOOLS = frozenset({
     "web_search", "web_fetch", "x_search", "x_counts", "media_lookup", "media_add",
     "media_queue", "media_history", "media_pipeline_status",

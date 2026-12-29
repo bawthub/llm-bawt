@@ -35,7 +35,7 @@ def _clean(monkeypatch):
 def _config(**fields):
     """A config with database credentials, so the record is consulted."""
     base = {"POSTGRES_PASSWORD": "synthetic", "BRAVE_API_KEY": "", "TAVILY_API_KEY": "",
-            "NEWSAPI_API_KEY": "", "SEARCH_PROVIDER": None, "SEARCH_MAX_RESULTS": 5,
+            "SEARCH_PROVIDER": None, "SEARCH_MAX_RESULTS": 5,
             "SEARCH_TIMEOUT": 10, "SEARCH_INCLUDE_ANSWER": False, "SEARCH_DEPTH": "basic",
             "BRAVE_SAFESEARCH": "moderate", "REDDIT_CLIENT_ID": "", "REDDIT_CLIENT_SECRET": "",
             "REDDIT_USER_AGENT": "llm-bawt-test/1.0"}

@@ -236,10 +236,6 @@ class Config(BaseSettings):
     )
 
     # --- Web Search Settings --- #
-    NEWSAPI_API_KEY: str = Field(
-        default="",
-        description="NewsAPI key for dedicated news tool (newsapi.org)",
-    )
     SEARCH_PROVIDER: Optional[str] = Field(
         default=None,
         description=(

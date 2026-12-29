@@ -1,6 +1,6 @@
 """Search-tool keys are record-first and fail-closed (TASK-1476, TASK-826).
 
-Brave, Tavily and NewsAPI keys live in ``provider_connection:<id>``. Their
+Brave and Tavily keys live in ``provider_connection:<id>``. Their
 legacy env vars and ``Config`` fields apply only while no record exists, and a
 record that can't be used never falls back to them.
 """
@@ -13,7 +13,6 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from llm_bawt.integrations.newsapi.client import NewsAPIClient
 from llm_bawt.search import credentials
 from llm_bawt.search.base import SearchProvider
 from llm_bawt.search.credentials import resolve_key, search_key
@@ -24,7 +23,6 @@ from llm_bawt.providers.registry import _ADAPTER_CLASSES
 from llm_bawt.providers.search_keys import (
     SEARCH_KEY_ADAPTERS,
     BraveSearchKeyAdapter,
-    NewsApiKeyAdapter,
     TavilySearchKeyAdapter,
 )
 from tests.stored_provider_keys import real_credential_store, stub_stored_keys
@@ -43,7 +41,7 @@ def _clean(monkeypatch):
 def _config(**fields):
     """A config with database credentials, so the record is consulted."""
     base = {"POSTGRES_PASSWORD": "synthetic", "BRAVE_API_KEY": "", "TAVILY_API_KEY": "",
-            "NEWSAPI_API_KEY": "", "SEARCH_PROVIDER": None, "SEARCH_MAX_RESULTS": 5,
+            "SEARCH_PROVIDER": None, "SEARCH_MAX_RESULTS": 5,
             "SEARCH_TIMEOUT": 10, "SEARCH_INCLUDE_ANSWER": False, "SEARCH_DEPTH": "basic",
             "BRAVE_SAFESEARCH": "moderate", "REDDIT_CLIENT_ID": "", "REDDIT_CLIENT_SECRET": ""}
     return SimpleNamespace(**{**base, **fields})
@@ -186,30 +184,6 @@ def test_web_search_uses_a_stored_key(monkeypatch):
     assert multi.available_providers(_config()) == [SearchProvider.TAVILY]
 
 
-def test_news_tool_follows_the_record_on_every_call(monkeypatch):
-    from llm_bawt.tools.executor import ToolExecutor
-
-    executor = object.__new__(ToolExecutor)
-    executor.config = _config()
-    executor.news_client = None
-    outcomes = {"newsapi": "stored-key"}
-    stub_stored_keys(monkeypatch, outcomes)
-
-    executor._ensure_news_client()
-    assert executor.news_client is not None and executor.news_client.is_available()
-
-    outcomes["newsapi"] = ConnectionUnavailable("not_connected")
-    executor._ensure_news_client()
-    assert executor.news_client is None
-
-
-def test_news_client_reads_no_env(monkeypatch):
-    monkeypatch.setenv("NEWSAPI_API_KEY", "env-key")
-    monkeypatch.setenv("LLM_BAWT_NEWSAPI_API_KEY", "env-key")
-
-    assert NewsAPIClient().is_available() is False
-
-
 # --- key probes ----------------------------------------------------------------
 
 
@@ -235,7 +209,6 @@ def _fake_get(monkeypatch, status: int | Exception):
 @pytest.mark.parametrize(("cls", "rejected"), [
     (BraveSearchKeyAdapter, 422),
     (TavilySearchKeyAdapter, 401),
-    (NewsApiKeyAdapter, 401),
 ])
 def test_probe_rejects_a_bad_key_and_never_puts_it_in_the_url(monkeypatch, real_store, cls, rejected):
     calls = _fake_get(monkeypatch, rejected)

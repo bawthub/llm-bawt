@@ -27,7 +27,6 @@ if TYPE_CHECKING:
     from ..models.message import Message
     from ..clients import LLMClient
     from ..integrations.ha_mcp.client import HomeAssistantNativeClient
-    from ..integrations.newsapi.client import NewsAPIClient
     from ..integrations.web_fetch.client import WebFetchClient
     from ..search.base import SearchClient
     from ..core.model_lifecycle import ModelLifecycleManager
@@ -44,7 +43,6 @@ class ToolLoop:
         self,
         search_client: "SearchClient | None" = None,
         ha_native_client: "HomeAssistantNativeClient | None" = None,
-        news_client: "NewsAPIClient | None" = None,
         web_fetch_client: "WebFetchClient | None" = None,
         model_lifecycle: "ModelLifecycleManager | None" = None,
         config: "Config | None" = None,
@@ -66,7 +64,6 @@ class ToolLoop:
         Args:
             search_client: Client for web search operations.
             ha_native_client: Home Assistant native MCP client.
-            news_client: NewsAPI client.
             web_fetch_client: Web fetch client for reading web pages.
             model_lifecycle: Manager for model lifecycle operations.
             config: Application config (used for lazy search setup).
@@ -87,7 +84,6 @@ class ToolLoop:
         self.executor = ToolExecutor(
             search_client=search_client,
             ha_native_client=ha_native_client,
-            news_client=news_client,
             web_fetch_client=web_fetch_client,
             model_lifecycle=model_lifecycle,
             config=config,
@@ -471,7 +467,6 @@ def query_with_tools(
     client: "LLMClient",
     search_client: "SearchClient | None" = None,
     ha_native_client: "HomeAssistantNativeClient | None" = None,
-    news_client: "NewsAPIClient | None" = None,
     web_fetch_client: "WebFetchClient | None" = None,
     model_lifecycle: "ModelLifecycleManager | None" = None,
     config: "Config | None" = None,
@@ -497,7 +492,6 @@ def query_with_tools(
         client: LLM client instance.
         search_client: Search client for web search tools.
         ha_native_client: Home Assistant native MCP client.
-        news_client: NewsAPI client for news tools.
         web_fetch_client: Web fetch client for reading web pages.
         model_lifecycle: Model lifecycle manager for model switching tools.
         config: Application config (used for lazy search setup).
@@ -522,7 +516,6 @@ def query_with_tools(
     loop = ToolLoop(
         search_client=search_client,
         ha_native_client=ha_native_client,
-        news_client=news_client,
         web_fetch_client=web_fetch_client,
         model_lifecycle=model_lifecycle,
         config=config,

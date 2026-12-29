@@ -290,7 +290,7 @@ def _chat_bot(catalog, *, allowlist=None):
 
     tools_listed = [McpToolDefinition(n, n) for n in catalog]
     bot = SimpleNamespace(
-        search_client=None, news_client=None, web_fetch_client=None, model_lifecycle=None, ha_native_client=None,
+        search_client=None, web_fetch_client=None, model_lifecycle=None, ha_native_client=None,
         bot_id="pixel", config=None, _db_available=True, bot=SimpleNamespace(uses_tools=True), tool_format="native",
         _prompt_bot_type="chat", model_definition={},
         bawthub_mcp=SimpleNamespace(cached_catalog=lambda: tools_listed, allowlist=allowlist),

@@ -23,11 +23,9 @@ from .taint import (
     needs_confirmation_reason,
 )
 from .definitions import TOOL_SEARCH_NAME, normalize_legacy_tool_call
-from llm_bawt.settings_locations import INTEGRATIONS_SETTINGS
 
 if TYPE_CHECKING:
     from ..integrations.ha_mcp.client import HomeAssistantNativeClient
-    from ..integrations.newsapi.client import NewsAPIClient
     from ..integrations.web_fetch.client import WebFetchClient
     from ..search.base import SearchClient
     from ..core.model_lifecycle import ModelLifecycleManager
@@ -42,7 +40,7 @@ _TOOL_RESULT_NOTE_PREFIXES = ("[Tool Results]", "[Tool Results @ ", "[Tools used
 # Local tools that only look things up (TASK-3483): calls to these may run
 # side by side with other reads from the same model response.
 READ_ONLY_LOCAL_TOOLS = frozenset({
-    "search", "web_search", "news", "news_search", "web_fetch",
+    "search", "web_search", "news_search", "web_fetch",
     "time", "get_current_time", "list_models", "get_current_model",
 })
 
@@ -68,7 +66,6 @@ class ToolExecutor:
         self,
         search_client: "SearchClient | None" = None,
         ha_native_client: "HomeAssistantNativeClient | None" = None,
-        news_client: "NewsAPIClient | None" = None,
         web_fetch_client: "WebFetchClient | None" = None,
         model_lifecycle: "ModelLifecycleManager | None" = None,
         config: "Config | None" = None,
@@ -88,7 +85,6 @@ class ToolExecutor:
         Args:
             search_client: Search client for web search operations.
             ha_native_client: Home Assistant native MCP client.
-            news_client: NewsAPI client for news search/headlines.
             web_fetch_client: Web fetch client for reading web page content.
             model_lifecycle: Model lifecycle manager for model switching.
             user_id: Current user ID for profile operations (required).
@@ -102,7 +98,6 @@ class ToolExecutor:
             raise ValueError("user_id is required for ToolExecutor")
         self.search_client = search_client
         self.ha_native_client = ha_native_client
-        self.news_client = news_client
         self.web_fetch_client = web_fetch_client
         self.model_lifecycle = model_lifecycle
         self.config = config
@@ -133,7 +128,6 @@ class ToolExecutor:
         self._handlers: dict[str, Callable[[ToolCall], str]] = {
             # Consolidated tools (new)
             "search": self._execute_search,
-            "news": self._execute_news,
             "web_fetch": self._execute_web_fetch,
             "model": self._execute_model,
             "time": self._execute_time,
@@ -630,53 +624,6 @@ class ToolExecutor:
             self.search_client = get_search_client(self.config)
         except Exception as e:
             logger.warning(f"Failed to initialize search client: {e}")
-
-    def _execute_news(self, tool_call: ToolCall) -> str:
-        """Execute NewsAPI tool - top headlines."""
-        self._ensure_news_client()
-        if not self.news_client:
-            return format_tool_result(
-                tool_call.name,
-                None,
-                error=f"NewsAPI not available. Connect a NewsAPI key in {INTEGRATIONS_SETTINGS}.",
-            )
-
-        max_results = tool_call.arguments.get("max_results", tool_call.arguments.get("n_results", 5))
-
-        try:
-            country = tool_call.arguments.get("country", "us")
-            category = tool_call.arguments.get("category")
-            result = self.news_client.headlines(max_results=max_results, country=country, category=category)
-            logger.info(f"News headlines (country={country}, category={category}) returned")
-            return format_tool_result(tool_call.name, result)
-
-        except Exception as e:
-            logger.error(f"News tool failed: {e}")
-            return format_tool_result(tool_call.name, None, error=str(e))
-
-    def _ensure_news_client(self) -> None:
-        """Match the NewsAPI client to the key resolved for this call.
-
-        Resolved on every call, so a key connected, rotated or disconnected
-        in Settings takes effect without a restart. Without a config the
-        client handed in (if any) is used as is.
-        """
-        if not self.config:
-            return
-        try:
-            from ..search.credentials import resolve_key
-            api_key = resolve_key(self.config, "newsapi").value
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"Failed to resolve the NewsAPI key: {e}")
-            self.news_client = None
-            return
-        if not api_key:
-            self.news_client = None
-            return
-        if self.news_client is None or getattr(self.news_client, "_api_key", None) != api_key:
-            from ..integrations.newsapi.client import NewsAPIClient
-            self.news_client = NewsAPIClient(api_key=api_key)
-            logger.debug("NewsAPI client initialized")
 
     def _computer_held(self) -> bool:
         """Whether tools that reach the computer or the home network are refused (TASK-4073)."""

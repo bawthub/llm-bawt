@@ -50,7 +50,6 @@ class ModelStatusInfoSchema(BaseModel):
 class DependencyInfoSchema(BaseModel):
     """Optional dependency availability."""
     openai_key_set: bool = False
-    newsapi_key_set: bool = False
     search_provider: str | None = None
 
 class McpInfoSchema(BaseModel):

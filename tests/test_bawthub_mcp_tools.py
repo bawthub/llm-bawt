@@ -348,7 +348,7 @@ def test_server_error_and_unavailable_server_are_error_results(client, monkeypat
 def test_mcp_tool_search_replaces_local_memory_history_and_profile_tools(client):
     from llm_bawt.core.base import BaseLLMBawt
 
-    bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None,
                           memory=object(), bawthub_mcp=client)
     names = {t.name for t in BaseLLMBawt._get_tool_definitions(bot)}
@@ -361,7 +361,7 @@ def test_tool_search_lists_the_bots_tool_names_once_the_catalog_is_warm(client):
     # bots_send_message existed; tool_search now names every offered tool.
     from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
 
-    bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None,
                           memory=object(), bawthub_mcp=client)
 
@@ -394,7 +394,7 @@ def test_chat_core_memory_tools_are_real_definitions_from_turn_one(client):
     client._allowlist = frozenset({"memory_search", "messages_find", "context_recall"})
     client.catalog("turn-token")
     client._catalog.append(RECALL)
-    bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None,
                           memory=object(), bawthub_mcp=client)
     warm_mcp_catalog(bot, "turn-token")
@@ -430,7 +430,7 @@ def test_memory_tools_are_offered_only_with_their_setting_on(setting, gated, mon
     monkeypatch.setattr(BawtHubMcpClient, "_list_async", lambda self, headers: _async_value(
         [mcp_types.Tool(name=n, description=n, input_schema=_EMPTY) for n in names]))
     on = [False]
-    bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None, bot_id="fixture-bot",
                           model_definition={}, _resolve_setting=settings_reader(),
                           bot=SimpleNamespace(uses_tools=True), tool_format="native",
@@ -467,7 +467,7 @@ def test_warm_catalog_failure_leaves_tool_search_without_names(client, monkeypat
     from llm_bawt.core.base import BaseLLMBawt, warm_mcp_catalog
 
     monkeypatch.setattr(mcp_client, "run_bounded", Mock(side_effect=OSError("refused")))
-    bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None,
                           memory=object(), bawthub_mcp=client)
     warm_mcp_catalog(bot, "turn-token")
@@ -516,7 +516,7 @@ def test_every_tool_path_prompt_offers_discovery(client):
     from llm_bawt.core.base import BaseLLMBawt
     from llm_bawt.core.prompt_sections import PromptSectionsMixin
 
-    bot = SimpleNamespace(search_client=None, news_client=None, web_fetch_client=None,
+    bot = SimpleNamespace(search_client=None, web_fetch_client=None,
                           model_lifecycle=None, ha_native_client=None,
                           memory=object(), bawthub_mcp=client,
                           bot=SimpleNamespace(uses_tools=True))

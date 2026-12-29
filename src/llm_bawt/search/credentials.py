@@ -58,7 +58,7 @@ def _warn_unusable(label: str, connection_id: str, code: str) -> None:
 
 
 def resolve_key(config: Config, provider_id: str) -> SearchKey:
-    """The ``brave``, ``tavily`` or ``newsapi`` key for this call."""
+    """The ``brave`` or ``tavily`` key for this call."""
     from ..providers.connection_secrets import (  # noqa: PLC0415 — import cycle
         ConnectionUnavailable,
         FieldSpec,

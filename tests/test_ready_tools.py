@@ -116,7 +116,7 @@ def _chat_bot(picks, *names, remote=None, tags=()):
     settings = {SHARED_KEY: {"coder": ["web_search"]}, OWN_KEY: picks}
     return SimpleNamespace(
         bot=SimpleNamespace(tags=list(tags)),
-        search_client=None, news_client=None, web_fetch_client=None, model_lifecycle=None,
+        search_client=None, web_fetch_client=None, model_lifecycle=None,
         ha_native_client=None, bawthub_mcp=_Mcp(*names), remote_mcp=remote,
         _resolve_setting=settings.get)
 

@@ -151,25 +151,12 @@ def test_web_search_falls_back_for_the_configured_provider_and_says_so(monkeypat
     assert "private" not in result
 
 
-def test_a_failed_page_fetch_or_news_call_is_an_error_result() -> None:
-    from llm_bawt.integrations.newsapi.client import NewsAPIClient
+def test_a_failed_page_fetch_is_an_error_result() -> None:
     from llm_bawt.integrations.web_fetch.client import WebFetchClient
 
-    executor = ToolExecutor(user_id="test-user", news_client=NewsAPIClient(api_key=""),
-                            web_fetch_client=WebFetchClient(base_url="http://127.0.0.1:1"))
+    executor = ToolExecutor(user_id="test-user", web_fetch_client=WebFetchClient(base_url="http://127.0.0.1:1"))
     calls = [("web_fetch", {"url": "https://example.com"}, "Cannot connect to web fetch service"),
-             ("web_fetch", {"url": "ftp://example.com"}, "Invalid URL"),
-             ("news", {}, "NewsAPI key not configured")]
+             ("web_fetch", {"url": "ftp://example.com"}, "Invalid URL")]
     for name, arguments, problem in calls:
         result = executor.execute(ToolCall(name=name, arguments=arguments, raw_text=""))
         assert 'status="error"' in result and problem in result, name
-
-
-def test_headlines_carry_their_publish_time() -> None:
-    from llm_bawt.integrations.newsapi.client import NewsAPIClient
-
-    text = NewsAPIClient()._format_articles([
-        {"title": "Dated", "url": "https://a.example/1", "publishedAt": "2026-12-28T00:44:57Z"},
-        {"title": "Bare", "url": "https://a.example/2", "description": None, "publishedAt": None},
-    ])
-    assert "Published: 2026-12-28T00:44+00:00" in text and "Published: undated" in text

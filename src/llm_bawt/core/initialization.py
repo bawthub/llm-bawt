@@ -15,7 +15,6 @@ from ..runtime_settings import RuntimeSettingsResolver
 from ..config_resolver import ConfigResolver
 from ..memory.client import MemoryClient
 from ..integrations.ha_mcp.client import HomeAssistantNativeClient
-from ..integrations.newsapi.client import NewsAPIClient
 from ..search import get_search_client, SearchClient
 from ..utils.config import Config
 from ..memory.history import HistoryManager
@@ -77,7 +76,6 @@ class OrchestratorInitializationMixin:
         self.profile_name_reader: ProfileManager | None = None
         self.search_client: SearchClient | None = None
         self.ha_native_client: HomeAssistantNativeClient | None = None
-        self.news_client: NewsAPIClient | None = None
         self.web_fetch_client: "WebFetchClient | None" = None
         self.model_lifecycle: ModelLifecycleManager | None = None
         self.client: LLMClient
@@ -172,9 +170,6 @@ class OrchestratorInitializationMixin:
         # BawtHub MCP tools for regular bots (opt-in, TASK-2599)
         self._init_bawthub_mcp(config)
         self._init_remote_mcp(config)
-
-        # Initialize NewsAPI client
-        self._init_newsapi()
 
         # Initialize web fetch client (Crawl4AI)
         self._init_web_fetch()
@@ -312,20 +307,6 @@ class OrchestratorInitializationMixin:
             return servers[0]
 
         self.remote_mcp = RemoteMcpTools(factory, self.bot_id)
-
-    def _init_newsapi(self) -> None:
-        """Initialize NewsAPI client if API key is available."""
-        if not self.bot.uses_tools:
-            return
-        try:
-            from ..search.credentials import resolve_key  # noqa: PLC0415
-
-            client = NewsAPIClient(api_key=resolve_key(self.config, "newsapi").value)
-            if client.is_available():
-                self.news_client = client
-                logger.debug("NewsAPI client initialized")
-        except Exception as e:
-            logger.warning(f"Failed to initialize NewsAPI client: {e}")
 
     def _init_web_fetch(self) -> None:
         """Initialize web fetch client if Crawl4AI service is available."""

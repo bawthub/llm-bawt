@@ -379,7 +379,7 @@ def test_native_context_cap_applies_on_fallback(monkeypatch):
 def test_secret_fields_are_masked_by_name():
     from llm_bawt.utils.config import is_secret_config_field
 
-    for name in ("NEWSAPI_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY", "REDDIT_CLIENT_SECRET",
+    for name in ("TAVILY_API_KEY", "BRAVE_API_KEY", "REDDIT_CLIENT_SECRET",
                  "POSTGRES_PASSWORD"):
         assert is_secret_config_field(name)
     assert not is_secret_config_field("MAX_TOKENS")

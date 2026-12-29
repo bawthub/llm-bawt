@@ -77,7 +77,7 @@ _ADAPTER_CLASSES: dict[str, type[ProviderAdapter]] = {
     ZaiKeyAdapter.id: ZaiKeyAdapter,
     KimiCodingKeyAdapter.id: KimiCodingKeyAdapter,
     MoonshotKeyAdapter.id: MoonshotKeyAdapter,
-    # TASK-1476: search-tool keys (Brave, Tavily, NewsAPI), retired from env.
+    # TASK-1476: search-tool keys (Brave, Tavily), retired from env.
     **{cls.id: cls for cls in SEARCH_KEY_ADAPTERS},
     # TASK-997: release-deploy credentials (DB-stored, never env).
     GitHubReleaseAdapter.id: GitHubReleaseAdapter,

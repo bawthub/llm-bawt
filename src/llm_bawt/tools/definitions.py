@@ -56,7 +56,7 @@ class Tool:
 # Search tool - combines web_search, news_search
 SEARCH_TOOL = Tool(
     name="search",
-    description="Search the internet for information. Use type='web' for general search, 'news' for recent news, or 'reddit' for Reddit threads/posts. If nothing recent is found, say so.",
+    description="Search the internet for information. Use type='web' for general search, 'news' for recent news, or 'reddit' for Reddit threads/posts. For general headlines, use type='news' with query 'headlines'. If nothing recent is found, say so.",
     parameters=[
         ToolParameter(
             name="query",
@@ -81,34 +81,6 @@ SEARCH_TOOL = Tool(
             name="time_range",
             type="string",
             description="Only results from the past 'd' (day), 'w' (week), 'm' (month) or 'y' (year), newest first. Use 'd' for any today/latest/past 24 hours request. News and Reddit default to 'w'",
-            required=False,
-        ),
-    ]
-)
-
-# News tool (NewsAPI)
-NEWS_TOOL = Tool(
-    name="news",
-    description="Top general headlines by country or category, from NewsAPI. They can run a day behind: for news on a topic, or from today or the past 24 hours, use search with type='news'.",
-    parameters=[
-        ToolParameter(
-            name="max_results",
-            type="integer",
-            description="Max results (default 5)",
-            required=False,
-            default=5,
-        ),
-        ToolParameter(
-            name="country",
-            type="string",
-            description="2-letter country code (e.g. 'us', 'gb', 'de'). Default 'us'",
-            required=False,
-            default="us",
-        ),
-        ToolParameter(
-            name="category",
-            type="string",
-            description="business, entertainment, general, health, science, sports, technology",
             required=False,
         ),
     ]
@@ -164,12 +136,11 @@ CORE_TOOLS = [TIME_TOOL]
 
 # Optional tool categories
 SEARCH_TOOLS = [SEARCH_TOOL]
-NEWS_TOOLS = [NEWS_TOOL]
 WEB_FETCH_TOOLS = [WEB_FETCH_TOOL]
 MODEL_TOOLS = [MODEL_TOOL]
 
 # All tools combined
-ALL_TOOLS = CORE_TOOLS + SEARCH_TOOLS + NEWS_TOOLS + WEB_FETCH_TOOLS + MODEL_TOOLS
+ALL_TOOLS = CORE_TOOLS + SEARCH_TOOLS + WEB_FETCH_TOOLS + MODEL_TOOLS
 
 
 # =============================================================================
@@ -326,7 +297,6 @@ def ha_tools_to_tool_definitions(ha_tools: list) -> list[Tool]:
 def get_tools_list(
     tools: list[Tool] | None = None,
     include_search_tools: bool = False,
-    include_news_tools: bool = False,
     include_web_fetch_tools: bool = False,
     include_model_tools: bool = False,
     ha_native_tools: list[Tool] | None = None,
@@ -343,8 +313,6 @@ def get_tools_list(
     resolved = CORE_TOOLS.copy()
     if include_search_tools:
         resolved.extend(SEARCH_TOOLS)
-    if include_news_tools:
-        resolved.extend(NEWS_TOOLS)
     if include_web_fetch_tools:
         resolved.extend(WEB_FETCH_TOOLS)
     if ha_native_tools:
@@ -357,7 +325,6 @@ def get_tools_list(
 def get_tools_prompt(
     tools: list[Tool] | None = None,
     include_search_tools: bool = False,
-    include_news_tools: bool = False,
     include_web_fetch_tools: bool = False,
     include_model_tools: bool = False,
     tool_format: ToolFormat | str = ToolFormat.REACT,
@@ -368,7 +335,6 @@ def get_tools_prompt(
     Args:
         tools: List of tools to include. If None, auto-selects based on flags.
         include_search_tools: Whether to include web search tools (default False).
-        include_news_tools: Whether to include NewsAPI tools (default False).
         include_web_fetch_tools: Whether to include web fetch tools (default False).
         include_model_tools: Whether to include model management tools (default False).
         tool_format: Tool format to use for prompt instructions.
@@ -380,7 +346,6 @@ def get_tools_prompt(
     tools = get_tools_list(
         tools=tools,
         include_search_tools=include_search_tools,
-        include_news_tools=include_news_tools,
         include_web_fetch_tools=include_web_fetch_tools,
         include_model_tools=include_model_tools,
         ha_native_tools=ha_native_tools,
