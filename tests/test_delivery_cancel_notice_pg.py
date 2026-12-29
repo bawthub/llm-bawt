@@ -102,6 +102,19 @@ def test_each_cancelled_bot_delivery_gets_exactly_one_notice(notices):
 
 
 @pytest.mark.integration
+def test_a_quiet_cancel_sends_no_notice(notices):
+    sender, target = notices.bot(), notices.bot()
+    quiet, plain = _send(notices, sender, target), _send(notices, sender, target)
+    assert notices.deliveries.cancel(quiet.id, notify=False).status == "CANCELLED"
+    assert notices.deliveries.cancel(plain.id).status == "CANCELLED"
+
+    notices.pump.run_pass()
+
+    assert _notices_for(notices, quiet.id) == []
+    assert len(_notices_for(notices, plain.id)) == 1
+
+
+@pytest.mark.integration
 def test_stopped_started_delivery_notifies_sender_without_claiming_it_never_ran(notices):
     sender, target = notices.bot(), notices.bot()
     started = _send(notices, sender, target, "please check the migration")

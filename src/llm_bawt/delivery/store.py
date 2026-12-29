@@ -838,7 +838,9 @@ class InterBotDeliveryStore:
             ), {"turn_id": row["turn_id"]})
         return row
 
-    def cancel(self, delivery_id: str) -> DeliveryRecord | None:
+    def cancel(self, delivery_id: str, *, notify: bool = True) -> DeliveryRecord | None:
+        """Cancel a QUEUED delivery. ``notify=False`` sends its sender no
+        cancellation notice: the target already has the work (TASK-4789)."""
         if self.engine is None:
             return None
         with self.engine.begin() as conn:
@@ -854,6 +856,10 @@ class InterBotDeliveryStore:
                 SELECT * FROM inter_bot_deliveries WHERE id=:id FOR UPDATE
             """), {"id": delivery_id}).mappings().first()
             row = self.cancel_queued_locked(conn, current) if current else None
+            if row and not notify:
+                conn.execute(sa_text(
+                    "UPDATE inter_bot_deliveries SET cancel_notified_at=now() WHERE id=:id"
+                ), {"id": delivery_id})
         return DeliveryRecord.from_mapping(row) if row else None
 
     @classmethod

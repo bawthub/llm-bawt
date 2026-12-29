@@ -745,7 +745,8 @@ async def update_task(
     Returns:
         Compact updated task summary, or error dict. Use tasks_get for full detail.
         handoff, when this call assigned a bot: delivered, queued_behind
-        (delivered when that bot's current card ends), held or failed.
+        (delivered when that bot's current card ends), already_on_it (its
+        running turn or your message covers the card), held or failed.
     """
     if error := _outcome_error(outcome):
         return error
@@ -1249,7 +1250,7 @@ async def create_task(
 
     Returns:
         Created task with generated shortId and, when requested, an association result.
-        handoff, when agent_bot_id is set: delivered, queued_behind, held or failed.
+        handoff, when agent_bot_id is set: delivered, queued_behind, already_on_it, held or failed.
     """
     if error := _outcome_error(outcome):
         return error

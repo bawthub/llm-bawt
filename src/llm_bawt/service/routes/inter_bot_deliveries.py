@@ -293,7 +293,8 @@ async def send_now_delivery(delivery_id: str, body: SendNowRequest):
 
 
 @router.post("/v1/inter-bot-deliveries/{delivery_id}/cancel", tags=["Inter-Bot Deliveries"])
-async def cancel_delivery(delivery_id: str, user_id: OwnerUser = None):
+async def cancel_delivery(delivery_id: str, user_id: OwnerUser = None, notify: bool = True):
+    """Cancel a queued delivery; ``notify=false`` sends its sender no cancellation notice."""
     dispatcher = _dispatcher()
     before = await asyncio.to_thread(dispatcher.store.get, delivery_id, user_id=user_id)
     # Prompt receipts belong exclusively to the owner-scoped scheduling API.
@@ -301,7 +302,7 @@ async def cancel_delivery(delivery_id: str, user_id: OwnerUser = None):
     if before is None or "prompt_schedule" in (before.metadata or {}):
         raise HTTPException(status_code=404, detail="Delivery not found")
     await asyncio.to_thread(_refuse_hidden, before)
-    record = await asyncio.to_thread(dispatcher.store.cancel, delivery_id)
+    record = await asyncio.to_thread(dispatcher.store.cancel, delivery_id, notify=notify)
     if record is None or record.status != "CANCELLED":
         raise HTTPException(status_code=409, detail=f"Delivery in state {before.status} cannot be cancelled")
     await dispatcher._emit(record)
