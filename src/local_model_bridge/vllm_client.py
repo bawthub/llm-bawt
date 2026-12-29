@@ -19,6 +19,9 @@ from .local_client import LocalClient
 # With this off, vLLM uses InprocClient and runs the engine in the same process.
 # Must be set before `import vllm` since vllm.envs caches env vars at import time.
 os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
+# vLLM reports hardware and model details to stats.vllm.ai unless told not to
+# (TASK-4771; docs/PRIVACY.md in the bawthub repo says it's off).
+os.environ.setdefault("VLLM_NO_USAGE_STATS", "1")
 
 try:
     from vllm import LLM, SamplingParams
