@@ -68,8 +68,10 @@ def test_read_routes_answer(stopped_app):
                 response = client.get(route.path)
                 if response.status_code >= 500:
                     failed[route.path] = (response.status_code, response.text)
-    # Neither service exists here, and the answer says so.
+    # None of these services exists here, and the answer says so.
     assert failed.pop("/v1/workspace")[0] == 503
+    status, body = failed.pop("/v1/admin/away-network")
+    assert (status, json.loads(body)["detail"]["code"]) == (503, "away_network_unavailable")
     assert failed.pop("/v1/media/local-video/model") == (503, json.dumps(
         {"detail": LOCAL_VIDEO_OFF}, separators=(",", ":")))
     assert not failed
