@@ -96,7 +96,7 @@ def test_legacy_reddit_search_alias_normalizes_to_search_tool() -> None:
 
     assert 'status="success"' in result
     assert "Reddit result" in result
-    assert search_client.last_call == ("reddit", "local llm setup", "w")
+    assert search_client.last_call == ("reddit", "local llm setup", None)
 
 
 def _web(monkeypatch, found: dict) -> tuple[str, list[SearchProvider]]:

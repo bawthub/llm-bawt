@@ -14,7 +14,7 @@ from ...runtime_settings import RuntimeSettingsStore, resolve_job_model
 from ...search.base import SearchProvider
 from ...search.factory import PROVIDERS, get_search_unavailable_reason, provider_credentials, usable
 from ...search.multi import search_all_detailed
-from ...search.settings import MODEL_KEY, SETTING_KEY, outcomes, search_settings
+from ...search.settings import MODEL_KEY, SETTING_KEY, forget_outcome, outcomes, search_settings
 from ..dependencies import get_service
 from .service_auth import NO_STORE, read_body, require_service_token
 
@@ -99,6 +99,7 @@ async def test_provider(provider_id: str) -> dict[str, Any]:
     if not await asyncio.to_thread(usable, config, provider):
         raise HTTPException(409, await asyncio.to_thread(get_search_unavailable_reason, config, provider),
                             headers=NO_STORE)
+    forget_outcome(provider.value)
     await search_all_detailed(config, TEST_QUERY, providers=[provider], max_results=1)
     view = await asyncio.to_thread(_view, config)
     return next(source for source in view["providers"] if source["id"] == provider.value)

@@ -541,7 +541,7 @@ class ToolExecutor:
                 error=f"Invalid search type: '{search_type}'. Use 'web', 'news', or 'reddit'.")
         depth = args.get("depth") or search_settings(self.config).default_depth
         try:
-            window = time_range(args.get("time_range") or args.get("recency")) or ("w" if search_type != "web" else None)
+            window = time_range(args.get("time_range") or args.get("recency")) or ("w" if search_type == "news" else None)
             if search_type == "reddit":
                 formatted = self._search_reddit(query, max_results, window)
             elif depth == "deep":
@@ -577,8 +577,8 @@ class ToolExecutor:
             formatted = f"Note: {note}\n\n{formatted}"
         return formatted
 
-    def _search_reddit(self, query: str, max_results: int, window: str) -> str:
-        """Reddit search on the one selected provider."""
+    def _search_reddit(self, query: str, max_results: int, window: str | None) -> str:
+        """Reddit search on the one selected provider, best match first unless a window was asked for."""
         from ..search import get_search_unavailable_reason
         from ..search.base import format_results_for_llm
         from ..search.recency import newest_first, topic_words, within
@@ -587,8 +587,10 @@ class ToolExecutor:
         if not self.search_client:
             raise RuntimeError(get_search_unavailable_reason(self.config)
                                if self.config else "Web search not available")
-        results = newest_first(within(self.search_client.search_reddit(
-            topic_words(query, window), max_results=max_results, time_range=window), window))
+        results = self.search_client.search_reddit(
+            topic_words(query, window) if window else query, max_results=max_results, time_range=window)
+        if window:
+            results = newest_first(within(results, window))
         logger.info(f"Reddit search ({len(query)} chars) returned {len(results)} results")
         return format_results_for_llm(results, dated=True)
 

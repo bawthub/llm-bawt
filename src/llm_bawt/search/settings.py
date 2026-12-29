@@ -92,6 +92,12 @@ def note_outcome(config: Any, provider: str, error: str | None) -> None:
         logger.warning("Search provider status not saved: %s", type(problem).__name__)
 
 
+def forget_outcome(provider: str) -> None:
+    """Make the next search save its outcome and time even when nothing changed."""
+    with _noted_lock:
+        _noted.pop(provider, None)
+
+
 def outcomes(config: Any) -> dict[str, dict[str, Any]]:
     """``{provider: {"error", "at"}}`` for every provider that has been tried."""
     store = _store(config)

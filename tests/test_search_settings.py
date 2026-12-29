@@ -109,6 +109,8 @@ def test_testing_a_source_runs_one_search_and_records_how_it_went(api, monkeypat
     assert body["working"] is False and "private" not in body["last_error"] and body["last_checked_at"]
     failing[0] = False
     assert api.post("/v1/search/providers/brave/test").json()["working"] is True
+    api.rows["web_search_status.brave"] = {"error": None, "at": "2020-01-01T00:00:00+00:00"}
+    assert not api.post("/v1/search/providers/brave/test").json()["last_checked_at"].startswith("2020")
 
     assert api.post("/v1/search/providers/tavily/test").status_code == 409
     assert api.post("/v1/search/providers/altavista/test").status_code == 404

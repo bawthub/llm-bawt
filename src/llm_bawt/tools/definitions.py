@@ -80,7 +80,7 @@ SEARCH_TOOL = Tool(
         ToolParameter(
             name="time_range",
             type="string",
-            description="Only results from the past 'd' (day), 'w' (week), 'm' (month) or 'y' (year), newest first. Use 'd' for any today/latest/past 24 hours request. News and Reddit default to 'w'",
+            description="Only results from the past 'd' (day), 'w' (week), 'm' (month) or 'y' (year), newest first. Use 'd' for any today/latest/past 24 hours request. News defaults to 'w'",
             required=False,
         ),
         ToolParameter(
