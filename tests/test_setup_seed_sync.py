@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import pytest
 
+from llm_bawt.seeding import setup_seed_sync
 from llm_bawt.seeding.bot_presets import GENERATED_CATALOG, PresetError
 from llm_bawt.seeding.setup_live_source import LiveSetupSource
 from llm_bawt.seeding.setup_seed_sync import (
@@ -219,6 +220,17 @@ def test_a_bot_without_a_role_does_not_ship_this_installations_description():
     (preset,) = live_setup_snapshot(_one_bot("Be useful."), set()).bots
     assert preset["system_prompt"] == "Be useful."
     assert "tools" not in preset["summary"].lower() and "odd one out" not in preset["summary"]
+
+
+def test_regenerating_the_catalog_keeps_who_setup_suggests_first(tmp_path, monkeypatch):
+    shipped = tmp_path / "shipped.json"
+    shipped.write_text(json.dumps({"presets": [{"slug": "solo", "recommended": True}, {"slug": "gone", "recommended": True}]}))
+    monkeypatch.setattr(setup_seed_sync, "GENERATED_CATALOG", shipped)
+    catalog = json.loads(render_catalog(live_setup_snapshot(_one_bot("Be useful."), set())))
+    assert [(p["slug"], p["recommended"]) for p in catalog["presets"]] == [("solo", True)]
+    shipped.write_text(json.dumps({"presets": [{"slug": "solo"}]}))
+    (preset,) = live_setup_snapshot(_one_bot("Be useful."), set()).bots
+    assert "recommended" not in preset
 
 
 def test_no_shipped_starter_only_fits_here():

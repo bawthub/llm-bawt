@@ -73,7 +73,6 @@ def test_shipped_catalog_loads_against_shipped_role_prompts():
     # The roster is regenerated from the source lineup; check its shape, not its members.
     assert stock.presets
     assert all(preset.ref == f"stock/{preset.slug}" for preset in stock.presets)
-    assert not bp.recommended_refs([stock])
     from llm_bawt.prompts.synced_defaults import SYNCED_DIR
     from llm_bawt.seeding.setup_role_dependencies import portable_role_prompt_keys
 
@@ -81,6 +80,15 @@ def test_shipped_catalog_loads_against_shipped_role_prompts():
     for preset in stock.presets:
         assert [role.slug for role in preset.role_dependencies] == list(preset.tags)
         assert all(role.prompt_key in shipped for role in preset.role_dependencies if role.prompt_key)
+
+
+def test_a_new_install_is_offered_snark_first():
+    """TASK-4690: the coordinator bawthub.com introduces, not the first one alphabetically."""
+    known = bp.presets_by_ref([bp.load_generated_pack(bp.GENERATED_CATALOG)])
+    coordinators = [ref for ref, preset in known.items() if "coordinator" in preset.tags]
+    assert "stock/rook" in coordinators  # still there to pick
+    assert bp.with_coordinator([], known, coordinators, set()) == ["stock/snark"]
+    assert bp.with_coordinator(["stock/rook"], known, coordinators, set()) == ["stock/rook"]
 
 
 def test_packaged_catalog_rejects_missing_role_prompt(tmp_path, monkeypatch):

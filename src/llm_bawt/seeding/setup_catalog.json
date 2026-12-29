@@ -161,6 +161,7 @@
       "icon": "🦈",
       "key": "snark",
       "name": "Snark",
+      "recommended": true,
       "role": "Coordinator",
       "slug": "snark",
       "summary": "Keeps work moving and stays available to the user.",

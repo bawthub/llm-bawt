@@ -11,7 +11,9 @@ from tempfile import NamedTemporaryFile
 
 from ..prompts.sync import install_terms_in
 from ..prompts.synced_defaults import synced_body
-from .bot_presets import GENERATED_PACK, PresetError, nonportable_content, parse_pack, portable_icon, safe_color
+from .bot_presets import (
+    GENERATED_CATALOG, GENERATED_PACK, PresetError, nonportable_content, parse_pack, portable_icon, safe_color,
+)
 from .setup_live_source import LiveSetupSource
 from .setup_role_dependencies import required_roles
 
@@ -77,8 +79,17 @@ def _starter_prompt(text: str, name: str, role: str) -> str:
     return starter.replace("{name}", name).strip() if starter else text
 
 
+def _shipped_recommendations() -> set[str]:
+    """The bots the shipped catalog recommends. No live bot carries that choice, so the catalog is its home."""
+    shipped = json.loads(GENERATED_CATALOG.read_text(encoding="utf-8"))["presets"]
+    return {preset["slug"] for preset in shipped if preset.get("recommended")}
+
+
 def live_setup_snapshot(source: LiveSetupSource, portable_prompt_keys: Collection[str]) -> SetupSeedSnapshot:
     """Project the live lineup into preset fields.
+
+    Who Setup suggests first is a product choice kept from the shipped catalog
+    (TASK-4690); everything else is read from the live bot.
 
     The summary is the bot's primary role description, or a plain assistant line
     without a role; a bot's own description is written for this installation's
@@ -95,6 +106,7 @@ def live_setup_snapshot(source: LiveSetupSource, portable_prompt_keys: Collectio
     for row in source.profiles:
         for role in set(row["roles"]):
             holders[role] = holders.get(role, 0) + 1
+    recommended = _shipped_recommendations()
     bots = []
     for row in source.profiles:
         slug = str(row["slug"])
@@ -117,6 +129,7 @@ def live_setup_snapshot(source: LiveSetupSource, portable_prompt_keys: Collectio
             "icon": avatar if portable_icon(avatar) else "",
             "color": color if safe_color(color) else None,
             "tags": roles,
+            **({"recommended": True} if slug in recommended else {}),
         })
     definitions = {slug: {"slug": slug, **{f: role.get(f) for f in ("name", "description", "color", "prompt_key")}}
                    for slug, role in source.roles.items()}
