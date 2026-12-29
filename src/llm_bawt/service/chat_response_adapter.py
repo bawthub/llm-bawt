@@ -350,8 +350,9 @@ async def completion_stream(
 
                         told: list[dict] = []  # from Narrator, not yet sent
 
-                        def _tell(line: str) -> None:
-                            told.append({"say": line})
+                        def _tell(line: str, chars: int) -> None:
+                            # `told`: how much of the reply needs no more telling.
+                            told.append({"told": chars} | ({"say": line} if line else {}))
                             arrived.set()
 
                         def _told_frames() -> list[str]:
@@ -365,6 +366,7 @@ async def completion_stream(
                             except Exception:  # the caller speaks the reply from here
                                 log.exception("Narrator stopped")
                                 told.append({"on": False})
+                                arrived.set()
 
                         narration = (await start_narration(service, request, _tell)
                                      if request.own_narrator else None)

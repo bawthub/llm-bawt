@@ -70,7 +70,7 @@ def _stream_for(service: Any, bot_id: str) -> Stream | None:
     return model_stream(_client(ref), prompt_text(PROMPT_KEY, bot_id, {"bot_name": bot.name}))
 
 
-async def start_narration(service: Any, request: Any, say: Callable[[str], None]) -> LiveNarration | None:
+async def start_narration(service: Any, request: Any, say: Callable[[str, int], None]) -> LiveNarration | None:
     """Narrator for this request, already told what the user said; None when it can't run,
     and then the call speaks the reply itself."""
     try:

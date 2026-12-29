@@ -116,6 +116,8 @@ class Narrator:
     _out: Ask | None = None
     _heard_due: bool = False
     _opened: bool = False  # some of the reply to the last message was said
+    _retold: bool = False  # the same, once it really was
+    told: int = 0  # characters of the reply that need no more telling
     _progress_run: int = 0  # cues since the last reply or message
     _wait_run: int = 0  # of those, the ones since a step was last new
     _lines: list[tuple[float, str]] = field(default_factory=list)  # what was said, when
@@ -129,7 +131,7 @@ class Narrator:
             if not event.text.strip():
                 return
             self._said.append(event.text.strip())
-            self._opened = False
+            self._opened = self._retold = False
             self._heard_due, self._over = True, False
             self._quiet_from = min(self._quiet_from, now)  # the user talks: we stop
         elif isinstance(event, TextDelta):
@@ -163,17 +165,20 @@ class Narrator:
             return self._ask(PROGRESS, now)
         return None
 
-    def words(self, answer: str) -> str:
+    def words(self, answer: str) -> str | None:
         """The model's ``answer`` to the ask that is out, as it is said.
 
-        ``QUIET`` only for a part of the reply; anything else unusable or already
-        said becomes a stock cue.
+        ``QUIET`` only for a part of the reply the model says was told already.
+        None when a part still to be told got no words: that is a failed call.
+        Before the reply, anything unusable or already said becomes a stock cue.
         """
         ask = self._out
         assert ask is not None
         if ask.line is not None:
             return ask.line
         line = spoken_line(ask.kind, answer)
+        if ask.kind == REPLY and line == QUIET and not (self._retold and answer.strip() == QUIET):
+            return None
         if ask.kind == HEARD and line == QUIET:
             return self._cue(HEARD_CUES)
         if ask.kind == PROGRESS and (line == QUIET or self._repeats(line, ask.at)):
@@ -201,6 +206,7 @@ class Narrator:
             self._failures = 0
         if line == QUIET:
             return
+        self._retold = self._retold or ask.kind == REPLY
         self._lines.append((first_word, line))
         self._progress_run = self._progress_run + 1 if ask.kind == PROGRESS else 0
         self._wait_run = self._wait_run + 1 if ask.kind == PROGRESS and not news else 0
@@ -231,7 +237,9 @@ class Narrator:
 
     def rest(self) -> str:
         """What is still untold of a finished reply, as written, for a model that stays away."""
-        text, self._reply, self._heard_due = plain(self._ready_reply()).strip(), "", False
+        text = plain(self._ready_reply()).strip()
+        self.told += len(self._reply)
+        self._reply, self._heard_due = "", False
         return text
 
     @property
@@ -247,6 +255,7 @@ class Narrator:
         self._said = self._said[ask.said:]
         self._heard_due = bool(self._said)
         self._reply = self._reply[ask.reply_chars:]
+        self.told += ask.reply_chars
         for id_ in ask.steps:
             self._steps[id_].told_at = ask.at
         for step in self._steps.values():

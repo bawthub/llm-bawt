@@ -24,7 +24,7 @@ def _run(events, stream):
     """What is said when ``events`` happen all at once, and how long it took."""
     async def scenario():
         said: list[str] = []
-        narration = LiveNarration(stream, said.append)
+        narration = LiveNarration(stream, lambda line, _told: said.append(line))
         for event in events:
             narration.feed(event)
         began = time.perf_counter()
@@ -51,7 +51,7 @@ def test_a_slow_model_never_keeps_the_user_waiting(monkeypatch):
             time.sleep(0.6)
             yield "Too late."
 
-        narration = LiveNarration(slow, lambda line: said.append((time.perf_counter() - began, line)))
+        narration = LiveNarration(slow, lambda line, _told: said.append((time.perf_counter() - began, line)))
         narration.feed(UserSaid("look at the login page"))
         task = asyncio.create_task(narration.run())
         await asyncio.sleep(0.4)
@@ -83,6 +83,44 @@ def test_a_finished_reply_is_said_in_full_when_the_model_is_down():
     said, took = _run([UserSaid("what is left"), TextDelta(listed), TurnEnded()], down)
     assert "the sign-out link on the phone page" in said[-1] and "login.py" not in said[-1]
     assert took < 5
+
+
+@pytest.mark.parametrize("answer", ["", "-", "**"])
+def test_a_reply_the_model_has_no_words_for_is_said_as_written(answer):
+    def model(messages):
+        return iter(["Okay, looking." if "SAY: heard" in messages[-1]["content"] else answer])
+
+    async def scenario():
+        said: list[tuple[str, int]] = []
+        narration = LiveNarration(model, lambda *line: said.append(line))
+        narration.feed(UserSaid("fix it"))
+        task = asyncio.create_task(narration.run())
+        await asyncio.sleep(0.2)
+        narration.feed(TextDelta(LONG))
+        narration.feed(TurnEnded())
+        await asyncio.wait_for(task, 10)
+        return said
+
+    assert asyncio.run(scenario()) == [("Okay, looking.", 0), (LONG, len(LONG))]
+
+
+def test_a_part_that_only_repeats_may_go_without_words():
+    first = "It is fixed now. "
+
+    async def scenario():
+        said: list[tuple[str, int]] = []
+        narration = LiveNarration(lambda _: iter(["-"]), lambda *line: said.append(line))
+        for event in (UserSaid("fix it"), TextDelta(first)):
+            narration.feed(event)
+        task = asyncio.create_task(narration.run())
+        await asyncio.sleep(0.2)
+        narration.feed(TextDelta(LONG))
+        narration.feed(TurnEnded())
+        await asyncio.wait_for(task, 10)
+        return said
+
+    said = asyncio.run(scenario())
+    assert said[0][0] == first.strip() and said[-1] == ("", len(first + LONG))
 
 
 @pytest.mark.parametrize(("change", "expected"), [
@@ -120,7 +158,7 @@ def _narration_frames(monkeypatch, stream, reader):
 def test_the_stream_carries_the_whole_reply_and_the_lines_to_say(monkeypatch, resolver):  # noqa: F811
     reader = _Reader([_started(), _delta(LONG), _complete(12 + len(LONG))])
     frames, told = _narration_frames(monkeypatch, lambda _: iter(["Password check is back."]), reader)
-    assert told[0] == {"on": True} and told[-1] == {"say": "Password check is back."}
+    assert told[0] == {"on": True} and told[-1] == {"say": "Password check is back.", "told": len(LONG)}
     assert _spoken(frames) == LONG and frames[-1] == DONE
 
 
