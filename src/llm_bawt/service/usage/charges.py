@@ -4,7 +4,8 @@ Chat turns carry their own cost. This adds the rest of a period:
 
 * ``paths``: every access path's kind of billing and the API key that pays it;
 * ``background``: background calls per access path, model and bot;
-* ``deleted``: charges of chats deleted since, whose bot and model went with them.
+* ``deleted``: charges of chats deleted since, whose bot and model went with them;
+* ``bots``: which recorded bot IDs were renamed or belong to no bot any more.
 
 A background call is read from one record only: ``api_balance_ledger`` for a path
 with a balance, whose rows name the bot they were made for, and
@@ -83,4 +84,37 @@ def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
         found["background" if row["background"] else "deleted"].append({
             **{key: row[key] for key in ("path", "earlier_key", "model", "bot_id", "calls", "unpriced")},
             "cost_usd": None if row["cost"] is None else str(row["cost"])})
-    return {"paths": paths, **found}
+    asked = {row["bot_id"] for row in rows if row["bot_id"]}
+    return {"paths": paths, **found, "bots": recorded_bots(conn, asked, start=start, end=end)}
+
+
+def recorded_bots(conn: Any, asked: set[str], *, start: datetime, end: datetime) -> dict[str, Any]:
+    """Which bot each recorded ID means now: ``asked`` and those of the period's chat turns.
+
+    ``renamed`` maps an ID a bot no longer has to the one it has now. ``deleted``
+    lists the IDs that lead to no bot. Any other ID is a bot's own.
+    """
+    from ...bot_slug_aliases import aliases_by_bot
+    from ...utils.bot_partition import sanitize_table_name
+
+    ids = asked | set(conn.execute(text(
+        "SELECT DISTINCT bot_id FROM turn_logs WHERE created_at >= :start AND created_at < :end AND bot_id <> ''"),
+        {"start": start, "end": end}).scalars())
+    live = set(conn.execute(text("SELECT slug FROM bot_profiles")).scalars())
+    renames = dict(conn.execute(text(
+        "SELECT old_slug, new_slug FROM bot_renames WHERE status IN ('moved', 'done') ORDER BY id")).all())
+    aliases = {old: bot for bot, olds in aliases_by_bot(conn).items() for old in olds}
+
+    def current(bot: str) -> str | None:
+        passed: set[str] = set()
+        while bot not in live:
+            following = aliases.get(sanitize_table_name(bot)) or renames.get(bot)
+            if following is None or bot in passed:
+                return None
+            passed.add(bot)
+            bot = following
+        return bot
+
+    now = {bot: current(bot) for bot in sorted(ids)}
+    return {"renamed": {old: bot for old, bot in now.items() if bot is not None and bot != old},
+            "deleted": [old for old, bot in now.items() if bot is None]}

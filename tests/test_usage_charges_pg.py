@@ -127,3 +127,32 @@ def test_two_keys_of_a_provider_have_names_and_a_removed_one_keeps_its_own(conn)
     assert paths["openrouter-chat-2"] == {"kind": "api", "vendor": "openrouter", "key_name": "Work", "connected_at": None}
     assert paths["anthropic-oauth"]["kind"] == "subscription"
     assert paths["ollama"]["kind"] == "local"
+
+
+def _bot(conn, slug):
+    conn.execute(text("INSERT INTO bot_profiles (slug, name, description, system_prompt, requires_memory, voice_optimized,"
+                      " uses_tools, uses_search, uses_home_assistant, created_at, updated_at)"
+                      " VALUES (:slug, :slug, '', '', false, false, false, false, false, now(), now())"), {"slug": slug})
+
+
+def test_a_recorded_bot_id_is_its_bot_now_after_a_rename_and_deleted_only_when_none_is_left(conn):
+    for slug in ("here", "second-name", "adopter"):
+        _bot(conn, slug)
+    conn.execute(text("INSERT INTO bot_slug_aliases (old_slug, bot_slug, renamed_from) VALUES"
+                      " ('firstname', 'second-name', 'first-name'), ('retired', 'adopter', NULL)"))
+    for old, new, status in (("oldest", "first-name", "done"), ("here", "elsewhere", "pending"),
+                             ("gone-too", "gone-later", "done")):
+        conn.execute(text("INSERT INTO bot_renames (old_slug, new_slug, old_name, new_name, status, requested_by)"
+                          " VALUES (:old, :new, :old, :new, :status, 'person')"), {"old": old, "new": new, "status": status})
+    for bot in ("here", "first-name", "oldest", "retired", "gone-too", "gone", None):
+        _charge(conn, f"c-{bot}", "0.01", model="m", bot=bot)
+    conn.execute(text("INSERT INTO turn_logs (id, created_at, path, stream, status, model, bot_id) VALUES"
+                      " ('t1', :at, '/', false, 'ok', 'm@ollama', 'gone-chat'),"
+                      " ('t2', :old, '/', false, 'ok', 'm@ollama', 'gone-before')"), {"at": NOW, "old": START - timedelta(1)})
+
+    found, rows = _read(conn)
+
+    assert found["bots"] == {
+        "renamed": {"first-name": "second-name", "oldest": "second-name", "retired": "adopter"},
+        "deleted": ["gone", "gone-chat", "gone-too"]}
+    assert sum(cost for _, _, cost in rows.values()) == pytest.approx(0.07)  # naming a bot drops no charge
