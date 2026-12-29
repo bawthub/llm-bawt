@@ -14,7 +14,7 @@ from agent_bridge.maintenance import is_new_command
 from ..request_identity import AdmissionUnavailable as IdentityAdmissionUnavailable
 from ..utils.speech_text import StreamingTTSScrubber, should_scrub_for_tts
 from ..default_user import request_user_id
-from .inter_bot_claims import continuation_author, trigger_delivery, trigger_sent_at, turn_admission_claim, validate_inter_bot_claim
+from .inter_bot_claims import continuation_author, trigger_delivery, turn_admission_claim, validate_inter_bot_claim
 from .session_lifecycle.bridge_reset import BridgeSessionResetMixin
 from .http_errors import safe_error_text
 from .logging import RequestContext, generate_request_id, get_service_logger
@@ -597,7 +597,7 @@ class ChatStreamingMixin(BridgeSessionResetMixin):
         )
 
         from .history_scheduler import live_scheduler_origin
-        from .message_sent_times import user_sent_at
+        from ..delivery.sent_times import trigger_sent_at, user_sent_at
         trigger_record = await asyncio.to_thread(trigger_delivery, self, request)
         await _turn_worker._publish_unified({
             "_type": "turn_start",

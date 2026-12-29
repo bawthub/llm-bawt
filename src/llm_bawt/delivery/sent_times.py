@@ -6,16 +6,14 @@ queued. History rows and the live events both read it here.
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
-from datetime import timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import bindparam, text
 
-from .inter_bot_claims import trigger_sent_at
-from .logging import get_service_logger
-
-log = get_service_logger(__name__)
+logger = logging.getLogger(__name__)
 BATCH_SIZE = 500
 
 _SENT = text("""
@@ -23,6 +21,27 @@ _SENT = text("""
     WHERE user_message_id IN :ids AND author_entity_type = 'user'
       AND metadata_json->'prompt_schedule' IS NULL
 """).bindparams(bindparam("ids", expanding=True))
+
+
+def trigger_sent_at(record: Any) -> float | None:
+    """Epoch seconds when a durably queued turn's message was sent (TASK-3163).
+
+    A message admitted through a delivery may start long after it was sent.
+    Voice consumers compare this to a speaking turn's start: a message sent
+    before that turn began does not interrupt its read-aloud. None for a
+    direct turn, which starts as it is sent.
+    """
+    created = getattr(record, "created_at", None)
+    if isinstance(created, str):
+        try:
+            created = datetime.fromisoformat(created)
+        except ValueError:
+            return None
+    if not isinstance(created, datetime):
+        return None
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return created.timestamp()
 
 
 def user_sent_at(record: Any) -> float | None:
@@ -45,5 +64,5 @@ def sent_times(engine, message_ids: Iterable[str]) -> dict[str, float]:
                     at = row["created_at"]
                     times[row["id"]] = (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).timestamp()
     except Exception as exc:  # noqa: BLE001 - the stored time still shows
-        log.warning("Could not read when messages were sent: %s", exc)
+        logger.warning("Could not read when messages were sent: %s", exc)
     return times

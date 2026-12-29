@@ -130,7 +130,7 @@ def test_the_users_words_carry_when_they_were_said(timeline, monkeypatch):
     with timeline.engine.begin() as conn:
         conn.exec_driver_sql("UPDATE messages SET author_entity_type='user', author_entity_id='operator'")
     monkeypatch.setattr(EntityPresentationResolver, "resolve_many_safe", lambda *_: {("user", "operator"): {}})
-    monkeypatch.setattr("llm_bawt.service.message_sent_times.sent_times", lambda engine, ids: dict.fromkeys(ids, 99.5))
+    monkeypatch.setattr("llm_bawt.delivery.sent_times.sent_times", lambda engine, ids: dict.fromkeys(ids, 99.5))
     subscriber = SimpleNamespace(publish_tool_event=AsyncMock(return_value="stream-id"))
     asyncio.run(timeline.publish(subscriber))
     event = subscriber.publish_tool_event.await_args.args[2]

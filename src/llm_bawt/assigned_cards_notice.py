@@ -362,18 +362,27 @@ def user_queue_line(engine, bot_id: str, user_id: str | None = None) -> str:
     (TASK-4807); a private message or another person's is only counted.
     """
     from .retrieval.tool_call_scrub import clip
-    from .sessions.private_prompts import PROMPT_KEY
+    from .sessions.private_prompts import PROMPT_KEY, session_is_private
 
     try:
         with engine.connect() as conn:
             rows = conn.execute(text("""
-                SELECT created_at, message, author_entity_id, payload_json->>:private AS private
+                SELECT created_at, message, author_entity_id, payload_json->>:private AS private,
+                       payload_json->>'session_id' AS session_id
                 FROM inter_bot_deliveries
                 WHERE target_bot_id=:bot AND lane='normal' AND status='QUEUED'
                   AND author_entity_type='user'
                   AND metadata_json->'ordinary_chat' IS NOT NULL
                 ORDER BY ordinal
             """), {"bot": bot_id, "private": PROMPT_KEY}).mappings().all()
+            shown = []
+            for row in rows:
+                if len(shown) == QUEUED_SHOWN:
+                    break
+                # The session decides, not the marker: older private rows lack it.
+                if (user_id and row["author_entity_id"] == user_id and (row["message"] or "").strip()
+                        and not row["private"] and not session_is_private(conn, row["session_id"])):
+                    shown.append(row)
     except Exception:
         logger.debug("user queue count failed for %s", bot_id, exc_info=True)
         return ""
@@ -387,8 +396,6 @@ def user_queue_line(engine, bot_id: str, user_id: str | None = None) -> str:
 
     line = prompt_text("chat.queued_user_messages",
                        variables={"count": len(rows), "oldest": max(map(age, rows))})
-    shown = [row for row in rows if user_id and row["author_entity_id"] == user_id
-             and not row["private"] and (row["message"] or "").strip()][:QUEUED_SHOWN]
     said = [f"- {age(row)}s ago: {clip(' '.join(row['message'].split()), QUEUED_CHARS)}" for row in shown]
     return "\n".join([line, *said]) + "\n"
 

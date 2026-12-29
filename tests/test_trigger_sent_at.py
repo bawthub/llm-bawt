@@ -3,8 +3,8 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from llm_bawt.service.inter_bot_claims import trigger_delivery, trigger_sent_at
-from llm_bawt.service.message_sent_times import user_sent_at
+from llm_bawt.service.inter_bot_claims import trigger_delivery
+from llm_bawt.delivery.sent_times import trigger_sent_at, user_sent_at
 
 
 def _service(record):

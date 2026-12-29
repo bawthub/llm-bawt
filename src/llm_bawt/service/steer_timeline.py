@@ -68,7 +68,7 @@ class SteerTimeline:
             presentations = await asyncio.to_thread(
                 EntityPresentationResolver(self.engine).resolve_many_safe, [author]
             )
-            from .message_sent_times import sent_times
+            from ..delivery.sent_times import sent_times
 
             sent = {} if author.entity_type != "user" else await asyncio.to_thread(
                 sent_times, self.engine, [self.message_id])

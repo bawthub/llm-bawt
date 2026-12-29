@@ -273,7 +273,7 @@ def test_user_queue_line_counts_waiting_user_messages():
 
     def row(message, seconds, author="operator", private=None):
         return {"message": message, "created_at": now - timedelta(seconds=seconds),
-                "author_entity_id": author, "private": private}
+                "author_entity_id": author, "private": private, "session_id": None}
 
     rows = [row("first\n thing", 90), row("a secret", 60, private="yes"), row("not theirs", 50, author="visitor"),
             row("x" * 900, 40), row("third", 30), row("fourth", 20)]

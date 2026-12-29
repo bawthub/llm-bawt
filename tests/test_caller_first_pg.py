@@ -8,7 +8,7 @@ from llm_bawt.assigned_cards_notice import user_queue_line
 from llm_bawt.delivery import live_call_hold
 from llm_bawt.delivery.live_call_hold import WAITING_FOR_CALL
 from llm_bawt.memory.client import get_memory_client
-from llm_bawt.service.message_sent_times import sent_times
+from llm_bawt.delivery.sent_times import sent_times
 from tests.support.gates import _open, gated  # noqa: F401  (gated is a fixture)
 from tests.test_delivery_claim_gate_pg import _enqueue
 from tests.test_steer_order_pg import _send
@@ -105,6 +105,21 @@ def test_the_running_turn_reads_what_the_user_said(gated):
     assert "ago: first thing said\n" in line
     assert "someone else's words" not in line
     assert "ago:" not in user_queue_line(gated.store.engine, bot)
+
+
+def test_an_unmarked_row_from_a_private_chat_is_only_counted(gated):
+    """An earlier version queued private rows with their words and no marker."""
+    bot = gated.bot()
+    _open(gated.store, bot)
+    deliveries, said = _send(gated, bot, "just between us", session_id=f"private-{bot}")
+    with deliveries.engine.begin() as conn:
+        conn.execute(sa_text("INSERT INTO sessions (id, bot_id, user_id, status, is_private)"
+                             " VALUES (:id, :bot, 'operator', 'archived', true)"), {"id": f"private-{bot}", "bot": bot})
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET message='just between us',"
+                             " payload_json=payload_json - 'private_prompt_key' WHERE id=:id"), {"id": said})
+    line = user_queue_line(gated.store.engine, bot, "operator")
+    assert line.startswith("[User messages queued for you: 1, ")
+    assert "between us" not in line
 
 
 def test_a_waiting_message_keeps_the_time_it_was_sent(gated):
