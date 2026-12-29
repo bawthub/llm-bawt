@@ -323,6 +323,30 @@ def test_quota_fleet_totals_match_whether_or_not_the_window_was_already_read(rig
             assert read_quota_fleet(conn, **quota, window=(start, end, read)) == expected
 
 
+def test_a_turns_usage_summary_follows_its_record_and_an_unfilled_turn_reads_the_same(rig):
+    from llm_bawt.service.task_retro_read import read_retro_turns
+
+    turn = _turn(rig.engine, rig.bot(), ended=True)
+    at = datetime(2031, 3, 5, tzinfo=timezone.utc)
+    fields = {"access_path": {"billing_mode": "api", "vendor": "acme"}, "total_cost_usd": 0.1, "output_tokens": 7,
+              "turn_request_totals": {"input_tokens": 9, "cache_read_tokens": 4, "cache_creation_tokens": 2},
+              "cost_source": "catalog_pricing", "usage_status": "final"}
+    summary = sa_text("SELECT usage_summary FROM turn_logs WHERE id=:id")
+    window = {"links": [], "start": at, "end": at + timedelta(days=1)}
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET created_at=:at WHERE id=:id"), {"at": at, "id": turn})
+        for raw, kept in ((json.dumps({**fields, "context": "long detail"}), fields),
+                          (json.dumps({"context": "\x00", "output_tokens": 3}), None),
+                          ("not json", None), ("[1]", None), (None, None),
+                          (json.dumps({"output_tokens": 3}), {**dict.fromkeys(fields), "output_tokens": 3})):
+            conn.execute(sa_text("UPDATE turn_logs SET token_usage_json=:raw WHERE id=:id"), {"raw": raw, "id": turn})
+            assert conn.execute(summary, {"id": turn}).scalar() == kept
+            filled = read_retro_turns(conn, **window)["turns"]
+            conn.execute(sa_text("UPDATE turn_logs SET usage_summary=NULL WHERE id=:id"), {"id": turn})
+            assert [t["id"] for t in filled] == [turn]
+            assert read_retro_turns(conn, **window)["turns"] == filled
+
+
 def test_retro_messages_include_structured_steers_from_every_user(rig):
     from llm_bawt.service.task_retro_read import read_retro_messages
 

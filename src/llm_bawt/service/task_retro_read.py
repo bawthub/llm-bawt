@@ -11,10 +11,10 @@ from .task_retro_accounting import usage_facts, usage_totals
 MAX_RETRO_TURNS = 20_000
 MAX_RETRO_LINKS = 20_000
 
-# Almost all of a read is unpacking each turn's stored usage, which the planner
-# does not price, so it never splits the scan across workers by itself. Two each:
-# BawtHub reads three weeks at once and Postgres has 8 workers by default, so
-# with four each the reads starved one another (TASK-4714).
+# Unpacking the usage of turns that have no summary is most of a read, and the
+# planner does not price it, so it never splits the scan across workers by itself.
+# Two each: BawtHub reads three weeks at once and Postgres has 8 workers by
+# default, so with four each the reads starved one another (TASK-4714).
 _PARALLEL = text("""
     SELECT set_config('max_parallel_workers_per_gather', '2', true),
            set_config('parallel_setup_cost', '0', true),
@@ -24,7 +24,8 @@ _PARALLEL = text("""
 """)
 
 # The usage record is mostly context detail; only the fields usage_facts() reads leave the DB.
-# A lateral join, not a scalar subquery: Postgres runs those outside the workers.
+# A trigger keeps them in usage_summary (migration 0064). Turns from before it have none, so
+# theirs are unpacked here.
 _READ = text("""
     WITH links AS (
         SELECT bot_id, trigger_message_id, array_agg(DISTINCT task_ref) AS refs
@@ -34,17 +35,14 @@ _READ = text("""
     )
     SELECT t.id, t.bot_id, t.trigger_message_id, t.created_at, t.ended_at,
            t.status, t.model, t.task_ref, t.task_attribution_source,
-           row_to_json(u) AS usage, d.task_id AS delivery_task, d.message_kind,
+           COALESCE(t.usage_summary, turn_usage_summary(t.token_usage_json)) AS usage,
+           d.task_id AS delivery_task, d.message_kind,
            l.refs AS linked_tasks
     FROM turn_logs t
     LEFT JOIN inter_bot_deliveries d
       ON d.turn_id=t.id AND d.target_bot_id=t.bot_id
      AND d.payload_json->>'user'=t.user_id
     LEFT JOIN links l ON l.bot_id=t.bot_id AND l.trigger_message_id=t.trigger_message_id
-    LEFT JOIN LATERAL json_to_record(
-        CASE WHEN t.token_usage_json IS JSON OBJECT THEN CAST(t.token_usage_json AS json) END
-    ) AS u(access_path json, turn_request_totals json, total_cost_usd json,
-           output_tokens json, cost_source json, usage_status json) ON true
     WHERE t.status <> 'reserved'
       AND (CAST(:start AS timestamptz) IS NULL OR t.created_at>=CAST(:start AS timestamptz))
       AND (CAST(:end AS timestamptz) IS NULL OR t.created_at<CAST(:end AS timestamptz))

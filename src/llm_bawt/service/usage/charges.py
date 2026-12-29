@@ -62,25 +62,28 @@ def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
             WHERE l.turn_created_at >= :start AND l.turn_created_at < :end
               AND (l.source = :maint
                    OR l.source = :chat AND NOT EXISTS (SELECT 1 FROM turn_logs t WHERE t.id = l.turn_id))
+        ), billed AS MATERIALIZED (
+            -- The time allowed below is 12 s, so it always falls in two 12 s slots. Both sides carry their slot
+            -- before they meet: calls with the same counts (often all zero) are then compared only near each other.
+            SELECT r.turn_id, r.turn_created_at, (r.facts ->> 'model') || '@' || r.access_path_key AS model,
+                   r.facts ->> 'input_tokens' AS input, r.facts ->> 'cache_read_tokens' AS cached,
+                   r.facts ->> 'output_tokens' AS output,
+                   floor(extract(epoch FROM r.turn_created_at - interval '2 seconds') / 12)::bigint + n AS slot
+            FROM rows r CROSS JOIN generate_series(0, 1) AS n
+            WHERE NOT r.facts ? 'job'
+        ), recorded AS MATERIALIZED (
+            SELECT id, caller, created_at, model, input_tokens::text AS input, cache_read_tokens::text AS cached,
+                   output_tokens::text AS output, floor(extract(epoch FROM created_at) / 12)::bigint AS slot
+            FROM utility_usage
+            WHERE NOT estimated
+              AND created_at >= :start - interval '2 seconds' AND created_at < :end + interval '10 seconds'
         ), candidates AS (
-            SELECT r.turn_id, u.id, u.caller,
-                   row_number() OVER (PARTITION BY r.turn_id
-                                      ORDER BY abs(extract(epoch FROM u.created_at - r.turn_created_at)), u.id) AS nearest,
-                   min(u.caller) OVER (PARTITION BY r.turn_id) = max(u.caller) OVER (PARTITION BY r.turn_id) AS one_job
-            -- The time allowed below is 12 s, so it always falls in two 12 s slots. Joining on them keeps
-            -- calls with the same counts (often all zero) from being compared across the whole period.
-            FROM rows r CROSS JOIN LATERAL (
-                SELECT floor(extract(epoch FROM r.turn_created_at - interval '2 seconds') / 12) + n AS slot
-                FROM generate_series(0, 1) AS n) s
-            JOIN utility_usage u
-              ON floor(extract(epoch FROM u.created_at) / 12) = s.slot
-             AND u.model = (r.facts ->> 'model') || '@' || r.access_path_key
-             AND u.input_tokens::text = r.facts ->> 'input_tokens'
-             AND u.cache_read_tokens::text = r.facts ->> 'cache_read_tokens'
-             AND u.output_tokens::text = r.facts ->> 'output_tokens'
-             AND u.created_at BETWEEN r.turn_created_at - interval '2 seconds' AND r.turn_created_at + interval '10 seconds'
-            WHERE NOT r.facts ? 'job' AND NOT u.estimated
-              AND u.created_at >= :start - interval '2 seconds' AND u.created_at < :end + interval '10 seconds'
+            SELECT b.turn_id, u.id, u.caller,
+                   row_number() OVER (PARTITION BY b.turn_id
+                                      ORDER BY abs(extract(epoch FROM u.created_at - b.turn_created_at)), u.id) AS nearest,
+                   min(u.caller) OVER (PARTITION BY b.turn_id) = max(u.caller) OVER (PARTITION BY b.turn_id) AS one_job
+            FROM billed b JOIN recorded u USING (slot, model, input, cached, output)
+            WHERE u.created_at BETWEEN b.turn_created_at - interval '2 seconds' AND b.turn_created_at + interval '10 seconds'
         ), matched AS (  -- a call several charges point at says nothing sure about any of them
             SELECT min(turn_id) AS turn_id, min(caller) AS caller FROM candidates
             WHERE nearest = 1 GROUP BY id HAVING count(*) = 1 AND bool_and(one_job)
