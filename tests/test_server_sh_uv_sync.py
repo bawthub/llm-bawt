@@ -136,7 +136,6 @@ def test_saved_bytecode_never_hides_an_edit(run_start, tmp_path, compiles):
         assert imported(3) == "3"
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can delete anything")
 def test_undeletable_bytecode_is_never_loaded(run_start, tmp_path):
     """Root-owned files in the cache crash-looped the app (TASK-4781)."""
     module = run_start.app / "src" / "edited.py"
@@ -154,19 +153,21 @@ def test_undeletable_bytecode_is_never_loaded(run_start, tmp_path):
                               env=env, check=True, capture_output=True, text=True).stdout.strip()
 
     assert imported(1, str(prefix)) == "1"
-    locked = Path(f"{prefix}{module.parent}")
-    locked.chmod(0o555)
-    try:
-        calls = run_start(PYTHONPYCACHEPREFIX=str(prefix))
-        assert imported(2, str(prefix)) == "1"  # the old file is still there
-        used = {call.split(" pycache=")[1].split(" ")[0] for call in calls}
-        assert len(calls) == 3 and len(used) == 1  # the compile and both services
-        fresh = used.pop()
-        assert fresh.startswith(f"{prefix}.run-") and list(Path(fresh).rglob("edited.*.pyc"))
-        assert imported(2, fresh) == "2"
-        assert not leftover.exists()  # folders don't pile up
-    finally:
-        locked.chmod(0o755)
+    # The tests may run as root, who can delete anything, so rm itself refuses.
+    fake_rm = tmp_path / "bin" / "rm"
+    fake_rm.write_text(f"""#!/usr/bin/env bash
+[[ "${{@: -1}}" != "{prefix}{module.parent}" ]] || exit 1
+exec "{shutil.which('rm')}" "$@"
+""")
+    fake_rm.chmod(0o755)
+    calls = run_start(PYTHONPYCACHEPREFIX=str(prefix))
+    assert imported(2, str(prefix)) == "1"  # the old file is still there
+    used = {call.split(" pycache=")[1].split(" ")[0] for call in calls}
+    assert len(calls) == 3 and len(used) == 1  # the compile and both services
+    fresh = used.pop()
+    assert fresh.startswith(f"{prefix}.run-") and list(Path(fresh).rglob("edited.*.pyc"))
+    assert imported(2, fresh) == "2"
+    assert not leftover.exists()  # folders don't pile up
 
 
 def test_app_image_leaves_sync_policy_to_server_sh():
