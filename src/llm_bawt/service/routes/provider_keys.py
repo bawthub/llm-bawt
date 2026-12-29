@@ -319,7 +319,7 @@ async def _make_change(planned: dict[str, Any], key: str) -> dict[str, Any]:
     result = await disconnect(key_id)
     if result.get("used_by"):
         return {"status": "disconnected", "last4": planned["now"]["last4"],
-                "note": f"Its name stays until nothing uses it: {result['used_by']} still does."}
+                "note": f"Its name stays until nothing uses it. Still on it: {result['used_by']}"}
     return {"status": "removed", "last4": planned["now"]["last4"]}
 
 

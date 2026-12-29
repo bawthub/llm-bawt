@@ -78,7 +78,7 @@ def give_back(request: str) -> None:
         "secret: a stored secret's name, never the key; from a vault: command | bawt-secret --share. "
         "An add an admin's message plainly asks for is done at once if you use no other tool first, "
         "else on an Approve card. "
-        "You don't have the key? secret_request with provider."
+        "No key yet? secret_request with provider."
     ),
 )
 async def provider_key(
