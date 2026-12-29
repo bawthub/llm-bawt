@@ -289,14 +289,15 @@ def seen(env, monkeypatch):
     from llm_bawt import ui_navigation as nav
     from llm_bawt.calls import screen
 
-    state = SimpleNamespace(answer="open 1", answers={}, takes=0, outcome=nav.NAVIGATED, asked=[], moved=[])
+    state = SimpleNamespace(answer="open 1", answers={}, together=None, outcome=nav.NAVIGATED, asked=[], moved=[])
 
     async def pages():
         return [{"path": "/settings/models", "label": "Models"}]
 
     async def answer(_service, _bot, prompt, message, *, seconds):
         state.asked.append(message)
-        await asyncio.sleep(state.takes)
+        if state.together:  # each answer comes only once both were asked
+            await asyncio.wait_for(state.together.wait(), seconds)
         return state.answers.get(prompt, state.answer)
 
     async def with_redis(ask):
@@ -446,10 +447,9 @@ def test_the_screen_still_moves_while_the_bot_works(env, seen, monkeypatch):
     env.memory.add_message("assistant", f"[Progress](/bots/playground?open={PALETTE})", author_entity_type="bot",
                            author_entity_id=BOT)
     at_work(env, monkeypatch)
-    seen.answers["calls.doing"], seen.takes = "bot", 0.5
-    began = time.monotonic()
+    seen.answers["calls.doing"], seen.together = "bot", asyncio.Barrier(2)
     assert show(env, "Open the progress page") == "It's open." and seen.moved
-    assert len(seen.asked) == 2 and time.monotonic() - began < 0.95  # both at once: the call waits 3 s in all
+    assert len(seen.asked) == 2
 
 
 def test_no_secret_reaches_the_model_that_tells_of_the_work(env, seen, monkeypatch):
