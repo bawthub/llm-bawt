@@ -96,7 +96,8 @@ def test_a_stopped_or_unreadable_container_is_never_reported_as_working():
     assert away_network.read(docker(Container()), "home")["state"] == "starting"
 
 
-def test_the_app_reads_it_through_the_ops_service():
+def test_the_app_reads_it_through_the_ops_service(monkeypatch):
+    monkeypatch.setenv("LLM_BAWT_OPS_APP_CONTAINER", "ops-reconciler")
     executor = DockerExecutor(client_factory=lambda: docker(signed_in([ROUTE])), source_sha="", worker_image="x")
     server = OpsControlServer(lambda: OpsService(ops_store(), executor=executor), ("127.0.0.1", 0), token_source=lambda: "t")
     server.start()
