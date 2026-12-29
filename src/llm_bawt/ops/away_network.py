@@ -12,9 +12,15 @@ from typing import Any
 
 #: Set by ``bh away`` to the Compose project of the install it belongs to.
 LABEL = "com.bawthub.away-network"
-#: Docker Desktop and WSL keep containers off the home network, so there the
-#: person sets Tailscale up on the computer itself.
-_NO_ROUTE_KERNELS = ("microsoft", "linuxkit")
+
+
+def _system(info: dict[str, Any]) -> str:
+    """The computer Docker runs on. Only on ``linux`` do containers reach the
+    home network; on ``mac`` and ``windows`` Tailscale goes on the computer itself."""
+    kernel = str(info.get("KernelVersion") or "").lower()
+    if "microsoft" in kernel:
+        return "windows"
+    return "mac" if "linuxkit" in kernel or "Docker Desktop" in str(info.get("OperatingSystem")) else "linux"
 
 
 def _tailscale(container, *args: str) -> dict[str, Any]:
@@ -38,11 +44,8 @@ def read(client, project: str | None) -> dict[str, Any]:
     so BawtHub hands it only to an admin.
     """
     info = client.info()
-    kernel = str(info.get("KernelVersion") or "").lower()
     view: dict[str, Any] = {
-        "can_run": "Docker Desktop" not in str(info.get("OperatingSystem"))
-        and not any(name in kernel for name in _NO_ROUTE_KERNELS),
-        "computer": str(info.get("Name") or ""), "state": "absent", "sign_in_url": None,
+        "system": _system(info), "computer": str(info.get("Name") or ""), "state": "absent", "sign_in_url": None,
         "device": None, "shared": [], "approved": [], "key_expires_at": None,
     }
     found = client.containers.list(all=True, filters={"label": f"{LABEL}={project}"}) if project else []

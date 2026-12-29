@@ -56,15 +56,15 @@ def signed_in(allowed, shared=(ROUTE,)):
 
 def test_nothing_started():
     view = away_network.read(docker(), "home")
-    assert (view["can_run"], view["computer"], view["state"]) == (True, "home-ubuntu", "absent")
+    assert (view["system"], view["computer"], view["state"]) == ("linux", "home-ubuntu", "absent")
 
 
-@pytest.mark.parametrize("info", [
-    {"Name": "docker-desktop", "OperatingSystem": "Docker Desktop", "KernelVersion": "6.10.14-linuxkit"},
-    {"Name": "OFFICE-PC", "OperatingSystem": "Ubuntu 24.04", "KernelVersion": "6.6.87.2-microsoft-standard-WSL2"},
+@pytest.mark.parametrize("system, info", [
+    ("mac", {"Name": "docker-desktop", "OperatingSystem": "Docker Desktop", "KernelVersion": "6.10.14-linuxkit"}),
+    ("windows", {"Name": "OFFICE-PC", "OperatingSystem": "Ubuntu 24.04", "KernelVersion": "6.6.87.2-microsoft-standard-WSL2"}),
 ])
-def test_a_mac_or_windows_computer_cannot_run_it(info):
-    assert away_network.read(docker(info=info), "home")["can_run"] is False
+def test_a_mac_or_windows_computer_is_told_apart(system, info):
+    assert away_network.read(docker(info=info), "home")["system"] == system
 
 
 def test_waiting_for_sign_in_carries_the_link():
