@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
-from llm_bawt.calls import live_voice
+from llm_bawt.calls import live_voice, live_voices
 from llm_bawt.memory.client import get_memory_client
 from llm_bawt.models.message import Message
 from llm_bawt.runtime_settings import RuntimeSettingsStore
@@ -66,6 +66,18 @@ def switch_on(env):
 
 def test_a_bot_without_the_setting_has_no_live_voice(env):
     assert env.client.post(f"{URL}/start", json=WHO).status_code == 404
+
+
+def test_one_call_can_ask_for_narrator_without_the_setting(env):
+    """TASK-4732: on the default model, and only that call; the bot's own model wins when it names one."""
+    env.memory.add_message("user", "Morning!")
+    ask = {**WHO, "narrator": True}
+    info = env.client.post(f"{URL}/start", json=ask).json()
+    assert (info["model"], info["voice"]) == (live_voices.MODEL, live_voices.DEFAULT_VOICE)
+    assert "You are Narrator" in info["instructions"]
+    assert env.client.post(f"{URL}/start", json=WHO).status_code == 404
+    RuntimeSettingsStore(env.config).set_value("bot", BOT, live_voice.SETTING_KEY, "gpt-live-other")
+    assert env.client.post(f"{URL}/start", json=ask).json()["model"] == "gpt-live-other"
 
 
 def test_every_route_needs_the_service_bearer(env):

@@ -23,6 +23,7 @@ from ..memory.cut_off_text import as_model_reads
 from ..memory.speaker_attribution import live_voice_speaker
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
+from . import live_voices
 
 log = logging.getLogger(__name__)
 
@@ -108,16 +109,20 @@ def call_turn(session_id: str | None) -> str:
     return f"live:{session_id}"
 
 
-def start_info(service, *, bot_id: str, user_id: str, session_id: str | None) -> dict[str, Any] | None:
-    """What Narrator needs for a call with this bot, or None when it isn't switched on."""
+def start_info(service, *, bot_id: str, user_id: str, session_id: str | None,
+               asked: bool = False) -> dict[str, Any] | None:
+    """What Narrator needs for a call with this bot, or None when it isn't switched on.
+
+    ``asked``: the call itself wants Narrator, on the default model if the bot names none (TASK-4732).
+    """
     from ..bots import BotManager
     from ..runtime_settings import RuntimeSettingsResolver
     from ..sessions.persistence import PRIVATE_HISTORY, bind_turn_for_session, is_private_session
 
     settings = RuntimeSettingsResolver(service.config, bot_id=bot_id)
-    model = settings.resolve(SETTING_KEY)
+    model = str(settings.resolve(SETTING_KEY) or "").strip() or (live_voices.MODEL if asked else "")
     bot = BotManager(service.config).get_bot(bot_id)
-    if bot is None or not isinstance(model, str) or not model.strip():
+    if bot is None or not model:
         return None
     if is_private_session(session_id):
         # As for a turn: lines are kept only in a session that something opened.
@@ -132,7 +137,7 @@ def start_info(service, *, bot_id: str, user_id: str, session_id: str | None) ->
         # A last line that was clipped or cut by a hang-up is one the voice would finish aloud.
         history.append({"role": "developer", "content": prompt_text(CALL_STARTS_KEY, bot_id)})
     return {
-        "model": model.strip(),
+        "model": model,
         "voice": settings.resolve(VOICE_KEY),
         "instructions": prompt_text(INSTRUCTIONS_KEY, bot_id, {
             "bot_name": bot.name,

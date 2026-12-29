@@ -5,7 +5,7 @@
 The rest are for the voice backend, service bearer only:
 
 * ``POST /v1/internal/live-voice/start``: who to be and the recent chat; 404 when
-  the bot isn't set up for it.
+  the bot isn't set up for it and the call didn't ask with ``narrator: true``.
 * ``POST /v1/internal/live-voice/lines``: keep one line no turn saved.
 * ``POST /v1/internal/live-voice/usage``: the call's running time, charged.
 """
@@ -52,6 +52,10 @@ class CallScope(BaseModel):
     session_id: str | None = Field(None, max_length=36)
 
 
+class CallStart(CallScope):
+    narrator: bool = False  # the call asked for Narrator, whatever the bot's setting
+
+
 class CallLine(CallScope):
     id: str = Field(pattern=live_voice.LINE_ID)
     role: Literal["user", "assistant"]
@@ -81,8 +85,9 @@ async def _checked(scope: CallScope) -> dict:
 
 @router.post("/start")
 async def start(request: Request):
-    scope = await _checked(await read_body(request, CallScope))
-    info = await run_in_threadpool(lambda: live_voice.start_info(get_service(), **scope))
+    body = await read_body(request, CallStart)
+    scope = await _checked(body)
+    info = await run_in_threadpool(lambda: live_voice.start_info(get_service(), **scope, asked=body.narrator))
     if info is None:
         raise HTTPException(404, "live_voice_off")
     return info
