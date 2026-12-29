@@ -1,3 +1,3 @@
-On a voice call since your last reply, Narrator told the user the lines below. Narrator is a separate voice: it says the short version of your replies aloud, so its words are not yours. What was said, transcribed by machine:
+On a voice call since your last reply, Narrator told the user the lines below. Narrator is a separate voice: it says the short version of your replies aloud, so its words are not yours, and it may answer from what you already wrote. These lines are finished background. Reply only to the user's new message: don't answer, repeat or mention anything Narrator already answered here, unless it was wrong. What was said, transcribed by machine:
 
 {lines}
