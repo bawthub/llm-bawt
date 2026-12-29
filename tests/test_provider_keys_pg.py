@@ -33,7 +33,7 @@ KEYED = [("anthropic-api", "anthropic_api"), ("openai-api", "openai_api")]
 
 def _wipe(engine):
     with engine.begin() as conn:
-        conn.execute(text("DELETE FROM bot_profiles WHERE slug = :b"), {"b": BOT})
+        conn.execute(text("DELETE FROM bot_profiles WHERE slug LIKE :b"), {"b": f"{BOT}%"})
         conn.execute(text("DELETE FROM runtime_settings WHERE key LIKE 'provider_connection:%'"
                           " OR key = 'maintenance_model'"))
         conn.execute(text("DELETE FROM model_endpoints WHERE access_path_id IN"
@@ -360,6 +360,9 @@ def test_a_key_a_bot_uses_is_disconnected_but_keeps_its_place(rig):
     _pin(rig, endpoint)
     kept = rig.api.delete(f"/v1/providers/{base}-2").json()
     assert kept == {"disconnected": True, "removed": False, "used_by": f"bot '{BOT}'"}
+    # The warning names everything to move, not just the first.
+    _pin(rig, endpoint, f"{BOT}-b")
+    assert rig.api.delete(f"/v1/providers/{base}-2").json()["used_by"] == f"bot '{BOT}' and bot '{BOT}-b'"
     adapter = get_adapter(rig.config, f"{base}-2")
     assert adapter.api_key() is None and adapter.descriptor()["key"]["name"] == "Trial"
     assert f"{base}-2" in _paths(rig)
@@ -372,12 +375,12 @@ def test_a_key_a_bot_uses_is_disconnected_but_keeps_its_place(rig):
     assert freed == {"disconnected": True, "removed": True, "used_by": None}
 
 
-def _pin(rig, endpoint):
+def _pin(rig, endpoint, bot=BOT):
     from llm_bawt.runtime_settings import BotProfile
 
     with rig.engine.begin() as conn:
         if endpoint is None:
-            conn.execute(text("UPDATE bot_profiles SET endpoint_id = NULL WHERE slug = :b"), {"b": BOT})
+            conn.execute(text("UPDATE bot_profiles SET endpoint_id = NULL WHERE slug LIKE :b"), {"b": f"{BOT}%"})
             return
-        conn.execute(BotProfile.__table__.insert().values(slug=BOT, name="Fixture", system_prompt="", endpoint_id=endpoint,
+        conn.execute(BotProfile.__table__.insert().values(slug=bot, name="Fixture", system_prompt="", endpoint_id=endpoint,
             created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc)))
