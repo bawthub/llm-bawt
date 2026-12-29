@@ -12,7 +12,6 @@ swap, health, release-identity check and failure restore are
 from __future__ import annotations
 
 import re
-from urllib.parse import quote
 
 if __package__:
     from .compose_config import apply_desired, canonical_hash, evaluate, port_list, selected_profile
@@ -20,7 +19,6 @@ if __package__:
                                  label_files_valid, validate_compose_secrets, validate_interpolation_env)
     from .health_probe import validate_health_probe
     from .image_deploy import ImageDeployer, clone_create_body, release_from_labels
-    from .sealed_container import demux_text
     from .service_identity import SPEC_PATTERNS, ComposeServiceRef
 else:  # standalone immutable worker
     from compose_config import apply_desired, canonical_hash, evaluate, port_list, selected_profile
@@ -28,7 +26,6 @@ else:  # standalone immutable worker
                                 label_files_valid, validate_compose_secrets, validate_interpolation_env)
     from health_probe import validate_health_probe
     from image_deploy import ImageDeployer, clone_create_body, release_from_labels
-    from sealed_container import demux_text
     from service_identity import SPEC_PATTERNS, ComposeServiceRef
 
 ACTION = "reconcile_frontend_config"
@@ -334,13 +331,6 @@ class ConfigReconciler(ImageDeployer):
 
     def _stats(self, container_id):
         return {path: self._stat(container_id, path) for path in self.spec["stat_paths"]}
-
-    def _exec(self, container_id, cmd):
-        """``(exit code, stdout)`` of a fixed argv inside the target."""
-        exec_id = self.api.request("POST", f"/containers/{quote(container_id, safe='')}/exec", body={
-            "AttachStdout": True, "AttachStderr": True, "Cmd": cmd})["Id"]
-        raw = self.api.request("POST", f"/exec/{exec_id}/start", body={"Detach": False, "Tty": False}, raw=True)
-        return self.api.request("GET", f"/exec/{exec_id}/json").get("ExitCode"), demux_text(raw)[0]
 
     def _stat(self, container_id, path):
         """Mode/uid/gid of a file via a fixed argv; never its contents."""

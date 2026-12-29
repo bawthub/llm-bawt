@@ -68,7 +68,7 @@ def test_invalid_probes_refuse(probe):
 
 def test_http_exec_argv_uses_only_the_declared_port_and_path():
     assert http_exec_argv({"type": "http_exec", "port": 8091, "path": "/health"}) == [
-        "curl", "-fsS", "--max-time", "10", "http://127.0.0.1:8091/health"]
+        "curl", "--fail-with-body", "-sS", "--max-time", "10", "http://127.0.0.1:8091/health"]
 
 
 def test_every_image_family_seed_declares_a_valid_probe():
@@ -128,7 +128,7 @@ def test_http_exec_probe_requests_the_declared_port_and_path(tmp_path):
     _run(api, tmp_path, _spec(health_probe={"type": "http_exec", "port": 8091, "path": "/ready"}))
     # The prod seed uses the overlap cutover, which probes before and again after the alias handover.
     assert [b["Cmd"] for b in api.exec_bodies] == [
-        ["curl", "-fsS", "--max-time", "10", "http://127.0.0.1:8091/ready"]] * 2
+        ["curl", "--fail-with-body", "-sS", "--max-time", "10", "http://127.0.0.1:8091/ready"]] * 2
 
 
 def test_stop_first_http_exec_probe_runs_once(tmp_path):
@@ -136,7 +136,7 @@ def test_stop_first_http_exec_probe_runs_once(tmp_path):
     _run(api, tmp_path, _spec(cutover="stop_first",
                               health_probe={"type": "http_exec", "port": 8091, "path": "/ready"}))
     assert [b["Cmd"] for b in api.exec_bodies] == [
-        ["curl", "-fsS", "--max-time", "10", "http://127.0.0.1:8091/ready"]]
+        ["curl", "--fail-with-body", "-sS", "--max-time", "10", "http://127.0.0.1:8091/ready"]]
 
 
 def test_docker_health_probe_checks_the_approved_image_and_its_release_labels(tmp_path):

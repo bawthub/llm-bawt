@@ -25,7 +25,7 @@ from llm_bawt.ops.compose_render import RENDER_DOCKER_CONFIG, RENDER_LABEL, REND
 from llm_bawt.ops.actions import validate_spec
 from llm_bawt.ops.executor import (ConfigCheckError, DispatchResult, DockerExecutor, Executor, ExecutorError,
                                    ReconcileResult, ReleaseImagePulling)
-from llm_bawt.ops.image_deploy import (DEPLOY_SCHEMA, DeployFailed, ImageDeployer,
+from llm_bawt.ops.image_deploy import (DEPLOY_SCHEMA, DeployFailed, ImageDeployer, StepError,
                                        clone_create_body, parse_deployment)
 from llm_bawt.ops.release import (GitHubReleaseVerifier, ReleaseVerificationError, ReleaseVerifier,
                                   binding_matches_args)
@@ -113,6 +113,9 @@ class FakeDocker:
         self.render_status, self.render_stderr = render_status, render_stderr
         self.old_restart_fails = old_restart_fails
         self.connect_fails = False
+        # Health replies after a network reattach, oldest first: (exit code, body).
+        self.reattached_replies: list = []
+        self.reattached, self._exec_code = set(), 0
         self.started_networks: dict = {}
         self.images = {OLD_ID: {"Id": OLD_ID, "RepoDigests": [], "_health": "healthy",
                                 "_release": None,
@@ -244,18 +247,23 @@ class FakeDocker:
                 if self.connect_fails:
                     raise RuntimeError("Docker HTTP 500: connect failed")
                 nets[parts[1]] = {"Aliases": list(body["EndpointConfig"]["Aliases"])}
+                self.reattached.add(container["Id"])
             return None
         if parts[0] == "exec":
             if parts[2] == "start":
-                payload = json.dumps({"status": "healthy", "release": self._exec_target["_release"]}).encode()
+                reply = {"status": "healthy", "release": self._exec_target["_release"]}
+                self._exec_code = 0
+                if self._exec_container in self.reattached and self.reattached_replies:
+                    self._exec_code, reply = self.reattached_replies.pop(0)
+                payload = json.dumps(reply).encode()
                 return struct.pack(">BxxxI", 1, len(payload)) + payload
-            return {"ExitCode": 0}
+            return {"ExitCode": self._exec_code}
         container = self._find_container(parts[1])
         action = parts[2] if len(parts) > 2 else ""
         if action == "json":
             return copy.deepcopy(container)
         if action == "exec":
-            self._exec_target = self.images[container["Image"]]
+            self._exec_target, self._exec_container = self.images[container["Image"]], container["Id"]
             return {"Id": "exec1"}
         if method == "DELETE":
             self.containers.pop(container["Id"], None)
@@ -556,6 +564,7 @@ def test_overlap_health_failure_never_touches_the_old_container(tmp_path):
     assert "kept serving" in str(caught.value)
     assert not [c for c in api.calls if api.old_id in c[1] and not c[1].endswith("/json")]
     assert not any("/networks/" in p for _m, p in api.calls)
+    assert caught.value.detail["discarded"]["health"] == "unhealthy"
     assert [c["Id"] for c in api.containers.values() if not c.get("_render")] == [api.old_id]
 
 
@@ -570,6 +579,61 @@ def test_overlap_failed_handoff_restores_old_then_removes_new(tmp_path):
     assert live["Id"] == api.old_id and live["State"]["Running"]
     assert not any(p.endswith(f"{api.old_id}/stop?t=20") for _m, p in api.calls)
     assert [c["Id"] for c in api.containers.values() if not c.get("_render")] == [api.old_id]
+
+
+DB_DOWN = (22, {"status": "degraded", "db": {"status": "error", "latencyMs": None,
+                                             "message": "postgres://app:hunter2@db/app timed out"},
+                "release": {"version": "1.4.2", "sourceSha": SOURCE, "workflowRunId": "123456"}})
+
+
+def test_overlap_retries_a_failed_health_reply_after_the_handoff(tmp_path):
+    api = FakeDocker()
+    api.reattached_replies = [DB_DOWN, DB_DOWN]
+    record = json.loads(_deployer(api, tmp_path).run())
+    assert record["phase"] == "done" and record["health_retries"] == 2
+    assert api.by_name(NAME)["Id"] == record["deployed"]["container_id"]
+
+
+def test_overlap_health_that_never_recovers_restores_old_and_keeps_why(tmp_path):
+    api = FakeDocker()
+    api.reattached_replies = [DB_DOWN] * 100
+    with pytest.raises(DeployFailed, match="exited 22") as caught:
+        _deployer(api, tmp_path).run()
+    detail = caught.value.detail
+    assert caught.value.outcome_known is True and detail["failed_phase"] == "verify-handoff"
+    assert 1 <= detail["health_retries"] < 10  # bounded
+    assert detail["discarded"]["failed_health"] == {"exit_code": 22, "reply": {
+        "status": "degraded", "db": {"status": "error", "latencyMs": None}}}
+    assert detail["discarded"]["status"] == "running" and detail["discarded"]["health"] == "healthy"
+    assert "hunter2" not in caught.value.output
+    assert api.by_name(NAME)["Id"] == api.old_id
+    assert not any(p.endswith(f"{api.old_id}/stop?t=20") for _m, p in api.calls)
+
+
+@pytest.mark.parametrize("code, status", [(0, "healthy"), (22, "degraded")])
+def test_overlap_wrong_release_after_the_handoff_fails_at_once(tmp_path, code, status):
+    api = FakeDocker()
+    wrong = {"version": "9.9.9", "sourceSha": SOURCE, "workflowRunId": "123456"}
+    api.reattached_replies = [(code, {"status": status, "release": wrong})]
+    with pytest.raises(DeployFailed, match="running release") as caught:
+        _deployer(api, tmp_path).run()
+    assert "health_retries" not in caught.value.detail and api.by_name(NAME)["Id"] == api.old_id
+
+
+@pytest.mark.parametrize("failures, back", [(2, True), (100, False)])
+def test_overlap_revert_asks_the_reattached_old_container_before_stopping_new(tmp_path, failures, back):
+    api = FakeDocker()
+    deployer = _deployer(api, tmp_path)
+    swap = deployer._swap(api.by_name(NAME), api._find_image(OLD_ID), api._find_image(NEW_ID),
+                          f"{REPO}@{DIGEST}", None)
+    api.reattached_replies = [DB_DOWN] * failures
+    if back:
+        deployer._revert(swap)
+        assert swap.new_id not in api.containers and deployer.detail["health_retries"] == 2
+    else:
+        with pytest.raises(StepError, match="exited 22"):
+            deployer._revert(swap)
+        assert api.containers[swap.new_id]["State"]["Running"]
 
 
 def test_overlap_revert_of_a_committed_swap_starts_old_before_stopping_new(tmp_path):

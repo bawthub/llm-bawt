@@ -20,6 +20,7 @@ touches anything.
 """
 from __future__ import annotations
 
+import math
 import re
 
 HTTP_EXEC = "http_exec"
@@ -50,7 +51,34 @@ def validate_health_probe(value) -> dict:
 
 def http_exec_argv(probe: dict) -> list[str]:
     """The fixed in-container request of an ``http_exec`` probe."""
-    return ["curl", "-fsS", "--max-time", "10", f"http://127.0.0.1:{probe['port']}{probe['path']}"]
+    # --fail-with-body: still exits 22 on HTTP >= 400, but keeps the reply for health_facts.
+    return ["curl", "--fail-with-body", "-sS", "--max-time", "10", f"http://127.0.0.1:{probe['port']}{probe['path']}"]
 
 
-__all__ = ["DOCKER_HEALTH", "HTTP_EXEC", "http_exec_argv", "validate_health_probe"]
+_OMIT = object()
+_FACT_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}")
+_FACT_WORD = re.compile(r"[a-z][a-z_-]{0,23}")
+
+
+def health_facts(payload) -> dict:
+    """What a failed health reply may leave in a receipt: its numbers, flags and
+    plain status words (``db.status: error``). Any other text is dropped, since a
+    reply can quote connection strings or upstream errors."""
+    facts = _facts(payload, 3) if isinstance(payload, dict) else {}
+    return facts if isinstance(facts, dict) else {}
+
+
+def _facts(value, depth: int):
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value if math.isfinite(value) and abs(value) < 1e12 else _OMIT
+    if isinstance(value, str):
+        return value if _FACT_WORD.fullmatch(value) else _OMIT
+    if not isinstance(value, dict) or depth == 0:
+        return _OMIT
+    kept = {key: _facts(item, depth - 1) for key, item in list(value.items())[:20] if _FACT_KEY.fullmatch(key)}
+    return {key: item for key, item in kept.items() if item is not _OMIT} or _OMIT
+
+
+__all__ = ["DOCKER_HEALTH", "HTTP_EXEC", "health_facts", "http_exec_argv", "validate_health_probe"]

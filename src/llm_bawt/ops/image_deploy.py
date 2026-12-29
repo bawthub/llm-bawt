@@ -38,13 +38,13 @@ from urllib.parse import quote, urlencode
 if __package__:
     from .compose_config import CONFIG_HASH_LABEL, evaluate, selected_profile
     from .compose_render import ComposeError, ComposeRenderer, compose_source
-    from .health_probe import DOCKER_HEALTH, HTTP_EXEC, http_exec_argv, validate_health_probe
+    from .health_probe import DOCKER_HEALTH, HTTP_EXEC, health_facts, http_exec_argv, validate_health_probe
     from .sealed_container import demux_text
     from .service_identity import ComposeServiceRef
 else:  # standalone immutable worker
     from compose_config import CONFIG_HASH_LABEL, evaluate, selected_profile
     from compose_render import ComposeError, ComposeRenderer, compose_source
-    from health_probe import DOCKER_HEALTH, HTTP_EXEC, http_exec_argv, validate_health_probe
+    from health_probe import DOCKER_HEALTH, HTTP_EXEC, health_facts, http_exec_argv, validate_health_probe
     from sealed_container import demux_text
     from service_identity import ComposeServiceRef
 
@@ -54,6 +54,9 @@ DEPLOY_SCHEMA = "llm-bawt.ops.image-deploy/v1"
 # the network aliases once it is healthy (no serving gap).
 CUTOVER_STOP_FIRST = "stop_first"
 CUTOVER_OVERLAP = "overlap"
+# TASK-4717: reattaching a network can cut the app's pooled connections, so its
+# first health reply afterwards may fail while it reconnects.
+REATTACH_SETTLE_SECONDS = 30
 CUTOVERS = frozenset({CUTOVER_STOP_FIRST, CUTOVER_OVERLAP})
 DEPLOY_ACTION = "deploy_image"
 ROLLBACK_ACTION = "rollback_image"
@@ -82,6 +85,11 @@ def parse_deployment(output_tail: str | None) -> dict | None:
 
 class StepError(RuntimeError):
     """A deployer check whose message is built only from non-secret facts."""
+
+
+class HealthNotReady(StepError):
+    """The health request failed or was not healthy; it may recover. A wrong
+    release identity is never this."""
 
 
 def safe_error(exc: BaseException) -> str:
@@ -438,7 +446,7 @@ class ImageDeployer:
             # Reconnecting must not have disturbed it: recheck before the old one goes.
             self._phase("verify-handoff")
             self._wait_healthy(new_id)
-            self._verify_release(new_id, expect_release)
+            self._verify_reattached(new_id, expect_release)
             self._phase("stop-old")
             self.api.request("POST", f"/containers/{old['Id']}/stop?t={self.spec.get('stop_grace_seconds', 10)}")
             self._phase("swap")
@@ -456,6 +464,7 @@ class ImageDeployer:
         unrouted container is a warning, not a production change."""
         failed_phase = self.detail["phase"]
         self.detail["failed_phase"] = failed_phase
+        self._record_discarded(new_id, ask=True)
         try:
             self.api.request("DELETE", f"/containers/{new_id}?force=1&v=0")
         except Exception:  # noqa: BLE001 - reported by name, never routed
@@ -489,7 +498,10 @@ class ImageDeployer:
             self.api.request("POST", f"/containers/{old_id}/start")
             self._wait_healthy(old_id)
             self._reattach(old_id, endpoints)
-            self._wait_healthy(old_id)  # still ready after the aliases came back
+            self._wait_healthy(old_id)
+            if self.spec["health_probe"]["type"] == HTTP_EXEC:
+                # Docker's status predates the reattach: ask the app itself.
+                self._verify_reattached(old_id, None)
         else:
             self._wait_healthy(old_id)
         try:
@@ -526,6 +538,7 @@ class ImageDeployer:
     def _restore(self, swap: "Swap", reason):
         failed_phase = self.detail["phase"]
         self.detail["failed_phase"] = failed_phase
+        self._record_discarded(swap.new_id)
         self._phase("restore")
         try:
             self._revert(swap)
@@ -533,6 +546,25 @@ class ImageDeployer:
             self._fail(f"{failed_phase} failed ({reason}); RESTORE FAILED ({safe_error(exc)}); production state unknown", known=False)
         self.detail["restored"] = True
         self._fail(f"{failed_phase} failed ({reason}); previous container restored and healthy", known=True)
+
+    def _record_discarded(self, container_id, *, ask=False):
+        """TASK-4717: the container and its logs are about to be deleted, so keep
+        why it failed. Facts only: logs and reply text can carry secrets.
+        ``ask`` also requests its health; only while the old container serves."""
+        try:
+            state = self.api.request("GET", f"/containers/{container_id}/json").get("State") or {}
+            health = state.get("Health") or {}
+            self.detail["discarded"] = {
+                "status": state.get("Status"), "exit_code": state.get("ExitCode"),
+                "oom_killed": state.get("OOMKilled"), "health": health.get("Status"),
+                "health_exit_codes": [entry.get("ExitCode") for entry in (health.get("Log") or [])[-5:]]}
+            probe = self.spec.get("health_probe") or {}
+            if ask and state.get("Running") and probe.get("type") == HTTP_EXEC and "failed_health" not in self.detail:
+                self._request_health(container_id, probe)
+            if "failed_health" in self.detail:  # moved, so a slow restored container cannot overwrite it
+                self.detail["discarded"]["failed_health"] = self.detail.pop("failed_health")
+        except Exception:  # noqa: BLE001 - evidence only; never blocks the restore
+            pass
 
     def _revert(self, swap: "Swap"):
         """Put the previous container back: stop the new one and rename it
@@ -590,24 +622,56 @@ class ImageDeployer:
             return self._verify_docker_health(container_id, expect)
         if probe["type"] != HTTP_EXEC:
             raise StepError("unsupported health probe")
-        exec_id = self.api.request("POST", f"/containers/{container_id}/exec", body={
-            "AttachStdout": True, "AttachStderr": True, "Cmd": http_exec_argv(probe)})["Id"]
-        raw = self.api.request("POST", f"/exec/{exec_id}/start", body={"Detach": False, "Tty": False}, raw=True)
-        code = self.api.request("GET", f"/exec/{exec_id}/json").get("ExitCode")
-        stdout = demux_text(raw)[0]
-        if code != 0:
-            raise StepError(f"in-container health request exited {code}")
-        payload = json.loads(stdout)
-        if payload.get("status") != "healthy":
-            raise StepError(f"health status {payload.get('status')!r}")
+        code, payload = self._request_health(container_id, probe)
+        if code == 0 and not isinstance(payload, dict):
+            raise StepError("in-container health response is not a JSON object")
+        payload = payload if isinstance(payload, dict) else {}
+        ready = code == 0 and payload.get("status") == "healthy"
         baked = payload.get("release")
-        if expect is not None:
+        # Identity first: an unhealthy reply that names another release never becomes right.
+        if expect is not None and (ready or isinstance(baked, dict)):
             got = None if not isinstance(baked, dict) else {
                 "version": baked.get("version"), "source_sha": baked.get("sourceSha"),
                 "workflow_run_id": baked.get("workflowRunId")}
             if got != expect:
                 raise StepError(f"running release {got} != expected {expect}")
+        if code != 0:
+            raise HealthNotReady(f"in-container health request exited {code}")
+        if not ready:
+            raise HealthNotReady(f"health status {payload.get('status')!r}")
         return {"status": payload.get("status"), "release": baked}
+
+    def _request_health(self, container_id, probe):
+        """``(curl exit code, parsed reply or None)``. A reply that is not
+        healthy leaves its facts in ``failed_health``."""
+        code, out = self._exec(container_id, http_exec_argv(probe))
+        try:
+            payload = json.loads(out)
+        except ValueError:
+            payload = None
+        if code != 0 or not isinstance(payload, dict) or payload.get("status") != "healthy":
+            self.detail["failed_health"] = {"exit_code": code, "reply": health_facts(payload)}
+        return code, payload
+
+    def _verify_reattached(self, container_id, expect):
+        """:meth:`_verify_release` after a network reattach, retried while the
+        app reconnects. Anything but a health failure still raises at once."""
+        deadline = self.clock() + REATTACH_SETTLE_SECONDS
+        while True:
+            try:
+                return self._verify_release(container_id, expect)
+            except HealthNotReady:
+                if self.clock() >= deadline:
+                    raise
+            self.detail["health_retries"] = self.detail.get("health_retries", 0) + 1
+            self.sleep(2)
+
+    def _exec(self, container_id, cmd):
+        """``(exit code, stdout)`` of a fixed argv inside the target."""
+        exec_id = self.api.request("POST", f"/containers/{quote(container_id, safe='')}/exec", body={
+            "AttachStdout": True, "AttachStderr": True, "Cmd": cmd})["Id"]
+        raw = self.api.request("POST", f"/exec/{exec_id}/start", body={"Detach": False, "Tty": False}, raw=True)
+        return self.api.request("GET", f"/exec/{exec_id}/json").get("ExitCode"), demux_text(raw)[0]
 
     def _verify_docker_health(self, container_id, expect):
         """TASK-1801: the target's own Docker healthcheck is the probe, so the
