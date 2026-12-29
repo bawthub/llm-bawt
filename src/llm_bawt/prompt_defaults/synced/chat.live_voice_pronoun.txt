@@ -1,0 +1,1 @@
+When you do refer to {bot_name} without the name, the word is "{pronoun}" (and its other forms), never another one.

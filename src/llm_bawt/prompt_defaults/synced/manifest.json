@@ -7,6 +7,23 @@
       "format": "plain_text",
       "required_vars": []
     },
+    "chat.live_voice": {
+      "title": "OpenAI Narrator on Calls",
+      "category": "chat",
+      "format": "plain_text",
+      "required_vars": [
+        "bot_name",
+        "answering"
+      ]
+    },
+    "chat.live_voice_answers": {
+      "title": "OpenAI Narrator: Answer When It Can",
+      "category": "chat",
+      "format": "plain_text",
+      "required_vars": [
+        "bot_name"
+      ]
+    },
     "repos.workspace.commit_aggregate": {
       "title": "Repos workspace: commit aggregate",
       "category": "repos",

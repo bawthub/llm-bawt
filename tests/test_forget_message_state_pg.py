@@ -57,7 +57,8 @@ def _add(backend, content, *, ts, anchor=None):
             UPDATE {backend._messages_table_name}
             SET summarized = TRUE, recalled_history = TRUE,
                 summary_metadata = CAST(:meta AS jsonb),
-                interrupt_source_message_id = :anchor, interrupt_content_offset = 7
+                interrupt_source_message_id = :anchor, interrupt_content_offset = 7,
+                tells_message_id = :anchor
             WHERE id = :id
         """), {"id": mid, "anchor": anchor or mid,
                "meta": json.dumps({"opt_out": True, "summary_id": "s1"})})

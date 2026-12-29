@@ -32,6 +32,7 @@ VOICE_KEY = "live_voice_name"
 ANSWERS_KEY = "live_voice_answers"
 INSTRUCTIONS_KEY = "chat.live_voice"
 ANSWERING_KEYS = {"wait": "chat.live_voice_waits", "answer": "chat.live_voice_answers"}
+PRONOUN_KEY = "chat.live_voice_pronoun"
 CALL_STARTS_KEY = "chat.live_voice_call_starts"
 NOTICE_KEY = "agents.live_voice_notice"
 LINE_ID = r"^lv-[0-9a-f]{32}$"
@@ -110,10 +111,11 @@ def call_turn(session_id: str | None) -> str:
 
 
 def start_info(service, *, bot_id: str, user_id: str, session_id: str | None,
-               asked: bool = False) -> dict[str, Any] | None:
+               asked: bool = False, pronoun: str = "they") -> dict[str, Any] | None:
     """What Narrator needs for a call with this bot, or None when it isn't switched on.
 
     ``asked``: the call itself wants Narrator, on the default model if the bot names none (TASK-4732).
+    ``pronoun``: what Narrator calls the bot, which the voice backend takes from the bot's own voice.
     """
     from ..bots import BotManager
     from ..runtime_settings import RuntimeSettingsResolver
@@ -136,13 +138,14 @@ def start_info(service, *, bot_id: str, user_id: str, session_id: str | None,
     if history:
         # A last line that was clipped or cut by a hang-up is one the voice would finish aloud.
         history.append({"role": "developer", "content": prompt_text(CALL_STARTS_KEY, bot_id)})
+    answering = "\n\n".join((
+        prompt_text(ANSWERING_KEYS[settings.resolve(ANSWERS_KEY)], bot_id, {"bot_name": bot.name}),
+        prompt_text(PRONOUN_KEY, bot_id, {"bot_name": bot.name, "pronoun": pronoun}),
+    ))
     return {
         "model": model,
         "voice": settings.resolve(VOICE_KEY),
-        "instructions": prompt_text(INSTRUCTIONS_KEY, bot_id, {
-            "bot_name": bot.name,
-            "answering": prompt_text(ANSWERING_KEYS[settings.resolve(ANSWERS_KEY)], bot_id, {"bot_name": bot.name}),
-        }),
+        "instructions": prompt_text(INSTRUCTIONS_KEY, bot_id, {"bot_name": bot.name, "answering": answering}),
         "history": history,
     }
 
@@ -160,11 +163,13 @@ def _asked_at(engine, bot_id: str, message_id: str) -> float | None:
 
 
 def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, message_id: str,
-              role: str, content: str, timestamp: float, after: str | None = None) -> str:
+              role: str, content: str, timestamp: float, after: str | None = None,
+              tells: str | None = None) -> str:
     """Keep one line of the call that no turn saved. Repeating an id changes nothing.
 
     ``after`` is a message this line follows. A turn's message is timed when the
     bot takes it, which can be later than the "let me check" said meanwhile.
+    ``tells`` is the message whose reply it tells, by which the chat places it.
     A private session's line needs ``writing_turn`` held around this.
     """
     from ..sessions.persistence import persistence_for_session, private_turn_fields
@@ -186,10 +191,27 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
         with service._turn_log_store.engine.connect() as conn:
             session_id = conn.execute(text("SELECT session_id FROM messages WHERE id = :id AND bot_id = :partition"),
                                       {"id": message_id, "partition": sanitize_table_name(bot_id)}).scalar()
+    if tells and not sink.private:
+        with service._turn_log_store.engine.begin() as conn:
+            conn.execute(text("UPDATE messages SET tells_message_id = :tells WHERE id = :id AND bot_id = :partition"),
+                         {"tells": tells, "id": message_id, "partition": sanitize_table_name(bot_id)})
     publish_call_line(bot_id, user_id, {"id": message_id, "role": role, "content": content,
-                                        "timestamp": timestamp, "session_id": session_id},
+                                        "timestamp": timestamp, "session_id": session_id,
+                                        "tells_message_id": tells},
                       **({"line_turn_id": turn, **private_turn_fields(turn)} if turn else {}))
     return saved
+
+
+def told_replies(engine, bot_id: str, message_ids: list[str]) -> dict[str, str]:
+    """The message whose reply each of these lines tells, for those that tell one."""
+    lines = [i for i in message_ids if live_voice_speaker(i, "assistant")]
+    if engine is None or not lines:
+        return {}
+    with engine.connect() as conn:
+        return dict(conn.execute(
+            text("SELECT id, tells_message_id FROM messages WHERE bot_id = :partition AND id = ANY(:ids) "
+                 "AND tells_message_id IS NOT NULL"),
+            {"partition": sanitize_table_name(bot_id), "ids": lines}).tuples().all())
 
 
 def add_call_lines(messages, engine, *, bot_id: str, session_id: str | None, user_prompt: str | None):
@@ -207,6 +229,6 @@ def add_call_lines(messages, engine, *, bot_id: str, session_id: str | None, use
         return messages
     if not rows:
         return messages
-    lines = "\n".join(f"{'User' if role == 'user' else 'Narrator'}: {_clip(content, HISTORY_LINE_CHARS)}"
+    lines = "\n".join(f"{'User' if role == 'user' else 'OpenAI Narrator'}: {_clip(content, HISTORY_LINE_CHARS)}"
                       for role, content in rows)
     return append_to_last_user(messages, prompt_text(NOTICE_KEY, bot_id, {"lines": lines}))

@@ -95,6 +95,8 @@ class HistoryMessage(BaseModel):
     # Mid-turn steering anchor for user rows. Both fields are populated together.
     interrupt_source_message_id: str | None = None
     interrupt_content_offset: int | None = None
+    # On a line Narrator said: the message whose reply it tells.
+    tells_message_id: str | None = None
     # TASK-3893: a spoken reply the user cut off: its full text as ordered
     # {heard, text} pieces. ``content`` holds only the heard part. None when whole.
     heard_segments: list[dict] | None = None

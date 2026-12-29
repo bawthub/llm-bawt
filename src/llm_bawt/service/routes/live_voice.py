@@ -54,6 +54,7 @@ class CallScope(BaseModel):
 
 class CallStart(CallScope):
     narrator: bool = False  # the call asked for Narrator, whatever the bot's setting
+    pronoun: Literal["she", "he", "they"] = "they"  # by the bot's own voice
 
 
 class CallLine(CallScope):
@@ -62,6 +63,7 @@ class CallLine(CallScope):
     content: str = Field(min_length=1, max_length=20_000)
     timestamp: float = Field(gt=0, allow_inf_nan=False)
     after: str | None = Field(None, max_length=64)
+    tells: str | None = Field(None, max_length=36)  # the message whose reply it tells
 
 
 class CallUsage(BaseModel):
@@ -87,7 +89,8 @@ async def _checked(scope: CallScope) -> dict:
 async def start(request: Request):
     body = await read_body(request, CallStart)
     scope = await _checked(body)
-    info = await run_in_threadpool(lambda: live_voice.start_info(get_service(), **scope, asked=body.narrator))
+    info = await run_in_threadpool(lambda: live_voice.start_info(
+        get_service(), **scope, asked=body.narrator, pronoun=body.pronoun))
     if info is None:
         raise HTTPException(404, "live_voice_off")
     return info
@@ -103,7 +106,7 @@ async def save_line(request: Request):
             if is_open:  # a private session that has ended keeps nothing more
                 await run_in_threadpool(lambda: live_voice.save_line(
                     get_service(), **scope, message_id=line.id, role=line.role, content=line.content,
-                    timestamp=min(line.timestamp, time.time()), after=line.after))
+                    timestamp=min(line.timestamp, time.time()), after=line.after, tells=line.tells))
     except SessionOwnerDenied:
         raise HTTPException(404, "Session not found") from None
     except NotListed:

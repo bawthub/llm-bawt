@@ -1269,7 +1269,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
     ),
     "agents.live_voice_notice": PromptDefinition(
         key="agents.live_voice_notice",
-        title="Said by Narrator on a Call",
+        title="Said by OpenAI Narrator on a Call",
         category="agents",
         required_vars=("lines",),
         metadata={"notes": (
@@ -1279,7 +1279,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
     ),
     "chat.live_voice": PromptDefinition(
         key="chat.live_voice",
-        title="Narrator on Calls",
+        title="OpenAI Narrator on Calls",
         category="chat",
         required_vars=("bot_name", "answering"),
         metadata={"notes": (
@@ -1290,21 +1290,31 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
     ),
     "chat.live_voice_waits": PromptDefinition(
         key="chat.live_voice_waits",
-        title="Narrator: Wait for the Bot",
+        title="OpenAI Narrator: Wait for the Bot",
         category="chat",
         required_vars=("bot_name",),
         metadata={"notes": "Part of chat.live_voice when live_voice_answers is \"wait\" (TASK-4696)."},
     ),
     "chat.live_voice_answers": PromptDefinition(
         key="chat.live_voice_answers",
-        title="Narrator: Answer When It Can",
+        title="OpenAI Narrator: Answer When It Can",
         category="chat",
         required_vars=("bot_name",),
         metadata={"notes": "Part of chat.live_voice when live_voice_answers is \"answer\" (TASK-4696)."},
     ),
+    "chat.live_voice_pronoun": PromptDefinition(
+        key="chat.live_voice_pronoun",
+        title="OpenAI Narrator: He, She or They",
+        category="chat",
+        required_vars=("bot_name", "pronoun"),
+        metadata={"notes": (
+            "Follows the answering part of chat.live_voice. {pronoun} is she, he or they, by the "
+            "bot's own chosen voice (TASK-4742)."
+        )},
+    ),
     "chat.narrated_prefix": PromptDefinition(
         key="chat.narrated_prefix",
-        title="Turn on a Call Narrator Speaks On",
+        title="Turn on a Call OpenAI Narrator Speaks On",
         category="chat",
         required_vars=(),
         metadata={"notes": (
@@ -1314,7 +1324,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
     ),
     "chat.live_voice_call_starts": PromptDefinition(
         key="chat.live_voice_call_starts",
-        title="Narrator: The Call Starts",
+        title="OpenAI Narrator: The Call Starts",
         category="chat",
         required_vars=(),
         metadata={"notes": (

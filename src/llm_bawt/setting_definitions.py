@@ -1068,8 +1068,8 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,  # unset: the bot answers its own calls
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
-        label="Narrator model for calls",
-        help="The live speech model that is Narrator on this bot's calls: it tells the user the short version of the bot's replies. Unset, the bot answers itself.",
+        label="OpenAI Narrator model for calls",
+        help="The live speech model that is OpenAI Narrator on this bot's calls: it tells the user the short version of the bot's replies. Unset, the bot answers itself.",
     ),
     "live_voice_name": SettingDefinition(
         key="live_voice_name",
@@ -1077,8 +1077,8 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=DEFAULT_VOICE,
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
-        label="Narrator's voice",
-        help="The voice Narrator speaks with on this bot's calls. Kept while Narrator is off.",
+        label="OpenAI Narrator's voice",
+        help="The voice OpenAI Narrator speaks with on this bot's calls. Kept while OpenAI Narrator is off.",
         choices=VOICE_IDS,
     ),
     "live_voice_answers": SettingDefinition(
@@ -1087,9 +1087,9 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default="wait",
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
-        label="When Narrator answers",
+        label="When OpenAI Narrator answers",
         help=(
-            "wait: Narrator leaves every question to the bot. answer: it answers what the conversation "
+            "wait: OpenAI Narrator leaves every question to the bot. answer: it answers what the conversation "
             "already says and leaves the rest to the bot."
         ),
         choices=("wait", "answer"),

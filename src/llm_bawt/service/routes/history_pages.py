@@ -477,6 +477,18 @@ def _dreams_for_page(service, bot_id: str, page_messages: list[dict], user_id: s
         return []
 
 
+def _told_replies_for_page(service, bot_id: str, page_messages: list[dict]) -> dict[str, str]:
+    """Which reply each line Narrator said on this page tells. Nonfatal."""
+    from ...calls.live_voice import told_replies
+
+    try:
+        return told_replies(getattr(service._turn_log_store, "engine", None), bot_id,
+                            [str(m["id"]) for m in page_messages if m.get("id") and m.get("role") == "assistant"])
+    except Exception as exc:  # noqa: BLE001 - the page matters more
+        log.warning("Narrator's replies unavailable for history page: %s", type(exc).__name__)
+        return {}
+
+
 def _build_history_response(
     service,
     effective_bot_id: str,
@@ -521,6 +533,7 @@ def _build_history_response(
     resumptions_by_id = hydrate_resumptions_for_page(
         service, effective_bot_id, page_messages, origin_user_id
     )
+    told_by_id = _told_replies_for_page(service, effective_bot_id, page_messages)
     response_audio_by_id = _hydrate_response_audio_for_page(page_messages, origin_user_id)
     from ..side_chat import read_side_ids
 
@@ -550,6 +563,7 @@ def _build_history_response(
             completed_at=turn_meta.get("completed_at"),
             interrupt_source_message_id=(interrupt_anchor[0] if interrupt_anchor else legacy_sources.get(message_id)),
             interrupt_content_offset=(interrupt_anchor[1] if interrupt_anchor else None),
+            tells_message_id=told_by_id.get(message_id),
             heard_segments=heard_by_id.get(message_id),
             author=_message_author_payload(msg),
             scheduler=scheduler_by_id.get(message_id) if msg.get("role") == "user" else None,

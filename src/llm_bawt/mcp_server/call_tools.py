@@ -158,7 +158,8 @@ def _words(value: str | float | None) -> str | None:
 @mcp.tool(
     access=Access.NOT_HISTORY,
     description=(
-        "Read or change live call settings: volume, voice, speech speed, chimes, effort. "
+        "Read or change live call settings: volume, voice, speech speed, chimes, effort, "
+        "who speaks (OpenAI Narrator or your own voice). "
         "No arguments lists all. value: a choice, number, up, down, next or back (undo). "
         "Claim only what it confirms."
     ),

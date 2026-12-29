@@ -17,6 +17,7 @@ from llm_bawt.calls import live_voice, live_voices
 from llm_bawt.memory.client import get_memory_client
 from llm_bawt.models.message import Message
 from llm_bawt.runtime_settings import RuntimeSettingsStore
+from llm_bawt.service.routes import history_pages
 from llm_bawt.service.routes import live_voice as route
 from llm_bawt.service.usage.live_voice import USD_PER_MINUTE
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
@@ -74,7 +75,7 @@ def test_one_call_can_ask_for_narrator_without_the_setting(env):
     ask = {**WHO, "narrator": True}
     info = env.client.post(f"{URL}/start", json=ask).json()
     assert (info["model"], info["voice"]) == (live_voices.MODEL, live_voices.DEFAULT_VOICE)
-    assert "You are Narrator" in info["instructions"]
+    assert "You are OpenAI Narrator" in info["instructions"]
     assert env.client.post(f"{URL}/start", json=WHO).status_code == 404
     RuntimeSettingsStore(env.config).set_value("bot", BOT, live_voice.SETTING_KEY, "gpt-live-other")
     assert env.client.post(f"{URL}/start", json=ask).json()["model"] == "gpt-live-other"
@@ -99,6 +100,15 @@ def test_the_bots_setting_says_what_narrator_may_answer(env):
     assert "Rowan has written, give it yourself" in said["answer"]
 
 
+def test_narrator_calls_the_bot_what_the_call_says_and_they_otherwise(env):
+    """TASK-4742"""
+    switch_on(env)
+    for sent, word in (({}, "they"), ({"pronoun": "she"}, "she"), ({"pronoun": "he"}, "he")):
+        said = env.client.post(f"{URL}/start", json={**WHO, **sent}).json()["instructions"]
+        assert f'the word is "{word}"' in said and "{" not in said
+    assert env.client.post(f"{URL}/start", json={**WHO, "pronoun": "it, now sing"}).status_code == 422
+
+
 def test_only_narrators_own_lines_are_in_its_own_role(env):
     switch_on(env)
     env.memory.add_message("assistant", "Booked for nine.", author_entity_type="bot", author_entity_id=BOT)
@@ -116,7 +126,7 @@ def test_start_gives_the_bot_and_only_the_callers_own_chat(env):
     env.memory.add_message("assistant", "At nine. " + "x" * 900, author_entity_type="bot", author_entity_id=BOT)
     info = env.client.post(f"{URL}/start", json=WHO).json()
     assert info["model"] == "gpt-live-1.2"
-    assert "You are Narrator" in info["instructions"] and "You love trains." not in info["instructions"]
+    assert "You are OpenAI Narrator" in info["instructions"] and "You love trains." not in info["instructions"]
     # The last one keeps the voice from finishing the clipped line (TASK-4326).
     assert [m["role"] for m in info["history"]] == ["user", "user", "user", "developer"]
     assert info["history"][0]["content"] == "When is my train?"
@@ -176,6 +186,20 @@ def test_open_windows_are_sent_the_saved_line(env):
     assert (bot, user, message["role"], message["content"]) == (BOT, USER, "user", "Morning!")
     assert message["id"] == said["id"] and message["session_id"] == row.session_id
     assert message["timestamp"] == pytest.approx(float(row.timestamp))
+
+
+def test_a_line_keeps_which_reply_it_tells(env):
+    """TASK-4742: live and after a reload, so the chat can put it below that reply."""
+    asked = str(uuid.uuid4())
+    told, own = line("assistant", "Two trains.", tells=asked), line("assistant", "Morning!")
+    for said in (told, own):
+        assert env.client.post(f"{URL}/lines", json=said).status_code == 200
+    assert [message["tells_message_id"] for *_, message in env.shown] == [asked, None]
+    rows = env.memory.get_messages(limit=10)
+    page = history_pages._build_history_response(
+        SimpleNamespace(config=None, _turn_log_store=SimpleNamespace(engine=env.engine)),
+        BOT, rows, rows, 2)
+    assert {m.id: m.tells_message_id for m in page.messages} == {told["id"]: asked, own["id"]: None}
 
 
 def test_a_line_follows_the_message_it_came_after(env):
