@@ -4,7 +4,8 @@ A ``test_run`` spec may name a ``test_host``: another machine whose Docker
 socket appears in ``socket_dir`` on this host, for example through an SSH
 tunnel. Workers have no network, so a mounted socket is the only way there. A
 run goes to it when it answers and has no queue of runs, and runs on this
-host otherwise, or again on this host when the machine is lost partway. The
+host otherwise, or again on this host when the machine is lost partway. A run
+that has to wait for room here goes there as soon as it can take one. The
 commit and the images travel over the same socket, so that machine needs
 Docker and nothing else: no checkout, no registry login, no credentials.
 """
@@ -166,36 +167,53 @@ class TestHost:
 
 
 def run(local, remote, snapshot: dict, job_id: str, receipt: dict, *, lock_root, checkpoint=None) -> str:
-    """Run on the test host when it can take the job, else on this host."""
+    """Run on the test host when it can take the job, else on this host, moving
+    there if it gets room while the run still waits here."""
     spec = test_run.validate_spec(snapshot["spec"])
 
-    def here():
-        return test_run.run_worker(local, snapshot, job_id, receipt, lock_root=lock_root, checkpoint=checkpoint)
+    def here(room_elsewhere=None):
+        return test_run.run_worker(local, snapshot, job_id, receipt, lock_root=lock_root, checkpoint=checkpoint,
+                                   room_elsewhere=room_elsewhere)
 
     if "test_host" not in spec:
         return here()
-    host = TestHost(spec["test_host"]["name"], remote, lock_root)
-    reason = host.refusal()
-    if reason is None:
-        def prepare(pinned_spec, commit, volumes):
-            volumes.append(f"{test_run.names(job_id)['volume']}-repo")
-            ship_image(local, remote, pinned_spec["toolchain_image"])
-            if any(job.get("postgres") is True for job in pinned_spec["suites"][snapshot["resolved_args"]["suite"]]):
-                ship_image(local, remote, test_run.PG_IMAGE)
-            return {**pinned_spec, "repo_volume": ship_source(local, remote, pinned_spec, commit, job_id)}
 
+    def probe():
+        host = TestHost(spec["test_host"]["name"], remote, lock_root)
+        reason = host.refusal()
+        if getattr(local, "deadline_passed", False):  # A broad except may have eaten the signal.
+            raise TimeoutError("operation execution deadline exceeded")
+        return host, reason
+
+    def prepare(pinned_spec, commit, volumes):
+        volumes.append(f"{test_run.names(job_id)['volume']}-repo")
+        ship_image(local, remote, pinned_spec["toolchain_image"])
+        if any(job.get("postgres") is True for job in pinned_spec["suites"][snapshot["resolved_args"]["suite"]]):
+            ship_image(local, remote, test_run.PG_IMAGE)
+        return {**pinned_spec, "repo_volume": ship_source(local, remote, pinned_spec, commit, job_id)}
+
+    host, reason = probe()
+    if reason is not None:
+        receipt["test_host_skipped"] = {"name": host.name, "reason": reason}
         try:
-            return test_run.run_worker(remote, snapshot, job_id, receipt, lock_root=lock_root, checkpoint=checkpoint,
-                                       host_cpus=host.cpus, ledger=host.ledger, prepare=prepare
-                                       ) + f"\nran on {host.name}"
-        except test_run.Cancelled:
+            return here(lambda: probe()[1] is None) + f"\nran on this host: {host.name} was {reason}"
+        except test_run.Moved:
+            for stale in ("test_host_skipped", "test_run_cleanup"):  # The next run here reaps what is left.
+                receipt.pop(stale, None)
+            receipt["test_host_moved"] = {"name": host.name, "was": reason}
+            host, _ = probe()
+    try:
+        return test_run.run_worker(remote, snapshot, job_id, receipt, lock_root=lock_root, checkpoint=checkpoint,
+                                   host_cpus=host.cpus, ledger=host.ledger, prepare=prepare
+                                   ) + f"\nran on {host.name}"
+    except test_run.Cancelled:
+        raise
+    except Exception as exc:
+        if getattr(local, "deadline_passed", False) or not host.lost(receipt.get("test_run") or {}):
             raise
-        except Exception as exc:
-            if getattr(local, "deadline_passed", False) or not host.lost(receipt.get("test_run") or {}):
-                raise
-            reason = f"lost during the run ({str(exc).strip().splitlines()[0][:200] if str(exc).strip() else type(exc).__name__})"
-            receipt.pop("test_run_cleanup", None)  # Its next run reaps what is left there.
-    if getattr(local, "deadline_passed", False):  # A broad except above may have eaten the signal.
+        reason = f"lost during the run ({str(exc).strip().splitlines()[0][:200] if str(exc).strip() else type(exc).__name__})"
+        receipt.pop("test_run_cleanup", None)  # Its next run reaps what is left there.
+    if getattr(local, "deadline_passed", False):
         raise TimeoutError("operation execution deadline exceeded")
     receipt["test_host_skipped"] = {"name": host.name, "reason": reason}
     return here() + f"\nran on this host: {host.name} was {reason}"
