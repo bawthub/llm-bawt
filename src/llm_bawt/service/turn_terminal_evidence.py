@@ -142,7 +142,7 @@ def recovery_candidate(evidence: RecoveryEvidence, content: ReplayContent | None
         status, reason = "error", "error"
         error = "Incomplete turn recovery: owner lost before history binding."
         question = approval = None
-    app_wrote = (response == STOPPED_NOTE or is_compact_receipt(row.user_prompt, response)
+    app_wrote = (response == STOPPED_NOTE or is_compact_receipt(usage)
                  or (content is not None and incomplete_reason is None and content.app_wrote))
     return dict(status=status, end_reason=reason, response_text=response, app_wrote=app_wrote,
                 reasoning=reasoning, token_usage=usage, attachments=attachments,

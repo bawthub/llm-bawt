@@ -21,6 +21,8 @@ from tests.test_bounded_agent_history import _bawt, _service
 from tests.test_terminal_finalization import protocol, snapshot, stream_case  # noqa: F401  (fixtures)
 
 COMPACTED = "✅ Compacted: 90,000 → 8,000 tokens."
+NOTHING = "ℹ️ Nothing to compact — too_few_groups"
+COMPACT = {"context_action": "compact"}
 FAILED = "⚠️ **Turn failed** — the model is away."
 APP = {"author_entity_type": "system", "author_entity_id": "bawthub"}
 
@@ -33,13 +35,14 @@ APP = {"author_entity_type": "system", "author_entity_id": "bawthub"}
     (False, {"text": "", "terminal_error_text": "backend failed", "reasoning": "hm"}),
     (False, {"text": "", "terminal_error_text": "backend failed", "tool_context": "[Read]"}),
     (False, {"text": "a normal reply"}),
-    (True, {"text": COMPACTED, "prompt": "/compact"}),
-    (False, {"text": COMPACTED, "prompt": "say you compacted"}),
-    (False, {"text": "Compacted, and the build passed.", "prompt": "/compact"}),
+    (True, {"text": COMPACTED, "token_usage": {**COMPACT, "context_action_is_reply": True}}),
+    (True, {"text": NOTHING, "token_usage": {**COMPACT, "context_action_is_reply": True}}),
+    (False, {"text": COMPACTED, "token_usage": COMPACT}),
+    (False, {"text": COMPACTED}),
 ])
 def test_a_turn_with_nothing_from_the_bot_is_bawthubs(protocol, stream_case, wrote, change):  # noqa: F811
     ctx, finalizer, *_ = stream_case
-    ctx.user_prompt = change.pop("prompt", "hi")
+    ctx.svc._resolve_turn_token_usage.side_effect = lambda _llm, explicit: explicit
     for name, value in change.items():
         setattr(ctx.progress, name, value)
     finalizer.finalize(prepared_messages=[])
@@ -74,6 +77,7 @@ def test_readers_name_the_app():
 READY = "Session reset. Ready for a new conversation."
 SEEDED = ("Session reset. Seeded 3 summary records + 20 recent messages (~5,120 tokens), "
           "from May 1 to May 2. Continuity restored.")
+USED = json.dumps(COMPACT)
 # id -> (expected author, content, the turn it ended or None, extra)
 OLD = {
     "lv-1": ("openai-narrator", "Morning!", None, {}),
@@ -81,10 +85,17 @@ OLD = {
     "recorded": ("bawthub", "New conversation started. 3 messages.", None, {"receipt": True}),
     "bare": ("bawthub", READY, {"user_prompt": "/new 2h"}, {}),
     "talked": (None, READY, {"user_prompt": "/new and say it"}, {}),
-    "old-plain": ("bawthub", READY, None, {}),
-    "old-seeded": ("bawthub", SEEDED, None, {}),
-    "old-more": (None, READY + " Hello!", None, {}),
-    "compact": ("bawthub", COMPACTED, {"user_prompt": "/compact"}, {}),
+    "old-plain": ("bawthub", READY, None, {"after": "/new"}),
+    "old-seeded": ("bawthub", SEEDED, None, {"after": "/new 2h"}),
+    "old-more": (None, READY + " Hello!", None, {"after": "/new"}),
+    "old-quoted": (None, READY, None, {"after": "what does /new say?"}),
+    "old-alone": (None, READY, None, {}),
+    "compact": ("bawthub", COMPACTED, {"user_prompt": "/compact", "token_usage_json": USED}, {}),
+    "compact-announced": ("bawthub", "🗜️ Compacting conversation to free up context…\n\n" + COMPACTED,
+                          {"user_prompt": "/compact", "token_usage_json": USED}, {}),
+    "compact-nothing": ("bawthub", NOTHING, {"user_prompt": "/compact", "token_usage_json": USED}, {}),
+    "compact-more": (None, COMPACTED + " All done!", {"user_prompt": "/compact", "token_usage_json": USED}, {}),
+    "compact-unrecorded": (None, COMPACTED, {"user_prompt": "/compact"}, {}),
     "quoted": (None, COMPACTED, {"user_prompt": "what did it say?"}, {}),
     "failed": ("bawthub", FAILED, {"status": "error"}, {}),
     "partial": (None, "So far. " + FAILED, {"status": "error"}, {}),
@@ -97,19 +108,25 @@ OLD = {
 }
 
 
-def _save(conn, mid, content, turn, extra):
+def _save(conn, at, mid, content, turn, extra):
+    if extra.get("after"):
+        conn.execute(text("INSERT INTO messages (id, bot_id, role, content, timestamp)"
+                          " VALUES (:id, 'pat', 'user', :content, :at)"),
+                     {"id": f"u-{mid}", "content": extra["after"], "at": at - 0.5})
     conn.execute(text("""
         INSERT INTO messages (id, bot_id, role, content, timestamp, reasoning, attachments,
                               author_entity_type, author_entity_id)
-        VALUES (:id, 'pat', 'assistant', :content, 1, :reasoning, CAST(:attachments AS jsonb), 'bot', 'pat')
-    """), {"id": mid, "content": content, "reasoning": extra.get("reasoning"),
+        VALUES (:id, 'pat', 'assistant', :content, :at, :reasoning, CAST(:attachments AS jsonb), 'bot', 'pat')
+    """), {"id": mid, "at": at, "content": content, "reasoning": extra.get("reasoning"),
            "attachments": extra.get("attachments", "[]")})
     if turn is not None:
-        row = {"id": f"t-{mid}", "status": "ok", "user_prompt": "hi", "tool_calls_json": None, **turn}
+        row = {"id": f"t-{mid}", "status": "ok", "user_prompt": "hi", "tool_calls_json": None,
+               "token_usage_json": None, **turn}
         conn.execute(text("""
             INSERT INTO turn_logs (id, created_at, path, stream, status, lane, bot_id, user_prompt,
-                                   response_text, tool_calls_json, assistant_message_id)
-            VALUES (:id, now(), '/x', true, :status, 'chat', 'pat', :user_prompt, :content, :tool_calls_json, :mid)
+                                   response_text, tool_calls_json, token_usage_json, assistant_message_id)
+            VALUES (:id, now(), '/x', true, :status, 'chat', 'pat', :user_prompt, :content, :tool_calls_json,
+                    :token_usage_json, :mid)
         """), {**row, "content": content, "mid": mid})
     if extra.get("tool"):
         conn.execute(text("INSERT INTO tool_call_records (turn_id, call_id, created_at, tool_name, iteration)"
@@ -128,13 +145,13 @@ def test_old_rows_change_only_where_it_is_certain(make_db):  # noqa: F811
     alembic_state.upgrade_on_startup(engine)
     with engine.begin() as conn:
         ensure_bot_partitions(conn, "pat")
-        for mid, (_, content, turn, extra) in OLD.items():
-            _save(conn, mid, content, turn, extra)
+        for at, (mid, (_, content, turn, extra)) in enumerate(OLD.items(), 1):
+            _save(conn, at, mid, content, turn, extra)
     stamp(engine, "0067_version_check_off")
     alembic_state._reset_cache_for_tests()
     alembic_state.upgrade_on_startup(engine)
     with engine.connect() as conn:
         found = {row.id: (row.author_entity_type, row.author_entity_id) for row in conn.execute(
-            text("SELECT id, author_entity_type, author_entity_id FROM messages"))}
+            text("SELECT id, author_entity_type, author_entity_id FROM messages WHERE role = 'assistant'"))}
     assert found == {mid: ("system", author) if author else ("bot", "pat")
                      for mid, (author, *_) in OLD.items()}

@@ -28,22 +28,30 @@ _RECORDED = """m.id IN (
     SELECT d.metadata_json -> 'new_session_receipt' ->> 'message_id' FROM inter_bot_deliveries d
     WHERE d.metadata_json -> 'new_session_receipt' ->> 'message_id' IS NOT NULL)"""
 
-# A receipt with no such record: the whole reply to a bare /new or, from before
-# turns were kept, the exact old sentence. bool_and is NULL when there is no turn.
+# A receipt with no such record: the whole reply to a bare /new. From before
+# turns were kept, the exact old sentence directly after the user's bare /new,
+# which no model ever answered. bool_and is NULL when there is no turn.
 _RESET = r"""m.content ~ '^(New conversation started\.|Session reset\.)' AND COALESCE(
     (SELECT bool_and(btrim(COALESCE(t.user_prompt, '')) ~ '^/new(\s+\d+[mhdwk])?$')
      FROM turn_logs t WHERE t.assistant_message_id = m.id),
-    m.content ~ '^Session reset\. (Ready for a new conversation\.$|Seeded \d+ [^\n]* tokens\)[^\n]*$)')"""
+    m.content ~ '^Session reset\. (Ready for a new conversation\.$|Seeded \d+ [^\n]* tokens\)[^\n]*$)'
+    AND (SELECT p.role = 'user' AND btrim(p.content) ~ '^/new(\s+\d+[mhdwk])?$' FROM {table} p
+         WHERE p.bot_id = m.bot_id AND p.timestamp < m.timestamp ORDER BY p.timestamp DESC LIMIT 1))"""
 
-# The bridge's line for a /compact, and a failure note with nothing from the bot.
-_TURN = r"""m.content ~ '^\s*(✅ (Compacted:|Conversation compacted\.)|⚠️ \*\*)' AND m.id IN (
+# The bridge's line for a /compact it recorded doing, as the whole reply, and a
+# failure note with nothing from the bot.
+_COMPACT = (r"^\s*(🗜️ Compacting conversation to free up context…\s*)?"
+            r"(✅ Compacted: \S+ → \S+ tokens( \(-?\d+% freed\))?\."
+            r"|✅ Conversation compacted\.|ℹ️ Nothing to compact — [^\n]*)\s*$")
+_TURN = r"""m.content ~ '^\s*(✅|ℹ️|🗜️|⚠️ \*\*)' AND m.id IN (
     SELECT t.assistant_message_id FROM turn_logs t
     WHERE t.assistant_message_id = m.id AND t.response_text = m.content
       AND COALESCE(m.reasoning, '') = '' AND COALESCE(t.reasoning, '') = ''
       AND COALESCE(NULLIF(m.attachments::text, 'null'), '[]') = '[]'
       AND COALESCE(NULLIF(btrim(t.tool_calls_json), ''), '[]') IN ('[]', 'null')
       AND NOT EXISTS (SELECT 1 FROM tool_call_records r WHERE r.turn_id = t.id)
-      AND ((t.user_prompt ~ '^\s*/compact(\s|$)' AND m.content ~ '^\s*✅ ')
+      AND ((t.user_prompt ~ '^\s*/compact(\s|$)' AND m.content ~ '""" + _COMPACT + r"""'
+            AND t.token_usage_json ~ '"context_action":\s*"compact"')
         OR (t.status = 'error' AND m.content ~ ('^⚠️ \*\*(Turn failed|Model not answering|Model too slow'
             '|Model temporarily unavailable|Model out of room)\*\* — ')))
 )"""
@@ -52,7 +60,7 @@ _TURN = r"""m.content ~ '^\s*(✅ (Compacted:|Conversation compacted\.)|⚠️ \
 def _credit(table: str, author: str, rule: str) -> None:
     op.execute(f"""
         UPDATE {table} m SET author_entity_type = 'system', author_entity_id = '{author}'
-        WHERE m.role = 'assistant' AND COALESCE(m.author_entity_type, 'bot') = 'bot' AND {rule}
+        WHERE m.role = 'assistant' AND COALESCE(m.author_entity_type, 'bot') = 'bot' AND {rule.replace("{table}", table)}
     """.replace(":", r"\:"))
 
 

@@ -206,16 +206,17 @@ class TurnStreamFinalizer:
         else:
             status, reason = "timeout", "error"
 
+        usage = self._usage_so_far()
         app_wrote = (
             (bool(suffix) and not (ctx.progress.text or "").strip())
             or ctx.bridge_reset_action == "reset_only"
             or (ctx.chat_reset is not None and ctx.chat_reset.follow_up is None)
-            or is_compact_receipt(ctx.user_prompt, response)
+            or is_compact_receipt(usage)
         )
         content = prepare_terminal_content(
             ctx.svc, ctx.llm_bawt, response_text=response,
             tool_context=ctx.progress.tool_context, tool_call_details=ctx.progress.tool_calls,
-            token_usage=self._usage_so_far(),
+            token_usage=usage,
         )
         try:
             attachments = (

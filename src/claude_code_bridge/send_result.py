@@ -7,6 +7,7 @@ import time
 from typing import Callable
 
 from agent_bridge.events import AgentEventKind
+from agent_bridge.maintenance import COMPACT_NOTE_IS_REPLY
 
 from ._bridge_helpers import _fmt_tokens, _read_latest_compact_metadata
 from .context_breakdown import compact_context_breakdown
@@ -126,6 +127,7 @@ class ClaudeResultMixin:
             # The note is the reply of a manual /compact. A reply with its own
             # text already shows the compaction as a marker (TASK-3781).
             if not has_own_text:
+                token_usage_payload[COMPACT_NOTE_IS_REPLY] = True
                 seq += 1
                 text_parts.append(note)
                 self._publish_event(
@@ -140,6 +142,7 @@ class ClaudeResultMixin:
                 "context_action": "compact",
                 "context_action_outcome": "failed",
                 "context_action_error": compact_error_msg,
+                **({} if has_own_text else {COMPACT_NOTE_IS_REPLY: True}),
             }
             note = f"\n\nℹ️ Nothing to compact — {compact_error_msg}"
             seq += 1
