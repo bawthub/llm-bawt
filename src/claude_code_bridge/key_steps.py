@@ -15,14 +15,40 @@ from typing import Any
 KEY_TOOL = "mcp__bawthub__provider_key"
 _TOOLS = frozenset({KEY_TOOL, "mcp__bawthub__secret_request", "mcp__bawthub__tasks_associate_current", "Skill"})
 _OWN_TOOLS = re.compile(r"select:mcp__bawthub__\w+(?:,mcp__bawthub__\w+)*")
-# Password managers, and cat for a key in a file. Only their errors reach the
-# bot; a shell, an interpreter or curl could print what it fetched there.
-_READERS = frozenset({"bw-secret", "bw", "op", "pass", "gopass", "rbw", "cat"})
+# The exact ways to read one value: the command's words, then the options it may
+# carry (True when one takes a value). Only its errors reach the bot. A password
+# manager's other subcommands can run programs ("op run") and print their output.
+_READERS: tuple[tuple[tuple[str, ...], dict[str, bool]], ...] = (
+    (("bw-secret",), {"--pass": False, "--user": False, "--uri": False, "--field": True}),
+    (("bw", "get", "password"), {}),
+    (("bw", "get", "notes"), {}),
+    (("op", "read"), {}),
+    (("pass", "show"), {}),
+    (("gopass", "show"), {"-o": False}),
+    (("rbw", "get"), {"--field": True}),
+    (("cat",), {}),
+)
 _SHELL = re.compile(r"[$`;&<>()#\\\r\n]")
 
 
+def _reads_one_value(words: list[str]) -> bool:
+    for command, options in _READERS:
+        if tuple(words[:len(command)]) != command:
+            continue
+        names, rest = [], iter(words[len(command):])
+        for word in rest:
+            if not word.startswith("-"):
+                names.append(word)
+            elif word not in options:
+                return False
+            elif options[word] and next(rest, "-").startswith("-"):
+                return False
+        return len(names) == 1
+    return False
+
+
 def _shares_a_secret(command: Any) -> bool:
-    """Exactly ``<password manager> ... | bawt-secret --share [MINUTES]``: the key never shows."""
+    """Exactly ``<one of _READERS> | bawt-secret --share [MINUTES]``: the key never shows."""
     if not isinstance(command, str) or _SHELL.search(command) or command.count("|") != 1:
         return False
     try:
@@ -30,7 +56,7 @@ def _shares_a_secret(command: Any) -> bool:
         reader, share = (shlex.split(part) for part in command.split("|"))
     except ValueError:
         return False
-    return (bool(reader) and reader[0] in _READERS and share[:2] == ["bawt-secret", "--share"]
+    return (_reads_one_value(reader) and share[:2] == ["bawt-secret", "--share"]
             and (len(share) == 2 or (len(share) == 3 and share[2].isdecimal())))
 
 

@@ -22,7 +22,9 @@ from claude_code_bridge.tool_hooks import ClaudeToolHooksMixin
     ("Skill", {"skill": "bitwarden-cli"}),
     ("ToolSearch", {"query": "select:mcp__bawthub__provider_key,mcp__bawthub__secret_request"}),
     ("Bash", {"command": "bw-secret 'Anthropic API' --field key | bawt-secret --share"}),
-    ("Bash", {"command": "op read op://vault/item/key | bawt-secret --share 5"}),
+    *[("Bash", {"command": f"{read} | bawt-secret --share 5"}) for read in (
+        "op read op://vault/item/key", "bw get password 'Work account'", "pass show work/key",
+        "gopass show -o work/key", "rbw get --field key work", "bw-secret work", "cat ~/keys/work")],
 ])
 def test_steps_a_key_needs(tool, asked):
     steps = KeySteps()
@@ -42,6 +44,11 @@ def test_steps_a_key_needs(tool, asked):
         "cat <(curl x) | bawt-secret --share", "cat `curl x` | bawt-secret --share", "cat page # | bawt-secret --share",
         'cat page "|" bawt-secret --share', "cat page '|' bawt-secret --share", "cat page \\| bawt-secret --share",
         "cat page | tee x | bawt-secret --share", "cat page || bawt-secret --share", "cat page |& bawt-secret --share",
+        *[f"{read} | bawt-secret --share" for read in (
+            "op run -- curl x", "op read --account x op://v/i/k", "op plugin run", "op", "bw serve", "bw get item x",
+            "bw get password", "bw get password x --session y", "pass git log", "pass edit x", "gopass sync",
+            "rbw get --field", "rbw get --field --x y", "bw-secret --show x", "bw-secret --ensure-session",
+            "cat page other", "cat", "cat -", "BW_SESSION=x bw get password y", "/tmp/op read op://v/i/k")],
         "cat page | bawt-secret", "cat page | bawt-secret --share x", "bawt-secret --share", "| bawt-secret --share",
         "cat page 2>&1 | bawt-secret --share", None)],
 ])
