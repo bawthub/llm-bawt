@@ -24,7 +24,8 @@ REPO = Path(__file__).resolve().parents[1]
 SERVER_SH = REPO / "server.sh"
 
 FAKE_UV = """#!/usr/bin/env bash
-printf '%s retrieval-db=%s\\n' "$*" "${LLM_BAWT_RETRIEVAL_METRICS_DB:-}" >> "$FAKE_UV_LOG"
+printf '%s pycache=%s retrieval-db=%s\\n' "$*" "${PYTHONPYCACHEPREFIX:-}" \\
+  "${LLM_BAWT_RETRIEVAL_METRICS_DB:-}" >> "$FAKE_UV_LOG"
 while (( $# )) && [[ "$1" != python ]]; do shift; done
 (( $# )) || exit 0
 shift
@@ -133,6 +134,39 @@ def test_saved_bytecode_never_hides_an_edit(run_start, tmp_path, compiles):
     assert imported(2) == "2"
     if compiles:  # and an edit after the start is seen too
         assert imported(3) == "3"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can delete anything")
+def test_undeletable_bytecode_is_never_loaded(run_start, tmp_path):
+    """Root-owned files in the cache crash-looped the app (TASK-4781)."""
+    module = run_start.app / "src" / "edited.py"
+    module.parent.mkdir()
+    prefix = tmp_path / "pycache"
+    leftover = tmp_path / "pycache.run-old"
+    leftover.mkdir()
+
+    def imported(value: int, cache: str) -> str:
+        module.write_text(f"VALUE = {value}\n")
+        os.utime(module, (1_700_000_000, 1_700_000_000))
+        env = {**os.environ, "PYTHONPYCACHEPREFIX": cache, "PYTHONPATH": str(module.parent)}
+        env.pop("PYTHONDONTWRITEBYTECODE", None)
+        return subprocess.run([sys.executable, "-c", "import edited; print(edited.VALUE)"],
+                              env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+    assert imported(1, str(prefix)) == "1"
+    locked = Path(f"{prefix}{module.parent}")
+    locked.chmod(0o555)
+    try:
+        calls = run_start(PYTHONPYCACHEPREFIX=str(prefix))
+        assert imported(2, str(prefix)) == "1"  # the old file is still there
+        used = {call.split(" pycache=")[1].split(" ")[0] for call in calls}
+        assert len(calls) == 3 and len(used) == 1  # the compile and both services
+        fresh = used.pop()
+        assert fresh.startswith(f"{prefix}.run-") and list(Path(fresh).rglob("edited.*.pyc"))
+        assert imported(2, fresh) == "2"
+        assert not leftover.exists()  # folders don't pile up
+    finally:
+        locked.chmod(0o755)
 
 
 def test_app_image_leaves_sync_policy_to_server_sh():
