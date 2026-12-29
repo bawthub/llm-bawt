@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
 from ..bawthub_auth import service_auth
 from ..bot_access import BotAccessError
@@ -102,7 +103,7 @@ async def provider_key(
         return {"status": "denied", "error": "This change needs the user's request or approval"}
     approved = current_approved_caller_context()
     turn_id = approved.turn_id if approved else current_turn_id(caller.bot_id, caller.user_id)
-    async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS, auth=service_auth()) as client:
+    async with httpx.AsyncClient(verify=shared_tls(), timeout=TIMEOUT_SECONDS, auth=service_auth()) as client:
         reply = await client.post(app_url() + "/v1/internal/provider-keys", json={
             "action": action, "provider": provider, "key_name": key_name, "secret": secret, "new_name": new_name,
             "planned": planned, "bot_id": caller.bot_id, "user_id": caller.user_id, "turn_id": turn_id or ""})
