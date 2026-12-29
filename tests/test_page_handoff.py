@@ -207,6 +207,25 @@ def test_time_runs_out_and_a_lost_browser_ends_it(world, monkeypatch):
     asyncio.run(scenario())
 
 
+def test_a_page_that_cant_be_read_for_a_moment_is_not_lost(world, monkeypatch):
+    async def scenario():
+        for patience, state in ((60, "cleared"), (0.1, "lost")):
+            monkeypatch.setattr(page_handoffs, "GONE_AFTER", patience)
+            browser, looks = Page(), []
+
+            async def leaving(events):
+                looks.append(events)
+                if patience == 60 and len(looks) > 12:
+                    return SHOP | {"picture": b"shop"}
+                raise BrowseError("leaving")
+
+            given = (await start(browser))["handoff"]
+            browser.live = leaving
+            await ended(browser)
+            assert relay.state_of(await relay.read(world.connect(), given["id"])) == state
+    asyncio.run(scenario())
+
+
 def test_nothing_the_user_did_is_kept(world, caplog):
     async def scenario():
         browser, client = Page(), world.connect()
@@ -344,11 +363,14 @@ def test_the_hidden_page_gets_the_users_input_and_its_size_back(monkeypatch):
 
         async def run(code):
             ran.append(code)
-            if "hunter2" in code and len(ran) > 1:
-                raise BrowseError('That didn\'t work: hunter2')
-            return "### Result\n" + json.dumps(CHECK | {"boxes": [], "picture": base64.b64encode(b"jpg").decode()})
+            if "hunter2" not in code:
+                return "### Result", False
+            if len(ran) > 1:
+                return "### Error\nError: keyboard.type: hunter2", True
+            seen = CHECK | {"boxes": [], "picture": base64.b64encode(b"jpg").decode()}
+            return "### Error\nError: SEEN " + json.dumps(seen) + "\n    at eval", True
 
-        browser._run = run
+        browser._answer = run
         assert (await browser.live([{"type": "text", "text": "hunter2"}]))["picture"] == b"jpg"
         with pytest.raises(BrowseError) as error:
             await browser.live([{"type": "text", "text": "hunter2"}])

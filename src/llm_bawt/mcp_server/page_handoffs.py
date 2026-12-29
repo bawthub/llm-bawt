@@ -35,7 +35,7 @@ SETTLED = 3.0         # the check is gone, and stayed gone this long
 QUIET = 10.0          # the same, when the page wasn't known as a check or the user sits at that computer
 LEFT_AS_IS = 45.0     # the user did something at that computer and left the same page
 STUCK = 20.0          # the user answered here and the check is still there: say so
-MAX_FAILURES = 5
+GONE_AFTER = 5.0      # a page that can't be read for this long is lost
 
 
 class Progress:
@@ -104,7 +104,7 @@ class Handoff:
         """Keep the page in front of the user until it is over; how it ended."""
         now = time.monotonic()
         progress, ends = Progress(page, now), now + self.until - time.time()
-        watched, pressed, failures = 0.0, None, 0
+        watched, pressed, unread = 0.0, None, None
         shown: tuple | None = None
         while True:
             messages = await self._arrived(WATCHED_LOOK if now < watched else IDLE_LOOK)
@@ -131,11 +131,11 @@ class Handoff:
             try:
                 page = await self.browser.live(events)
             except BrowseError:
-                failures += 1  # a page that was just leaving can't be read; the next look can
-                if self.browser.closed or failures >= MAX_FAILURES:
+                unread = unread or now  # a page that was just leaving can't be read; a later look can
+                if self.browser.closed or time.monotonic() - unread >= GONE_AFTER:
                     return relay.LOST
                 continue
-            failures = 0
+            unread = None
             if page.get("touched") is not None:
                 progress.acted_there(now - page["touched"])
             if state := progress.look(page, now):

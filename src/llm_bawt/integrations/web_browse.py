@@ -120,22 +120,28 @@ _STEP = r"""async (first) => {
 
 # One look at a page the user has in hand, after doing what they did on it since the last
 # one, in their order. x and y are shares of the page's width and height.
+# It throws what it saw: the service answers at once when the code throws, but waits half a
+# second and for the page's own requests when it returns, and a drag can't wait for that.
 _LIVE = r"""async (first) => {
   const ask = %s;
   const page = first.context().pages().at(-1) || first;
   const now = page.viewportSize();
   if (!now || now.width !== ask.width || now.height !== ask.height) await page.setViewportSize({ width: ask.width, height: ask.height });
+  // The browser says a move is done only at its next frame. Waiting for each would fall behind
+  // the hand; a frame's moves reach the page together, as a real mouse's do.
+  const moves = [];
   for (const did of ask.events) {
     const at = [did.x * ask.width, did.y * ask.height];
+    if (did.type !== 'text' && did.type !== 'key') moves.push(page.mouse.move(...at));
+    if (did.type === 'move') continue;
+    await Promise.all(moves.splice(0));
     if (did.type === 'text') await page.keyboard.type(did.text);
     else if (did.type === 'key') await page.keyboard.press(did.key);
-    else {
-      await page.mouse.move(...at);
-      if (did.type === 'down') await page.mouse.down();
-      else if (did.type === 'up') await page.mouse.up();
-      else if (did.type === 'wheel') await page.mouse.wheel(0, Math.round(did.dy * ask.height));
-    }
+    else if (did.type === 'down') await page.mouse.down();
+    else if (did.type === 'up') await page.mouse.up();
+    else if (did.type === 'wheel') await page.mouse.wheel(0, Math.round(did.dy * ask.height));
   }
+  await Promise.all(moves);
   // Where its check is: a known service's frame, or a box or slider of the page's own.
   const frames = [];
   for (const frame of page.mainFrame().childFrames()) {
@@ -162,7 +168,8 @@ _LIVE = r"""async (first) => {
     return { text, own };
   });
   const shot = await page.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 });
-  return { url: page.url(), title: await page.title(), text, picture: shot.toString('base64'), boxes: frames.length ? frames : own };
+  throw new Error('SEEN ' + JSON.stringify(
+    { url: page.url(), title: await page.title(), text, picture: shot.toString('base64'), boxes: frames.length ? frames : own }));
 }"""
 PAGE_SIZE = {"width": 1280, "height": 720}
 #: While the user has the page: readable on a phone without zooming.
@@ -259,7 +266,8 @@ class HiddenBrowser:
                 if not answer.done():
                     answer.set_result(result)
 
-    async def _run(self, code: str) -> str:
+    async def _answer(self, code: str) -> tuple[str, bool]:
+        """What the service says to ``code``, and whether the code threw."""
         answer = asyncio.get_running_loop().create_future()
         self._steps.put_nowait((code, answer))
         await asyncio.wait({answer, self._task}, timeout=HIDDEN_STEP_SECONDS + 10, return_when=asyncio.FIRST_COMPLETED)
@@ -270,8 +278,11 @@ class HiddenBrowser:
             self._task.cancel()
             raise BrowseError("The browser didn't answer, and its page is closed. Open the page again; "
                               "if that fails too, tell the user the browser service isn't running.")
-        raw = "\n".join(getattr(block, "text", "") for block in answer.result().content)
-        if answer.result().is_error:
+        return "\n".join(getattr(block, "text", "") for block in answer.result().content), bool(answer.result().is_error)
+
+    async def _run(self, code: str) -> str:
+        raw, threw = await self._answer(code)
+        if threw:
             raise BrowseError(f"That didn't work: {_problem(raw)}")
         return raw
 
@@ -306,9 +317,10 @@ class HiddenBrowser:
 
     async def live(self, events: list[dict[str, Any]]) -> dict[str, Any]:
         """Do what the user did, then look. An error never says what they typed."""
+        raw, _threw = await self._answer(_LIVE % json.dumps(HANDED_SIZE | {"events": events}))
         try:
-            found = await self.value(_LIVE % json.dumps(HANDED_SIZE | {"events": events}))
-        except (BrowseError, ValueError):
+            found = json.JSONDecoder().raw_decode(raw.partition("SEEN ")[2])[0]
+        except ValueError:
             raise BrowseError("The page couldn't be shown.") from None
         return {"title": found["title"], "url": found["url"], "text": tidy(found["text"]),
                 "picture": base64.b64decode(found["picture"]), "check": check_spot(found["boxes"])}
