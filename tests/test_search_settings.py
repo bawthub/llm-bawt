@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity, ModelNotFoundError
 from llm_bawt.search import factory, settings
 from llm_bawt.search.base import SearchProvider, SearchResult
 from llm_bawt.search.credentials import SearchKey
@@ -35,10 +36,26 @@ class Rows(dict):
         return dict(self)
 
 
+def _route(number: int, model: str, path: str, protocol: str = "chat-completions", auth: str = "api-key"):
+    return ModelEndpoint(id=number, model=ModelIdentity(number, model, "acme", model),
+                         access_path=AccessPath(number, path, "acme", protocol, None, auth), upstream_model_id=model)
+
+
+CATALOG = ModelCatalog([_route(1, "cheap-model", "acme-chat"), _route(2, "twin", "acme-chat"), _route(3, "twin", "acme-eu"),
+                        _route(4, "plan-model", "acme-oauth", "anthropic-messages", "oauth")])
+
+
+def _resolve(ref, harness=None, default=None):
+    try:
+        return CATALOG.resolve(ref, harness=harness)
+    except ModelNotFoundError:
+        return default
+
+
 @pytest.fixture
 def api(monkeypatch):
     rows = Rows()
-    config = SimpleNamespace(get_model_options=lambda: ["cheap-model"])
+    config = SimpleNamespace(resolve_model=_resolve)
     monkeypatch.setattr(settings, "_store", lambda config: rows)
     monkeypatch.setattr(settings, "_noted", {})
     monkeypatch.setattr(search_settings, "RuntimeSettingsStore", lambda config: rows)
@@ -84,9 +101,15 @@ def test_a_write_changes_only_what_it_names(api):
     assert body["sort_model_in_use"] == "house-model"
 
 
+@pytest.mark.parametrize("model", ["cheap-model@acme-chat", "twin@acme-eu"])
+def test_the_model_picker_saves_a_model_on_one_route(api, model):
+    assert api.put("/v1/search/settings", json={"sort_model": model}).json()["sort_model"] == model
+
+
 @pytest.mark.parametrize("change", [
     {"default_depth": "deeper"}, {"x_mode": "always"}, {"sources": {"altavista": True}}, {"sources": {"x": True}},
-    {"sort_model": "no-such-model"}, {"unknown": 1},
+    {"sort_model": "no-such-model"}, {"sort_model": "cheap-model@gone"}, {"sort_model": "twin"},
+    {"sort_model": "plan-model@acme-oauth"}, {"unknown": 1},
 ])
 def test_a_bad_write_changes_nothing(api, change):
     assert api.put("/v1/search/settings", json=change).status_code == 422

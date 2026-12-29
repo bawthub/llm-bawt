@@ -10,11 +10,13 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from ...model_catalog import ModelResolutionError
 from ...runtime_settings import RuntimeSettingsStore, resolve_job_model
 from ...search.base import SearchProvider
 from ...search.factory import PROVIDERS, get_search_unavailable_reason, provider_credentials, usable
 from ...search.multi import search_all_detailed
 from ...search.settings import MODEL_KEY, SETTING_KEY, forget_outcome, outcomes, search_settings
+from ..background_clients import resolve_background_model
 from ..dependencies import get_service
 from .service_auth import NO_STORE, read_body, require_service_token
 
@@ -69,7 +71,11 @@ def _save(config: Any, change: SettingsWrite) -> dict[str, Any]:
     if SearchProvider.X.value in sources:
         raise HTTPException(422, "X is set with x_mode, not a switch.", headers=NO_STORE)
     model = (change.sort_model or "").strip()
-    if model and model not in config.get_model_options():
+    try:
+        known_model = not model or resolve_background_model(config, model)
+    except ModelResolutionError:
+        raise HTTPException(422, "That model can't sort search results. Pick another.", headers=NO_STORE) from None
+    if not known_model:
         raise HTTPException(422, "That model isn't in the model list.", headers=NO_STORE)
     stored = search_settings(config).stored()
     off = set(stored["off"]) - {name for name, on in sources.items() if on}
