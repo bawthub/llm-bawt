@@ -591,6 +591,26 @@ def test_an_answer_given_before_the_closing_turn_still_arrives(chain):
     assert _facts(notice)["answer_on_card"] == "The list, with shops."
 
 
+@pytest.mark.parametrize("progress, reply, answer", [
+    ("Looking \U0001f50d now.", f"\n\n{ANSWER}", ANSWER),
+    (f"{ANSWER}\n\nClosing the card.", "", f"{ANSWER}\n\nClosing the card."),  # nothing after the last call: keep it all
+])
+def test_the_answer_leaves_out_the_progress_lines(chain, progress, reply, answer):
+    handoff = _handed_over(chain)
+    turn = f"turn-{handoff.id}"
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text) VALUES (:id, now(), now(), '/test', true, :b, 'sam', 'completed', '', :r)",
+              id=turn, b=chain.owner, r=progress + reply)
+    units = len(progress.encode("utf-16-le")) // 2
+    # The subagent's own call, further on, doesn't cut the worker's text.
+    for offset, parent in ((0, None), (units, None), (units + 5, "agent-call")):
+        chain.sql("INSERT INTO tool_call_records (created_at, turn_id, bot_id, tool_name, arguments_json, iteration,"
+                  " text_offset, parent_tool_use_id) VALUES (now(), :t, :b, 'Bash', '{}', 0, :o, :p)",
+                  t=turn, b=chain.owner, o=offset, p=parent)
+    [notice] = _finish(chain, handoff)
+    assert _facts(notice)["answer"] == answer
+
+
 def test_an_unfinished_card_is_not_reported(chain):
     assert _finish(chain, _handed_over(chain), "IN_PROGRESS") == []
 

@@ -93,12 +93,27 @@ _ASSIGNING_TURN = text(f"""
 
 # Everything the worker said on the card since it got it: the turn that closes a
 # card often says only that, after an earlier one gave the answer. What it said
-# to anyone but the person who asked stays with them (TASK-4689).
-_ANSWER = text("""
-    SELECT string_agg(btrim(response_text), E'\\n\\n' ORDER BY created_at) FROM turn_logs
-    WHERE bot_id = :worker AND user_id = :user AND created_at >= :handed_at AND btrim(response_text) <> ''
-      AND (id = :turn OR task_ref = :ref)
+# to anyone but the person who asked stays with them (TASK-4689). ``after_tools``
+# is where in the reply its last tool call sat, in UTF-16 units; a subagent's
+# calls don't split the worker's own text.
+_REPLIES = text("""
+    SELECT t.response_text, (SELECT max(c.text_offset) FROM tool_call_records c
+                             WHERE c.turn_id = t.id AND c.parent_tool_use_id IS NULL) AS after_tools
+    FROM turn_logs t
+    WHERE t.bot_id = :worker AND t.user_id = :user AND t.created_at >= :handed_at AND btrim(t.response_text) <> ''
+      AND (t.id = :turn OR t.task_ref = :ref)
+    ORDER BY t.created_at
 """)
+
+
+def final_message(reply: str, after_tools: int | None) -> str:
+    """What a reply says after its last tool call, without the progress lines before it.
+
+    The whole reply when nothing follows that call, so a result is never lost.
+    """
+    raw = reply.encode("utf-16-le", errors="surrogatepass")
+    final = raw[(after_tools or 0) * 2:].decode("utf-16-le", errors="surrogatepass")
+    return final.strip() or reply.strip()
 
 
 def _handoff(engine, turn: TurnTask, ref: str) -> dict[str, Any] | None:
@@ -140,8 +155,9 @@ def report_back(store, turn: TurnTask, board: dict[str, dict], *, fetch: Callabl
     if protected(assigner) or protected(turn.bot_id):
         return None
     with store.engine.connect() as conn:
-        answer = conn.execute(_ANSWER, {"worker": turn.bot_id.strip().lower(), "handed_at": handoff["created_at"],
-                                        "user": handoff["user_id"], "turn": turn.turn_id, "ref": ref}).scalar() or ""
+        replies = conn.execute(_REPLIES, {"worker": turn.bot_id.strip().lower(), "handed_at": handoff["created_at"],
+                                          "user": handoff["user_id"], "turn": turn.turn_id, "ref": ref}).all()
+    answer = "\n\n".join(final_message(*reply) for reply in replies)
     # The board leaves out what the worker wrote on the card, which may be the whole answer.
     on_card = ((card if "response" in card else fetch(ref) or card).get("response") or "").strip()
     facts = {"task": ref, "title": card.get("title"), "status": card.get("status"),
