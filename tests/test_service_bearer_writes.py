@@ -329,6 +329,7 @@ OPEN_WRITES = {
     "PUT /v1/topic-reports/{bot_id}",
     "PUT /v1/topic-reports/{bot_id}/phone-offer",
     "POST /v1/topic-reports/{bot_id}/retry",
+    "POST /v1/topic-reports/{bot_id}/find-stories",
     "POST /v1/topic-reports/{bot_id}/opened/{report_id}",
     # dreams: takes the calling bot's signed turn, saves nothing
     "POST /v1/dreams/now",

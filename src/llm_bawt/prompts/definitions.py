@@ -1297,13 +1297,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "and the bot then owns its own copy. Keep it owner-neutral."
         )},
     ),
-    "agents.topic_report_notice": PromptDefinition(
-        key="agents.topic_report_notice",
-        title="Report the App Posted",
-        category="agents",
-        required_vars=("reports",),
-        metadata={"notes": "Added to an agent's next turn after the app posts a report as it (TASK-4073)."},
-    ),
     "agents.live_voice_notice": PromptDefinition(
         key="agents.live_voice_notice",
         title="Said by OpenAI Narrator on a Call",
@@ -1379,14 +1372,16 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "the call by finishing the last reply (TASK-4326). In the instructions it had no effect."
         )},
     ),
-    "reports.topic": PromptDefinition(
-        key="reports.topic",
-        title="Daily Topic Report",
+    "reports.request": PromptDefinition(
+        key="reports.request",
+        title="Daily Report Request",
         category="reports",
-        required_vars=("topic", "max_items", "stories", "reported"),
+        required_vars=("cadence", "topic", "date", "stories", "max_items", "span", "facts"),
         metadata={"notes": (
-            "One tool-less call on the reporting bot's own model (TASK-4073). The app supplies the "
-            "stories, checks every number against them and adds the links itself."
+            "The message a bot gets when its user's report is due; its reply in the chat is the report "
+            "(TASK-4786). stories tells it to call topic_report, or holds the stories for a model that can't "
+            "call tools. facts is when the next one comes, and the first hello (setup.first_hello) or an offer. "
+            "The chat folds the message to one line from its [heading]."
         )},
     ),
     "reports.topic_names": PromptDefinition(
@@ -1410,15 +1405,15 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "facts is what the installer's own check recorded."
         )},
     ),
-    "setup.first_offer": PromptDefinition(
-        key="setup.first_offer",
-        title="Setup: First Offer",
+    "setup.first_hello": PromptDefinition(
+        key="setup.first_hello",
+        title="Setup: First Hello",
         category="setup",
-        required_vars=("offer",),
+        required_vars=("then", "ending"),
         metadata={"notes": (
-            "Added to the user's first message after the app's hello offered a job, in that chat only "
-            "(TASK-4077). offer is how the hello ended. How to do the job, and a yes that comes later, "
-            "are in setup.first_week, which outlasts a compacted chat."
+            "Asks the coordinator for its first message (TASK-4786): inside the first report's request, or by "
+            "itself when setup picked no report. then is what follows the hello, ending the offer it closes with. "
+            "How to do that job, and a yes that comes later, are in setup.first_week."
         )},
     ),
     "media.prompt_expansion.video": PromptDefinition(

@@ -183,7 +183,6 @@ service.tool_event_drain
 service.tool_event_interceptor
 service.tool_execution_stamps
 service.tool_history_replay
-service.topic_report_notice
 service.trigger_authors
 service.turn_abort
 service.turn_attachments

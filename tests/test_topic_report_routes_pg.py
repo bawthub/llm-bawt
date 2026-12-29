@@ -1,7 +1,8 @@
-"""TASK-4073: the report's controls, and the bot's own tool for them."""
+"""TASK-4073, TASK-4786: the report's controls, and the bots' tool for reading and making one."""
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -14,8 +15,8 @@ from llm_bawt.bot_access import BotAccessError
 from llm_bawt.mcp_server import topic_report_tools as tool
 from llm_bawt.service import coming_up
 from llm_bawt.service.routes import topic_reports as route
-from llm_bawt.topic_reports import news
-from llm_bawt.topic_reports.sources import Story
+from llm_bawt.topic_reports import store
+from llm_bawt.topic_reports.gather import Gathered, SourceUse
 from llm_bawt.utils.db import get_shared_engine
 from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture)
 
@@ -103,11 +104,22 @@ def test_no_thanks_can_be_undone(client):
 @pytest.fixture
 def searched(monkeypatch):
     """Two stories on any typed topic."""
-    stories = [Story("BBC", f"AI story {n}", "", f"https://news.example/{n}", datetime.now(UTC)) for n in range(2)]
-    monkeypatch.setattr(news, "check", lambda config, topic, **_: news.Found(stories, True))
+    async def gather(config, topic, *, now, seconds, free_only):
+        assert free_only
+        return Gathered(events=["one", "two"], answered=True)
+
+    monkeypatch.setattr(route, "gather", gather)
 
 
-@pytest.mark.parametrize("bot", ["check", "topics"])
+def test_the_sources_shown_are_the_ones_the_search_uses(client, monkeypatch):
+    monkeypatch.setattr(route, "report_sources", lambda config: [
+        SourceUse("brave", "Brave Search", "used", True), SourceUse("reddit", "Reddit", "not_connected")])
+    assert client.get("/v1/topic-reports/topics/sources").json() == {"sources": [
+        {"id": "brave", "label": "Brave Search", "state": "used", "paid": True},
+        {"id": "reddit", "label": "Reddit", "state": "not_connected", "paid": False}]}
+
+
+@pytest.mark.parametrize("bot", ["check", "topics", "reports"])
 def test_a_bot_named_like_a_lookup_still_has_its_own_report(client, bot):
     url = f"/v1/topic-reports/{bot}"
     assert client.put(url, params=SAM, json=START).status_code == 200
@@ -130,7 +142,8 @@ def test_a_typed_topic_is_checked_kept_and_listed_as_what_it_is_about(client, pr
 def signed(client, monkeypatch):
     caller = SimpleNamespace(kind="turn", bot_id="reporter", user_id="sam")
     monkeypatch.setattr(tool, "trusted_caller", lambda: caller)
-    monkeypatch.setattr(tool, "_APP_BASE_URL", "")
+    monkeypatch.setattr(tool, "calling_turn", lambda: SimpleNamespace(turn_id="this-turn"))
+    monkeypatch.setattr(tool, "_URL", "/v1/topic-reports")
 
     class Http:
         def __init__(self, **_): pass
@@ -138,31 +151,84 @@ def signed(client, monkeypatch):
         def __exit__(self, *_): pass
 
     monkeypatch.setattr(httpx, "Client", Http)
+    return caller
 
 
 @pytest.mark.anyio
 async def test_the_tool_changes_only_the_signed_callers_report(client, signed, searched):
-    assert await tool.topic_report() == {"state": "none"}
-    assert (await tool.topic_report(**START))["topic"] == "tech"
-    assert (await tool.topic_report(state="paused"))["state"] == "paused"
+    assert (await tool.topic_report())["your_own_settings"] == {"state": "none"}
+    assert (await tool.topic_report(**START))["settings"]["topic"] == "tech"
+    assert (await tool.topic_report(state="paused"))["settings"]["state"] == "paused"
     assert (await tool.topic_report(topic="knitting"))["stories_today"] == 2
     assert "HH:MM" in (await tool.topic_report(local_time="7am"))["error"]
+    assert "error" in await tool.topic_report(find_stories=True, state="paused")
 
 
 @pytest.mark.anyio
-async def test_asked_for_another_report_the_tool_gives_todays_headlines(client, signed, searched, monkeypatch):
-    monkeypatch.setattr(httpx, "get", lambda url, *, params, timeout: client.get(url, params=params))
-    assert "no daily reports" in (await tool.topic_report(headlines=True))["error"]
-    before = await tool.topic_report(**{**START, "topic": "AI"})
-    found = await tool.topic_report(headlines=True)
-    assert [item["url"] for item in found["new"]] == ["https://news.example/0", "https://news.example/1"]
-    assert found["next_report"].endswith("at 6:00 PM")
-    assert "error" in await tool.topic_report(headlines=True, state="paused")
-    after = await tool.topic_report()
-    assert (after["state"], after["report"]) == (before["state"], before["report"]), "asking changes nothing"
-    assert len(client.ran) == 1, "no second report is made"
-    monkeypatch.setattr(news, "check", lambda *_, **__: news.Found([], False))
-    assert "No news source" in (await tool.topic_report(headlines=True))["error"]
+async def test_looking_for_stories_is_for_the_turn_that_asks(client, signed, monkeypatch):
+    asked = []
+    monkeypatch.setattr(route, "find_stories", lambda service, *who: asked.append(who) or (
+        {"stories": []} if len(asked) == 1 else None))
+    monkeypatch.setattr(httpx, "post", lambda url, *, params, timeout: client.post(url, params=params))
+    assert await tool.topic_report(find_stories=True) == {"stories": []}
+    assert asked == [("reporter", "sam", "this-turn")]
+    assert "no daily reports" in (await tool.topic_report(find_stories=True))["error"]
+
+
+@pytest.fixture
+def reports(client, private_app_pg, monkeypatch):  # noqa: F811
+    """Yesterday's and today's by ``reporter``, and one by a bot others may not read."""
+    engine, now = get_shared_engine(private_app_pg), datetime.now(UTC).replace(hour=12)
+    monkeypatch.setattr(route, "BotTags", lambda engine: SimpleNamespace(
+        snapshot=lambda: SimpleNamespace(searchable_bots={"reporter", "helper"})))
+    monkeypatch.setattr(route, "user_time_zone", lambda *_: "UTC")
+    stories = [{"text": "Loop fails", "source": "NASA", "url": "https://n.example/1", "published": None, "update": False},
+               {"text": "Booster caught", "source": "BBC", "url": "https://b.example/2", "published": None, "update": False}]
+    sources = [{"label": "Brave", "paid": True, "searches": 2, "found": 4, "error": None}]
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM turn_logs"))
+        for bot, days, topic in (("reporter", 0, "space"), ("reporter", 1, "space"), ("private", 0, "AI")):
+            if store.get(conn, bot, "sam") is None:
+                store.start(conn, bot_id=bot, user_id="sam", topic=topic, local_time="07:00", timezone="UTC", now=now)
+            name = f"{bot}-{days}"
+            conn.execute(text(
+                "INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, lane, latency_ms,"
+                " model, response_text, token_usage_json) VALUES (:id, :at, :at, '/t', false, :bot, 'sam', 'ok', 'main',"
+                " 9000, 'big', :said, :usage)"),
+                {"id": name, "at": now - timedelta(days=days), "bot": bot, "said": f"As {name} wrote it",
+                 "usage": json.dumps({"input_tokens": 10, "output_tokens": 5,
+                                      "access_path": {"billing_mode": "subscription"}})})
+            conn.execute(text(
+                "INSERT INTO topic_reports (id, watch_id, topic, slot, status, items, sources, turn_id, message_id)"
+                " SELECT :id, id, :topic, :at, 'written', :items, :sources, :id, :id FROM topic_watches WHERE bot_id = :bot"),
+                {"id": name, "topic": topic, "at": now - timedelta(days=days), "bot": bot,
+                 "items": json.dumps(stories), "sources": json.dumps(sources)})
+
+
+@pytest.mark.anyio
+async def test_another_bot_can_read_todays_report_and_say_what_it_cost(signed, reports):
+    signed.bot_id = "helper"
+    read = await tool.topic_report()
+    report = read["report"]
+    assert (report["as_written"], report["made_by"], report["day"]) == ("As reporter-0 wrote it", "reporter", read["today"])
+    assert report["stories"][1] == {"n": 2, "headline": "Booster caught", "source": "BBC",
+                                    "link": "https://b.example/2", "published": None}
+    assert "no charge" in report["cost"]["charged"] and report["cost"]["paid_searches"] == {"Brave": 2}
+    assert (report["cost"]["tokens_in"], report["cost"]["tokens_out"], report["searched"]) == (10, 5, ["Brave"])
+    assert [other["day"] for other in read["other_reports"]] < [read["today"]] and len(read["other_reports"]) == 1
+    assert (await tool.topic_report(day="Yesterday"))["report"]["as_written"] == "As reporter-1 wrote it"
+    assert (await tool.topic_report(about="space news"))["report"]["day"] == read["today"]
+
+
+@pytest.mark.anyio
+async def test_a_private_bots_report_is_only_read_by_itself(client, signed, reports):
+    signed.bot_id = "helper"
+    assert (await tool.topic_report(about="AI"))["report"] is None
+    signed.bot_id = "private"
+    assert (await tool.topic_report(about="AI"))["report"]["made_by"] == "private"
+    everyone = client.get("/v1/topic-reports/reports/recent", params=SAM).json()["reports"]
+    assert len(everyone) == 3, "the person sees all of theirs"
+    assert client.get("/v1/topic-reports/reports/recent", params={"user_id": "alex"}).json()["reports"] == []
 
 
 @pytest.mark.anyio

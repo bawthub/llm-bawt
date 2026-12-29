@@ -18,14 +18,13 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..prompts.text import prompt_text
 from ..topic_reports import store as reports
-from ..topic_reports.writer import TOO_SMALL, greeting
 from ..user_time_zone import save_user_time_zone
-from ..utils.bot_partition import sanitize_table_name
 from .dependencies import get_runtime_settings_store
 
 SETTING_KEY = "setup.first_run"
 FACTS_KEY = "tenant.install_facts"
 WEEK_PROMPT_KEY = "setup.first_week"
+HELLO_PROMPT_KEY = "setup.first_hello"
 WEEK = timedelta(days=7)
 log = logging.getLogger(__name__)
 
@@ -91,7 +90,7 @@ def start(service, bot_id: str, *, user_id: str, job: FirstJob) -> None:
     if job.topic is not None:
         run_soon(service, bot_id, user_id)
     else:
-        say_hello(service.config, bot_id, user_id)
+        say_hello(service, bot_id, user_id)
 
 
 _COST = "Looking uses a little of your plan or credit, and I won't install anything without asking."
@@ -99,6 +98,12 @@ OFFERS = {
     "graphics": f"Want me to look for a free AI model that runs on your graphics card? {_COST}",
     "faster": "Want me to look for a faster free model for this computer? I won't install anything without asking.",
 }
+#: In place of an offer, from a bot whose model can't be relied on to do a job.
+TOO_SMALL = (
+    "An online model may reply faster than my small local model, but your messages go to the provider and you may have"
+    " to pay. To switch, open [Settings › Models](/settings/models) and press “Add model” next to “Chat models”. Choose a"
+    " provider, press “Connect or fix a connection” to connect it, then add one of its models. Last, select my name under"
+    " “Who runs what” and choose the new model.")
 
 
 def offer(config, bot_id: str, user_id: str) -> str | None:
@@ -120,20 +125,6 @@ def offer(config, bot_id: str, user_id: str) -> str | None:
     if not card_runs_a_model(install_facts(config)):
         return None
     return OFFERS["faster" if local else "graphics"]
-
-
-def offer_in(message: str) -> str | None:
-    """The offer a chat message ends with."""
-    return next((line for line in OFFERS.values() if message.endswith(line)), None)
-
-
-def offered(conn, bot_id: str, *, besides: str = "") -> bool:
-    """Whether the bot ever made its offer or said how to change its small model, not counting the message ``besides``."""
-    return conn.execute(text(
-        "SELECT 1 FROM messages WHERE bot_id = :bot AND role = 'assistant' AND id <> :besides"
-        " AND content LIKE ANY(:endings) LIMIT 1"),
-        {"bot": sanitize_table_name(bot_id), "besides": besides,
-         "endings": [f"%{line}" for line in (*OFFERS.values(), TOO_SMALL)]}).first() is not None
 
 
 def in_first_week(settings, bot_id: str, user_id: str) -> bool:
@@ -167,23 +158,42 @@ def runs_small(config, access_key: str, model: str) -> bool:
     return any(is_small(row) for row in rows if row["id"] == model)
 
 
-def say_hello(config, bot_id: str, user_id: str) -> None:
-    """The coordinator's greeting when no report was picked."""
-    from ..memory.postgresql_short_term import PostgreSQLShortTermManager
-    from ..utils.db import get_shared_engine
-    from .dependencies import get_bot_profile_store
-    from .jobs.topic_reports import post_message
+def hello(config, bot_id: str, user_id: str, *, report: bool) -> str:
+    """What to ask of the coordinator for its first message; ``report`` when it comes with one."""
+    ending = offer(config, bot_id, user_id)
+    return prompt_text(HELLO_PROMPT_KEY, bot_id, {
+        "then": "Then give the report. " if report else "",
+        "ending": f"End with this paragraph, word for word: {ending}\n" if ending else "",
+    }, config=config)
 
-    session_id = PostgreSQLShortTermManager(
-        config, bot_id, user_id, provision_schema=False).get_or_create_active_session()
-    profile = get_bot_profile_store(config).get(bot_id)
-    content = greeting(profile.name if profile else bot_id, "I've read what the installer found here.",
-                       offer=offer(config, bot_id, user_id))
-    with get_shared_engine(config).begin() as conn:
-        spoken = conn.execute(text("SELECT 1 FROM messages WHERE bot_id = :bot LIMIT 1"),
-                              {"bot": sanitize_table_name(bot_id)}).first()
-        if spoken is None:
-            post_message(conn, bot_id=bot_id, session_id=session_id, content=content)
+
+def owes_hello(config, bot_id: str, user_id: str) -> bool:
+    """Whether the first report, which comes with the hello, hasn't been written yet."""
+    from ..utils.db import get_shared_engine
+
+    if not in_first_week(get_runtime_settings_store(config), bot_id, user_id):
+        return False
+    with get_shared_engine(config).connect() as conn:
+        return conn.execute(text(
+            "SELECT 1 FROM topic_reports r JOIN topic_watches w ON w.id = r.watch_id"
+            " WHERE w.bot_id = :bot AND w.user_id = :user AND r.message_id IS NOT NULL LIMIT 1"),
+            {"bot": bot_id, "user": user_id}).first() is None
+
+
+def say_hello(service, bot_id: str, user_id: str) -> None:
+    """Ask the coordinator to say hello when no report was picked."""
+    from ..bot_types import NATIVE_TURN, durable_agent_backend
+    from ..bots import BotManager
+    from ..delivery.notice import announcer, send_system_notice
+
+    bot = BotManager(service.config).get_bot(bot_id)
+    if bot is None:
+        return
+    send_system_notice(
+        service.dispatcher.store, bot_id, f"[First hello]\n{hello(service.config, bot_id, user_id, report=False)}",
+        key=f"first-hello:{user_id}", kind="FIRST_HELLO", user=user_id,
+        metadata={"first_hello": True, **({} if durable_agent_backend(bot) else {NATIVE_TURN: True})},
+        announce=announcer(service.dispatcher))
 
 
 def view(config) -> dict[str, Any]:

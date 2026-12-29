@@ -1,8 +1,7 @@
-"""Topic reports (TASK-4073): a short daily report on one topic.
+"""Topic reports (TASK-4073, TASK-4786): a regular report on one topic, written by the bot in its own turn.
 
-The app does everything that has to be right: it collects free public feeds
-(``sources``), drops what this user was already told (``packet``), keeps the
-links and dates, and posts the result (``store``). The bot's model only picks
-stories and words them (``writer``), with no tools and no thread, so a report
-can't hold news the app didn't collect.
+This package finds the stories: every source of Settings > Search (``gather``, ``feeds``), which of them
+are on the topic and about one event (``match``, ``packet``, ``titles``). It also keeps the watches and
+their reports (``store``), reads what a report told from the bot's own words (``reply``) and what it
+cost (``history``). ``service.jobs.topic_reports`` asks the bot for one.
 """
