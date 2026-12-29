@@ -187,8 +187,12 @@ class CredentialStore:
         self._store = RuntimeSettingsStore(config)
 
     @property
+    def engine(self):
+        return self._store.engine
+
+    @property
     def available(self) -> bool:
-        return self._store.engine is not None
+        return self.engine is not None
 
     def _key(self, provider: str) -> str:
         return f"{_SETTING_PREFIX}{provider}"

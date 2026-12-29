@@ -142,9 +142,14 @@ def extra_key_ids(config: Any) -> list[str]:
     store = CredentialStore(config)
     if not store.available:
         return []
-    with store._store.engine.connect() as conn:
-        ids = [provider for provider, record in _rows(conn).items()
-               if account_number(provider) > 1 and not is_removed(record)]
+    with store.engine.connect() as conn:
+        return stored_extra_key_ids(conn)
+
+
+def stored_extra_key_ids(conn: Any) -> list[str]:
+    """:func:`extra_key_ids`, read on the caller's connection."""
+    ids = [provider for provider, record in _rows(conn).items()
+           if account_number(provider) > 1 and not is_removed(record)]
     order = list(API_KEY_PATHS)
     return sorted(ids, key=lambda p: (order.index(api_key_provider(p)[0]), account_number(p)))
 

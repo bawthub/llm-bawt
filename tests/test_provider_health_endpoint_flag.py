@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 from llm_bawt.providers import base, registry
 from llm_bawt.service.routes import providers as routes
@@ -21,7 +22,7 @@ class _Adapter:
 
 def test_health_flags_endpoint_providers_and_reports_offline(monkeypatch):
     adapters = [_Adapter("ollama", ("endpoint",), "offline"), _Adapter("github", ("device_oauth",), "broken")]
-    monkeypatch.setattr(routes, "all_adapters", lambda _config: adapters)
+    monkeypatch.setattr(routes, "stored_adapters", lambda _config: (adapters, True))
     monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(config=None))
     app = FastAPI()
     app.include_router(routes.router)
@@ -30,22 +31,16 @@ def test_health_flags_endpoint_providers_and_reports_offline(monkeypatch):
     assert health["github"]["endpoint"] is False and health["github"]["state"] == "broken"
 
 
-def test_health_is_complete_only_when_every_account_can_be_listed(monkeypatch):
+def test_health_says_when_the_stored_accounts_could_not_be_read(monkeypatch):
     """TASK-4682: BawtHub deletes the check of an id missing from a complete list."""
-    def unreadable():
-        raise RuntimeError("database is starting")
+    def refuse():
+        raise OperationalError("SELECT 1", {}, Exception("database is starting"))
 
-    monkeypatch.setattr(routes, "all_adapters", lambda _config: [_Adapter("github", ("device_oauth",), "ok")])
-    app = FastAPI()
-    app.include_router(routes.router)
-    for catalog, stored, expected in [
-        (lambda: object(), True, True), (lambda: None, True, False),
-        (lambda: object(), False, False), (unreadable, True, False),
-    ]:
-        config = SimpleNamespace(ensure_model_catalog=catalog)
-        monkeypatch.setattr(registry, "CredentialStore", lambda _config, stored=stored: SimpleNamespace(available=stored))
-        monkeypatch.setattr(routes, "get_service", lambda config=config: SimpleNamespace(config=config))
-        assert TestClient(app).get("/v1/providers/health").json()["complete"] is expected
+    fallback = [_Adapter("github", ("device_oauth",), "ok")]
+    monkeypatch.setattr(registry, "all_adapters", lambda _config: fallback)
+    for engine in (None, SimpleNamespace(connect=refuse)):
+        monkeypatch.setattr(registry, "CredentialStore", lambda _config, engine=engine: SimpleNamespace(engine=engine))
+        assert registry.stored_adapters(None) == (fallback, False)
 
 
 class _GuidedAdapter(_Adapter):
@@ -64,7 +59,7 @@ class _GuidedAdapter(_Adapter):
 
 def test_failing_credential_reports_its_guide_and_healthy_one_skips_it(monkeypatch):
     expiring, fine = _GuidedAdapter("release", "warning"), _GuidedAdapter("search", "ok")
-    monkeypatch.setattr(routes, "all_adapters", lambda _config: [expiring, fine])
+    monkeypatch.setattr(routes, "stored_adapters", lambda _config: ([expiring, fine], True))
     monkeypatch.setattr(routes, "get_service", lambda: SimpleNamespace(config=None))
     app = FastAPI()
     app.include_router(routes.router)

@@ -9,7 +9,9 @@ provider ``claude-N``; nothing here touches a credential.
 
 from __future__ import annotations
 
-from sqlalchemy import Engine, text
+from collections.abc import Iterable
+
+from sqlalchemy import Connection, Engine, text
 
 from .. import claude_accounts
 from .key_accounts import copy_access_path
@@ -53,8 +55,16 @@ def extra_account_numbers(config=None) -> list[int]:
         catalog = None
     if catalog is None:
         return []
-    numbers = {
-        claude_accounts.account_number_for_access_path(endpoint.access_path.key)
-        for endpoint in catalog.endpoints()
-    }
+    return _extra_numbers(endpoint.access_path.key for endpoint in catalog.endpoints())
+
+
+def stored_account_numbers(conn: Connection) -> list[int]:
+    """:func:`extra_account_numbers` as the database has it now, not as this process loaded it."""
+    return _extra_numbers(conn.execute(text(
+        "SELECT DISTINCT a.key FROM access_paths a JOIN model_endpoints e ON e.access_path_id = a.id"
+    )).scalars())
+
+
+def _extra_numbers(path_keys: Iterable[str]) -> list[int]:
+    numbers = {claude_accounts.account_number_for_access_path(key) for key in path_keys}
     return sorted(n for n in numbers if n is not None and n > 1)

@@ -284,7 +284,7 @@ def test_providers_health_does_not_echo_a_probe_error(monkeypatch) -> None:
             raise RuntimeError(leak)
 
     monkeypatch.setattr(provider_routes, "get_service", lambda: SimpleNamespace(config=None))
-    monkeypatch.setattr(provider_routes, "all_adapters", lambda _config: [_Broken()])
+    monkeypatch.setattr(provider_routes, "stored_adapters", lambda _config: ([_Broken()], False))
     app = FastAPI()
     app.include_router(provider_routes.router)
 

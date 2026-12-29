@@ -10,6 +10,8 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from ..utils.config import Config
 from .anthropic_admin import AnthropicAdminAdapter
 from .anthropic_key import AnthropicKeyAdapter
@@ -134,11 +136,6 @@ def access_path_adapter(config: Config, access_path_key: str | None) -> Provider
     return cls(config) if cls is not None else None
 
 
-def _extra_claude_classes(config: Config) -> list[type[ProviderAdapter]]:
-    """Adapters for the extra Claude accounts present in the catalog (TASK-3033)."""
-    return [claude_account_adapter(n) for n in claude_account_admin.extra_account_numbers(config)]
-
-
 def get_adapter(config: Config, provider_id: str) -> ProviderAdapter | None:
     cls = _ADAPTER_CLASSES.get(provider_id)
     if cls is None:
@@ -152,23 +149,33 @@ def get_adapter(config: Config, provider_id: str) -> ProviderAdapter | None:
     return cls(config)
 
 
-def all_adapters(config: Config) -> list[ProviderAdapter]:
-    classes = [*_ADAPTER_CLASSES.values(), *_extra_claude_classes(config),
-               *(_key_adapter(provider_id) for provider_id in key_accounts.extra_key_ids(config))]
+def _adapters(config: Config, claude_numbers: Iterable[int], key_ids: Iterable[str]) -> list[ProviderAdapter]:
+    """The built-in providers, then the extra Claude accounts (TASK-3033) and API keys (TASK-4548)."""
+    classes = [*_ADAPTER_CLASSES.values(), *map(claude_account_adapter, claude_numbers), *map(_key_adapter, key_ids)]
     return [cls(config) for cls in classes]
 
 
-def lists_every_account(config: Config) -> bool:
-    """Whether :func:`all_adapters` can see every extra account and key now.
+def all_adapters(config: Config) -> list[ProviderAdapter]:
+    return _adapters(config, claude_account_admin.extra_account_numbers(config), key_accounts.extra_key_ids(config))
 
-    Without the model catalog or the credential store it silently lists only the
-    built-in providers, so a missing id then doesn't mean the provider is gone.
+
+def stored_adapters(config: Config) -> tuple[list[ProviderAdapter], bool]:
+    """Every adapter by the accounts in the database now, and whether that read worked.
+
+    :func:`all_adapters` uses this process's loaded catalog, which can predate an
+    account another process added. Only when this read worked does a missing id
+    mean the provider is gone; otherwise the list is the best one available.
     """
-    try:
-        return config.ensure_model_catalog() is not None and CredentialStore(config).available
-    except Exception as exc:  # noqa: BLE001 — can't tell, so don't claim it
-        logger.warning("could not tell whether every provider account is listed: %s", exc)
-        return False
+    engine = CredentialStore(config).engine
+    if engine is not None:
+        try:
+            with engine.connect() as conn:
+                claude_numbers = claude_account_admin.stored_account_numbers(conn)
+                key_ids = key_accounts.stored_extra_key_ids(conn)
+            return _adapters(config, claude_numbers, key_ids), True
+        except SQLAlchemyError as exc:
+            logger.warning("could not read the stored provider accounts: %s", type(exc).__name__)
+    return all_adapters(config), False
 
 
 def access_path_connections(config: Config, access_path_keys: Iterable[str]) -> dict[str, dict[str, Any] | None]:

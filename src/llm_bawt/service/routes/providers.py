@@ -41,7 +41,7 @@ from ...providers.base import (
 from ...providers.key_accounts import KeyChanged
 from ...providers.ollama import AUTH_ENDPOINT
 from ...providers.github import GitHubAdapter, GitHubConfigError, GitHubNotConnectedError, parse_repository
-from ...providers.registry import all_adapters, get_adapter, lists_every_account
+from ...providers.registry import all_adapters, get_adapter, stored_adapters
 from .service_auth import WEB_USER_HEADER, LimitedTo, refuse_non_admin, require_service_token
 
 logger = logging.getLogger(__name__)
@@ -142,8 +142,8 @@ async def providers_health(limited: LimitedTo = None):
 
     def _collect() -> tuple[list[dict], bool]:
         out = []
-        complete = lists_every_account(service.config)
-        for a in all_adapters(service.config):
+        adapters, complete = stored_adapters(service.config)
+        for a in adapters:
             try:
                 h = a.health()
             except Exception as e:  # noqa: BLE001 — one bad adapter must not hide the rest

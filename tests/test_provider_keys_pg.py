@@ -13,8 +13,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from llm_bawt.memory import model_catalog_migration as catalog
+from llm_bawt.model_catalog import ModelCatalogStore
 from llm_bawt.providers import key_accounts
 from llm_bawt.providers.api_key import ApiKeyAdapter, key_provider_for, resolve_api_key
+from llm_bawt.providers.claude_account_admin import add_claude_account
 from llm_bawt.providers.registry import access_path_connections, all_adapters, get_adapter
 from llm_bawt.runtime_settings import BotProfileStore
 from llm_bawt.service import dependencies, model_catalog_reload, usage as usage_registry
@@ -121,6 +123,17 @@ def test_two_keys_keep_their_own_name_endpoints_and_balance(rig, base, reported)
     assert resolve_api_key(rig.config, key_provider_for({"access_path": f"{base}-2"}, base)) == SECOND
     labels = access_path_connections(rig.config, [base, f"{base}-2"])
     assert labels[base]["label"].endswith("· Everyday") and labels[f"{base}-2"]["label"].endswith("· Second one")
+
+
+def test_health_lists_an_account_another_process_added(rig):
+    """TASK-4682: a complete report may delete checks, so it can't rest on this process's older catalog."""
+    catalog_routes.put_endpoint(MODEL, "anthropic-oauth", catalog_routes.EndpointWrite(upstream_model_id="served"))
+    rig.config.install_model_catalog(ModelCatalogStore(rig.engine).load())
+    number = add_claude_account(rig.engine)  # no reload here: another process did it
+    assert f"claude-{number}" not in {a.id for a in all_adapters(rig.config)}
+    report = rig.api.get("/v1/providers/health").json()
+    ids = {p["id"] for p in report["providers"]}
+    assert report["complete"] is True and f"claude-{number}" in ids and "claude" in ids
 
 
 def test_a_model_added_later_is_offered_on_every_key(rig):

@@ -217,6 +217,7 @@ def providers_api(monkeypatch):
                 "local": adapter("local", providers.AUTH_ENDPOINT, endpoint_default="https://box.alice.example.com")}
     monkeypatch.setattr(providers, "get_service", lambda: SimpleNamespace(config=None))
     monkeypatch.setattr(providers, "all_adapters", lambda _config: list(adapters.values()))
+    monkeypatch.setattr(providers, "stored_adapters", lambda _config: (list(adapters.values()), True))
     monkeypatch.setattr(providers, "get_adapter", lambda _config, provider: adapters.get(provider))
     return client(providers.router)
 
