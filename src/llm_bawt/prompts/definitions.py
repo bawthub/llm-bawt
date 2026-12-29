@@ -1361,12 +1361,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
     ),
     "chat.narrated_prefix": PromptDefinition(
         key="chat.narrated_prefix",
-        title="Turn on a Call OpenAI Narrator Speaks On",
+        title="Turn on a Call a Narrator Speaks On",
         category="chat",
         required_vars=(),
         metadata={"notes": (
-            "In place of the voice-mode rules when Narrator tells the user the reply: the bot writes "
-            "in full (TASK-4696). On an agent's user message, or in a chat bot's system prompt."
+            "In place of the voice-mode rules when either narrator tells the user the reply: the bot writes "
+            "in full (TASK-4696, TASK-4751). On an agent's user message, or in a chat bot's system prompt."
         )},
     ),
     "chat.live_voice_call_starts": PromptDefinition(

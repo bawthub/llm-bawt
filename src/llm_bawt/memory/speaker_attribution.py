@@ -12,7 +12,8 @@ pre-existing (role-trusting) behaviour, not new inference.
 
 A live voice that answers calls for a bot saves what it said, and what only it
 heard, as ordinary assistant and user rows. Their ids start ``lv-``; nothing
-else tells them from the bot's own words (TASK-4670).
+else tells them from the bot's own words (TASK-4670). Ids starting ``lv-own-`` are
+the short version of a reply that the bot said aloud itself (TASK-4751).
 """
 from __future__ import annotations
 
@@ -27,6 +28,9 @@ BOT = "bot"
 TOOL = "tool"
 SYSTEM_AUTHOR_TYPE = "system"
 LIVE_VOICE_ID_PREFIX = "lv-"
+OWN_LINE_ID_PREFIX = "lv-own-"
+#: The same for the bot's own short version of a reply.
+OWN_LINE_SPEAKER = "assistant_aloud"
 #: Who spoke a live voice's row, by its role, as the message tools and recall name it.
 _LIVE_VOICE_SPEAKERS = {ASSISTANT: "live_voice", USER: "user_to_live_voice"}
 
@@ -35,20 +39,29 @@ def live_voice_speaker(message_id: Any, role: str | None) -> str | None:
     """Who spoke a live voice's row, or None for any other row."""
     if not str(message_id or "").startswith(LIVE_VOICE_ID_PREFIX):
         return None
+    if is_own_line(message_id):
+        return OWN_LINE_SPEAKER
     return _LIVE_VOICE_SPEAKERS.get(role or "")
+
+
+def is_own_line(message_id: Any) -> bool:
+    return str(message_id or "").startswith(OWN_LINE_ID_PREFIX)
 
 
 def live_voice_label(message_id: Any, role: str | None, *, bot: str = "you", user: str = "User") -> str | None:
     """The same as a transcript label. ``bot`` and ``user`` are how the reader knows them."""
     if live_voice_speaker(message_id, role) is None:
         return None
+    if is_own_line(message_id):
+        return f"{bot[:1].upper()}{bot[1:]}, aloud on a call (short version of the written reply)"
     return f"OpenAI Narrator (not {bot}, on a call)" if role == ASSISTANT else f"{user} (to OpenAI Narrator on a call)"
 
 
 def live_voice_sql(alias: str) -> str:
     """:func:`live_voice_speaker` for a ``messages`` row; NULL for any other row."""
     names = " ".join(f"WHEN '{role}' THEN '{name}'" for role, name in _LIVE_VOICE_SPEAKERS.items())
-    return f"CASE WHEN {alias}.id LIKE '{LIVE_VOICE_ID_PREFIX}%' THEN CASE {alias}.role {names} END END"
+    return f"CASE WHEN {alias}.id LIKE '{OWN_LINE_ID_PREFIX}%' THEN '{OWN_LINE_SPEAKER}' " \
+           f"WHEN {alias}.id LIKE '{LIVE_VOICE_ID_PREFIX}%' THEN CASE {alias}.role {names} END END"
 
 
 @dataclass(frozen=True)

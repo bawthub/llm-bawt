@@ -1077,6 +1077,16 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         label="BawtHub tools offered",
         help="The only BawtHub tools a chat bot is offered. Unset offers all of them; an empty list offers none.",
     ),
+    # TASK-4751: read when a call starts, by the voice backend.
+    "narrates_calls": SettingDefinition(
+        key="narrates_calls",
+        type="bool",
+        default=False,
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Narrator on calls",
+        help="On this bot's calls it writes its full reply and says a short version aloud while it works. OpenAI Narrator, when set, goes first.",
+    ),
     # TASK-4751: read at each spoken message, by service/narration.
     "narrator_model": SettingDefinition(
         key="narrator_model",

@@ -118,6 +118,19 @@ def test_only_narrators_own_lines_are_in_its_own_role(env):
         ("user", "[Rowan wrote in the chat] Booked for nine."), ("assistant", "Rowan booked it.")]
 
 
+def test_what_the_bot_said_aloud_itself_is_kept_but_told_to_nobody_twice(env):
+    """TASK-4751: it is all in the bot's written reply already."""
+    switch_on(env)
+    env.memory.add_message("assistant", "Booked for nine.", author_entity_type="bot", author_entity_id=BOT)
+    said = {**line("assistant", "Okay, booked."), "id": f"lv-own-{uuid.uuid4().hex[:28]}"}
+    assert env.client.post(f"{URL}/lines", json=said).status_code == 200
+    history = env.client.post(f"{URL}/start", json=WHO).json()["history"]
+    assert "Okay, booked." not in str(history)
+    thread = env.memory.get_short_term_manager().get_or_create_active_session()
+    asked = [Message("user", "thanks")]
+    assert live_voice.add_call_lines(asked, env.engine, bot_id=BOT, session_id=thread, user_prompt="thanks") == asked
+
+
 def test_start_gives_the_bot_and_only_the_callers_own_chat(env):
     switch_on(env)
     env.memory.add_message("user", "When is my train?", author_entity_type="user", author_entity_id=USER)

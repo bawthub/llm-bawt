@@ -88,6 +88,10 @@ class _Step:
     told_at: float | None = None  # when a line last covered it
     reported: bool = False  # its end was in a message to the model
 
+    @property
+    def untold_failure(self) -> bool:
+        return self.error is not None and not self.reported
+
 
 @dataclass(frozen=True)
 class Ask:
@@ -188,7 +192,8 @@ class Narrator:
 
     def spoke(self, line: str, first_word: float) -> None:
         """The whole line; ``QUIET`` when the model had nothing to say."""
-        news = self._out is not None and any(self._steps[i].told_at is None for i in self._out.steps)
+        news = self._out is not None and any(
+            (step := self._steps[i]).told_at is None or step.untold_failure for i in self._out.steps)
         ask = self._settle(line)
         if ask.line is None:
             self._failures = 0
@@ -263,8 +268,9 @@ class Narrator:
         if silent >= QUIET_GAPS_SEC[min(self._wait_run, len(QUIET_GAPS_SEC) - 1)]:
             return True
         return silent >= NEWS_GAPS_SEC[min(self._progress_run, len(NEWS_GAPS_SEC) - 1)] and any(
-            step.told_at is None and step.ended is None
-            and now - step.since >= (WRITING_SEC if step.writing else RUNNING_SEC)
+            step.untold_failure or (
+                step.told_at is None and step.ended is None
+                and now - step.since >= (WRITING_SEC if step.writing else RUNNING_SEC))
             for step in self._steps.values())
 
     def _repeats(self, line: str, now: float) -> bool:

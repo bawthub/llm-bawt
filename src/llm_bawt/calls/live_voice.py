@@ -10,6 +10,8 @@ charged in ``service/usage/live_voice.py``.
 
 Such a line is stored as an ordinary message with an id starting ``lv-``, which
 is how :func:`add_call_lines` finds what an agent's own transcript never saw.
+The short version a bot says aloud itself (``service/narration.py``) is kept the
+same way, with an id starting ``lv-own-``: the bot wrote all of it in its reply.
 """
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ from typing import Any
 from sqlalchemy import text
 
 from ..memory.cut_off_text import as_model_reads
-from ..memory.speaker_attribution import live_voice_speaker
+from ..memory.speaker_attribution import is_own_line, live_voice_speaker
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 from . import live_voices
@@ -35,7 +37,7 @@ ANSWERING_KEYS = {"wait": "chat.live_voice_waits", "answer": "chat.live_voice_an
 PRONOUN_KEY = "chat.live_voice_pronoun"
 CALL_STARTS_KEY = "chat.live_voice_call_starts"
 NOTICE_KEY = "agents.live_voice_notice"
-LINE_ID = r"^lv-[0-9a-f]{32}$"
+LINE_ID = r"^lv-(own-[0-9a-f]{28}|[0-9a-f]{32})$"  # a message id has room for 36
 
 HISTORY_LINES = 20
 HISTORY_LINE_CHARS = 600
@@ -49,7 +51,7 @@ ASKED_WAIT_SEC = 3.0
 _CALL_LINES = text("""
     SELECT role, content FROM (
         SELECT m.role, m.content, m.timestamp FROM messages m
-        WHERE m.bot_id = :partition AND m.session_id = :session AND m.id LIKE 'lv-%'
+        WHERE m.bot_id = :partition AND m.session_id = :session AND m.id LIKE 'lv-%' AND m.id NOT LIKE 'lv-own-%'
           AND m.timestamp > COALESCE((
               SELECT max(own.timestamp) FROM messages own
               WHERE own.bot_id = :partition AND own.session_id = :session
@@ -91,7 +93,7 @@ def recent_lines(rows: list[Any], bot_name: str) -> list[dict[str, str]]:
         content = as_model_reads(role, _field(row, "content") or "")
         author = _field(row, "author") or {}
         kind = _field(author, "entity_type") or _field(row, "author_entity_type")
-        if role not in ("user", "assistant") or not content.strip():
+        if role not in ("user", "assistant") or not content.strip() or is_own_line(_row_id(row)):
             continue
         if role == "user" and kind not in (None, "user"):
             continue  # another bot's message, not the caller's
