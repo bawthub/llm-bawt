@@ -33,8 +33,6 @@ from agent_bridge.approval import (
     humanize_subject,
 )
 
-from .gated_titles import gated_title
-
 
 logger = logging.getLogger(__name__)
 
@@ -439,6 +437,8 @@ class ToolApprovalRequest(SQLModel, table=True):
         return self.resolved_by.removeprefix(BOT_RESOLVER_PREFIX) or None
 
     def to_api(self) -> dict[str, Any]:
+        from .gated_titles import gated_title  # the ops service loads this module, not the titles
+
         try:
             args = json.loads(self.tool_arguments_json) if self.tool_arguments_json else {}
         except (json.JSONDecodeError, TypeError):
