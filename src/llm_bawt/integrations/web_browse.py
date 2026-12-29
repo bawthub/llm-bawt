@@ -142,7 +142,7 @@ _LIVE = r"""async (first) => {
       });
       line.on('Input.dragIntercepted', ({ data }) => {
         feed.drag = data;
-        line.send('Input.dispatchDragEvent', { type: 'dragEnter', ...feed.spot, data }).catch(() => {});
+        feed.moved = Promise.all([feed.moved, line.send('Input.dispatchDragEvent', { type: 'dragEnter', ...feed.spot, data }).catch(failed)]);
       });
       await line.send('Page.startScreencast', { format: 'jpeg', quality: 70 });
     }).catch(() => { feed.off = true; });
@@ -186,6 +186,7 @@ _LIVE = r"""async (first) => {
         feed.held = false;
         feed.drag = null;
         await (await feed.line).send('Input.setInterceptDrags', { enabled: false }).catch(() => {});
+        await feed.moved; // a piece may have been picked up only now
       }
     } else if (feed.failed) return;
     else if (did.type === 'text') await page.keyboard.type(did.text);
@@ -436,10 +437,12 @@ class HiddenBrowser:
         if not keep:
             return await self.close()
         self._last, self._seen = None, {}  # the bot knows nothing of the page it gets back
-        await self._run("async (first) => { for (const page of first.context().pages()) { "
+        # What failed since the last look is told once the page is tidied, without quoting what was typed.
+        await self._run("async (first) => { let failed = false; for (const page of first.context().pages()) { "
                         "const key = Symbol.for('handed-feed'), feed = page[key]; delete page[key]; "
-                        "if (feed) { await feed.playing; await feed.moved; await feed.line.then((line) => line.detach()).catch(() => {}); } "
-                        f"await page.setViewportSize({json.dumps(PAGE_SIZE)}); }} }}")
+                        "if (feed) { await feed.playing; await feed.moved; failed ||= !!feed.failed; await feed.line.then((line) => line.detach()).catch(() => {}); } "
+                        f"await page.setViewportSize({json.dumps(PAGE_SIZE)}); }} "
+                        "if (failed) throw new Error('The last thing the user did never reached the page.'); }")
 
     async def close(self) -> None:
         if not self._task.done():
