@@ -9,8 +9,8 @@ The rest are for the voice backend, service bearer only:
 * ``POST /v1/internal/live-voice/start``: who to be and the recent chat; 404 when
   the bot isn't set up for it and the call didn't ask with ``narrator: true``.
 * ``POST /v1/internal/live-voice/lines``: keep one line no turn saved.
-* ``POST /v1/internal/live-voice/screen/decide``: what the words ask to see, if the call
-  can do that itself. Changes nothing.
+* ``POST /v1/internal/live-voice/screen/decide``: what the words ask to see, or what the bot
+  is doing if they ask that, when the call can answer by itself. Changes nothing.
 * ``POST /v1/internal/live-voice/screen/act``: do it, keep both lines, and give what to say.
 * ``POST /v1/internal/live-voice/usage``: the call's running time, charged.
 """
@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from llm_bawt.calls import handover, live_voice, live_voices, screen
+from llm_bawt.calls import handover, live_voice, live_voices, progress, screen
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.service.dependencies import get_service, require_known_bot
 from llm_bawt.service.calls.narration import answer_once
@@ -163,12 +163,24 @@ def _listed(scope: dict, rows: list, pages: list) -> list[screen.Item]:
         bots=handover.display_names(engine, (tags.known_bots - tags.private_bots) | {bot_id}))
 
 
+def _work_now(scope: dict, rows: list, said: str) -> str | None:
+    """What a small model needs to say what the bot is doing; None when it is not at work here."""
+    turns = get_service()._turn_log_store
+    turn = progress.running_turn(turns, rows, bot_id=scope["bot_id"], user_id=scope["user_id"])
+    return turn and progress.question(said, turn, progress.recorded_steps(turns.engine, turn.id))
+
+
 @router.post("/screen/decide")
 async def decide_screen(request: Request):
     body = await read_body(request, ScreenWords)
     scope = await _checked(body)
-    rows = [row for row in await run_in_threadpool(lambda: live_voice.chat_rows(get_service(), **scope))
-            if screen.from_the_bot(row)]
+    chat = await run_in_threadpool(lambda: live_voice.chat_rows(get_service(), **scope))
+    if progress.may_ask(body.text) and (work := await run_in_threadpool(_work_now, scope, chat, body.text)):
+        line = progress.parse(await answer_once(
+            get_service(), scope["bot_id"], progress.PROMPT_KEY, work, seconds=DECIDE_SECONDS))
+        if line:
+            return {"choice": screen.Choice(do="tell", line=line[:400]).model_dump()}
+    rows = [row for row in chat if screen.from_the_bot(row)]
     if not screen.may_ask(body.text, rows):
         return {"choice": None}
     items = await run_in_threadpool(_listed, scope, rows, await screen.app_pages())

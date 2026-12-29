@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any
 
-from .events import Event, StepEnded, StepStarted, StepWriting, TextDelta, TurnEnded, UserSaid
+from .events import Event, TextDelta, TurnEnded, UserSaid
+from .steps import MAX_STEPS, THINKING, Step, follow, lines, unnumbered
 
 HEARD, PROGRESS, REPLY = "heard", "progress", "reply"
 QUIET = "-"
@@ -49,10 +49,6 @@ MAX_HOLD_SEC = 16.0
 #: Characters of ordinary speech in a second.
 SPEECH_CPS = 15.0
 
-#: A call's own words for what it is; the rest of it is only a hint.
-_TITLES = ("description", "title")
-_TITLE_CHARS = 160
-_ARG_CHARS = 80
 #: Words a line may have. A reply's grows with what there is to tell.
 HEARD_WORDS, PROGRESS_WORDS = 10, 12
 _REPLY_WORDS = (12, 35)
@@ -60,7 +56,6 @@ _REPLY_SHARE = 0.4
 #: A part of the reply this short is said in the bot's own words: nothing is
 #: faster, and a model given so little to go on makes something up.
 OWN_WORDS = 28
-_STEP_CHARS = 320
 _SAID_CHARS = 1500
 _SENTENCE = re.compile(r"(?s).*(?:(?:(?<!\s\d)(?<!\s\d\d)[.!?]|:(?=\n))[\"')\]*`]*(?=\s)|\n\n)")
 
@@ -79,22 +74,6 @@ _STAND_INS = ("the command on screen", "the link", "the file", "the path on scre
 _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?")
 
 
-@dataclass
-class _Step:
-    tool: str
-    args: dict[str, Any]
-    since: float
-    writing: bool
-    ended: float | None = None
-    error: str | None = None
-    told_at: float | None = None  # when a line last covered it
-    reported: bool = False  # its end was in a message to the model
-
-    @property
-    def untold_failure(self) -> bool:
-        return self.error is not None and not self.reported
-
-
 @dataclass(frozen=True)
 class Ask:
     kind: str
@@ -111,7 +90,7 @@ class Narrator:
     history: list[dict[str, str]] = field(default_factory=list)
     _said: list[str] = field(default_factory=list)
     _reply: str = ""
-    _steps: dict[str, _Step] = field(default_factory=dict)
+    _steps: dict[str, Step] = field(default_factory=dict)
     _over: bool = False
     _out: Ask | None = None
     _heard_due: bool = False
@@ -136,19 +115,10 @@ class Narrator:
             self._quiet_from = min(self._quiet_from, now)  # the user talks: we stop
         elif isinstance(event, TextDelta):
             self._reply += event.text
-        elif isinstance(event, (StepWriting, StepStarted)):
-            writing = isinstance(event, StepWriting)
-            step = self._steps.get(event.id)
-            if step is None:
-                self._steps[event.id] = _Step(event.tool, event.args, now, writing)
-            else:
-                step.args, step.writing = event.args or step.args, writing
-        elif isinstance(event, StepEnded):
-            step = self._steps.get(event.id)
-            if step is not None:
-                step.ended, step.error = now, event.error
         elif isinstance(event, TurnEnded):
             self._over = True
+        else:
+            follow(self._steps, event, now)
 
     # -- what to say now ---------------------------------------------------
     def poll(self, now: float) -> Ask | None:
@@ -319,9 +289,9 @@ class Narrator:
         parts = [f"<said>\n{plain(text)[:_SAID_CHARS]}\n</said>" for text in self._said]
         steps: tuple[str, ...] = ()
         if kind == PROGRESS:
-            steps = tuple(i for i, s in self._steps.items() if not s.reported)[-12:]
-            lines = [_step_line(self._steps[i], now) for i in steps]
-            parts.append("<steps>\n" + "\n".join(lines or ["- no step now, you are thinking"]) + "\n</steps>")
+            steps = tuple(i for i, s in self._steps.items() if not s.reported)[-MAX_STEPS:]
+            told = lines((self._steps[i] for i in steps), now)
+            parts.append("<steps>\n" + "\n".join(told or [THINKING]) + "\n</steps>")
         reply = self._ready_reply() if kind == REPLY else ""
         line = None
         if reply:
@@ -382,36 +352,4 @@ def plain(text: str) -> str:
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"https?://\S+", "the link", text)
     text = _FILE.sub("the file", _PATH.sub("the path on screen", text))
-    return _unnumbered(text)
-
-
-def _unnumbered(text: str) -> str:
-    text = re.sub(r"\s*\((?:TASK-\d+|[0-9a-f]{7,40})(?:,\s*(?:TASK-\d+|[0-9a-f]{7,40}))*\)", "", text)
-    text = re.sub(r"\bTASK-\d+\b", "the task", text)
-    return re.sub(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b", "the commit", text)
-
-
-def _step_line(step: _Step, now: float) -> str:
-    if step.error is not None:
-        state = "failed"  # not why: error text is for the eye, and gets read out
-    elif step.ended is not None:
-        state = "over"
-    else:
-        open_for = now - step.since
-        state = ("writing it" if step.writing else "running") + (
-            ", over a minute now" if open_for > 60 else ", a while now" if open_for > 15 else "")
-    return f"- {state}: {describe(step.tool, step.args)}"
-
-
-def describe(tool: str, args: dict[str, Any]) -> str:
-    """A step for the model: the call's name and the start of each argument."""
-    out = [tool.rsplit("__", 1)[-1].replace("_", " ")]
-    # A call's own description says best what it is for.
-    for key in sorted(args, key=lambda k: k not in _TITLES):
-        value = args[key]
-        if value in (None, "", [], {}):
-            continue
-        text = " ".join(_unnumbered(str(value)).split())
-        limit = _TITLE_CHARS if key in _TITLES else _ARG_CHARS
-        out.append(f"{key}={text[:limit]}{'…' if len(text) > limit else ''}")
-    return "; ".join(out)[:_STEP_CHARS]
+    return unnumbered(text)

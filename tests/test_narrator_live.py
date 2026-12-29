@@ -11,6 +11,7 @@ from llm_bawt.narrator import live as live_module
 from llm_bawt.narrator.core import HEARD_CUES
 from llm_bawt.narrator.events import StepEnded, StepStarted, StepWriting, TextDelta, TurnEnded, UserSaid
 from llm_bawt.narrator.live import LiveNarration
+from llm_bawt.narrator.steps import Step, describe
 from llm_bawt.service import chat_response_adapter as adapter
 from llm_bawt.service import voice_step
 from tests.test_voice_step import (  # noqa: F401 - resolver is a fixture
@@ -168,3 +169,23 @@ def test_the_call_is_told_to_speak_the_reply_itself_if_narrator_breaks(monkeypat
     frames, told = _narration_frames(monkeypatch, lambda _: iter([]), reader)
     assert told == [{"on": True}, {"on": False}]
     assert _spoken(frames) == LONG and frames[-1] == DONE
+
+
+def test_a_step_already_running_when_the_user_speaks_is_known(monkeypatch, resolver):  # noqa: F811
+    """TASK-4747"""
+    now = time.time()
+    monkeypatch.setattr(voice_step, "recorded_steps", lambda _engine, turn: {
+        "c0": Step("Read", {}, now, ended=now), "c1": Step("Bash", {"title": "Run the tests"}, now)})
+    fed: list = []
+    feed = LiveNarration.feed
+    monkeypatch.setattr(LiveNarration, "feed", lambda self, event: (fed.append(event), feed(self, event))[1])
+    end = {**_tool(12, tool_name="Bash", call_id="c1"), "event": "tool_end"}
+    reader = _Reader([_started(), end, _delta(LONG), _complete(12 + len(LONG))])
+    _narration_frames(monkeypatch, lambda _: iter(["Password check is back."]), reader)
+    steps = [event for event in fed if isinstance(event, (StepStarted, StepEnded))]
+    assert steps == [StepStarted("c1", "Bash", {"title": "Run the tests"}), StepEnded("c1")]
+
+
+def test_a_step_is_told_without_its_secrets():
+    told = describe("Bash", {"command": "deploy --token abc123def", "password": "hunter2", "description": "Ship it"})
+    assert told.startswith("Bash; description=Ship it") and "abc123" not in told and "hunter2" not in told

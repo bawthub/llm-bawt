@@ -288,14 +288,14 @@ def seen(env, monkeypatch):
     from llm_bawt import ui_navigation as nav
     from llm_bawt.calls import screen
 
-    state = SimpleNamespace(answer="open 1", outcome=nav.NAVIGATED, asked=[], moved=[])
+    state = SimpleNamespace(answer="open 1", answers={}, outcome=nav.NAVIGATED, asked=[], moved=[])
 
     async def pages():
         return [{"path": "/settings/models", "label": "Models"}]
 
-    async def answer(_service, _bot, _prompt, message, *, seconds):
+    async def answer(_service, _bot, prompt, message, *, seconds):
         state.asked.append(message)
-        return state.answer
+        return state.answers.get(prompt, state.answer)
 
     async def with_redis(ask):
         return await ask(None)
@@ -387,6 +387,81 @@ def test_a_busy_agent_hears_next_turn_what_was_opened_meanwhile(env, seen):
     assert "User: open the models page\nNarrator: It's open." in heard and "OpenAI Narrator" not in heard
     env.memory.add_message("assistant", "Blue now.", timestamp=time.time() + 4, author_entity_type="bot", author_entity_id=BOT)
     assert notice() == "make it blue"
+
+
+def at_work(env, monkeypatch, *, user=USER, trigger=None):
+    """The bot in a turn that answers the chat's last message: one step over, one failed, one running."""
+    from llm_bawt.service.turn_logs import TurnLogStore
+    from llm_bawt.sessions.tool_call_store import ToolCallStore
+
+    asked = trigger or env.memory.add_message("user", "Fix the export", author_entity_type="user", author_entity_id=USER)
+    turns, turn_id = TurnLogStore(env.config), f"turn-{uuid.uuid4().hex}"
+    with env.engine.begin() as conn:
+        conn.execute(text("INSERT INTO turn_logs (id, created_at, path, stream, status, bot_id, user_id, trigger_message_id, "
+                          "user_prompt, response_text) VALUES (:id, now(), '/', true, 'streaming', :bot, :user, :asked, "
+                          "'Fix the export', 'Looking at TASK-12 first.')"),
+                     {"id": turn_id, "bot": BOT, "user": user, "asked": asked})
+    turn = turns.get_turn(turn_id)
+    monkeypatch.setattr(route.get_service()._turn_log_store, "active_turn_for_bot", lambda bot: turn, raising=False)
+    store, now = ToolCallStore(env.engine), time.time()
+    for number, (tool, args, parent) in enumerate([
+        ("Read", {"path": "a"}, None), ("Bash", {"command": "login --password hunter2"}, None),
+        ("Grep", {"query": "helper"}, "c1"), ("mcp__app__run_tests", {"title": "Test the export"}, None)]):
+        store.save_start(turn_id=turn.id, bot_id=BOT, user_id=USER, call_id=f"c{number}", tool_name=tool, arguments=args,
+                         iteration=1, started_at=now - 100 + number, parent_tool_use_id=parent)
+    with env.engine.begin() as conn:
+        conn.execute(text("UPDATE tool_call_records SET ended_at = :now, is_error = (call_id = 'c1'), result_text = 'raw output'"
+                          " WHERE turn_id = :turn AND call_id IN ('c0', 'c1')"), {"now": now, "turn": turn.id})
+    return turn
+
+
+def test_what_are_you_doing_is_answered_from_the_running_turns_steps(env, seen, monkeypatch):
+    """TASK-4747"""
+    at_work(env, monkeypatch)
+    seen.answer = "Testing the export fix."
+    assert show(env, "What are you doing?") == "Testing the export fix."
+    [asked] = seen.asked
+    steps = asked.partition("<steps>\n")[2].partition("\n</steps>")[0].splitlines()
+    assert [line.partition(":")[0] for line in steps] == ["- over", "- failed", "- running, over a minute now"]
+    assert steps[2].endswith("run tests; title=Test the export")
+    for hidden in ("hunter2", "raw output", "helper", "TASK-12"):
+        assert hidden not in asked
+    rows = env.memory.get_messages(limit=9)[1:]
+    assert [(r["role"], r["content"], r["author"]["entity_id"]) for r in rows] == [
+        ("user", "What are you doing?", USER), ("assistant", "Testing the export fix.", "narrator")]
+    assert not seen.moved
+
+
+@pytest.mark.parametrize("answer", ["bot", "Bot.", "", None])
+def test_words_that_want_more_than_that_are_the_bots(env, seen, monkeypatch, answer):
+    at_work(env, monkeypatch)
+    seen.answer = answer
+    assert show(env, "How is it that nine failed?") is None and len(seen.asked) == 1
+
+
+def test_the_screen_still_moves_while_the_bot_works(env, seen, monkeypatch):
+    """"Progress" and "status" are also names of things to open."""
+    env.memory.add_message("assistant", f"[Progress](/bots/playground?open={PALETTE})", author_entity_type="bot",
+                           author_entity_id=BOT)
+    at_work(env, monkeypatch)
+    seen.answers["calls.doing"] = "bot"
+    assert show(env, "Open the progress page") == "It's open." and seen.moved
+
+
+@pytest.mark.parametrize(("said", "asks"), [
+    ("What are you doing?", True), ("How's it going?", True), ("How much longer?", True), ("What's taking so long?", True),
+    ("Are you still there?", True), ("Did the tests pass?", False), ("Make it blue", False), ("How are you " + "x" * 200, False),
+])
+def test_only_words_that_may_ask_how_it_goes_cost_a_models_time(said, asks):
+    from llm_bawt.calls import progress
+
+    assert progress.may_ask(said) is asks
+
+
+@pytest.mark.parametrize("other", [{"user": "kim"}, {"trigger": "a-message-of-another-chat"}])
+def test_work_in_another_chat_is_not_told_of(env, seen, monkeypatch, other):
+    at_work(env, monkeypatch, **other)
+    assert show(env, "What are you doing?") is None and not seen.asked
 
 
 def test_a_private_bots_chat_goes_only_to_a_model_chosen_for_it(env, monkeypatch):
