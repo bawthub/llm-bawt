@@ -256,14 +256,15 @@ def test_a_picture_made_outside_the_app_process_pushes_the_new_balance(rig, no_s
     assert pushed == ["openai-api"]  # once per charge
 
 
-def test_a_charge_keeps_the_bot_its_call_was_made_for(rig):
-    """TASK-4556: the Usage page hides a private bot's charge by this name."""
+def test_a_charge_keeps_the_bot_and_the_job_its_call_was_made_for(rig):
+    """The Usage page hides a private bot's charge by this name, and lists background work by job."""
     from llm_bawt.service.usage import utility_usage
 
-    with utility_usage.capture("robin"):
+    with utility_usage.capture("robin", "title"):
         _recorder(rig)(_response(ticks=1, rid="for-robin"))
     _recorder(rig)(_response(ticks=1, rid="for-nobody"))
 
     with rig[0].engine.connect() as conn:
-        rows = conn.execute(text("SELECT usage_json::jsonb ->> 'bot_id' FROM api_balance_ledger")).scalars().all()
-    assert sorted(rows, key=str) == [None, "robin"]
+        rows = conn.execute(text("SELECT usage_json::jsonb ->> 'bot_id', usage_json::jsonb ->> 'job'"
+                                 " FROM api_balance_ledger")).all()
+    assert sorted(map(tuple, rows), key=str) == [("robin", "title"), (None, None)]

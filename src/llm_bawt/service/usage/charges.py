@@ -3,7 +3,7 @@
 Chat turns carry their own cost. This adds the rest of a period:
 
 * ``paths``: every access path's kind of billing and the API key that pays it;
-* ``background``: background calls per access path, model and bot;
+* ``background``: background calls per access path, model, bot and job;
 * ``deleted``: charges of chats deleted since, whose bot and model went with them;
 * ``bots``: which recorded bot IDs were renamed or belong to no bot any more.
 
@@ -12,6 +12,10 @@ with a balance, whose rows name the bot they were made for, and
 ``utility_usage`` for the paths no ledger covers. Every charge is returned,
 private and deleted bots' included, so a period adds up; a call that names no
 bot has a null ``bot_id``.
+
+A ledger row names its job since TASK-4705. An older one takes the job of the
+``utility_usage`` row with the same model and token counts written as it was
+charged; a picture or video is known by its model. ``job`` is null for the rest.
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ from sqlalchemy import text
 from ...providers.account_numbers import api_key_path
 from ...providers.key_accounts import path_keys
 from .balance import SOURCE_CHAT, SOURCE_MAINTENANCE, balance_adapter_for_path
+from .spending import job_name
 
 _KINDS = {"metered": "api", "subscription": "subscription"}
 
@@ -57,25 +62,38 @@ def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
             WHERE l.turn_created_at >= :start AND l.turn_created_at < :end
               AND (l.source = :maint
                    OR l.source = :chat AND NOT EXISTS (SELECT 1 FROM turn_logs t WHERE t.id = l.turn_id))
+        ), matched AS (
+            SELECT DISTINCT ON (r.turn_id) r.turn_id, u.caller
+            FROM rows r JOIN utility_usage u
+              ON u.model = (r.facts ->> 'model') || '@' || r.access_path_key
+             AND u.input_tokens::text = r.facts ->> 'input_tokens'
+             AND u.cache_read_tokens::text = r.facts ->> 'cache_read_tokens'
+             AND u.output_tokens::text = r.facts ->> 'output_tokens'
+             AND u.created_at BETWEEN r.turn_created_at - interval '2 seconds' AND r.turn_created_at + interval '10 seconds'
+            WHERE NOT r.facts ? 'job' AND NOT u.estimated
+              AND u.created_at >= :start - interval '2 seconds' AND u.created_at < :end + interval '10 seconds'
+            ORDER BY r.turn_id, abs(extract(epoch FROM u.created_at - r.turn_created_at))
         )
         SELECT r.access_path_key AS path, r.background, r.facts ->> 'model' AS model, r.facts ->> 'bot_id' AS bot_id,
+               COALESCE(r.facts ->> 'job', r.facts ->> 'kind', m.caller,
+                        (SELECT min(kind) FROM media_models WHERE model_id = r.facts ->> 'model')) AS job,
                COALESCE(r.turn_created_at < k.since, false) AS earlier_key,
                COUNT(*) AS calls, COUNT(*) FILTER (WHERE r.cost_usd IS NULL) AS unpriced, SUM(r.cost_usd) AS cost
-        FROM rows r LEFT JOIN keys k ON k.path = r.access_path_key
-        GROUP BY 1, 2, 3, 4, 5
+        FROM rows r LEFT JOIN keys k ON k.path = r.access_path_key LEFT JOIN matched m ON m.turn_id = r.turn_id
+        GROUP BY 1, 2, 3, 4, 5, 6
     """), span).mappings().all()
     # A failed call that no provider reported usage for cost nothing that is known of.
     recorded = conn.execute(text(f"""
         WITH keys AS ({connected}), calls AS (
             SELECT NULLIF(split_part(model, '@', 2), '') AS path, NULLIF(split_part(model, '@', 1), '') AS model,
-                   bot_id, created_at, cost_usd
+                   bot_id, caller, created_at, cost_usd
             FROM utility_usage WHERE created_at >= :start AND created_at < :end
               AND NOT (cost_usd IS NULL AND estimated AND outcome <> 'ok')
         )
-        SELECT c.path, true AS background, c.model, c.bot_id, COALESCE(c.created_at < k.since, false) AS earlier_key,
+        SELECT c.path, true AS background, c.model, c.bot_id, c.caller AS job, COALESCE(c.created_at < k.since, false) AS earlier_key,
                COUNT(*) AS calls, COUNT(*) FILTER (WHERE c.cost_usd IS NULL) AS unpriced, SUM(c.cost_usd) AS cost
         FROM calls c LEFT JOIN keys k ON k.path = c.path
-        GROUP BY 1, 2, 3, 4, 5
+        GROUP BY 1, 2, 3, 4, 5, 6
     """), span).mappings().all()
 
     rows = [*ledger, *(row for row in recorded if row["path"] and balance_adapter_for_path(row["path"]) is None)]
@@ -83,6 +101,7 @@ def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
     for row in rows:
         found["background" if row["background"] else "deleted"].append({
             **{key: row[key] for key in ("path", "earlier_key", "model", "bot_id", "calls", "unpriced")},
+            "job": job_name(row["job"]),
             "cost_usd": None if row["cost"] is None else str(row["cost"])})
     asked = {row["bot_id"] for row in rows if row["bot_id"]}
     return {"paths": paths, **found, "bots": recorded_bots(conn, asked, start=start, end=end)}

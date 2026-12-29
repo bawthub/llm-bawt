@@ -84,7 +84,8 @@ def complete_utility(
     outcome: BaseException | None = None
     response: RawCompletionResponse | None = None
     model: str | None = None
-    with utility_usage.capture(bot_id) as box:
+    job = caller or request.caller or "llm_complete"
+    with utility_usage.capture(bot_id, job) as box:
         try:
             response = _complete_utility(request, timeout_seconds, box, caller, use_backup,
                                          response_schema)
@@ -106,7 +107,7 @@ def complete_utility(
                     "output_tokens": len(text_out) // 4,
                 }
                 utility_usage.record(utility_usage.build_row(
-                    caller=caller or request.caller or "llm_complete", bot_id=bot_id, model=model,
+                    caller=job, bot_id=bot_id, model=model,
                     box=box, estimate=estimate, elapsed_ms=(time.perf_counter() - start) * 1000,
                     outcome=_outcome(outcome),
                 ))
