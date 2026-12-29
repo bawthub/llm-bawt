@@ -107,8 +107,10 @@ def test_profiles_and_their_attributes(rig, caller):
     assert users & set(PEOPLE) == seen
     assert BOT in {p["entity_id"] for p in listed["profiles"] if p["entity_type"] == "bot"}
     attributes = rig.ask(caller, "/v1/profiles/attribute?key=town").json()
-    assert {a["value"] for a in attributes["attributes"]} == {*(f"{person} town" for person in seen), "bot town"}
-    assert attributes["total_count"] == len(seen) + 1
+    # A bot's attributes go into its instructions, so a non-admin gets neither the rows nor their count.
+    bots = set() if caller in PEOPLE else {"bot town"}
+    assert {a["value"] for a in attributes["attributes"]} == {f"{person} town" for person in seen} | bots
+    assert attributes["total_count"] == len(seen) + len(bots)
     for person in PEOPLE:
         status = 200 if person in seen else 404
         for path in (f"/v1/profiles/user/{person}", f"/v1/profiles/{person}", f"/v1/profiles/user/{person.upper()}"):
