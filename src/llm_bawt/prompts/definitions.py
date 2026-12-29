@@ -624,18 +624,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             ),
         },
     ),
-    "agents.page_handoff_over": PromptDefinition(
-        key="agents.page_handoff_over",
-        title="Agent Page Handoff Over",
-        category="agent_execution",
-        metadata={
-            "notes": (
-                "Sent to a bot that let the user answer a site's human check in chat "
-                "(web_browse handoff) when that is over. One line of JSON follows: "
-                "the site and how it ended. TASK-4620."
-            ),
-        },
-    ),
     "agents.room_freeze_notice": PromptDefinition(
         key="agents.room_freeze_notice",
         title="Agent In-the-Room Freeze Notice",

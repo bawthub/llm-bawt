@@ -687,13 +687,6 @@ async def test_a_picture_is_pushed_from_the_bot_and_opens_its_reply(replying, ri
 
 
 @pytest.mark.anyio
-async def test_a_question_opens_its_part_of_the_reply(replying, rig):
-    assert await notify_tools.push_question("fixture-bot", "tap", part="page-handoff") == "sent"
-    [push] = rig.web_push_bodies
-    assert push["url"] == "/chat/fixture-bot?message=reply-1&part=page-handoff" and "image" not in push
-
-
-@pytest.mark.anyio
 async def test_a_picture_from_a_bot_without_a_portrait_names_no_sender_picture(replying, rig):
     rig.portrait = None
     await push_picture()

@@ -420,10 +420,8 @@ screenshots for them or describe the page. For one page's text with no steps, `w
   after 5 minutes without a step. `signed_in=true` is the user's own browser, only when what
   they asked needs their account: one bot at a time, it ends when they touch the mouse, and
   typing there needs `x` and `y`. Not every installation has one.
-- **A check for a human** is theirs, in either browser: `handoff` with `text`, which finishes "The site
-  needs a human check to …" (`show your delivery date`). They get a notification and answer the
-  check in your card, on the live page.
-  End your turn; you are told how it ended, and the page stays open for you once it is cleared.
+- **A check for a human** is theirs: `handoff`, tell them with `<mcp>notify_user`, then `resume`.
+  In the private browser, use another site or tell them it was blocked.
 - No buying, posting, sending or changing settings unless they asked for exactly that.
 
 To test our own UI, use the Playwright tools: they have scripts, sizes and sign-in cookies.

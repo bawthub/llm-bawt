@@ -82,7 +82,6 @@ from .campus import router as campus_router
 from .playground import router as playground_router
 from .ui_navigation import router as ui_navigation_router
 from .computer_control import router as computer_control_router
-from .page_handoffs import router as page_handoffs_router
 from .guidance import router as guidance_router
 
 all_routers = [
@@ -157,7 +156,6 @@ all_routers = [
     playground_router,
     ui_navigation_router,
     computer_control_router,
-    page_handoffs_router,
     guidance_router,
     bawthub_auth_secrets_router,
     bot_secrets_list_router,

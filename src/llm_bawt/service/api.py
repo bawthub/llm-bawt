@@ -387,9 +387,6 @@ async def lifespan(app):
     # needs the shared Redis transport started above.
     from .quiesce_exit_sweep import run_quiesce_exit_sweep
     start_loop("quiesce-exit", run_quiesce_exit_sweep(service))
-    # TASK-4620: a page the user had in hand is over, so its bot carries on.
-    from .user_requests.page_handoffs import run_page_handoffs
-    start_loop("page-handoffs", run_page_handoffs(service))
     # TASK-1676: relabel waiting chat sends when a gate opens, releases or lapses.
     from .gate_change_republisher import run_gate_change_republisher
     start_loop("gate-changes", run_gate_change_republisher(service))
