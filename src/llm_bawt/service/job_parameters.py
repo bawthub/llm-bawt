@@ -199,10 +199,11 @@ JOB_SPECS: dict[str, JobSpec] = {
             parameters=lambda config: {"user_id": "system", "days": int(config.THREADS_AUTO_ARCHIVE_DAYS)},
         )),
     "playground_expiry": JobSpec(SystemJobParameters, TaskType.PLAYGROUND_EXPIRY, seed=JobSeed(5)),
-    # The operator sets agent_bot_id, who owns the one open upgrade task.
+    # Off unless turned on: it asks PyPI and GitHub, and only helps whoever upgrades the
+    # agent tools (TASK-4773). The operator sets agent_bot_id, who owns the one open upgrade task.
     "harness_version_check": JobSpec(
         HarnessVersionParameters, TaskType.HARNESS_VERSION_CHECK, seed=JobSeed(
-            1440, daily_at_utc=(13, 0),
+            1440, enabled=False, daily_at_utc=(13, 0),
             parameters=lambda _config: {"user_id": "system", "agent_bot_id": None},
         )),
     "guidance_run": JobSpec(GuidanceRunParameters, TaskType.GUIDANCE_RUN, explicit_pair=True),

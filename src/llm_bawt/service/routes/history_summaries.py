@@ -29,7 +29,7 @@ def _build_as_the_job(service, bot_id: str, *, model: str | None = None, **optio
     """A summarizer with the scheduled job's saved settings, so both pick the same sessions."""
     saved = saved_job_settings(service, bot_id)
     return build_history_summarizer(
-        service, bot_id, model=model or saved.get("model") or None, overrides=saved, **options)
+        service, bot_id, model=model, overrides=saved, **options)
 
 
 @management_router.get("/v1/history/summarize/preview", response_model=SummarizePreviewResponse, tags=["History"])

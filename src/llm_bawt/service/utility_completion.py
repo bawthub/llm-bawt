@@ -88,7 +88,7 @@ def complete_utility(
     with utility_usage.capture(bot_id, job) as box:
         try:
             response = _complete_utility(request, timeout_seconds, box, caller, use_backup,
-                                         response_schema)
+                                         response_schema, bot_id)
             model = response.model
             return response
         except BaseException as error:
@@ -116,19 +116,21 @@ def complete_utility(
 def _complete_utility(
     request: RawCompletionRequest, timeout_seconds: float | None, box: dict,
     caller: str | None = None, use_backup: bool = True, response_schema: dict | None = None,
+    bot_id: str | None = None,
 ) -> RawCompletionResponse:
     """Complete explicit input without a bot, transcript, tools or agent fallback.
 
     Ordinary utility behavior is preserved. The bounded contract additionally
     requires a transport-bounded client, disables retries, validates model budgets
-    and sanitizes failures. Model selection is the global maintenance setting
-    unless an ordinary utility caller explicitly supplies a catalog model.
+    and sanitizes failures. Model selection is the bot's own choice, else the global
+    maintenance setting, unless a caller explicitly supplies a catalog model.
     """
     from ..runtime_settings import resolve_job_model
+    from .jobs.job_model import own_choice
     from .maintenance_fallback import served_model
 
     service = get_service()
-    requested_model = request.model or resolve_job_model(service.config, "maintenance_model")
+    requested_model = request.model or own_choice(service.config, bot_id) or resolve_job_model(service.config, "maintenance_model")
     # Health rows and logs name the real caller: a 3 s dictation cleanup is
     # not recall (TASK-3285). Recall keeps its established job name.
     if timeout_seconds is None:
@@ -143,7 +145,7 @@ def _complete_utility(
         raise HTTPException(status_code=503, detail="No maintenance model configured")
     client, model_alias = service._get_background_client(
         model_override=requested_model, job=job, allow_fallback=not request.model,
-        use_backup=use_backup,
+        use_backup=use_backup, bot_id=bot_id,
     )
     if client is None or model_alias is None:
         raise HTTPException(status_code=422, detail="Configured model has no direct API client")

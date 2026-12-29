@@ -52,10 +52,18 @@ is_running() {
 # saved file whose source has the same size and whole-second mtime, so a quick
 # edit could keep running the old code. checked-hash compares the content on
 # every load instead. The last run's files go first, so a failed compile leaves
-# nothing old to load and only costs a slower start (TASK-4470).
+# nothing old to load and only costs a slower start (TASK-4470). Files that
+# can't be deleted (Python run as root by `docker exec` leaves them) must not be
+# loaded either, so this run then uses a new empty folder instead (TASK-4781).
 compile_source() {
   [[ -n "${PYTHONPYCACHEPREFIX:-}" ]] || return 0
-  rm -rf -- "${PYTHONPYCACHEPREFIX}${ROOT_DIR}/src"
+  rm -rf -- "$PYTHONPYCACHEPREFIX".run-* || true
+  if ! rm -rf -- "${PYTHONPYCACHEPREFIX}${ROOT_DIR}/src" 2>/dev/null; then
+    local fresh
+    fresh="$(mktemp -d "$PYTHONPYCACHEPREFIX.run-XXXXXX")"
+    echo "[server] WARNING: could not clear ${PYTHONPYCACHEPREFIX}${ROOT_DIR}/src (files owned by another user?); using $fresh for this start" >&2
+    export PYTHONPYCACHEPREFIX="$fresh"
+  fi
   uv run $(uv_flags) python -P -m compileall -q -j 0 --invalidation-mode checked-hash "$ROOT_DIR/src" \
     || echo "[server] Could not compile all of the source ahead of the start" >&2
 }

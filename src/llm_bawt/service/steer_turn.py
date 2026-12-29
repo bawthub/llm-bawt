@@ -180,13 +180,13 @@ async def _resolve_steer_attachments(
 
 
 def _steer_framing(
-    message: str, *, origin: str, priority: str, bot_id: str, user_id: str,
+    message: str, *, origin: str, priority: str, bot_id: str, user_id: str, spoken: bool = False,
 ) -> dict[str, str]:
     """The registry-rendered ``chat.steer`` framing fields for this steer (TASK-1300).
 
     A ``system`` steer is already final registry text and goes verbatim. A
     ``next`` steer also carries its interruption item, which the bridge replays
-    if "Interrupt now" later sweeps it.
+    if "Interrupt now" later sweeps it. ``spoken`` words came from a live call.
     """
     if origin == "system":
         return {}
@@ -194,7 +194,7 @@ def _steer_framing(
 
     item = interrupt_item(message, origin=origin, user_id=user_id)
     if priority == "next":
-        return {"framed_message": render_next(message, bot_id=bot_id), "interrupt_item": item}
+        return {"framed_message": render_next(message, bot_id=bot_id, spoken=spoken), "interrupt_item": item}
     return {"framed_message": render_now(item, bot_id=bot_id)}
 
 
@@ -208,6 +208,7 @@ async def steer_active_turn(
     control: DeliveryControlGrant | None = None,
     send_now_delivery_id: str | None = None,
     content_delivery_id: str | None = None,
+    spoken: bool = False,
 ) -> ChatSteerResponse:
     """Shared steer implementation for public chat and durable inter-bot work.
 
@@ -321,7 +322,7 @@ async def steer_active_turn(
     try:
         framing = await asyncio.to_thread(
             _steer_framing, wire_message, origin=framing_origin, priority=request.priority,
-            bot_id=bot_id, user_id=user_id,
+            bot_id=bot_id, user_id=user_id, spoken=spoken,
         )
     except SteerPromptUnavailable as exc:
         # Never sent unframed: refuse before any bridge RPC.
@@ -377,7 +378,7 @@ async def steer_active_turn(
                     outbound_message = f"{content_note}\n\n{wire_message}"
                     outbound_framing = await asyncio.to_thread(
                         _steer_framing, outbound_message, origin=framing_origin,
-                        priority=request.priority, bot_id=bot_id, user_id=user_id,
+                        priority=request.priority, bot_id=bot_id, user_id=user_id, spoken=spoken,
                     )
             result = await subscriber.send_steer(
                 session_key=session_key,

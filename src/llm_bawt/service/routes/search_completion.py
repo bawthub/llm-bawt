@@ -14,6 +14,7 @@ from ...runtime_settings import resolve_job_model
 from ...search.deep import MAX_SORT_TOKENS, SCHEMAS
 from ...search.settings import MODEL_KEY
 from ..dependencies import get_service
+from ..jobs.job_model import own_choice
 from .recall_completion import RecallCompletionRequest, RecallCompletionRunner, quiet_route
 
 MAX_REQUEST_BYTES = 400_000
@@ -31,8 +32,9 @@ class SearchCompletionRunner(RecallCompletionRunner):
     def schema(self, request: SearchCompletionRequest) -> dict:
         return SCHEMAS[request.step]
 
-    def model(self) -> str | None:
-        return resolve_job_model(get_service().config, MODEL_KEY)
+    def model(self, bot_id: str | None) -> str | None:
+        config = get_service().config
+        return None if own_choice(config, bot_id) else resolve_job_model(config, MODEL_KEY)
 
 
 router = APIRouter(route_class=quiet_route(MAX_REQUEST_BYTES))

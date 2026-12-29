@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -127,39 +128,84 @@ _LIVE = r"""async (first) => {
   const page = first.context().pages().at(-1) || first;
   const now = page.viewportSize();
   if (!now || now.width !== ask.width || now.height !== ask.height) await page.setViewportSize({ width: ask.width, height: ask.height });
+  // The browser pushes its frames here as it draws them: a screenshot takes longer than a frame of a drag lasts.
+  const key = Symbol.for('handed-feed');
+  const feed = page[key] ||= { count: 0, frame: null, played: null, playing: Promise.resolve(), moved: Promise.resolve(), failed: null, line: page.context().newCDPSession(page) };
+  if (!feed.on) {
+    feed.on = true;
+    feed.line.then(async (line) => {
+      line.on('Page.screencastFrame', ({ data, sessionId }) => {
+        feed.count += 1;
+        feed.frame = data;
+        feed.at = Date.now();
+        line.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+      });
+      line.on('Input.dragIntercepted', ({ data }) => {
+        feed.drag = data;
+        feed.moved = Promise.all([feed.moved, line.send('Input.dispatchDragEvent', { type: 'dragEnter', ...feed.spot, data }).catch(failed)]);
+      });
+      await line.send('Page.startScreencast', { format: 'jpeg', quality: 70 });
+    }).catch(() => { feed.off = true; });
+  }
   // A drag goes on at the pace of the user's hand: what arrives late is done later, never faster.
-  let played = ask.played;
   const inTime = async (did) => {
+    const { played } = feed; // when they last moved, and when that reached the page
     const due = did.type === 'down' || !played ? 0 : played.due + Math.max(0, did.t - played.t);
     const wait = Math.min(20000, due - Date.now()); // only a wrong clock asks for more
     // An event nobody waits for: the service has no setTimeout, and waitForTimeout is 30 ms late.
     if (wait > 0) await page.waitForEvent('close', { timeout: wait }).catch(() => {});
     // The page hears of moves once a frame, so being a frame late changes nothing for it.
     const late = Date.now() - due;
-    played = { t: did.t, due: late >= 0 && late <= 17 ? due : Date.now() };
+    feed.played = { t: did.t, due: late >= 0 && late <= 17 ? due : Date.now() };
   };
-  const moves = [];
-  const play = async () => {
-    for (const did of ask.events) {
-      const at = [did.x * ask.width, did.y * ask.height];
-      if (did.t !== undefined) await inTime(did);
-      if (did.type === 'move') {
-        // The browser says a move is done only at its next frame, too late for the one after it.
-        moves.push(page.mouse.move(...at).catch(() => {}));
-        continue;
+  const failed = (error) => { feed.failed ||= error; };
+  // Said to the browser itself: page.mouse asks about a drag around every move, which goes wrong when moves overlap.
+  const mouse = async (type, [x, y]) => {
+    const line = await feed.line;
+    feed.spot = { x, y };
+    const { drag } = feed; // a piece the page lets be picked up: the browser hands it over, and it is dropped here
+    if (drag && type !== 'mousePressed') {
+      await line.send('Input.dispatchDragEvent', { type: type === 'mouseMoved' ? 'dragOver' : 'drop', x, y, data: drag });
+      return;
+    }
+    await line.send('Input.dispatchMouseEvent', { type, x, y, button: feed.held || type !== 'mouseMoved' ? 'left' : 'none',
+      buttons: type === 'mousePressed' || feed.held && type === 'mouseMoved' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1 });
+  };
+  const act = async (did) => {
+    const at = [did.x * ask.width, did.y * ask.height];
+    if (did.t !== undefined) await inTime(did);
+    if (did.type === 'move') {
+      // The browser says a move is done only at its next frame, too late for the one after it.
+      feed.moved = Promise.all([feed.moved, mouse('mouseMoved', at).catch(failed)]);
+      return;
+    }
+    await feed.moved;
+    if (did.type === 'up') {
+      await mouse('mouseMoved', at).catch(failed);
+      try { await mouse('mouseReleased', at); } finally {
+        feed.held = false;
+        feed.drag = null;
+        await (await feed.line).send('Input.setInterceptDrags', { enabled: false }).catch(() => {});
+        await feed.moved; // a piece may have been picked up only now
       }
-      await Promise.all(moves.splice(0));
-      if (did.type === 'text') await page.keyboard.type(did.text);
-      else if (did.type === 'key') await page.keyboard.press(did.key);
-      else {
-        await page.mouse.move(...at);
-        if (did.type === 'down') await page.mouse.down();
-        else if (did.type === 'up') await page.mouse.up();
-        else if (did.type === 'wheel') await page.mouse.wheel(0, Math.round(did.dy * ask.height));
-      }
+    } else if (feed.failed) return;
+    else if (did.type === 'text') await page.keyboard.type(did.text);
+    else if (did.type === 'key') await page.keyboard.press(did.key);
+    else if (did.type === 'down') {
+      await mouse('mouseMoved', at);
+      await (await feed.line).send('Input.setInterceptDrags', { enabled: true });
+      feed.held = true;
+      await mouse('mousePressed', at);
+    } else if (did.type === 'wheel') {
+      await page.mouse.move(...at);
+      await page.mouse.wheel(0, Math.round(did.dy * ask.height));
     }
   };
-  const look = async () => {
+  const play = async () => {
+    // After a failure only a release is still done, until the failure is told: typing could land elsewhere.
+    for (const did of ask.events) if (!feed.failed || did.type === 'up') await act(did).catch(failed);
+  };
+  const read = async () => {
     // Where its check is: a known service's frame, or a box or slider of the page's own.
     const frames = [];
     for (const frame of page.mainFrame().childFrames()) {
@@ -185,21 +231,42 @@ _LIVE = r"""async (first) => {
       }
       return { text, own };
     });
-    const shot = await page.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 });
-    return { url: page.url(), title: await page.title(), text, picture: shot.toString('base64'), boxes: frames.length ? frames : own };
+    return { url: page.url(), title: await page.title(), text, boxes: frames.length ? frames : own };
   };
-  let seen;
-  // In the middle of a drag, looking first would hold up the user's hand; the next look shows the rest.
-  if (ask.events.length && ask.events.every((did) => did.type === 'move')) [seen] = await Promise.all([look(), play()]);
-  else {
-    await play();
-    seen = await look();
+  feed.playing = feed.playing.then(play);
+  // Moves are done in their own time, and the next looks show them: waiting would hold up the user's hand.
+  if (!ask.events.every((did) => did.type === 'move')) await feed.playing;
+  if (feed.failed) {
+    const error = feed.failed;
+    feed.failed = null;
+    throw error;
   }
-  throw new Error('SEEN ' + JSON.stringify({ ...seen, played }));
+  let facts = null;
+  if (ask.read && !ask.in_hand) facts = await read();
+  else if (ask.read) feed.reading ||= read().then((found) => { feed.facts = found; }).catch(() => {}).finally(() => { feed.reading = null; });
+  if (!facts && feed.facts) facts = feed.facts; // read since the last look
+  feed.facts = null;
+  let picture = null; // the last one still stands
+  if (ask.in_hand && feed.frame && !feed.off) {
+    // Its frames stop when nothing changes, and once in a while when something does: a screenshot, on the side, tells.
+    if (Date.now() - feed.at > 250) {
+      const { count } = feed;
+      feed.still ||= page.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 }).then((shot) => {
+        if (feed.count === count) Object.assign(feed, { count: count + 1, frame: shot.toString('base64') });
+        feed.at = Date.now();
+      }).catch(() => {}).finally(() => { feed.still = null; });
+    }
+    if (feed.count !== ask.frame) picture = feed.frame;
+  } else picture = (await page.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 })).toString('base64');
+  throw new Error('SEEN ' + JSON.stringify({ facts, picture, frame: feed.count }));
 }"""
 PAGE_SIZE = {"width": 1280, "height": 720}
 #: While the user has the page: readable on a phone without zooming.
 HANDED_SIZE = {"width": 480, "height": 800}
+#: The page is in the user's hand this long after they last did something: its pictures are the browser's own frames ...
+IN_HAND = 1.0
+#: ... and what it says is read only this often, on the side.
+READ_EVERY = 0.25
 #: The part of it that is shown in the chat, around the check: about a phone's width.
 CHECK_SIZE = {"width": 340, "height": 180}
 
@@ -264,7 +331,9 @@ class HiddenBrowser:
         self._steps: asyncio.Queue = asyncio.Queue()
         self._task = asyncio.create_task(self._serve())
         self._last: tuple[str, str] | None = None
-        self._played: dict[str, float] | None = None  # when the user last moved, and when that reached the page
+        self._seen: dict[str, Any] = {}  # the last look at a page the user has in hand
+        self._frame = 0  # the browser's own count of the frames it has pushed
+        self._read_at = self._used_at = float("-inf")
 
     @property
     def closed(self) -> bool:
@@ -344,21 +413,36 @@ class HiddenBrowser:
 
     async def live(self, events: list[dict[str, Any]]) -> dict[str, Any]:
         """Do what the user did, then look. An error never says what they typed."""
-        raw, _threw = await self._answer(_LIVE % json.dumps(HANDED_SIZE | {"events": events, "played": self._played}))
+        now = time.monotonic()
+        if events:
+            self._used_at = now
+        in_hand = now - self._used_at < IN_HAND and bool(self._seen)
+        read = not in_hand or now - self._read_at >= READ_EVERY
+        raw, _threw = await self._answer(_LIVE % json.dumps(HANDED_SIZE | {
+            "events": events, "in_hand": in_hand, "read": read, "frame": self._frame}))
         try:
             found = json.JSONDecoder().raw_decode(raw.partition("SEEN ")[2])[0]
         except ValueError:
             raise BrowseError("The page couldn't be shown.") from None
-        self._played = found["played"]
-        return {"title": found["title"], "url": found["url"], "text": tidy(found["text"]),
-                "picture": base64.b64decode(found["picture"]), "check": check_spot(found["boxes"])}
+        self._frame = found["frame"]
+        if facts := found["facts"]:
+            self._read_at = now
+            self._seen |= {"title": facts["title"], "url": facts["url"], "text": tidy(facts["text"]),
+                           "check": check_spot(facts["boxes"])}
+        if found["picture"]:
+            self._seen["picture"] = base64.b64decode(found["picture"])
+        return dict(self._seen)
 
     async def take_back(self, keep: bool) -> None:
         if not keep:
             return await self.close()
-        self._last = None  # the bot knows nothing of the page it gets back
-        await self._run("async (first) => { for (const page of first.context().pages()) "
-                        f"await page.setViewportSize({json.dumps(PAGE_SIZE)}); }}")
+        self._last, self._seen = None, {}  # the bot knows nothing of the page it gets back
+        # What failed since the last look is told once the page is tidied, without quoting what was typed.
+        await self._run("async (first) => { let failed = false; for (const page of first.context().pages()) { "
+                        "const key = Symbol.for('handed-feed'), feed = page[key]; delete page[key]; "
+                        "if (feed) { await feed.playing; await feed.moved; failed ||= !!feed.failed; await feed.line.then((line) => line.detach()).catch(() => {}); } "
+                        f"await page.setViewportSize({json.dumps(PAGE_SIZE)}); }} "
+                        "if (failed) throw new Error('The last thing the user did never reached the page.'); }")
 
     async def close(self) -> None:
         if not self._task.done():

@@ -178,12 +178,14 @@ def test_bots_list_sends_display_color_and_capabilities(monkeypatch, by_tag, exp
     monkeypatch.setattr(models, "resolve_bot_voice", lambda *_a: SimpleNamespace(voice=None, source=None))
     monkeypatch.setattr(models, "_read_slug_aliases", lambda _config: None)
     monkeypatch.setattr(models, "_read_role_capabilities", lambda _config: by_tag)
+    monkeypatch.setattr(models, "_read_portrait_versions", lambda _config: {"Sample": "abc"})
     monkeypatch.setattr(models, "bot_steer_caps", lambda *_a, **_k: [], raising=False)
 
     listed = models.list_bots().data[0]
     assert listed.color is None
     assert listed.display_color == stable_entity_color("bot", "sample")
     assert listed.capabilities == expected
+    assert listed.portrait == "abc"
 
 
 def test_colorless_user_gets_default_blue() -> None:

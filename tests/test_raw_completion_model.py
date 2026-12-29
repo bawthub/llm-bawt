@@ -22,7 +22,7 @@ def test_explicit_model_uses_direct_client_without_bot_or_history():
     assert result.model == "grok-4.3"
     assert result.content == '{"headline":"Next"}'
     service._get_background_client.assert_called_once_with(
-        model_override="grok-4.3", job="utility_completion", allow_fallback=False, use_backup=True,
+        model_override="grok-4.3", job="utility_completion", allow_fallback=False, use_backup=True, bot_id=None,
     )
     kwargs = client.query.call_args.kwargs
     assert kwargs["stream"] is False and kwargs["plaintext_output"] is True
@@ -66,7 +66,7 @@ def test_all_images_reach_configured_model_in_order(legacy):
         ))
     assert result.model == "configured-maintenance"
     service._get_background_client.assert_called_once_with(
-        model_override="configured-maintenance", job="utility_completion", allow_fallback=True, use_backup=True,
+        model_override="configured-maintenance", job="utility_completion", allow_fallback=True, use_backup=True, bot_id=None,
     )
     sent = client.query.call_args.kwargs["messages"][-1].to_api_format()
     assert sent["content"] == [
@@ -191,7 +191,7 @@ def test_no_model_uses_global_maintenance_setting_not_loaded_client():
     assert result.model == "configured-maintenance"
     setting.assert_called_once_with(service.config, "maintenance_model")
     service._get_background_client.assert_called_once_with(
-        model_override="configured-maintenance", job="utility_completion", allow_fallback=True, use_backup=True,
+        model_override="configured-maintenance", job="utility_completion", allow_fallback=True, use_backup=True, bot_id=None,
     )
     service._client_cache["loaded"].query.assert_not_called()
 

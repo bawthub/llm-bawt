@@ -28,6 +28,10 @@ BOT_TYPES_ALL = ("chat", "agent")
 AGENT_COMPACT_SIZE = "agent_compact_size"
 AGENT_COMPACT_SIZE_MIN = 100_000
 
+#: Which model does a bot's background jobs.
+JOB_MODEL_SOURCE = "job_model_source"
+JOB_MODEL_SHARED, JOB_MODEL_OWN = "shared", "own"
+
 # The four canonical ``history_scope`` values: the full cross-product of the two
 # independent carry-bits decoded by ``memory.history.scope_flags``. Anything that
 # accepts a scope (e.g. a scheduled reset's continuity override) validates
@@ -650,6 +654,18 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         help="Model used for background jobs such as summaries and titles. Needs an API key or local model.",
         legacy_keys=("MAINTENANCE_MODEL",),
         ui_widget="model",
+    ),
+    # TASK-4776: read per bot by service.jobs.job_model; a global row does nothing.
+    JOB_MODEL_SOURCE: SettingDefinition(
+        key=JOB_MODEL_SOURCE,
+        type="str",
+        default=JOB_MODEL_SHARED,
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="Background jobs use",
+        help="Which model does this bot's background jobs, such as summaries, titles and dictation cleanup: "
+             "the shared job model or the bot's own.",
+        choices=(JOB_MODEL_SHARED, JOB_MODEL_OWN),
     ),
     # summarization_model RETIRED (TASK-610): absorbed into summarization_job.model
     # (global Tier-1 dict). All consumers rerouted; had 0 DB rows. The generic

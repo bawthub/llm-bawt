@@ -16,7 +16,7 @@ background jobs do not run on subscription logins.
 
 The lookup runs lazily from :func:`runtime_settings.resolve_job_model`, so it
 covers a fresh setup and an existing install after an update with no extra
-step. A miss is cached briefly so an install with nothing usable doesn't walk
+step. ``job_model`` decides which bots' jobs this pick may serve (TASK-4773). A miss is cached briefly so an install with nothing usable doesn't walk
 the bot list on every job call.
 """
 
@@ -193,15 +193,20 @@ def find_background_model(config: Any) -> str | None:
 
     When no bot's connection can serve background jobs (every bot is on a
     subscription login, say, and an API key was added separately), fall back to
-    a usable small model on any other connection.
+    a usable small model on any other connection, unless every bot is local.
     """
-    for bot in _candidate_bots(config):
+    from .jobs.job_model import allowed_companies, find_local_model
+
+    bots = _candidate_bots(config)
+    for bot in bots:
         ref = background_ref_for_bot(config, bot)
         if ref:
             for small in small_siblings(config, ref):
                 if small == ref or _usable(config, small, "small sibling"):
                     return small
             return ref
+    if bots and all(allowed_companies(config, bot) is not None for bot in bots):
+        return find_local_model(config, bots)  # nobody here uses an online model (TASK-4773)
     for small in small_models_anywhere(config):
         if _usable(config, small, "other connection"):
             return small

@@ -48,6 +48,8 @@ class BotInfo(BaseModel):
     cli_color: str | None = None
     avatar: str | None = None
     avatar_render: str | None = None
+    portrait: str | None = Field(
+        default=None, description="Changes with the picture at /v1/profiles/bot/{slug}/portrait; null without one.")
     bot_type: BotKind = "chat"
     harness: str | None = None
     endpoint_id: int | None = None

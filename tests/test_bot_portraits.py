@@ -64,6 +64,7 @@ def test_a_portrait_is_kept_as_webp_replaced_and_removed(store):
     store.save("pixel", picture("blue", "JPEG"))
     assert store.get("pixel").sha256 != first.sha256
     assert store.exists("pixel") and not store.exists("other")
+    assert store.versions() == {"pixel": store.get("pixel").sha256[:12]}
     assert store.delete("pixel") and not store.exists("pixel")
 
 
@@ -86,12 +87,14 @@ def api(store, monkeypatch):
     monkeypatch.setattr("llm_bawt.bots.get_bot", lambda slug: slug if slug in ("pixel", "quiet") else None)
     monkeypatch.setattr(profiles, "get_service", lambda: SimpleNamespace(config=None))
     monkeypatch.setattr(profiles, "bot_is_private", lambda bot: bot == "quiet")
+    told = AsyncMock()
+    monkeypatch.setattr(profiles, "_publish_bot_profile_changed", told)
     caller = [None]
     monkeypatch.setattr(profiles, "signed_bot", lambda request: caller[0])
     app = FastAPI()
     app.include_router(profiles.router)
     client = TestClient(app)
-    client.caller = caller
+    client.caller, client.told = caller, told
     return client
 
 
@@ -111,6 +114,8 @@ def test_the_profile_page_can_set_see_and_remove_it(api):
     assert api.get(url).content == seen.content
     assert api.delete(url).json() == {"ok": True}
     assert api.get(url).status_code == 404
+    # Two saves, an undo and a removal: every open window hears of each.
+    assert [call.args[1] for call in api.told.await_args_list] == ["pixel"] * 4
 
 
 def test_what_is_not_a_picture_or_a_bot_is_refused(api, monkeypatch):

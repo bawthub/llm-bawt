@@ -58,7 +58,7 @@ class FakeStore:
         return self.blobs[asset_id], self.rows[asset_id]["mime_type"]
 
     def upload(self, raw, mime, source, owner, expires_at=None, *, filename=None, kind=None, replace_key=None,
-               private_session=None):
+               private_session=None, for_bot=None):
         assert source == "tool_generated"
         return self._add(raw, mime, filename=filename, storage_key=f"named/{replace_key}" if replace_key else None)
 

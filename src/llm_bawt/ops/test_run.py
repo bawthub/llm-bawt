@@ -582,6 +582,11 @@ class Cancelled(RuntimeError):
     outcome_known = True
 
 
+class Moved(RuntimeError):
+    """The other test host has room now, so the run stops waiting here and
+    starts over there (:mod:`test_host`)."""
+
+
 def job_finished(jobs_root, job_id: str) -> bool:
     """Whether the ops job is over for good: its worker wrote a terminal
     receipt, or the reconciler fenced it as abandoned. Its test containers are
@@ -639,6 +644,9 @@ DEFAULT_LEDGER_DIR = "/tmp/llm-bawt-test-run-admission"
 
 #: How long a unit short of memory may be passed by smaller units that fit.
 BACKFILL_SECONDS = 600.0
+
+#: How often a run whose test jobs wait here asks whether the other test host has room.
+MOVE_ASK_SECONDS = 5.0
 
 
 def _may_backfill(ahead: list, free_mb: int, now: float, headroom_mb: int = MEMORY_HEADROOM_MB) -> bool:
@@ -837,7 +845,11 @@ class AdmissionLedger:
                              "waited_s": round(self.clock() - info.get("queued_at", self.clock()))})
                 except Exception:  # reporting a wait never breaks admission
                     pass
-            sleep(poll)
+            try:
+                sleep(poll)
+            except (Stopped, Cancelled, Moved):  # it no longer waits, so it gives up its place
+                self.release(unit)
+                raise
             waited += poll
         return waited
 
@@ -982,13 +994,14 @@ class FencedApi:
     def stop(self):
         with self._cond:
             self._stopped = True
+            self._cond.notify_all()
 
     def fenced_sleep(self, seconds: float) -> None:
         """An admission wait that ends once the job is stopping, so a torn-down
         run never keeps its place in the ledger queue."""
-        if self._stopped:
-            raise Stopped("test_run is stopping")
-        time.sleep(seconds)
+        with self._cond:
+            if self._cond.wait_for(lambda: self._stopped, timeout=seconds):
+                raise Stopped("test_run is stopping")
 
     def settle(self, timeout: float = SETTLE_SECONDS) -> bool:
         with self._cond:
@@ -1255,7 +1268,7 @@ def _outcome(entry: dict) -> str:
 
 
 def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: int | None = None,
-               lock_root=None, checkpoint=None, ledger=None, prepare=None) -> str:
+               lock_root=None, checkpoint=None, ledger=None, prepare=None, room_elsewhere=None) -> str:
     """Export the commit once, then run the suite's jobs in parallel, each
     admitted by free memory/CPU. PASSED needs every job to have run to its
     completion marker, and verified cleanup; a ``warn_only`` job is reported
@@ -1264,7 +1277,12 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
 
     Another test host passes its own ``ledger`` and ``prepare(spec, commit,
     volumes)``, which puts the images and the commit there and returns the
-    spec to run (:mod:`test_host`)."""
+    spec to run (:mod:`test_host`).
+
+    ``room_elsewhere()`` says whether the other host could take this run now.
+    It is asked while the run waits for room here and no test job has ended;
+    a yes removes what the run made here and raises :class:`Moved`. A job that
+    is still running starts over there, along with the ones that wait."""
     import os
     import threading
 
@@ -1313,8 +1331,13 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
                 except Exception:
                     pass
 
+    def check_move():
+        if room_elsewhere is not None and room_elsewhere():
+            raise Moved("the other test host has room")
+
     def admission_wait(seconds):  # main-thread admission waits end on a cancel
         check_cancel()
+        check_move()
         api.fenced_sleep(seconds)
     n = names(job_id)
     created: list = []
@@ -1397,8 +1420,14 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             if job not in later:
                 threads[job["name"]].start()
         tests_ended = None
+        # A warning alone never moves a run: its tests are already running.
+        needed = {f"{job_id}:{job['name']}" for job in jobs if not job.get("warn_only")}
+        next_ask = 0.0
         while True:
             check_cancel()  # the finally below stops every thread and container
+            if not entries and needed.intersection(list(waits)) and time.monotonic() >= next_ask:
+                next_ask = time.monotonic() + MOVE_ASK_SECONDS
+                check_move()
             if later and all(admitted(job) for job in jobs if job not in later):
                 for job in later:
                     threads[job["name"]].start()

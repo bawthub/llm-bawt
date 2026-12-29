@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 
 # A ``priority=next`` message, delivered at the next tool boundary.
 NEXT_ASIDE_KEY = "chat.steer.next_aside"
+# The same for words spoken on a call: the caller hears nothing until the bot
+# answers, so it is asked to do that before more work (TASK-4754).
+NEXT_ASIDE_SPOKEN_KEY = "chat.steer.next_aside_spoken"
 
 # The replacement query after an interrupt: every interrupting message, in
 # the order sent, then the instruction to resume.
@@ -59,9 +62,9 @@ def interrupt_item(message: str, *, origin: str, user_id: str | None) -> str:
     return message
 
 
-def render_next(message: str, *, bot_id: str | None) -> str:
+def render_next(message: str, *, bot_id: str | None, spoken: bool = False) -> str:
     """The exact CLI command text for a ``priority=next`` steer."""
-    return _render(NEXT_ASIDE_KEY, bot_id, slot="message", value=message)
+    return _render(NEXT_ASIDE_SPOKEN_KEY if spoken else NEXT_ASIDE_KEY, bot_id, slot="message", value=message)
 
 
 def render_interrupt_frame(bot_id: str | None) -> str:
@@ -76,6 +79,6 @@ def render_now(item: str, *, bot_id: str | None) -> str:
 
 __all__ = [
     "INTERRUPT_REPLACEMENT_KEY",
-    "NEXT_ASIDE_KEY", "SteerPromptUnavailable", "interrupt_item", "render_interrupt_frame", "render_next",
+    "NEXT_ASIDE_KEY", "NEXT_ASIDE_SPOKEN_KEY", "SteerPromptUnavailable", "interrupt_item", "render_interrupt_frame", "render_next",
     "render_now",
 ]

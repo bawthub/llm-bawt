@@ -86,6 +86,7 @@ It also gives every scope that had `companion_memory` on the new `companion_styl
 `0064_turn_usage_summary` adds `turn_logs.usage_summary`, the few numbers usage reports read, and the trigger that fills it.
 `0065_told_replies` adds `tells_message_id` to `messages` and `forgotten_messages`: which reply a line Narrator said on a call tells.
 `0066_portrait_undo` adds `previous_image` and `previous_sha256` to `bot_portraits`: the portrait a new one replaced, for undo.
+`0067_version_check_off` changes one `scheduled_jobs` row, no schema: the daily agent tool version check goes off unless it names a bot to give the upgrade to.
 Older turns keep NULL, which reports unpack from the full record.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table

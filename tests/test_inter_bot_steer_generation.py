@@ -137,12 +137,14 @@ class _Bridge:
         self.forced: list[str] = []
 
     async def steer_active_turn(self, service, request, *, steer_request_id, author, wire_suffix,
-                                control=None, content_delivery_id=None, send_now_delivery_id=None):
+                                control=None, content_delivery_id=None, send_now_delivery_id=None,
+                                spoken=False):
         from llm_bawt.service.steer_turn import ChatSteerResponse
 
         assert control is None  # a normal row never steers under a control grant
         assert content_delivery_id == self.delivery_id
         self.send_now_id = send_now_delivery_id
+        self.spoken = spoken
         self.calls.append((request.turn_id, steer_request_id))
         if self.forced:
             raise HTTPException(status_code=409, detail=self.forced.pop(0))
@@ -282,6 +284,17 @@ def test_a_steer_racing_target_registration_is_delivered_into_that_target(monkey
     assert row.attempt_count == 1  # only the delivering claim is an attempt
     assert row.metadata["source"] == "test"
     assert row.metadata["steer_not_ready"] == {"target_turn_id": TARGET, "count": 3}
+
+
+@pytest.mark.parametrize("voice", [True, False])
+def test_words_from_a_call_steer_as_spoken(monkeypatch, voice):
+    """TASK-4754: the caller waits in silence, so the bot is asked to answer first."""
+    bridge = _Bridge()
+    dispatcher = _dispatcher(monkeypatch, bridge)
+    dispatcher.store.payload = lambda _id: {
+        "messages": [{"content": "hello"}], "user": "operator", "voice_input": voice}
+    _steer_once(dispatcher)
+    assert bridge.spoken is voice
 
 
 def test_a_send_now_steer_is_delivered_when_the_run_accepts_it(monkeypatch):

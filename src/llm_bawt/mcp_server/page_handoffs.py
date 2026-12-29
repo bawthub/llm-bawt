@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from llm_bawt.approvals import page_handoff as relay
 from llm_bawt.approvals.needs_you import card_of, reply_of
-from llm_bawt.integrations.web_browse import BrowseError, HiddenBrowser, SignedInBrowser, human_check
+from llm_bawt.integrations.web_browse import IN_HAND, BrowseError, HiddenBrowser, SignedInBrowser, human_check
 from llm_bawt.redis_clients import connect_async, redis_url
 
 from .bot_access_identity import current_turn_id
@@ -30,6 +30,7 @@ MAX_WHY = 200
 
 IDLE_LOOK = 3.0       # seconds between looks at the page while nobody watches
 WATCHED_LOOK = 0.2    # the same, while someone does
+IN_HAND_LOOK = 0.03   # the same, while they do something on it
 WATCH_LASTS = 12.0    # a window that stopped saying it watches is gone after this
 SETTLED = 3.0         # the check is gone, and stayed gone this long
 QUIET = 10.0          # the same, when the page wasn't known as a check or the user sits at that computer
@@ -104,10 +105,10 @@ class Handoff:
         """Keep the page in front of the user until it is over; how it ended."""
         now = time.monotonic()
         progress, ends = Progress(page, now), now + self.until - time.time()
-        watched, pressed, unread = 0.0, None, None
+        watched, in_hand, pressed, unread = 0.0, 0.0, None, None
         shown: tuple | None = None
         while True:
-            messages = await self._arrived(WATCHED_LOOK if now < watched else IDLE_LOOK)
+            messages = await self._arrived(IN_HAND_LOOK if now < in_hand else WATCHED_LOOK if now < watched else IDLE_LOOK)
             now = time.monotonic()
             events: list[dict[str, Any]] = []
             for message in messages:
@@ -122,6 +123,7 @@ class Handoff:
                 return relay.EXPIRED
             if events:
                 progress.acted(now)
+                in_hand = now + IN_HAND
             elif pressed and now >= watched:
                 events = [pressed | {"type": "up"}]  # the window went away with the button down
             for event in events:

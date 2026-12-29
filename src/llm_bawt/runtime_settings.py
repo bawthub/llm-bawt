@@ -598,6 +598,24 @@ def cleanup_orphaned_bot_data(config: Config, dry_run: bool = True,
             "journal": str(journal) if outcomes else None}
 
 
+#: Settings BawtHub fills by itself while they are empty, so a stored value alone
+#: doesn't say whether the user chose it (TASK-4773).
+AUTO_FILLED_KEYS = frozenset({"maintenance_model"})
+
+
+def chosen_key(key: str) -> str:
+    """The setting that says the user chose ``key``'s value: true, or not."""
+    return f"{key}.chosen"
+
+
+class AutoPick(str):
+    """A job model nobody is known to have chosen: ``job_model`` limits whose chats it gets.
+
+    It travels with the model's ref, so a setting saved while a job runs can't change
+    what is known about the model that job already holds.
+    """
+
+
 class RuntimeSettingsStore(DatabaseStore):
     """Low-level DB access for runtime settings."""
 
@@ -665,9 +683,14 @@ class RuntimeSettingsStore(DatabaseStore):
         self.set_values([(scope_type, scope_id, key, value)])
 
     def set_values(self, writes: list[tuple[str, str, str, Any]]) -> None:
-        """Upsert several settings in one transaction: all are stored or none (TASK-2204)."""
+        """Upsert several settings in one transaction: all are stored or none (TASK-2204).
+
+        Saving a setting BawtHub otherwise fills by itself records that it was chosen.
+        """
         if self.engine is None:
             raise RuntimeError("Runtime settings DB unavailable")
+        writes = [*writes, *((scope_type, scope_id, chosen_key(key), bool(value))
+                             for scope_type, scope_id, key, value in writes if key in AUTO_FILLED_KEYS)]
         encoded = [
             (scope_type, scope_id, key, json.dumps(value, ensure_ascii=False))
             for scope_type, scope_id, key, value in writes
@@ -735,6 +758,8 @@ class RuntimeSettingsStore(DatabaseStore):
             query = query.with_for_update()
         with Session(self.engine) as session:
             row = session.exec(query).first()
+            if key in AUTO_FILLED_KEYS and (row is None or row.value_json in ("null", '""', "")):
+                self._forget_choice(session, scope_type, scope_id, key)
             if row is not None:
                 try:
                     current = json.loads(row.value_json) if row.value_json else None
@@ -771,8 +796,18 @@ class RuntimeSettingsStore(DatabaseStore):
             if not row:
                 return False
             session.delete(row)
+            if key in AUTO_FILLED_KEYS:
+                self._forget_choice(session, scope_type, scope_id, key)
             session.commit()
             return True
+
+    @staticmethod
+    def _forget_choice(session: Session, scope_type: str, scope_id: str, key: str) -> None:
+        chosen = session.exec(select(RuntimeSetting).where(
+            RuntimeSetting.scope_type == scope_type, RuntimeSetting.scope_id == scope_id,
+            RuntimeSetting.key == chosen_key(key))).first()
+        if chosen is not None:
+            session.delete(chosen)
 
 
 class RuntimeSettingsResolver:
@@ -846,6 +881,14 @@ class RuntimeSettingsResolver:
         return configured_default(self.config, key)
 
 
+def uses_own_job_model(store: "RuntimeSettingsStore", bot_id: str | None) -> bool:
+    """Whether the user set this bot's background jobs to run on the bot's own model (TASK-4776)."""
+    from .setting_definitions import JOB_MODEL_OWN, JOB_MODEL_SOURCE
+
+    slug = (bot_id or "").strip().lower()
+    return bool(slug) and store.get_value("bot", slug, JOB_MODEL_SOURCE) == JOB_MODEL_OWN
+
+
 def resolve_job_model(config: Config, key: str) -> str | None:
     """Resolve a background-job model alias from the GLOBAL runtime setting.
 
@@ -860,12 +903,33 @@ def resolve_job_model(config: Config, key: str) -> str | None:
     Returns the alias string, or ``None`` (empty string normalized to None) so
     an unset key falls through a caller's ``or`` cascade.
     """
+    if key in AUTO_FILLED_KEYS:
+        return _resolve_auto_filled(config, key)
     from .runtime_setting_resolution import resolve_global_runtime_setting
 
-    value = resolve_global_runtime_setting(config, key)
-    if not value and key == "maintenance_model":
-        # TASK-3161: an unset default job model is filled from the first bot
-        # whose model background jobs can serve (API key or no auth).
-        from .service.maintenance_default import ensure_default_maintenance_model
-        value = ensure_default_maintenance_model(config)
-    return value or None
+    return resolve_global_runtime_setting(config, key) or None
+
+
+def _resolve_auto_filled(config: Config, key: str) -> str | None:
+    """The default job model, as an ``AutoPick`` unless the user chose it.
+
+    An unset one is filled from the first bot whose model background jobs can
+    serve (API key or no auth, TASK-3161).
+    """
+    from .service.maintenance_default import ensure_default_maintenance_model
+
+    def stored() -> str | None:
+        # One read, so the model and whether it was chosen belong together.
+        rows = RuntimeSettingsStore(config).get_scope_settings("global", "*")
+        value = usable_value(key, rows.get(key))
+        if value:
+            return value if rows.get(chosen_key(key)) is True else AutoPick(value)
+        default = configured_default(config, key)[0]
+        return AutoPick(default) if default else None
+
+    held = stored()
+    if held:
+        return held
+    filled = ensure_default_maintenance_model(config)
+    # Read again: someone may have chosen one meanwhile, or the fill wasn't saved.
+    return (stored() or AutoPick(filled)) if filled else None

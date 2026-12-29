@@ -91,6 +91,63 @@ def test_a_host_that_is_off_or_full_is_skipped(hosts, why):
     assert receipt["test_host_skipped"]["reason"] == {"off": "not answering", "queued": "full"}[why]
 
 
+@pytest.fixture
+def short_here(hosts, monkeypatch):
+    """The spare host is full, and this one's memory is what ``state["free"]()`` says."""
+    ledger = test_run.AdmissionLedger(hosts["lock_root"] / "host-spare", jobs_root=hosts["lock_root"].parent)
+    for job in ("o", "q"):
+        ledger._locked(lambda s, job=job: s["units"].update({f"{job}:x": {
+            "job": job, "mb": 1, "cpus": 1, "ticket": 1, "granted": False, "seen": ledger.clock()}}))
+    # From another thread: memory is read while the ledger is locked. Both leave: one
+    # that stayed would hold its place ahead of the moved run until it went stale.
+    hosts["free_spare"] = lambda: threading.Thread(
+        target=lambda: [ledger.release_job(job) for job in ("q", "o")]).start()
+    hosts["here"] = test_run.AdmissionLedger(hosts["lock_root"], jobs_root=hosts["lock_root"].parent)
+    monkeypatch.setattr(test_run, "host_memory_available_mb", lambda: hosts["free"]())
+    monkeypatch.setattr(test_run, "MOVE_ASK_SECONDS", 0)
+    real = test_run.FencedApi.fenced_sleep
+    monkeypatch.setattr(test_run.FencedApi, "fenced_sleep", lambda self, _s: real(self, 0.01))
+    return hosts
+
+
+@pytest.mark.parametrize("stage", ["export", "tests"])
+def test_a_run_waiting_here_moves_once_the_host_has_room(short_here, stage):
+    local, remote, asked = _ok(), _ok(), []
+
+    def free():
+        if stage == "tests" and not local.created:
+            return 1 << 20  # Room for the export, then none for its tests.
+        asked.append(1)
+        if len(asked) == 5:
+            short_here["free_spare"]()
+        return 0
+    short_here["free"] = free
+    summary, receipt = short_here["go"](local, remote)
+    assert summary.endswith("ran on spare") and receipt["test_run"]["verdict"] == "PASSED"
+    assert receipt["test_host_moved"] == {"name": "spare", "was": "full"} and "test_host_skipped" not in receipt
+    assert set(local.created) <= local.removed and len(local.created) == (stage == "tests")
+    assert short_here["here"].units() == {}  # It no longer holds a place in the queue here.
+
+
+@pytest.mark.parametrize("exits", [{}, {"job-unit": 2}])
+def test_a_run_with_a_finished_test_stays_here(short_here, exits):
+    local, remote = FakeAPI(exits, outputs={"job-unit": b"assert 1 == 2\n"} if exits else None), _ok()
+    done = []
+
+    def free():
+        roles = [b["Labels"][test_run.RUN_LABEL] for b in local.created.values()]
+        if "job-unit" not in roles:
+            return 6144 + test_run.MEMORY_HEADROOM_MB  # Only the job without a database fits.
+        done.append(1)
+        if len(done) == 20:
+            short_here["free_spare"]()
+        return 1 << 20 if len(done) > 60 else 0
+    short_here["free"] = free
+    result, receipt = short_here["go"](local, remote)
+    assert not remote.created and "test_host_moved" not in receipt
+    assert receipt["test_run"]["verdict"] == ("FAILED" if exits else "PASSED")
+
+
 def test_a_real_test_failure_there_is_the_answer(hosts):
     local = _ok()
     error, receipt = hosts["go"](local, FakeAPI({"job-unit": 2}, outputs={"job-unit": b"assert 1 == 2\n"}))

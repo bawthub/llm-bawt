@@ -60,14 +60,15 @@ def compaction_window(
     return CompactionWindow(threshold=threshold, target=target)
 
 
-def compaction_model_configured(config: Any) -> bool:
-    """Whether a summarization model is set (the job's own model, else maintenance_model)."""
+def compaction_model_configured(config: Any, bot_id: str) -> bool:
+    """Whether a summarization model is set (the bot's own choice, the job's model, else maintenance_model)."""
     try:
         if (config.resolve_summarization_job() or {}).get("model"):
             return True
-        from ..runtime_settings import resolve_job_model
+        from ..runtime_settings import RuntimeSettingsStore, resolve_job_model, uses_own_job_model
 
-        return bool(resolve_job_model(config, "maintenance_model"))
+        return uses_own_job_model(RuntimeSettingsStore(config), bot_id) or bool(
+            resolve_job_model(config, "maintenance_model"))
     except Exception as e:  # noqa: BLE001 - unknown means no compaction, never a failed turn
         logger.debug("Compaction model lookup failed: %s", e)
         return False
@@ -86,7 +87,7 @@ def bot_compacts(config: Any, bot: Any, setting: Callable[[str], Any]) -> bool:
     except Exception as e:  # noqa: BLE001 - unknown means the job keeps every thread
         logger.debug("Compaction budget lookup failed: %s", e)
         return False
-    return compaction_model_configured(config)
+    return compaction_model_configured(config, bot.slug)
 
 
 def live_thread_ids(engine: Any, bot_id: str) -> set[str]:

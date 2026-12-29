@@ -72,7 +72,8 @@ def build_history_summarizer(
 
     ``job`` names the health row model failures are recorded under. ``model`` is
     a caller-named model, which never switches to the backup. ``overrides`` is a
-    scheduled job's own settings. ``writes=False`` is a dry run: no model is
+    scheduled job's own settings; a model saved there gives way to the bot's own
+    choice (TASK-4776). ``writes=False`` is a dry run: no model is
     resolved unless the trigger depends on it. ``selects_sessions=False`` is for
     callers that name the thread to summarize, so no trigger or live-thread
     exclusion applies. ``template_on_outage`` is for a caller that needs a
@@ -88,6 +89,7 @@ def build_history_summarizer(
     )
     from ..memory.summarization_batch import summarize_sessions_with_client
     from ..runtime_settings import RuntimeSettingsResolver, resolve_job_model
+    from .jobs.job_model import own_choice
 
     config = service.config
     params = {**config.resolve_summarization_job(),
@@ -98,7 +100,10 @@ def build_history_summarizer(
     model_sets_trigger = selects_sessions and trigger_tokens <= 0
 
     client = model_alias = None
-    requested_model = (model or params.get("model")
+    own = own_choice(config, bot_id)
+    if not own:
+        model = model or (overrides or {}).get("model")
+    requested_model = (model or own or params.get("model")
                        or resolve_job_model(config, "maintenance_model"))
     if writes or model_sets_trigger:
         client, model_alias = service._get_background_client(

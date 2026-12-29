@@ -138,6 +138,11 @@ class MediaAssetStore:
     # Insert
     # ------------------------------------------------------------------
 
+    def _own_job_model(self, bot_id: str | None) -> bool:
+        from ..runtime_settings import RuntimeSettingsStore, uses_own_job_model
+
+        return bool(bot_id) and uses_own_job_model(RuntimeSettingsStore.on_engine(self.engine), bot_id)
+
     @store_errors("save the file")
     def insert(
         self,
@@ -156,6 +161,7 @@ class MediaAssetStore:
         filename: str | None = None,
         storage_key: str | None = None,
         private_bot_id: str | None = None,
+        for_bot: str | None = None,
     ) -> dict[str, Any]:
         """Insert a new media asset row.
 
@@ -164,6 +170,8 @@ class MediaAssetStore:
         display name, kept for ``Content-Disposition`` and UI chips.
         ``private_bot_id`` marks a picture a private bot made: never listed
         in the library, never captioned, and out of other bots' reach.
+        ``for_bot`` is the bot that sees it; the shared job model writes captions,
+        so a bot whose jobs run on its own model gets none (TASK-4776).
 
         Returns the inserted row as a dict. If a row with the same
         ``sha256`` already exists, returns that existing row instead
@@ -216,7 +224,7 @@ class MediaAssetStore:
             "expires_at": expires_at,
             # TASK-3611: new images queue for a caption (media.captioner).
             "caption_status": ("pending" if kind == "image" and source != "tts_response"
-                               and not private_bot_id
+                               and not private_bot_id and not self._own_job_model(for_bot)
                                and not (storage_key or "").startswith(PRIVATE_PREFIX) else None),
             "private_bot_id": private_bot_id,
         }

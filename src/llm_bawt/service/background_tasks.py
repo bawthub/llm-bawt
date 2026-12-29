@@ -105,7 +105,7 @@ class BackgroundTasksMixin:
         use_heuristic_fallback = bool(task.payload.get("use_heuristic_fallback", True))
         max_tokens_per_chunk = int(task.payload.get("max_tokens_per_chunk", 4000))
         setup = build_history_summarizer(
-            self, bot_id, model=task.payload.get("model"), overrides=task.payload,
+            self, bot_id, overrides=task.payload,
             heuristic_fallback=use_heuristic_fallback,
         )
         summarizer, client = setup.summarizer, setup.client

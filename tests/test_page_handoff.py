@@ -360,7 +360,8 @@ def test_the_hidden_page_gets_the_users_input_and_its_size_back(monkeypatch):
 
     async def scenario():
         browser = object.__new__(HiddenBrowser)
-        browser._last, browser._played = ("x", "y"), None
+        browser._last, browser._seen, browser._frame = ("x", "y"), {}, 0
+        browser._read_at = browser._used_at = float("-inf")
 
         async def run(code):
             ran.append(code)
@@ -368,7 +369,7 @@ def test_the_hidden_page_gets_the_users_input_and_its_size_back(monkeypatch):
                 return "### Result", False
             if len(ran) > 1:
                 return "### Error\nError: keyboard.type: hunter2", True
-            seen = CHECK | {"played": {"t": 5, "due": 1000}, "boxes": [], "picture": base64.b64encode(b"jpg").decode()}
+            seen = {"facts": CHECK | {"boxes": []}, "frame": 3, "picture": base64.b64encode(b"jpg").decode()}
             return "### Error\nError: SEEN " + json.dumps(seen) + "\n    at eval", True
 
         browser._answer = run
@@ -376,10 +377,48 @@ def test_the_hidden_page_gets_the_users_input_and_its_size_back(monkeypatch):
         with pytest.raises(BrowseError) as error:
             await browser.live([{"type": "text", "text": "hunter2"}])
         assert "hunter2" not in str(error.value)
-        assert '"played": null' in ran[0] and '"played": {"t": 5, "due": 1000}' in ran[1]  # a drag's pace goes on
         await browser.take_back(keep=True)
         assert '{"width": 1280, "height": 720}' in ran[-1] and browser._last is None
     asyncio.run(scenario())
+
+
+def test_a_page_in_the_users_hand_shows_the_browsers_own_frames(monkeypatch):
+    now, asked, answers = [100.0], [], []
+    monkeypatch.setattr(browsing.time, "monotonic", lambda: now[0])
+    move = [{"type": "move", "x": 0.5, "y": 0.5, "t": 5}]
+
+    def answer(facts, picture, frame):
+        answers.append({"facts": facts and facts | {"boxes": []}, "frame": frame,
+                        "picture": picture and base64.b64encode(picture).decode()})
+
+    async def scenario():
+        browser = object.__new__(HiddenBrowser)
+        browser._last, browser._seen, browser._frame = None, {}, 0
+        browser._read_at = browser._used_at = float("-inf")
+
+        async def run(code):
+            ask = json.JSONDecoder().raw_decode(code[code.index('{"width": 480'):])[0]
+            asked.append((ask["in_hand"], ask["read"], ask["frame"]))
+            return "### Error\nError: SEEN " + json.dumps(answers.pop(0)), True
+
+        browser._answer = run
+        answer(CHECK, b"whole", 1)
+        assert (await browser.live([]))["picture"] == b"whole"
+        now[0] += 5
+        answer(None, b"frame", 2)
+        assert (await browser.live(move))["picture"] == b"frame"
+        now[0] += 0.03
+        answer(SHOP, None, 2)  # nothing new to see, but its words were read on the side
+        look = await browser.live([])
+        assert (look["picture"], look["title"]) == (b"frame", "Shop")
+        now[0] += 0.03
+        answer(None, b"next", 3)
+        assert (await browser.live([]))["title"] == "Shop"
+        now[0] += 2
+        answer(CHECK, b"whole", 3)
+        await browser.live([])
+    asyncio.run(scenario())
+    assert asked == [(False, True, 0), (True, True, 1), (True, True, 2), (True, False, 2), (False, True, 3)]
 
 
 def test_the_users_own_browser_stays_on_one_connection(monkeypatch):

@@ -73,6 +73,12 @@ class BotPortraitStore:
             return conn.execute(text("SELECT 1 FROM bot_portraits WHERE bot_id = :bot"),
                                 {"bot": bot_id}).first() is not None
 
+    def versions(self) -> dict[str, str]:
+        """Every bot that has a portrait, with a short tag that changes with the picture."""
+        with self.engine.connect() as conn:
+            return {row.bot_id: row.sha256[:12]
+                    for row in conn.execute(text("SELECT bot_id, sha256 FROM bot_portraits"))}
+
     def saved_at(self, bot_id: str) -> float | None:
         """When the current portrait was saved (Unix seconds); None without one."""
         with self.engine.connect() as conn:

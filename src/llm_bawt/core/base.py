@@ -312,7 +312,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             return None
         if window is None:
             return None
-        if not compaction_model_configured(self.config):
+        if not compaction_model_configured(self.config, self.bot_id):
             if not getattr(self, "_compaction_unavailable_logged", False):
                 self._compaction_unavailable_logged = True
                 logger.info(

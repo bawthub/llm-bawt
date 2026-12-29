@@ -30,6 +30,7 @@ from ...stt_cleanup import (
     resolve_cleanup_prompt,
 )
 from ..dependencies import get_service
+from ..jobs.job_model import own_choice
 from ..schemas import RawCompletionRequest
 from ..utility_completion import PRIMARY_DOWN_DETAIL, complete_utility
 
@@ -62,7 +63,7 @@ def _clean(request: TranscriptCleanupRequest, model: str | None, use_backup: boo
         RawCompletionRequest(
             prompt=prompt,
             system=resolve_cleanup_prompt(),
-            model=model,
+            model=None if own_choice(get_service().config, request.usage_bot_id) else model,
             max_tokens=min(800, len(request.text) // 2 + 64),
             temperature=0.0,
         ),

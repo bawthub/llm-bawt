@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from ..dependencies import attribute_to_response, get_profile_manager, get_service
@@ -17,7 +17,7 @@ from ...sessions.private_attachments import bot_is_private
 from ..profile_summary import regenerate_summary
 from .bot_visibility import current_view
 from .service_auth import NO_STORE, LimitedTo, require_service_token
-from .settings import signed_bot
+from .settings import _publish_bot_profile_changed, signed_bot
 from .uploads import MAX_RAW_UPLOAD_BYTES, decode_data_url
 from ..schemas import (
     ProfileAttributeUpdateRequest,
@@ -340,7 +340,7 @@ def get_bot_portrait(slug: str, request: Request):
 
 
 @router.put("/v1/profiles/bot/{slug}/portrait", tags=["Profiles"])
-def put_bot_portrait(slug: str, body: PortraitUpload, request: Request):
+def put_bot_portrait(slug: str, body: PortraitUpload, request: Request, after: BackgroundTasks):
     """Set or replace the portrait."""
     from ...media.bot_portraits import portrait_store
 
@@ -353,25 +353,31 @@ def put_bot_portrait(slug: str, body: PortraitUpload, request: Request):
     except ValueError as e:
         raise HTTPException(status_code=415, detail="That file isn't a picture we can read. "
                                                     "Use a JPEG, PNG, GIF or WebP.") from e
+    after.add_task(_publish_bot_profile_changed, get_service(), bot_id)
     return {"ok": True}
 
 
 @router.post("/v1/profiles/bot/{slug}/portrait/undo", tags=["Profiles"])
-def undo_bot_portrait(slug: str, request: Request):
+def undo_bot_portrait(slug: str, request: Request, after: BackgroundTasks):
     """Put back the portrait the current one replaced. A second undo returns to the newer one."""
     from ...media.bot_portraits import portrait_store
 
-    if not portrait_store(get_service().config).undo(_portrait_bot(slug, request)):
+    bot_id = _portrait_bot(slug, request)
+    if not portrait_store(get_service().config).undo(bot_id):
         raise HTTPException(status_code=409, detail="There is no earlier portrait to go back to")
+    after.add_task(_publish_bot_profile_changed, get_service(), bot_id)
     return {"ok": True}
 
 
 @router.delete("/v1/profiles/bot/{slug}/portrait", tags=["Profiles"])
-def delete_bot_portrait(slug: str, request: Request):
+def delete_bot_portrait(slug: str, request: Request, after: BackgroundTasks):
     """Remove the portrait; the bot can't send selfies any more."""
     from ...media.bot_portraits import portrait_store
 
-    return {"ok": portrait_store(get_service().config).delete(_portrait_bot(slug, request))}
+    bot_id = _portrait_bot(slug, request)
+    removed = portrait_store(get_service().config).delete(bot_id)
+    after.add_task(_publish_bot_profile_changed, get_service(), bot_id)
+    return {"ok": removed}
 
 
 @router.patch("/v1/profiles/attribute/{attribute_id}", response_model=UserProfileAttribute, tags=["Profiles"])

@@ -591,8 +591,7 @@ class JobScheduler:
 
         job_config = job_config or {}
         summarizer = build_history_summarizer(
-            self.task_processor, bot_id, model=job_config.get("model"),
-            overrides=job_config, writes=False,
+            self.task_processor, bot_id, overrides=job_config, writes=False,
         ).summarizer
         count = len(summarizer.preview_summarizable_sessions())
         return count > 0, count
@@ -603,9 +602,10 @@ class JobScheduler:
             return False
         from ..memory.summarization import has_replaceable_summaries
         from ..runtime_settings import resolve_job_model
+        from .jobs.job_model import own_choice
 
         config = self.task_processor.config
-        if not (job_config.get("model") or config.resolve_summarization_job().get("model")
+        if not (own_choice(config, bot_id) or job_config.get("model") or config.resolve_summarization_job().get("model")
                 or resolve_job_model(config, "maintenance_model")):
             return False  # no model to replace them with
         with self.engine.connect() as conn:

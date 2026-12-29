@@ -41,7 +41,7 @@ async def store_picture(store: MediaStore, raw: bytes, mime: str, *, source: str
     private = bool(bot_id) and await asyncio.to_thread(bot_is_private, bot_id)
     return await asyncio.to_thread(
         store.upload, raw_bytes=raw, original_mime=mime, source=source, owner_user_id=owner,
-        private_bot_id=bot_id if private else None, private_session=private_session)
+        private_bot_id=bot_id if private else None, private_session=private_session, for_bot=bot_id)
 
 
 async def keep_picture(jpeg: bytes, bot_id: str, user_id: str,

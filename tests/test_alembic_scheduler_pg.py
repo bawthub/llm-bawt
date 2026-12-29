@@ -183,3 +183,15 @@ def test_a_profile_job_an_older_release_brought_back_goes_at_the_next_start(fres
     kept = {job_type for job_type, in _rows(fresh, "SELECT job_type::text FROM scheduled_jobs")}
     assert "PROFILE_MAINTENANCE" not in kept and {"MEDIA_GC", "HISTORY_SUMMARIZATION"} <= kept
     assert _rows(fresh, "SELECT id FROM job_runs") == [("upkeep-run",)]
+
+
+def test_the_version_check_goes_off_unless_someone_set_it_up(existing):
+    with existing.begin() as conn:
+        for job_id, config in (("unset", '{"user_id": "system", "agent_bot_id": null}'), ("bare", ""),
+                               ("setup", '{"user_id": "system", "agent_bot_id": "helper"}')):
+            conn.exec_driver_sql(
+                "INSERT INTO scheduled_jobs (id, job_type, bot_id, enabled, interval_minutes, config_json)"
+                f" VALUES ('{job_id}', 'HARNESS_VERSION_CHECK', '{job_id}', true, 1440, '{config}')")
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    assert _rows(existing, "SELECT id, enabled FROM scheduled_jobs ORDER BY id") == [
+        ("bare", False), ("setup", True), ("unset", False)]

@@ -551,6 +551,9 @@ class InstanceManagerMixin:
         A settings-resolved model that can't be served at all (deleted from
         the catalog, no client) also goes to the backup, and the
         ``maintenance_model`` health row says so until it serves again (TASK-3470).
+
+        A job model BawtHub picked itself goes through ``job_model``, which keeps a
+        local or private bot's chats from reaching a new company (TASK-4773).
         """
         from .health.maintenance import (
             UNAVAILABLE, MonitoredClient, maintenance_health, record_unconfigured,
@@ -560,6 +563,13 @@ class InstanceManagerMixin:
         if not preferred:
             record_unconfigured(job, "maintenance_model", fallback=heuristic_fallback)
             return None, None
+        if allow_fallback or model_override is None:
+            from .jobs.job_model import job_model
+
+            picked = job_model(self.config, preferred, bot_id)
+            if picked.ref is None:
+                return None, None  # job_model put the reason on its health row
+            preferred, allow_fallback = picked.ref, allow_fallback and not picked.guarded
         client, model_alias, model_def = self._resolve_background_endpoint(preferred)
         provider, credential = self._background_credential_labels(model_alias, model_def)
         if client is None and allow_fallback and use_backup:
