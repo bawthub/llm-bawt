@@ -73,19 +73,44 @@ def test_every_route_needs_the_service_bearer(env):
         assert env.client.post(f"{URL}/{path}", json={}, headers={"Authorization": "Bearer no"}).status_code == 401
 
 
+def test_the_bots_setting_says_what_narrator_may_answer(env):
+    switch_on(env)
+    env.memory.add_message("user", "Morning!")
+    said = {}
+    for choice in ("wait", "answer"):
+        if choice != "wait":  # the default
+            RuntimeSettingsStore(env.config).set_value("bot", BOT, live_voice.ANSWERS_KEY, choice)
+        said[choice] = env.client.post(f"{URL}/start", json=WHO).json()["instructions"]
+        assert "{" not in said[choice]
+    assert "you never answer a question yourself" in said["wait"]
+    assert "you never answer a question yourself" not in said["answer"]
+    assert "Rowan has written, give it yourself" in said["answer"]
+
+
+def test_only_narrators_own_lines_are_in_its_own_role(env):
+    switch_on(env)
+    env.memory.add_message("assistant", "Booked for nine.", author_entity_type="bot", author_entity_id=BOT)
+    env.client.post(f"{URL}/lines", json=line("assistant", "Rowan booked it."))
+    history = env.client.post(f"{URL}/start", json=WHO).json()["history"]
+    assert [(m["role"], m["content"]) for m in history[:2]] == [
+        ("user", "[Rowan wrote in the chat] Booked for nine."), ("assistant", "Rowan booked it.")]
+
+
 def test_start_gives_the_bot_and_only_the_callers_own_chat(env):
     switch_on(env)
     env.memory.add_message("user", "When is my train?", author_entity_type="user", author_entity_id=USER)
     env.memory.add_message("user", "Build finished", author_entity_type="bot", author_entity_id="other")
+    env.memory.add_message("assistant", "At eight. " + "x" * 900, author_entity_type="bot", author_entity_id=BOT)
     env.memory.add_message("assistant", "At nine. " + "x" * 900, author_entity_type="bot", author_entity_id=BOT)
     info = env.client.post(f"{URL}/start", json=WHO).json()
     assert info["model"] == "gpt-live-1.2"
-    assert "You are Rowan" in info["instructions"] and "You love trains." in info["instructions"]
+    assert "You are Narrator" in info["instructions"] and "You love trains." not in info["instructions"]
     # The last one keeps the voice from finishing the clipped line (TASK-4326).
-    assert [m["role"] for m in info["history"]] == ["user", "assistant", "developer"]
+    assert [m["role"] for m in info["history"]] == ["user", "user", "user", "developer"]
     assert info["history"][0]["content"] == "When is my train?"
-    assert len(info["history"][1]["content"]) <= live_voice.HISTORY_LINE_CHARS + 1
-    assert "before this call" in info["history"][2]["content"]
+    assert info["history"][1]["content"].endswith("x…")
+    assert info["history"][2]["content"].endswith("x" * 900)  # the latest can be read back in full
+    assert "before this call" in info["history"][3]["content"]
 
 
 def test_the_bots_own_voice_is_used_and_marin_otherwise(env):
@@ -113,7 +138,7 @@ def test_an_unanswered_message_is_left_to_the_bot(env):
     env.memory.add_message("assistant", "Morning.", author_entity_type="bot", author_entity_id=BOT)
     env.memory.add_message("user", "Book my train", author_entity_type="user", author_entity_id=USER)
     info = env.client.post(f"{URL}/start", json=WHO).json()
-    assert [m["content"] for m in info["history"][:-1]] == ["Morning!", "Morning."]
+    assert [m["content"] for m in info["history"][:-1]] == ["Morning!", "[Rowan wrote in the chat] Morning."]
     assert "Book my train" not in str(info)
 
 
@@ -180,7 +205,7 @@ def test_an_agent_hears_the_call_lines_since_its_last_reply(env):
     thread = env.memory.get_short_term_manager().get_or_create_active_session()
     said = notice()
     assert said.startswith("do that one\n\n")
-    assert "User: Which is faster?\nLive voice: The nine o'clock." in said
+    assert "User: Which is faster?\nNarrator: The nine o'clock." in said
     env.memory.add_message("assistant", "Booked.", author_entity_type="bot", author_entity_id=BOT)
     assert notice() == "do that one"
 

@@ -1,10 +1,12 @@
-"""Calls answered by a live speech model, with the bot doing the work (TASK-4246).
+"""Calls Narrator speaks on: a live speech model, with the bot doing the work (TASK-4246).
 
 A bot whose ``live_voice_model`` runtime setting names a model is answered on
-calls by that model, in the voice ``live_voice_name`` names: it talks, and hands
-anything it can't answer to the bot as an ordinary turn. The voice backend runs
-the call; this module gives it what to say it is and keeps the lines the live
-voice spoke itself. The time is charged in ``service/usage/live_voice.py``.
+calls by that model, in the voice ``live_voice_name`` names. It is Narrator, not
+the bot (TASK-4696): it hands what the user asks to the bot as an ordinary turn
+and tells them the short version of the reply. ``live_voice_answers`` says whether
+it may answer what the chat already says. The voice backend runs the call; this
+module gives it what to say it is and keeps the lines it spoke. The time is
+charged in ``service/usage/live_voice.py``.
 
 Such a line is stored as an ordinary message with an id starting ``lv-``, which
 is how :func:`add_call_lines` finds what an agent's own transcript never saw.
@@ -18,6 +20,7 @@ from typing import Any
 from sqlalchemy import text
 
 from ..memory.cut_off_text import as_model_reads
+from ..memory.speaker_attribution import live_voice_speaker
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 
@@ -25,14 +28,17 @@ log = logging.getLogger(__name__)
 
 SETTING_KEY = "live_voice_model"
 VOICE_KEY = "live_voice_name"
+ANSWERS_KEY = "live_voice_answers"
 INSTRUCTIONS_KEY = "chat.live_voice"
+ANSWERING_KEYS = {"wait": "chat.live_voice_waits", "answer": "chat.live_voice_answers"}
 CALL_STARTS_KEY = "chat.live_voice_call_starts"
 NOTICE_KEY = "agents.live_voice_notice"
 LINE_ID = r"^lv-[0-9a-f]{32}$"
 
 HISTORY_LINES = 20
 HISTORY_LINE_CHARS = 600
-PERSONALITY_CHARS = 3000
+# The bot's latest reply is what the user asks to hear again, word for word.
+LAST_REPLY_CHARS = 4000
 NOTICE_LINES = 40
 # A line can arrive a moment before the message it follows is saved.
 ASKED_WAIT_SEC = 3.0
@@ -60,10 +66,25 @@ def _field(row: Any, name: str) -> Any:
     return row.get(name) if isinstance(row, dict) else getattr(row, name, None)
 
 
-def recent_lines(rows: list[Any]) -> list[dict[str, str]]:
-    """The end of the user's own conversation with the bot, for the live voice."""
-    out = []
-    for row in rows:
+def _of_bot(row: Any) -> bool:
+    """A reply of the bot's own, not a line Narrator said."""
+    return _field(row, "role") == "assistant" and live_voice_speaker(_row_id(row), "assistant") is None
+
+
+def _row_id(row: Any) -> Any:
+    return _field(row, "id") or _field(row, "db_id")
+
+
+def recent_lines(rows: list[Any], bot_name: str) -> list[dict[str, str]]:
+    """The end of the user's own conversation with the bot, for Narrator.
+
+    Only what Narrator said itself is in its own role. The bot's replies are named
+    as the bot's, or it takes them for its own and says "I" for the bot.
+    """
+    out: list[dict[str, str]] = []
+    keep = 0
+    latest = max((n for n, row in enumerate(rows) if _of_bot(row)), default=None)
+    for n, row in enumerate(rows):
         role = _field(row, "role")
         content = as_model_reads(role, _field(row, "content") or "")
         author = _field(row, "author") or {}
@@ -72,8 +93,14 @@ def recent_lines(rows: list[Any]) -> list[dict[str, str]]:
             continue
         if role == "user" and kind not in (None, "user"):
             continue  # another bot's message, not the caller's
-        out.append({"role": role, "content": _clip(content, HISTORY_LINE_CHARS)})
-    return out[-HISTORY_LINES:]
+        content = _clip(content, LAST_REPLY_CHARS if n == latest else HISTORY_LINE_CHARS)
+        waiting = role == "user"
+        if _of_bot(row):
+            role, content = "user", f"[{bot_name} wrote in the chat] {content}"
+        out.append({"role": role, "content": content})
+        keep = keep if waiting else len(out)
+    # Narrator would take up a waiting message the moment the call starts. The bot itself has it.
+    return out[:keep][-HISTORY_LINES:]
 
 
 def call_turn(session_id: str | None) -> str:
@@ -82,7 +109,7 @@ def call_turn(session_id: str | None) -> str:
 
 
 def start_info(service, *, bot_id: str, user_id: str, session_id: str | None) -> dict[str, Any] | None:
-    """What a live voice needs to answer as this bot, or None when it isn't switched on."""
+    """What Narrator needs for a call with this bot, or None when it isn't switched on."""
     from ..bots import BotManager
     from ..runtime_settings import RuntimeSettingsResolver
     from ..sessions.persistence import PRIVATE_HISTORY, bind_turn_for_session, is_private_session
@@ -100,10 +127,7 @@ def start_info(service, *, bot_id: str, user_id: str, session_id: str | None) ->
         client = service.get_memory_client(bot_id, user_id)
         thread = session_id or client.get_short_term_manager().get_or_create_active_session()
         rows = client.get_messages(limit=HISTORY_LINES * 2, session_id=thread)
-    history = recent_lines(rows)
-    while history and history[-1]["role"] == "user":
-        # The voice answers a waiting message the moment the call starts. The bot itself has it.
-        history.pop()
+    history = recent_lines(rows, bot.name)
     if history:
         # A last line that was clipped or cut by a hang-up is one the voice would finish aloud.
         history.append({"role": "developer", "content": prompt_text(CALL_STARTS_KEY, bot_id)})
@@ -112,7 +136,7 @@ def start_info(service, *, bot_id: str, user_id: str, session_id: str | None) ->
         "voice": settings.resolve(VOICE_KEY),
         "instructions": prompt_text(INSTRUCTIONS_KEY, bot_id, {
             "bot_name": bot.name,
-            "personality": _clip(bot.system_prompt or bot.description or "", PERSONALITY_CHARS),
+            "answering": prompt_text(ANSWERING_KEYS[settings.resolve(ANSWERS_KEY)], bot_id, {"bot_name": bot.name}),
         }),
         "history": history,
     }
@@ -164,7 +188,7 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
 
 
 def add_call_lines(messages, engine, *, bot_id: str, session_id: str | None, user_prompt: str | None):
-    """``messages``, with what was said on a live-voice call since the agent last answered."""
+    """``messages``, with what was said on a call with Narrator since the agent last answered."""
     from ..working_memory.turn import append_to_last_user, is_maintenance_command
 
     if engine is None or not session_id or is_maintenance_command(user_prompt):
@@ -178,6 +202,6 @@ def add_call_lines(messages, engine, *, bot_id: str, session_id: str | None, use
         return messages
     if not rows:
         return messages
-    lines = "\n".join(f"{'User' if role == 'user' else 'Live voice'}: {_clip(content, HISTORY_LINE_CHARS)}"
+    lines = "\n".join(f"{'User' if role == 'user' else 'Narrator'}: {_clip(content, HISTORY_LINE_CHARS)}"
                       for role, content in rows)
     return append_to_last_user(messages, prompt_text(NOTICE_KEY, bot_id, {"lines": lines}))

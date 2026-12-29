@@ -8,6 +8,7 @@ orchestrator stays under the monolith gate as new sections are added.
 """
 
 import logging
+from typing import Any
 
 from ..shared.rich_safe import SafeConsole as Console  # never raises (TASK-2434)
 from ..shared.rich_safe import escape
@@ -19,6 +20,15 @@ from .prompt_builder import PromptBuilder, SectionPosition
 
 logger = logging.getLogger(__name__)
 console = Console()
+
+
+def voice_rules_key(bot: Any, spoken_key: str) -> str | None:
+    """The prompt for how this turn's reply is heard, if it is: Narrator tells the
+    user a full one (TASK-4696); the bot's own voice reads a short one aloud."""
+    if bot._narrated:
+        return "chat.narrated_prefix"
+    return spoken_key if bot._tts_mode else None
+
 
 class PromptSectionsMixin:
     """Section renderers; mixed into ``BaseLLMBawt``, which supplies state."""
@@ -336,8 +346,8 @@ class PromptSectionsMixin:
         out agent backends, which use a per-turn user-message voice prefix
         instead; injecting TTS into both system prompt AND user message would
         double-dose the constraint and cripple tool chaining)."""
-        if self._tts_mode:
-            resolved = self.config_resolver.resolve_body("chat.tts_output_instructions")
+        if key := voice_rules_key(self, "chat.tts_output_instructions"):
+            resolved = self.config_resolver.resolve_body(key)
             tts_body = resolved.body if resolved else None
             if tts_body:
                 builder.add_section(
@@ -346,7 +356,7 @@ class PromptSectionsMixin:
                     position=SectionPosition.CUSTOM,
                     metadata={
                         "source": f"registry:{resolved.source}",
-                        "gate": "tts_mode & not agent_backend",
+                        "gate": f"{'narrated' if self._narrated else 'tts_mode'} & not agent_backend",
                     },
                 )
 

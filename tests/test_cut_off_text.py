@@ -102,5 +102,6 @@ def test_summaries_are_made_without_the_note():
 
 
 def test_a_live_voice_and_a_usage_limit_digest_leave_it_out():
-    assert recent_lines([{"role": "assistant", "content": SAVED}]) == [{"role": "assistant", "content": HALF}]
+    assert recent_lines([{"role": "assistant", "content": SAVED}], "Rowan") == [
+        {"role": "user", "content": f"[Rowan wrote in the chat] {HALF}"}]
     assert build_digest(user_prompt="count", reply=SAVED, tool_details=None)["reply"] == HALF

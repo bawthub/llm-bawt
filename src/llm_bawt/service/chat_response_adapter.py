@@ -338,15 +338,20 @@ async def completion_stream(
                         # TASK-2612: a fresh turn's text is released live so the
                         # call speaks each block instead of the whole reply at end.
                         live: list[str] = []
+                        steps: list[str] = []
                         arrived = asyncio.Event()
 
                         def _on_text(text: str) -> None:
                             live.append(text)
                             arrived.set()
 
+                        def _on_step(doing: str) -> None:
+                            steps[:] = [doing]  # only what it does now
+                            arrived.set()
+
                         observer = asyncio.create_task(observe_voice_step(
                             service, request, payload, reader, deadline=deadline,
-                            on_text=_on_text,
+                            on_text=_on_text, on_step=_on_step if request.narrated else None,
                         ))
                         try:
                             while True:
@@ -358,6 +363,10 @@ async def completion_stream(
                                         live_created = int(time.time())
                                     yield _live_frame(request, live_id, live_created, text,
                                                       first=first)
+                                if steps:
+                                    doing = {"object": "service.step", "doing": steps.pop()}
+                                    for frame in _openai_frames(_data(doing), doing, extensions):
+                                        yield frame
                                 if observer.done():
                                     break
                                 arrived.clear()

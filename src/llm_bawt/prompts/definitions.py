@@ -1257,27 +1257,52 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
     ),
     "agents.live_voice_notice": PromptDefinition(
         key="agents.live_voice_notice",
-        title="Said on a Live-Voice Call",
+        title="Said by Narrator on a Call",
         category="agents",
         required_vars=("lines",),
         metadata={"notes": (
-            "Added to an agent's next turn with what a live voice said for it on a call, which its "
+            "Added to an agent's next turn with what Narrator said on a call, which its "
             "own transcript never saw (TASK-4246)."
         )},
     ),
     "chat.live_voice": PromptDefinition(
         key="chat.live_voice",
-        title="Live Voice on Calls",
+        title="Narrator on Calls",
         category="chat",
-        required_vars=("bot_name", "personality"),
+        required_vars=("bot_name", "answering"),
         metadata={"notes": (
-            "Instructions for the live speech model that answers calls for a bot whose "
-            "live_voice_model setting names one (TASK-4246). Read when a call starts."
+            "Instructions for Narrator, the live speech model on calls with a bot whose "
+            "live_voice_model setting names one (TASK-4246, TASK-4696). Read when a call starts. "
+            "{answering} is chat.live_voice_waits or chat.live_voice_answers, by the bot's setting."
+        )},
+    ),
+    "chat.live_voice_waits": PromptDefinition(
+        key="chat.live_voice_waits",
+        title="Narrator: Wait for the Bot",
+        category="chat",
+        required_vars=("bot_name",),
+        metadata={"notes": "Part of chat.live_voice when live_voice_answers is \"wait\" (TASK-4696)."},
+    ),
+    "chat.live_voice_answers": PromptDefinition(
+        key="chat.live_voice_answers",
+        title="Narrator: Answer When It Can",
+        category="chat",
+        required_vars=("bot_name",),
+        metadata={"notes": "Part of chat.live_voice when live_voice_answers is \"answer\" (TASK-4696)."},
+    ),
+    "chat.narrated_prefix": PromptDefinition(
+        key="chat.narrated_prefix",
+        title="Turn on a Call Narrator Speaks On",
+        category="chat",
+        required_vars=(),
+        metadata={"notes": (
+            "In place of the voice-mode rules when Narrator tells the user the reply: the bot writes "
+            "in full (TASK-4696). On an agent's user message, or in a chat bot's system prompt."
         )},
     ),
     "chat.live_voice_call_starts": PromptDefinition(
         key="chat.live_voice_call_starts",
-        title="Live Voice: The Call Starts",
+        title="Narrator: The Call Starts",
         category="chat",
         required_vars=(),
         metadata={"notes": (

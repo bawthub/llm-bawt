@@ -107,4 +107,4 @@ def test_summaries_and_a_live_voice_leave_it_out():
         {"id": "a", "role": "user", "content": "count", "timestamp": 1.0},
         {"id": "b", "role": "assistant", "content": NOTE, "timestamp": 2.0}])
     assert format_session_for_summarization(session) == "User: count"
-    assert recent_lines([{"role": "assistant", "content": NOTE}]) == []
+    assert recent_lines([{"role": "assistant", "content": NOTE}], "Rowan") == []

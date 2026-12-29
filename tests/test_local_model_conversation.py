@@ -34,7 +34,7 @@ def _bot(monkeypatch, backend: str):
             build=lambda: "system", enabled_sections=[]),
         config_resolver=None, config=None, debug=False, client=_client(backend),
         model_definition={"type": "agent_backend", "backend": backend},
-        _inject_user_prefix=False, _tts_mode=False, _history_messages=lambda: list(HISTORY),
+        _inject_user_prefix=False, _tts_mode=False, _narrated=False, _history_messages=lambda: list(HISTORY),
     )
 
 

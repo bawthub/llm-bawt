@@ -747,6 +747,7 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     - `augment_memory`: Whether to include memory context (default: true)
     - `include_summaries`: Whether to inject conversation summary records into context (default: true)
     - `tts_mode`: Whether to append TTS output formatting instructions to the system prompt (default: false)
+    - `narrated`: Whether another voice tells the user a short version of the reply, so the bot writes it in full (default: false)
 
     A new message to a chat bot stops the reply it is still writing. That
     earlier request ends with finish_reason `length` and the text so far, or

@@ -42,7 +42,7 @@ def live_voice_label(message_id: Any, role: str | None, *, bot: str = "you", use
     """The same as a transcript label. ``bot`` and ``user`` are how the reader knows them."""
     if live_voice_speaker(message_id, role) is None:
         return None
-    return f"Live voice (speaking for {bot} on a call)" if role == ASSISTANT else f"{user} (to the live voice on a call)"
+    return f"Narrator (not {bot}, on a call)" if role == ASSISTANT else f"{user} (to Narrator on a call)"
 
 
 def live_voice_sql(alias: str) -> str:

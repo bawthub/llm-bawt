@@ -197,6 +197,24 @@ class FreshTurnText:
 
 FRESH_DURABLE_CHECK_SECONDS = 1.0
 
+# A tool's own words for what it is doing, the plainest first.
+_STEP_WORDS = ("description", "title", "query", "q", "prompt", "url", "file_path", "path", "command")
+_STEP_CHARS = 200
+
+
+def tool_step(event: dict, *, turn_id: str, bot_id: str, user_id: str) -> str | None:
+    """What the bot itself just started doing in this turn, for Narrator (TASK-4696)."""
+    if (event.get("_type") != "tool_event" or event.get("event") != "tool_start"
+            or event.get("pending") or event.get("parent_tool_use_id")
+            or (event.get("turn_id"), event.get("bot_id"), event.get("user_id")) != (turn_id, bot_id, user_id)):
+        return None
+    given = event.get("arguments")
+    given = given if isinstance(given, dict) else {}
+    words = next((" ".join(value.split()) for key in _STEP_WORDS
+                  if isinstance(value := given.get(key), str) and value.strip()), "")
+    name = str(event.get("tool_name") or "a tool").rpartition("__")[2]
+    return f"{name}: {words}"[:_STEP_CHARS] if words else name
+
 
 async def _joined_silently(deliveries: Any, event: dict, own_message_id: str) -> bool:
     """Whether a message that no call speaks for just joined the turn (TASK-3865).
@@ -215,7 +233,7 @@ async def _joined_silently(deliveries: Any, event: dict, own_message_id: str) ->
 
 
 async def _stream_fresh_turn(reader: Any, fresh: FreshTurnText, on_text: Callable[[str], None],
-                             *, deadline: float,
+                             *, on_event: Callable[[dict, str], None], deadline: float,
                              still_running: Callable[[], Awaitable[bool]],
                              joined_silently: Callable[[dict], Awaitable[bool]]) -> None:
     """Release live text; stop when Redis ends it or the durable delivery settles.
@@ -233,6 +251,7 @@ async def _stream_fresh_turn(reader: Any, fresh: FreshTurnText, on_text: Callabl
                 next_check = loop.time() + FRESH_DURABLE_CHECK_SECONDS
             if event is None or await joined_silently(event):
                 continue
+            on_event(event, fresh.turn_id)
             stop, text = fresh.accept(event)
             if text:
                 on_text(text)
@@ -249,7 +268,8 @@ def _unspoken_remainder(text: str, spoken: str) -> str | None:
 
 async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: Any,
                              *, deadline: float,
-                             on_text: Callable[[str], None] | None = None) -> VoiceReply | None:
+                             on_text: Callable[[str], None] | None = None,
+                             on_step: Callable[[str], None] | None = None) -> VoiceReply | None:
     """Wait for durable identity, then consume the cursor claimed BEFORE admission.
 
     Lifecycle may precede delivery settlement; Redis retains those events while
@@ -267,6 +287,10 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
 
     async def joined_silently(event: dict) -> bool:
         return await _joined_silently(deliveries, event, receipt["user_message_id"])
+
+    def on_event(event: dict, turn_id: str) -> None:
+        if on_step and (doing := tool_step(event, turn_id=turn_id, bot_id=bot, user_id=user)):
+            on_step(doing)
 
     fresh: FreshTurnText | None = None
     step: VoiceStep | None = None
@@ -316,7 +340,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                         )
                         return bool(current) and current.get("status") in DELIVERY_REPLY_PENDING
 
-                    await _stream_fresh_turn(reader, fresh, on_text, deadline=deadline,
+                    await _stream_fresh_turn(reader, fresh, on_text, on_event=on_event, deadline=deadline,
                                              still_running=still_running,
                                              joined_silently=joined_silently)
                     if fresh.handed_off:
@@ -328,6 +352,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
             async with aclosing(reader.events(timeout_s=max(0, deadline - loop.time()))) as events:
                 async for event in events:
                     if event is not None and not await joined_silently(event):
+                        on_event(event, binding["turn_id"])
                         done, text = step.accept(event)
                         if done:
                             if text:

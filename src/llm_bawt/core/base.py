@@ -33,7 +33,7 @@ from ..memory.speaker_attribution import live_voice_label
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
 from .initialization import OrchestratorInitializationMixin
-from .prompt_sections import PromptSectionsMixin
+from .prompt_sections import PromptSectionsMixin, voice_rules_key
 from .selfie_setup import selfie_setup_notes
 
 if TYPE_CHECKING:
@@ -623,7 +623,8 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             #     True (controlled by the chat composer's "Agent prefix" toggle
             #     via the inject_user_prefix request flag). Mode-agnostic.
             #   - chat.agent_voice_prefix fires whenever _tts_mode is True,
-            #     regardless of the user-prefix toggle. Voice-only.
+            #     regardless of the user-prefix toggle. Voice-only. On a call
+            #     Narrator speaks on, chat.narrated_prefix takes its place.
             #
             # If both fire, they stack with the user_prefix first (broader
             # "session-wide" guidance), then voice_prefix (the narrow voice
@@ -644,12 +645,13 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                         prefix_parts.append(body_user)
                         applied_keys.append(("chat.agent_user_prefix", len(body_user), resolved_user.source))
 
-                if self._tts_mode and not getattr(self, "_assistant_mode", False):
-                    resolved_voice = resolver.resolve("chat.agent_voice_prefix")
+                voice_key = voice_rules_key(self, "chat.agent_voice_prefix")
+                if voice_key and not getattr(self, "_assistant_mode", False):
+                    resolved_voice = resolver.resolve(voice_key)
                     body_voice = (resolved_voice.body if resolved_voice else "").strip()
                     if body_voice:
                         prefix_parts.append(body_voice)
-                        applied_keys.append(("chat.agent_voice_prefix", len(body_voice), resolved_voice.source))
+                        applied_keys.append((voice_key, len(body_voice), resolved_voice.source))
 
                 # TASK-288: inline response-style (tldr/eli5/deep dive) rides on
                 # the user message, not the system prompt, so it never busts the

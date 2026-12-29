@@ -100,6 +100,7 @@ class ChatCompletionRequest(BaseModel):
     augment_memory: bool = Field(default=True, description="Whether to augment with memory context")
     include_summaries: bool = Field(default=True, description="Whether to inject conversation summary records into context")
     tts_mode: bool = Field(default=False, description="Whether to append TTS output formatting instructions to the system prompt")
+    narrated: bool = Field(default=False, description="TASK-4696: on a call where Narrator, a live speech model, tells the user the short version of the reply. The bot is told to write in full (chat.narrated_prefix) in place of the tts_mode rules, and the stream also reports each tool step.")
     voice_input: bool = Field(default=False, description="Speech-originated input: prefer durable next-tool-boundary steering of a busy compatible agent. Independent of TTS output formatting; typed chat must leave this false.")
     after_turn: bool = Field(default=False, description="TASK-3514: the user chose 'Send after this turn': never steer this typed message into a running turn; it waits and runs as its own next turn.")
     send_past_freeze: bool = Field(default=False, description="TASK-2853: the user confirmed Send anyway on a freeze refusal. Their own chat message is admitted past the live system gates covering the bot (recorded as a user_send_now escalation); everything else stays frozen. Ignored for bot-authored requests.")

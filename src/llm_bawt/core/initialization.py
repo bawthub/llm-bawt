@@ -88,6 +88,8 @@ class OrchestratorInitializationMixin:
         # TASK-2984: turn from the phone assistant sheet (chat.assistant_mode_prefix).
         self._assistant_mode: bool = False
         self._tts_mode: bool = False
+        # TASK-4696: Narrator tells the user this turn's reply (chat.narrated_prefix).
+        self._narrated: bool = False
         # When True, prepend chat.agent_user_prefix body to every user message
         # for agent backends. Independent of tts_mode (which gates the voice
         # prefix) — both can fire and stack.

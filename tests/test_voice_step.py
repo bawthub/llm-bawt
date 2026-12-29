@@ -702,6 +702,33 @@ def test_adapter_idle_snapshot_can_durably_become_steer_without_speaking_old_tur
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("narrated", [False, True])
+def test_a_narrated_call_hears_what_the_bot_is_doing(resolver, narrated):
+    async def scenario():
+        reader = _Reader([
+            _tool(12, turn_id="another-turn", tool_name="Other"), _started(),
+            _tool(12, tool_name="Bash", arguments={"command": "df -h", "description": "Check the  disk"}),
+            _tool(12, tool_name="Read", parent_tool_use_id="helper"),
+            _delta("Half full."), _complete(22),
+        ])
+        request = _request()
+        request.narrated = narrated
+        frames = await _collect(_stream_service(dict(RECEIPT), reader), request, extensions="comment")
+        assert _spoken(frames) == "Half full."
+        steps = [json.loads(frame.removeprefix(adapter.EXTENSION_COMMENT))["doing"]
+                 for frame in frames if "service.step" in frame]
+        assert steps == (["Bash: Check the disk"] if narrated else [])
+
+    asyncio.run(scenario())
+
+
+def test_a_step_without_words_is_the_tools_name():
+    event = _tool(tool_name="mcp__app__tasks_board", arguments={"rows": 3})
+    who = {"turn_id": event["turn_id"], "bot_id": event["bot_id"], "user_id": event["user_id"]}
+    assert voice_step.tool_step(event, **who) == "tasks_board"
+    assert voice_step.tool_step({**event, "pending": True}, **who) is None
+
+
 @pytest.mark.parametrize("busy", [False, True])
 def test_adapter_busy_snapshot_can_durably_become_direct_and_return_own_full_reply(monkeypatch, resolver, busy):
     async def scenario():

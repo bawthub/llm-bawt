@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from llm_bawt.core.base import BaseLLMBawt
 
 
@@ -17,7 +19,7 @@ def _agent(monkeypatch):
         ),
         config_resolver=None, config=None, debug=False,
         model_definition={"type": "agent_backend"},
-        _inject_user_prefix=False, _tts_mode=False,
+        _inject_user_prefix=False, _tts_mode=False, _narrated=False,
     )
     agent._history_messages = lambda: BaseLLMBawt._history_messages(agent)
     return agent
@@ -113,3 +115,19 @@ def test_style_keywords_and_system_prompt_see_clean_body(monkeypatch):
     ))[1]
     BaseLLMBawt._build_context_messages(agent, "body", context_prefix="marker")
     assert seen == ["body"]
+
+
+@pytest.mark.parametrize(("spoken", "narrated", "key"), [
+    (False, False, None),
+    (True, False, "chat.agent_voice_prefix"),
+    (False, True, "chat.narrated_prefix"),
+    (True, True, "chat.narrated_prefix"),  # a bot that always writes for voice still writes in full
+])
+def test_the_rules_for_a_call_are_the_ones_for_who_speaks_on_it(monkeypatch, spoken, narrated, key):
+    agent = _agent(monkeypatch)
+    monkeypatch.setattr("llm_bawt.prompts.registry.get_prompt_resolver", lambda _config: SimpleNamespace(
+        resolve=lambda wanted: SimpleNamespace(body=f"<{wanted}>", source="default")))
+    agent._tts_mode, agent._narrated = spoken, narrated
+    sent = BaseLLMBawt._build_context_messages(agent, "do the task")[-1].content
+    assert [name for name in ("chat.agent_voice_prefix", "chat.narrated_prefix") if f"<{name}>" in sent] == (
+        [key] if key else [])

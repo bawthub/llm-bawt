@@ -17,8 +17,8 @@ from tests.test_bounded_agent_history import _bawt, _service
 from tests.test_delivery_context_prefix import _chat_bot
 
 HEARD, SAID = "lv-" + "1" * 32, "lv-" + "2" * 32
-VOICE = "Live voice (speaking for you on a call)"
-TO_VOICE = "User (to the live voice on a call)"
+VOICE = "Narrator (not you, on a call)"
+TO_VOICE = "User (to Narrator on a call)"
 
 
 def _rows():
@@ -67,12 +67,12 @@ def test_a_chat_bot_reads_them_as_notes_not_as_its_replies(monkeypatch):
 def test_summaries_and_memories_are_made_from_named_speakers():
     session = Session(start_timestamp=1.0, end_timestamp=4.0, message_ids=[], messages=_dicts())
     assert format_session_for_summarization(session) == (
-        "User: hi\nAssistant: hello\nUser (to the live voice on a call): any trains?\n"
-        "Live voice (speaking for the assistant on a call): one at nine")
+        "User: hi\nAssistant: hello\nUser (to Narrator on a call): any trains?\n"
+        "Narrator (not the assistant, on a call): one at nine")
     assert "one at nine" not in summarize_session_heuristic(session)
     stretch = Stretch(0.0, 5.0, date(2026, 1, 1), "UTC", [(m.db_id, m.role, m.content) for m in _rows()])
     prompt = build_prompt("bot", "Sam", stretch, [])
-    assert f"[2] you: hello\n[3] Sam (to the live voice on a call): any trains?\n[4] {VOICE}: one at nine" in prompt
+    assert f"[2] you: hello\n[3] Sam (to Narrator on a call): any trains?\n[4] {VOICE}: one at nine" in prompt
 
 
 def test_the_message_tools_say_who_spoke():

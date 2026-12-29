@@ -35,7 +35,7 @@ def call(redis, monkeypatch):  # noqa: F811
     monkeypatch.setattr("llm_bawt.bots.BotManager", lambda _: SimpleNamespace(
         get_bot=lambda _: SimpleNamespace(name="Rowan", system_prompt="", description="")))
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsResolver", lambda *_, **__: SimpleNamespace(
-        resolve=lambda _: "gpt-live-1.2"))
+        resolve=lambda key: "wait" if key == live_voice.ANSWERS_KEY else "gpt-live-1.2"))
     monkeypatch.setattr(live_voice, "prompt_text", lambda *_: "")
     app = FastAPI()
     app.include_router(route.router)

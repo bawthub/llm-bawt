@@ -128,7 +128,7 @@ def request_summary(request: Any) -> str:
         "assistant_message_id": request.assistant_message_id,
         "inter_bot_delivery_id": request.inter_bot_delivery_id,
         "parent_turn_id": request.parent_turn_id, "lane": request.lane,
-        "stream": request.stream, "tts": request.tts_mode, "voice": request.voice_input,
+        "stream": request.stream, "tts": request.tts_mode, "narrated": request.narrated, "voice": request.voice_input,
         "messages": len(request.messages),
         **{f"{role}_{unit}": n for role, count in roles.items()
            for unit, n in zip(("messages", "chars"), count)},

@@ -1068,8 +1068,8 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=None,  # unset: the bot answers its own calls
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
-        label="Live voice model for calls",
-        help="A live speech model that talks on this bot's calls and hands the work to the bot. Unset, the bot answers itself.",
+        label="Narrator model for calls",
+        help="The live speech model that is Narrator on this bot's calls: it tells the user the short version of the bot's replies. Unset, the bot answers itself.",
     ),
     "live_voice_name": SettingDefinition(
         key="live_voice_name",
@@ -1077,9 +1077,22 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         default=DEFAULT_VOICE,
         applies_to=BOT_TYPES_ALL,
         storage=STORAGE_RUNTIME_SETTING,
-        label="Live voice for calls",
-        help="The voice the live speech model speaks with on this bot's calls. Kept while live calls are off.",
+        label="Narrator's voice",
+        help="The voice Narrator speaks with on this bot's calls. Kept while Narrator is off.",
         choices=VOICE_IDS,
+    ),
+    "live_voice_answers": SettingDefinition(
+        key="live_voice_answers",
+        type="str",
+        default="wait",
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="When Narrator answers",
+        help=(
+            "wait: Narrator leaves every question to the bot. answer: it answers what the conversation "
+            "already says and leaves the rest to the bot."
+        ),
+        choices=("wait", "answer"),
     ),
     # Which role capability allows an action; see bot_tags.capabilities.
     "bots_house_assign_capability": SettingDefinition(
