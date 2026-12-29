@@ -1,9 +1,9 @@
 """Tell a card's coordinator that its work is finished (TASK-4685).
 
 A worker sets REVIEW and says nothing more: the app sends the card's coordinator
-one notice with the result, once each time the card enters REVIEW. A card without
-a coordinator gets one first. The notice is an ordinary message in the
-coordinator's chat, so what started its turn stays on record.
+one notice with the result, once each time the card enters REVIEW. The notice is
+an ordinary message in the coordinator's chat, so what started its turn stays on
+record.
 
 When a person asked a bot for the work and that bot handed the card on, the same
 notice names both and carries what the worker answered (TASK-4466), so the
@@ -262,10 +262,11 @@ class ReviewNotices:
         return self._send(coordinator_of(card), prompts.REVIEW_KEY, _facts(full, waiting, self.reviews(card_key(card))),
                           waiting, key=key, kind=REVIEW_KIND, entry=full.get("statusSince"))
 
-    def finished(self, card: dict | None, ref: str, bot: str, holders: list[str],
-                 pick: Callable[[list[str]], str | None]) -> DeliveryRecord | None:
+    def finished(self, card: dict | None, ref: str, bot: str, holders: list[str]) -> DeliveryRecord | None:
         """After ``bot``'s turn: tell a coordinator, once per handoff, of a card it finished without a REVIEW.
 
+        That is the bot the person asked, else the card's coordinator, else (a closed
+        card that never had one) the first of ``holders``.
         ``card`` is the open card, None when it has left the board. Raises when the
         card can't be read, so the caller tries again.
         """
@@ -281,7 +282,7 @@ class ReviewNotices:
             return None
         if not holders:
             return self.tell_asked(full, waiting)
-        target = next((b for b in (waiting.asked, coordinator_of(full)) if b in holders), None) or pick(holders)
+        target = next((b for b in (waiting.asked, coordinator_of(full)) if b in holders), holders[0])
         return self._send(target, prompts.REVIEW_KEY, _facts(full, waiting, self.reviews(card_key(full))), waiting,
                           key=f"handoff-result:{waiting.handoff}", kind=REVIEW_KIND)
 
