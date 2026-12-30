@@ -49,7 +49,7 @@ async def _publish(event: dict) -> tuple[str, str | None]:
     access=Access.NOT_HISTORY,
     description=(
         "Move the user's app view to an in-app path beside your chat; /avatar shows your avatar, "
-        "/chat your chat. task=TASK-N (no path) opens that card's popup over their page. "
+        "/chat your chat, /chat/<bot> another bot's. task=TASK-N (no path) opens that card's popup over their page. "
         "Phones move only in a live call with you, else get a link. outcome says if it happened, path where they ended up."
     ),
 )

@@ -2,7 +2,8 @@
 
 ``call_action`` (TASK-4660) does what the user could tap: hang up, open or close
 things. Only in a turn the user themselves wrote in, and in the window running
-the signed caller's own call. Sign-in, approvals, credentials and deleting data
+the signed caller's own call or, asked for in a typed chat, the window they
+wrote from (TASK-4913). Sign-in, approvals, credentials and deleting data
 don't belong in it.
 
 ``call_settings`` (TASK-4515) reaches only the window running the signed caller's
@@ -18,7 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from llm_bawt.bot_access import BotAccessError, BotPolicyResolver
 from llm_bawt.calls import settings as call_setting
@@ -29,6 +30,9 @@ from .registry import mcp
 from .task_api import BASE_URL
 from .tool_access import Access
 from ..redis_clients import connect_async, redis_url
+
+if TYPE_CHECKING:
+    from llm_bawt.delivery.user_request import UserRequest
 
 log = logging.getLogger(__name__)
 
@@ -185,20 +189,35 @@ async def call_settings(setting: str | None = None, value: str | float | None = 
         return {"error": "The app could not be reached. Read the setting again before saying it changed."}
 
 
-def _user_wrote(bot_id: str, user_id: str) -> bool:
-    from llm_bawt.delivery.user_request import user_request_id
+def _asked(bot_id: str, user_id: str) -> tuple[UserRequest | None, str | None]:
+    """The user's own message in this turn, and the id of the one they typed (None: not in a chat).
+
+    A private conversation saves no messages: the id is then what started the turn, and
+    the window knows whether the user sent it.
+    """
+    from llm_bawt.delivery.user_request import user_request
+    from llm_bawt.sessions.private_prompts import turn_is_private
     from llm_bawt.utils.config import Config
     from llm_bawt.utils.db import get_shared_engine
 
     turn_id = current_turn_id(bot_id, user_id)
-    return bool(turn_id and user_request_id(get_shared_engine(Config()), turn_id, user_id))
+    if not turn_id:
+        return None, None
+    engine = get_shared_engine(Config())
+    if asked := user_request(engine, turn_id, user_id):
+        return asked, asked.message_id
+    return None, current_turn_trigger_message_id(bot_id, user_id) if turn_is_private(engine, turn_id) else None
+
+
+#: About the call itself, so they need one.
+_ON_CALL_ONLY = frozenset({"hang_up", "stop_playback"})
 
 
 @mcp.tool(
     access=Access.NOT_HISTORY,
     description=(
-        "On a live call, act in the user's app when they ask. hang_up: ends the call after your goodbye. "
-        "text: words for open_search or write_message (left unsent), or a bot's name for pin_chat (yours if none), add_pane, remove_pane. "
+        "Act in the user's app when they ask, in chat or on a call. Calls only: stop_playback, hang_up (after your goodbye). "
+        "text: words for open_search or write_message (left unsent), or a bot for pin_chat (default you), add_pane, remove_pane. "
         "Pages: ui_navigate. Claim only what it confirms."
     ),
 )
@@ -209,7 +228,7 @@ async def call_action(
     ],
     text: str | None = None,
 ) -> dict:
-    """Hang up, or open, close or fill something in the app the call runs in."""
+    """Hang up, or open, close or fill something in the window the user is asking from."""
     words = _words(text)
     if len(words or "") > call_setting.MAX_ACTION_TEXT:
         return {"error": f"text takes at most {call_setting.MAX_ACTION_TEXT} characters"}
@@ -219,12 +238,19 @@ async def call_action(
         caller = signed_caller()
     except BotAccessError as error:
         return {"error": error.code}
-    if not caller.user_id or not await on_call(caller.user_id, caller.bot_id):
+    live = bool(caller.user_id) and await on_call(caller.user_id, caller.bot_id)
+    if not live and (action in _ON_CALL_ONLY or not caller.user_id):
         return {"error": "No live call between you and the user was found, so nothing was done."}
     try:
+        asked, message_id = await asyncio.to_thread(_asked, caller.bot_id, caller.user_id)
+        # On a call, only a message they typed is about another window than the call's.
+        if live and (action in _ON_CALL_ONLY or not (asked and asked.typed)):
+            message_id = None
+        elif not message_id:
+            return {"error": "The user did not ask for this in this turn, so nothing was done."}
         return await _ask_window(call_setting.action_event(
             bot_id=caller.bot_id, user_id=caller.user_id, action=action, text=words,
-            user_wrote=await asyncio.to_thread(_user_wrote, caller.bot_id, caller.user_id)))
+            user_wrote=asked is not None, message_id=message_id))
     except Exception:
-        log.warning("call_action: the call's window could not be asked", exc_info=True)
+        log.warning("call_action: the user's window could not be asked", exc_info=True)
         return {"error": "The app could not be reached. Don't say it was done."}
