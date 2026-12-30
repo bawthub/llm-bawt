@@ -371,7 +371,7 @@ def test_a_device_that_cannot_be_moved_gets_the_link_in_the_chat(env, seen):
     seen.outcome = nav.NO_CLIENT
     said = show(env, "open the models page")
     [_, row] = env.memory.get_messages(limit=9)
-    assert "link is in our chat" in said and row["content"] == f"{said} [Models](/settings/models)"
+    assert "link is in the chat" in said and row["content"] == f"{said} [Models](/settings/models)"
 
 
 def test_screen_routes_need_the_service_bearer(env):
