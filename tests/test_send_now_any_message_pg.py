@@ -23,9 +23,10 @@ pytestmark = pytest.mark.usefixtures("private_app_pg")
 
 
 @pytest.fixture
-def chat(rig):
+def chat(rig, monkeypatch):
     """The rig's bot mid-reply in its user's conversation, and ways to queue behind it."""
     _, rig.deliveries, rig.queue = _voice_queue(rig)
+    monkeypatch.setattr(rig.deliveries.config, "DEFAULT_USER", rig.user, raising=False)  # whose a row naming nobody is
     return rig
 
 
@@ -34,11 +35,11 @@ def _own(chat, message):
     return sent.delivery_id
 
 
-def _from_bot(chat, message, *, sender=None, user=True, metadata=None, **payload):
+def _from_bot(chat, message, *, sender=None, named=True, metadata=None, **payload):
     record, _ = chat.deliveries.enqueue(
         sender_bot_id=sender or f"sender-{uuid.uuid4().hex}", target_bot_id=chat.bot, message=message,
         payload={"messages": [{"role": "user", "content": message}], "bot_id": chat.bot, "stream": True,
-                 "prefer_steer": False, **({"user": chat.user} if user else {}), **payload},
+                 "prefer_steer": False, **({"user": chat.user} if named else {}), **payload},
         **({"metadata": metadata} if metadata else {}),
     )
     return record.id
@@ -68,9 +69,9 @@ def _end_turn(chat):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("user", [True, False])
-def test_a_bots_message_goes_in_once_and_the_rest_keep_waiting(chat, user):
-    first, chosen, last = _from_bot(chat, "first"), _from_bot(chat, "chosen", user=user), _from_bot(chat, "last")
+@pytest.mark.parametrize("named", [True, False])
+def test_a_bots_message_goes_in_once_and_the_rest_keep_waiting(chat, named):
+    first, chosen, last = _from_bot(chat, "first"), _from_bot(chat, "chosen", named=named), _from_bot(chat, "last")
     assert _claim(chat) is None  # they all wait for the turn to end
 
     assert _send_now(chat, chosen)["steer"] is True
@@ -107,7 +108,7 @@ def test_an_auto_message_held_for_another_card_goes_in(chat):
 
 @pytest.mark.integration
 def test_a_reply_that_ended_first_leaves_the_message_its_place(chat):
-    first, chosen = _from_bot(chat, "first"), _from_bot(chat, "chosen")
+    first, chosen = _own(chat, "first"), _from_bot(chat, "chosen")
     _send_now(chat, chosen)
     _end_turn(chat)
     claimed = _claim(chat)
@@ -140,7 +141,7 @@ def test_what_the_reply_cannot_take_is_refused_and_stays_queued(chat):
     assert _refused(chat, scheduled) == (409, "steer_not_possible")
     assert _refused(chat, picture) == (409, "steer_images_unsupported")
     assert _refused(chat, plain, "someone-else")[0] == 403
-    other_chat = _from_bot(chat, "other user", user=False, **{"user": "someone-else"})
+    other_chat = _from_bot(chat, "other user", user="someone-else")
     assert _refused(chat, other_chat)[0] == 403
 
     with chat.engine.begin() as conn:
