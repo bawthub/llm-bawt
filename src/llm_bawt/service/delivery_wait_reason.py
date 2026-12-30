@@ -41,11 +41,15 @@ def reason_for(block: GateBlock | None) -> dict[str, Any]:
     return {"kind": SYSTEM_HOLD, "gate": GATE_FREEZE if block.mode == DENY else GATE_QUIESCE}
 
 
+def waiting_gate(conn, target_bot_id: str, *, own_chat: bool = True) -> GateBlock | None:
+    """The gate holding a row queued for ``target_bot_id``: the user's own chat, or not."""
+    return gate_blocks(conn, target_bot_id, GateActor("delivery_claim"),
+                       exclude_owner_id=hold_owner(target_bot_id) if own_chat else None)
+
+
 def wait_reason(conn, target_bot_id: str, *, own_chat: bool = True) -> dict[str, Any]:
     """The reason one row queued for ``target_bot_id`` waits: the user's own chat, or not."""
-    block = gate_blocks(conn, target_bot_id, GateActor("delivery_claim"),
-                        exclude_owner_id=hold_owner(target_bot_id) if own_chat else None)
-    return reason_for(block)
+    return reason_for(waiting_gate(conn, target_bot_id, own_chat=own_chat))
 
 
 def wait_reasons(conn, targets: Iterable[tuple[str, bool]]) -> dict[tuple[str, bool], dict[str, Any]]:

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
+from llm_bawt.delivery import user_stop_hold
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.service import first_run
 from llm_bawt.service.jobs import topic_reports as job
@@ -59,7 +60,7 @@ class Env:
 
     def view(self):
         with self.engine.connect() as conn:
-            return store.view(conn, BOT, USER)
+            return job.view(conn, BOT, USER)
 
     @property
     def report(self):
@@ -171,6 +172,36 @@ def test_a_request_that_never_became_a_turn_ends_the_report(env, delivery, again
     env.sql("UPDATE inter_bot_deliveries SET status = :status WHERE id = :id", status=delivery, id=request["id"])
     assert job.settle(env.service) == 1 and env.report["status"] == "failed"
     assert (datetime.fromisoformat(env.view()["next_at"]) - datetime.now(UTC) <= store.RETRY) is again
+
+
+def test_a_request_held_after_stop_says_so_until_it_starts_or_is_cancelled(env):
+    """What the page says comes from this request, not from the bot being paused."""
+    env.sql("INSERT INTO bot_profiles (slug, name, description, system_prompt, requires_memory, voice_optimized, uses_tools,"
+            " uses_search, uses_home_assistant, bot_type, harness, created_at, updated_at) VALUES (:bot, :bot, '', '', false,"
+            " false, false, false, false, 'agent', 'claude-code', now(), now()) ON CONFLICT (slug) DO NOTHING", bot=BOT)
+    request = env.ask()
+    moved = lambda: job.request_moved(env.service, request["id"]) or env.events[-1]["report"]  # noqa: E731
+    assert moved()["waiting"] is None, "with nothing in its way it starts at once"
+    env.sql("INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status, lane, model)"
+            " VALUES ('chat', now(), '/test', false, :bot, :user, 'streaming', 'main', 'm')", bot=BOT, user=USER)
+    assert moved()["waiting"] == {"kind": "turn_running", "gate": None, "until": None}
+    env.sql("UPDATE turn_logs SET status = 'cancelled', ended_at = now() WHERE id = 'chat'")
+    with env.engine.begin() as conn:
+        gate = user_stop_hold.open_or_extend(conn, BOT, 300, USER)
+    held = {"kind": "system_hold", "gate": "user_stop", "until": gate.expires_at.astimezone(UTC).isoformat()}
+    assert moved()["waiting"] == held and env.report["waiting"] == held
+    assert user_stop_hold.resume(env.engine, BOT, user_id=USER)
+    env.turn(request)
+    assert (moved()["status"], env.report["waiting"]) == ("collecting", None)
+
+    env.sql("UPDATE inter_bot_deliveries SET status = 'QUEUED', turn_id = 'unstarted', target_turn_id = NULL")
+    env.sql("UPDATE turn_logs SET status = 'cancelled', ended_at = now()")
+    with env.engine.begin() as conn:
+        user_stop_hold.open_or_extend(conn, BOT, 300, USER)
+    assert moved()["waiting"]["gate"] == "user_stop"
+    user_stop_hold.cancel_all(env.engine, BOT, user_id=USER)
+    assert (moved()["status"], env.report["waiting"]) == ("failed", None), "it never says it is collecting"
+    user_stop_hold.resume(env.engine, BOT)
 
 
 def test_a_request_lost_between_the_queue_and_the_turn_ends_too(env):
