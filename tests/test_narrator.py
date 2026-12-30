@@ -308,3 +308,18 @@ def test_the_listeners_name_stays_out_of_steps_and_the_last_line_is_not_told_aga
     narrator.feed(TextDelta("It was the model."), 9.0)
     narrator.feed(TurnEnded(), 9.0)
     assert 'You just said "Sam is checking the log."' in narrator.poll(9.0).messages[-1]["content"]
+
+
+@pytest.mark.parametrize("chat, again", [
+    ("[User] Which are the three biggest folders in /usr?", True),
+    ("<said>\nWhich are the three biggest folders in /usr?\n</said>\n<reply>\nlib.\n</reply>", True),
+    ("[User] Is the pump still running?", False),
+    ("[Sam] The three biggest folders in /usr are lib, local and share.", False),
+    ("<said>\nHow full is it?\n</said>\n<reply>\nThe three biggest folders are lib and local.\n</reply>", False),
+])
+def test_a_question_asked_again_gets_its_answer_told_in_full(chat, again):
+    narrator = Narrator(bot="Sam", history=[{"role": "user", "content": chat}])
+    narrator.feed(UserSaid("What are the three biggest folders in /usr?"), 0.0)
+    narrator.feed(TextDelta("Still lib, local and share."), 1.0)
+    narrator.feed(TurnEnded(), 1.0)
+    assert ("told in full again" in narrator.poll(1.0).messages[-1]["content"]) is again
