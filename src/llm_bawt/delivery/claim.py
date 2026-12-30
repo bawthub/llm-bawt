@@ -22,7 +22,7 @@ from .record import DeliveryRecord
 from .user import resolve_delivery_user
 from .steer_session import run_still_starting
 from .steer_only import (
-    NO_ACTIVE_RUN, UNSUPPORTED_BACKEND, is_steer_only, settle_not_needed,
+    INTERRUPTS_KEY, NO_ACTIVE_RUN, UNSUPPORTED_BACKEND, is_interrupt, is_steer_only, settle_not_needed,
 )
 from ..maintenance_delivery import MaintenanceBarrier
 from ..sessions.private_prompts import (
@@ -318,8 +318,14 @@ class _Claim:
             # starting an overlapping fallback turn. A newer active row
             # may still be steered on the next claim.
             return None
+        interrupt = is_interrupt(message.payload)
         if can_steer and prefer_steer:
-            return self.steer(head, target.active["id"])
+            return self.steer(head, target.active["id"],
+                              interrupts=NOW in target.caps if interrupt else None)
+        if interrupt and not can_steer:
+            from .preclaim import WAITING_FOR_TURN_END, mark_waiting
+
+            mark_waiting(conn, head["id"], WAITING_FOR_TURN_END)
         # TASK-1758: this head waits for the turn to end; a later steer row may
         # still steer into that run.
         return _PASS_HEAD if can_steer and not jumped else None
@@ -471,10 +477,14 @@ class _Claim:
                                  delivery_id=head["id"], gate_ids=message.forced)
         return self.take(head, DISPATCHING, kind="START", mode="turn", target_turn_id=head["turn_id"])
 
-    def steer(self, head, target_turn_id: str) -> DeliveryRecord | None:
+    def steer(self, head, target_turn_id: str, *, interrupts: bool | None = None) -> DeliveryRecord | None:
+        """``interrupts`` is set when an interrupt row picks a turn; its retries keep it."""
         # TASK-2773: from here this generation may reach the bridge.
+        metadata = claimed_generation(head)
+        if interrupts is not None:
+            metadata[INTERRUPTS_KEY] = interrupts
         return self.take(head, STEERING, kind="ADDITION", mode="steer", target_turn_id=target_turn_id,
-                         metadata=claimed_generation(head))
+                         metadata=metadata)
 
     def take(self, head, status: str, *, kind: str, mode: str, target_turn_id: str,
              metadata: dict | None = None) -> DeliveryRecord | None:

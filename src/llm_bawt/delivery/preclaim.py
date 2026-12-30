@@ -177,6 +177,7 @@ _NOTHING_IN_FLIGHT = f"""NOT EXISTS (
 def load_sent_into_turn(conn, target: str, config):
     """The row the user's Send now put into the turn still running, locked; else None.
 
+    TASK-4895: so does the user's Interrupt now, into whichever turn is running.
     TASK-4824: the user chose this message, so it passes whatever is queued
     before it, their own earlier messages included. Only for the turn they
     chose it for, and not once that run refused it: then it keeps its place.
@@ -189,7 +190,9 @@ def load_sent_into_turn(conn, target: str, config):
     users_only = "AND d.author_entity_type='user'" if held(target) else ""
     candidate = conn.execute(text(f"""
         SELECT d.* FROM inter_bot_deliveries d
-        JOIN turn_logs t ON t.id = d.payload_json->>'sent_into_turn' AND t.ended_at IS NULL
+        JOIN turn_logs t ON t.bot_id = d.target_bot_id AND t.ended_at IS NULL
+          AND (t.id = d.payload_json->>'sent_into_turn'
+               OR (d.payload_json->>'interrupt' = 'true' AND t.lane = 'main' AND t.id <> d.turn_id))
         WHERE d.target_bot_id=:target AND d.lane='normal' AND d.status='QUEUED'
           AND d.available_at <= CURRENT_TIMESTAMP {users_only}
           AND COALESCE(d.payload_json->>'prefer_steer', 'true') <> 'false'

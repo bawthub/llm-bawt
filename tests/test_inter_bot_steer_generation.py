@@ -145,6 +145,7 @@ class _Bridge:
         assert content_delivery_id == self.delivery_id
         self.send_now_id = send_now_delivery_id
         self.spoken = spoken
+        self.priority = request.priority
         self.calls.append((request.turn_id, steer_request_id))
         if self.forced:
             raise HTTPException(status_code=409, detail=self.forced.pop(0))
@@ -312,6 +313,22 @@ def test_a_send_now_steer_is_delivered_when_the_run_accepts_it(monkeypatch):
     assert dispatcher.emitted == ["DELIVERED"]
 
 
+@pytest.mark.parametrize(("interrupts", "priority", "status"), [
+    (True, "now", "DELIVERED"), (False, "next", "STEERING"),
+])
+def test_an_interrupt_replaces_the_running_step_only_where_the_run_allows_it(
+    monkeypatch, interrupts, priority, status,
+):
+    """TASK-4895: like Send now, an accepted interrupt is delivered; it publishes no ``started``."""
+    bridge = _Bridge()
+    dispatcher = _dispatcher(monkeypatch, bridge)
+    dispatcher.store.row.metadata = {"steer_interrupts": interrupts}
+
+    row = _steer_once(dispatcher)
+
+    assert (bridge.priority, bridge.send_now_id, row.status) == (priority, None, status)
+
+
 def test_an_ordinary_steer_still_parks_until_started(monkeypatch):
     bridge = _Bridge()
     dispatcher = _dispatcher(monkeypatch, bridge)
@@ -320,6 +337,7 @@ def test_an_ordinary_steer_still_parks_until_started(monkeypatch):
 
     assert bridge.send_now_id is None
     assert row.status == "STEERING" and row.parked
+    assert bridge.priority == "next"
 
 
 def test_not_ready_waits_are_recorded_on_the_row(monkeypatch):

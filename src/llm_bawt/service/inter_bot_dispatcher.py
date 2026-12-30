@@ -83,6 +83,13 @@ def _is_send_now(record: DeliveryRecord) -> bool:
     return bool((record.metadata or {}).get("send_now"))
 
 
+def _interrupts(record: DeliveryRecord) -> bool:
+    """Whether this steer replaces the running step: Send now, or the user's Interrupt now (TASK-4895)."""
+    from ..delivery.steer_only import INTERRUPTS_KEY
+
+    return _is_send_now(record) or (record.metadata or {}).get(INTERRUPTS_KEY) is True
+
+
 def _retry_delay(record: DeliveryRecord, *, cap: float) -> float:
     return min(cap, float(2 ** max(0, record.attempt_count - 1)))
 
@@ -759,8 +766,9 @@ class InterBotDeliveryDispatcher:
                             if send_now or payload.get("voice_input")
                             or payload.get("user_text_steer") else None),
                 # Bot deliveries never kill running tools (TASK-934); only
-                # the user's own Send now may (TASK-1749, decided per run).
-                priority="next",
+                # the user's own Send now (TASK-1749, decided per run) or
+                # Interrupt now (TASK-4895) may.
+                priority="now" if _interrupts(record) else "next",
                 # TASK-3718: a queued user send's stored images ride its steer.
                 attachment_ids=(_queued_steer_attachments(payload)
                                 if payload.get("user_text_steer") else None),
@@ -780,7 +788,7 @@ class InterBotDeliveryDispatcher:
         if response.ok:
             await self._db(self.store.mark_transport_accepted, record.id, claim_token)
         if response.ok and response.persisted:
-            if control is None and not _is_send_now(record):
+            if control is None and not _interrupts(record):
                 # TASK-2480: accepted is not delivered. The row waits STEERING
                 # (claim released) until the command's own ``started``.
                 await self._commit(self.store.park_accepted_steer, record.id, claim_token)

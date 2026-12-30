@@ -81,6 +81,13 @@ explicitly named private bot reads as `unknown_target`.
 - `delivery="steer_only"` steers a running turn and never starts one. With no
   running turn the row ends as `CANCELLED`, `delivery_mode='skipped'`,
   `last_error='not_needed:<reason>'`.
+- `mode="interrupt"` is the user's own send from the app (Message bots, "Interrupt
+  now"). It stops what a busy target is running and gives it the message straight
+  away, ahead of anything queued and during a live call; an idle target starts a
+  turn. A run that can't be interrupted (Codex) takes it at its next step. The
+  row's `metadata.steer_interrupts` says which. System gates still refuse it.
+  A bot-authored send, or any request carrying a bot turn capability, is refused
+  with 403, and `bots_send_message` has no such mode.
 
 The system can also ask one pinned running turn to stop, past any held messages,
 through the control lane

@@ -4,6 +4,11 @@ A steer_only row has nothing to do when its target has no executing turn. It
 settles at claim as ``CANCELLED`` with ``delivery_mode='skipped'`` and a
 machine-readable ``last_error='not_needed:<reason>'``: no reservation, no idle
 fallback turn and no status CHECK change.
+
+``interrupt`` deliveries (TASK-4895) are the user's own: they stop what a busy
+target is running and take its place there, ahead of anything queued. A run
+that can't be interrupted takes the message at its next step instead, and the
+row says which it was (:data:`INTERRUPTS_KEY`). An idle target starts a turn.
 """
 from __future__ import annotations
 
@@ -18,8 +23,12 @@ from .record import DeliveryRecord
 STEER_OR_IDLE = "steer_or_idle"
 WHEN_IDLE = "when_idle"
 STEER_ONLY = "steer_only"
+INTERRUPT = "interrupt"  # the user only; no bot tool names it
 
 STEER_ONLY_KEY = "steer_only"  # the stored payload flag
+INTERRUPT_KEY = "interrupt"  # the stored payload flag
+#: Stored metadata of a steered interrupt row: whether its run could be interrupted.
+INTERRUPTS_KEY = "steer_interrupts"
 NOT_NEEDED_PREFIX = "not_needed:"
 SKIPPED_MODE = "skipped"
 
@@ -30,6 +39,11 @@ UNSUPPORTED_BACKEND = "unsupported_backend"
 def is_steer_only(payload: Mapping[str, Any] | None) -> bool:
     """Whether a stored delivery payload asks for steering only."""
     return bool(isinstance(payload, Mapping) and payload.get(STEER_ONLY_KEY))
+
+
+def is_interrupt(payload: Mapping[str, Any] | None) -> bool:
+    """Whether the user asked this stored delivery to interrupt its target."""
+    return bool(isinstance(payload, Mapping) and payload.get(INTERRUPT_KEY))
 
 
 def settle_not_needed(conn, delivery_id: str, reason: str) -> DeliveryRecord | None:

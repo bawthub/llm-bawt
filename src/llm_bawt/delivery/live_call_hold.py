@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from threading import Lock
 from typing import Any
 
-from .steer_only import is_steer_only
+from .steer_only import is_interrupt, is_steer_only
 
 WAITING_FOR_CALL = "Waiting for the live call to go quiet"
 #: The longest one request can hold for; the voice backend renews sooner.
@@ -46,10 +46,11 @@ def waits_for_call(row: Mapping[str, Any]) -> bool:
     """Whether a live call holds this queued row: new work that isn't the user's own chat."""
     if not held(row["target_bot_id"]):
         return False
-    metadata = row.get("metadata_json") or {}
+    metadata, payload = row.get("metadata_json") or {}, row.get("payload_json") or {}
     if row.get("author_entity_type") == "user" and not metadata.get("prompt_schedule") and (
             metadata.get("ordinary_chat") or metadata.get("maintenance_user_queue")):
         return False
     # A row already sent to a turn keeps its claim on that turn.
     sent = row.get("target_turn_id") and row.get("delivery_mode") != "steer_rejected"
-    return not (sent or row.get("message_kind") == "OPS_RESUME" or is_steer_only(row.get("payload_json") or {}))
+    return not (sent or row.get("message_kind") == "OPS_RESUME" or is_steer_only(payload)
+                or is_interrupt(payload))

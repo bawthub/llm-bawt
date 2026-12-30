@@ -26,13 +26,13 @@ from llm_bawt.bot_tags.facade import TagSnapshot
 from llm_bawt.delivery.send_targets import (
     MAX_FANOUT_TARGETS, SelectorError, TargetExpander, TargetSelector,
 )
-from llm_bawt.delivery.steer_only import STEER_ONLY, STEER_OR_IDLE, WHEN_IDLE
+from llm_bawt.delivery.steer_only import INTERRUPT, STEER_ONLY, STEER_OR_IDLE, WHEN_IDLE
 from llm_bawt.mcp_server import inter_bot_fanout, task_association
 from llm_bawt.mcp_server.inter_bot_send_mode import (
     SendMode, SendModeError, require_one_recipient, resolve_send_mode,
 )
 from llm_bawt.service.routes import inter_bot_deliveries as route
-from llm_bawt.task_turn_context import TaskTurnContextError
+from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError
 
 ROLE = "fixture_role"
 SENDER = "fx-sender"
@@ -210,6 +210,25 @@ def test_a_batch_mode_becomes_each_targets_delivery_flags(mode, prefer_steer, st
     assert (one.sender_bot_id, one.idempotency_key, one.metadata) == (SENDER, "k", {"batch_id": "b"})
 
 
+def test_an_interrupt_batch_makes_plain_interrupt_sends():
+    one = send.BatchDeliveryCreate(targets=["fx-a"], message="hi", mode=INTERRUPT).for_target("fx-a", {})
+    assert one.interrupt and one.prefer_steer and not one.steer_only and not one.is_auto
+
+
+@pytest.mark.parametrize("fields", [
+    {"prefer_steer": False}, {"steer_only": True}, {"auto_delivery": True},
+    {"session_policy": "reset_without_history"},
+])
+def test_an_interrupt_takes_no_other_mode_or_reset(fields):
+    with pytest.raises(ValidationError):
+        send.DeliveryCreate(target_bot_id="fx-a", message="hi", interrupt=True, **fields)
+
+
+def test_no_bot_tool_spelling_reaches_interrupt():
+    with pytest.raises(SendModeError):
+        _mode(delivery=INTERRUPT)
+
+
 # ---- batch route -----------------------------------------------------------
 
 def _client():
@@ -243,6 +262,17 @@ def test_bot_fan_out_limits_refuse_before_any_lookup(no_service, fields, status,
     response = _batch(**fields)
     assert response.status_code == status, response.text
     assert response.json()["detail"]["error"] == error
+
+
+@pytest.mark.parametrize(("author", "headers", "error"), [
+    ({}, {}, "interrupt_is_user_only"),
+    ({"author_entity_type": "user", "author_entity_id": "fixture-user"},
+     {TASK_TURN_CONTEXT_HEADER: "any"}, "privileged_field"),
+])
+def test_only_the_users_own_send_may_interrupt(no_service, author, headers, error):
+    body = {"sender_bot_id": SENDER, "target_bot_id": "fx-a", "message": "stop", "interrupt": True, **author}
+    response = _client().post("/v1/inter-bot-deliveries", json=body, headers=headers)
+    assert response.status_code == 403 and response.json()["detail"]["error"] == error
 
 
 def test_a_user_fan_out_may_wait_for_nothing_either(no_service):

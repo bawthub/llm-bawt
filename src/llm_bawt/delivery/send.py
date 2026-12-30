@@ -37,7 +37,8 @@ from .auto import (
     ALIASES_KEY, AUTO, AUTO_KEY, requested_auto, resolve_task_aliases,
 )
 from .steer_only import (
-    NOT_NEEDED_PREFIX, STEER_ONLY, STEER_ONLY_KEY, STEER_OR_IDLE, WHEN_IDLE,
+    INTERRUPT, INTERRUPT_KEY, NOT_NEEDED_PREFIX, STEER_ONLY, STEER_ONLY_KEY, STEER_OR_IDLE, WHEN_IDLE,
+    is_interrupt,
 )
 from ..message_authorship import AuthorReference, normalize_author
 from ..model_catalog import bot_model_ref
@@ -46,7 +47,7 @@ from .turn_admission import SystemGateRefused
 
 logger = logging.getLogger(__name__)
 
-SendModeName = Literal["auto", "steer_or_idle", "when_idle", "steer_only"]
+SendModeName = Literal["auto", "steer_or_idle", "when_idle", "steer_only", "interrupt"]
 
 # A message that is only a slash command ("/new", "/clear"); prose mentioning one is fine.
 _BARE_SLASH_COMMAND = re.compile(r"/[A-Za-z][\w-]*")
@@ -132,6 +133,11 @@ class DeliveryCreate(_DeliveryFields):
         default=False,
         description="Steer a running turn or do nothing; never starts a turn.",
     )
+    interrupt: bool = Field(
+        default=False,
+        description=("The user's own message only: stop what a busy target is running and give it "
+                     "this now; an idle target starts a turn."),
+    )
     auto_delivery: bool | None = Field(
         default=None,
         description=("Steer only a running turn on the same task_id; otherwise start the "
@@ -174,6 +180,9 @@ class DeliveryCreate(_DeliveryFields):
             raise ValueError("steer_only requires prefer_steer=true")
         if self.steer_only and self.reset_requested:
             raise ValueError("steer_only never resets a session; use session_policy=continue")
+        if self.interrupt and (self.steer_only or self.auto_delivery or not self.prefer_steer
+                               or self.reset_requested):
+            raise ValueError("interrupt cannot be combined with another delivery mode or a session reset")
         if self.auto_delivery and (self.steer_only or not self.prefer_steer):
             raise ValueError("auto_delivery cannot be combined with steer_only or prefer_steer=false")
         return self
@@ -183,7 +192,7 @@ class DeliveryCreate(_DeliveryFields):
         """TASK-2773: a send that names no delivery mode is ``auto``."""
         if self.auto_delivery is not None:
             return self.auto_delivery
-        return (self.prefer_steer and not self.steer_only
+        return (self.prefer_steer and not self.steer_only and not self.interrupt
                 and "prefer_steer" not in self.model_fields_set)
 
 
@@ -210,7 +219,7 @@ class BatchDeliveryCreate(_DeliveryFields):
         return DeliveryCreate(
             **common, target_bot_id=target, metadata=metadata,
             prefer_steer=self.mode != WHEN_IDLE, steer_only=self.mode == STEER_ONLY,
-            auto_delivery=self.mode == AUTO,
+            auto_delivery=self.mode == AUTO, interrupt=self.mode == INTERRUPT,
         )
 
 
@@ -549,6 +558,13 @@ class DeliverySender:
         on_gate = _gate_disposition(request, body, sender, target)
         sender, author, system_notice = _author(request, body, sender)
         remote = body.remote_sender is not None
+        if body.interrupt:
+            _refuse_bot_privileged(request, ["interrupt"])
+            if author.entity_type != "user":
+                raise DeliveryRefused(status_code=403, detail={
+                    "error": "interrupt_is_user_only",
+                    "detail": "Only the user's own message can interrupt a bot; use steer_or_idle.",
+                })
         if body.reply_mode == "waited" and (body.prefer_steer or author.entity_type != "bot" or sender == "unknown"):
             raise DeliveryRefused(status_code=422, detail="Waited replies require a bot-authored when-idle delivery")
         if not target:
@@ -614,6 +630,7 @@ class DeliverySender:
             target_exists=bot is not None,
             requested_delivery=(
                 AUTO if requested_auto(stored_payload)
+                else INTERRUPT if is_interrupt(stored_payload)
                 else STEER_OR_IDLE if stored_payload.get("prefer_steer", True) else WHEN_IDLE
             ),
         )
@@ -718,6 +735,8 @@ class DeliverySender:
         }
         if body.steer_only:
             payload[STEER_ONLY_KEY] = True
+        if body.interrupt:
+            payload[INTERRUPT_KEY] = True
         if body.is_auto:
             payload[AUTO_KEY] = True
             if body.task_id:

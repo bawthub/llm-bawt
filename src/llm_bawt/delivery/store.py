@@ -66,11 +66,13 @@ def submission_result(
 ) -> tuple[int, dict[str, Any]]:
     """Return HTTP status + public enqueue result for one durable row."""
     accepted = record.status in {QUEUED, STEERING, DISPATCHING, DELIVERED}
-    mode = requested_delivery if requested_delivery in ("when_idle", "auto") else "steer_or_idle"
+    mode = requested_delivery if requested_delivery in ("when_idle", "auto", "interrupt") else "steer_or_idle"
     notes = {
         "when_idle": "Delivery is durable and will start one normal target turn when that bot is idle.",
         "auto": ("Delivery is durable. It steers the target's running turn only if that turn "
                  "is on the same task; otherwise it starts the target's next turn."),
+        "interrupt": ("Delivery is durable. It stops what a busy target is running and takes its place; "
+                      "a run that can't be interrupted reads it at its next step, and an idle target starts a turn."),
         "steer_or_idle": "Delivery is durable and will steer a running turn or start one safe idle fallback turn.",
     }
     result = record.to_api(duplicate=duplicate)
