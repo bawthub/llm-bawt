@@ -21,7 +21,7 @@ from ..seeding import FIRST_BOT_AGENT_BACKEND
 from . import first_run
 from .dependencies import get_runtime_settings_store
 from .maintenance_default import _DEFAULT_CONTEXT_WINDOW, _reload_catalog, reset_cache
-from .ollama.bot_fit import Unfit, fit, is_small, sizes_of, without_sized_bases
+from .ollama.bot_fit import Unfit, card_runs_a_model, fit, is_small, room_on, sizes_of, without_sized_bases
 from .setup_models import CONNECTIONS, Connection, display_name, recommend
 
 log = logging.getLogger(__name__)
@@ -36,6 +36,14 @@ _LOCAL_REPLY_SECONDS = 300
 #: Anthropic reports an empty API account as a refused request, in words only.
 _NO_CREDIT = re.compile(r"credit balance is too low|insufficient (?:credits|balance|quota)|\bHTTP 402\b", re.IGNORECASE)
 _REFUSED = re.compile(r"\bHTTP 40[13]\b|invalid[ _](?:api[ _]key|authentication)", re.IGNORECASE)
+#: What an empty Ollama is told to download. This is the smallest model that got every request
+#: right in our trial (TASK-4438).
+_STARTER = {"model_id": "qwen3:4b", "download": "2.5 GB"}
+#: The same without a graphics card, where six threads of a desktop processor needed 14 minutes to
+#: start an answer with the one above and 12 with granite4.1:3b, both refused, but 6 with this one (TASK-4867).
+_PROCESSOR_STARTER = {"model_id": "granite4:tiny-h", "download": "4.2 GB"}
+#: What that one takes once loaded at the smallest window a bot can use, as Ollama 0.40 reported it.
+_PROCESSOR_STARTER_BYTES = 4_728_375_211
 
 # The newest check decides; one that finishes after a newer one began, or that
 # the person gave up, saves nothing. Checks are given up by id, because that request
@@ -51,6 +59,20 @@ class UnknownChoice(ValueError):
 
 def _failure(status: str, connection: Connection, detail: str | None = None, **more: Any) -> dict[str, Any]:
     return {"status": status, "provider_id": connection.provider_id, "detail": detail, **more}
+
+
+def _starter(config: Any, connection: Connection, facts: dict[str, Any]) -> dict[str, str] | None:
+    """The model to download for an empty Ollama, held to the limit :func:`fit` checks it with later.
+
+    None when this computer can't hold one.
+    """
+    from ..providers.ollama import access_server
+
+    root, _headers = access_server(config, connection.access_key)
+    room = None if card_runs_a_model(facts) else room_on(root, facts)
+    if room is None:
+        return _STARTER
+    return _PROCESSOR_STARTER if _PROCESSOR_STARTER_BYTES <= room else None
 
 
 def _listed(config: Any, connection: Connection) -> dict[str, dict]:
@@ -109,7 +131,8 @@ def test_reply(config: Any, endpoint_id: int, *, local: bool) -> None:
         "bot_id": CHECK_BOT, "user_id": f"setup-{uuid.uuid4().hex[:12]}", "model": model["model_id"], **route_config(model),
         "context_window": model.get("context_window"),
         "system_prompt": "Reply with one short sentence. Use no tools.", "system_prompt_pinned": True,
-        "max_turns": 1, "timeout_seconds": _LOCAL_REPLY_SECONDS if local else _REPLY_SECONDS,
+        # A small model may reach for a tool first, as it can in a chat; that isn't "no answer".
+        "max_turns": 3, "timeout_seconds": _LOCAL_REPLY_SECONDS if local else _REPLY_SECONDS,
     }):
         answered = answered or (isinstance(item, str) and bool(item.strip()))
     if not answered:
@@ -219,7 +242,8 @@ def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None 
             rows = {**rows, model_id: {"id": model_id}}
     elif model_id is None:
         if not picks:
-            return _failure("no_models", connection)
+            more = {"starter": _starter(config, connection, facts)} if provider_id == "ollama" else {}
+            return _failure("no_models", connection, **more)
         model_id = picks[0].model_id
         candidates = [pick.model_id for pick in picks] if local else []
     elif model_id not in rows:

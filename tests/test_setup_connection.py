@@ -208,8 +208,24 @@ def test_an_empty_connection_and_unknown_choices(env):
         check("openrouter", model_id="not/listed")
     env.listed.clear()
     # The page says what to do; the add-model dialog's hint names a box setup doesn't have.
-    assert check("ollama") == {"status": "no_models", "provider_id": "ollama", "detail": None}
+    assert check("llama-server") == {"status": "no_models", "provider_id": "llama-server", "detail": None}
     env.reply.assert_not_called()
+
+
+@pytest.mark.parametrize("facts, root, starter", [
+    ({"memory_gb": 12}, "http://host.docker.internal:11434", None),
+    ({"memory_gb": 16}, "http://host.docker.internal:11434", "granite4:tiny-h"),
+    ({"memory_gb": 64}, "http://host.docker.internal:11434", "granite4:tiny-h"),  # room, but qwen3:4b is too slow
+    ({"memory_gb": 16, "graphics_usable": True, "graphics_memory_gb": 8}, "http://host.docker.internal:11434", "qwen3:4b"),
+    ({"memory_gb": 12}, "http://models.example:11434", "qwen3:4b"),  # another computer's memory is unknown
+])
+def test_an_empty_ollama_is_told_to_download_only_a_model_the_computer_can_hold(env, monkeypatch, facts, root, starter):
+    env.listed.clear()
+    monkeypatch.setattr("llm_bawt.providers.ollama.access_server", lambda *_a: (root, {}))
+    monkeypatch.setattr(sc.first_run, "install_facts", lambda _c: facts)
+    result = check("ollama")
+    assert result["status"] == "no_models"
+    assert (result["starter"] or {}).get("model_id") == starter
 
 
 @pytest.fixture
