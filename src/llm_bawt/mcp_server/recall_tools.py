@@ -43,10 +43,10 @@ def _runtime() -> tuple[RecallDatabase, RecallService]:
     name="context_recall",
     access=Access.SELF,
     description=(
-        "Read-only isolated recall; trusted caller required. Returns bounded cited quotes, "
+        "Read-only isolated recall. Returns bounded cited quotes, "
         "not transcripts. tasks is default; task_details adds reviews/steps; tool_evidence "
         "is metadata; tool_args attempted commands. Expiring handles refresh evidence; "
-        "repeat sources/task_ids. Uses configured utility model."
+        "repeat sources/task_ids. News reports and their cost: topic_report."
     ),
     annotations=ToolAnnotations(readOnlyHint=True),
 )
