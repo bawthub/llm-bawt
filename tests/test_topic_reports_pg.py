@@ -458,9 +458,9 @@ def test_three_unopened_reports_offer_weekly_once(env):
 def test_the_first_report_of_a_new_install_comes_with_a_hello_until_one_was_sent(env, monkeypatch):
     monkeypatch.setattr(first_run, "in_first_week", lambda *args: True)
     monkeypatch.setattr(first_run, "get_runtime_settings_store", lambda config: None)
-    monkeypatch.setattr(first_run, "offer", lambda config, *who: "Want me to look?")
+    monkeypatch.setattr(first_run, "_own_model", lambda config, bot: (False, False))
     request = env.ask()
-    assert "short hello" in request["message"] and "Want me to look?" in request["message"]
+    assert "short hello" in request["message"] and "Then give the report." in request["message"]
     env.end(env.turn(request), None, status="error", error="down")
     env.due()
     request = env.ask()

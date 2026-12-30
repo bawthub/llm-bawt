@@ -26,11 +26,20 @@ SETTING_KEY = "setup.first_run"
 FACTS_KEY = "tenant.install_facts"
 WEEK_PROMPT_KEY = "setup.first_week"
 HELLO_PROMPT_KEY = "setup.first_hello"
+HELLO_SMALL_KEY = "setup.first_hello_small"
+TOUR_KEY = "setup.tour"
+TOUR_SMALL_KEY = "setup.tour_small"
 PHONE_PROMPT_KEY = "setup.phone_note"
 PHONE_FOLLOWUP_KEY = "setup.phone_followup"
 _PHONE = re.compile(r"\b(?:(?:smart|cell)?phones?|iphones?|android|mobile)\b", re.IGNORECASE)
 #: A reply that sent them to the page. A small model often names it and drops the link.
 _PHONE_PAGE = re.compile(r"/settings/phone-app|\bphone app page\b", re.IGNORECASE)
+#: The whole message asks for the tour, give or take a few words before it ("okay, can you ...") and after it.
+_TOUR = re.compile(
+    r"/tour|(?:[\w']+[,.!]?\s+){0,4}(?:show me around|(?:give me|start|take|do|continue|resume|(?:carry|go) on with) (?:a|the) tour)"
+    r"(?:,?\s+(?:bawthub|the app|here|again|now|please|from the start|where we left off))*[\s.!?]*", re.IGNORECASE)
+#: What each local model's server said, so its week of chats doesn't ask on every message.
+_SMALL: dict[tuple[str, str], bool] = {}
 WEEK = timedelta(days=7)
 log = logging.getLogger(__name__)
 
@@ -104,7 +113,7 @@ OFFERS = {
     "graphics": f"Want me to look for a free AI model that runs on your graphics card? {_COST}",
     "faster": "Want me to look for a faster free model for this computer? I won't install anything without asking.",
 }
-#: In place of an offer, from a bot whose model can't be relied on to do a job.
+#: Ends the hello of a bot whose model can't be relied on to do a job.
 TOO_SMALL = (
     "An online model may reply faster than my small local model, but your messages go to the provider and you may have"
     " to pay. To switch, open [Settings › Models](/settings/models) and press “Add model” next to “Chat models”. Choose a"
@@ -112,25 +121,51 @@ TOO_SMALL = (
     " “Who runs what” and choose the new model.")
 
 
-def offer(config, bot_id: str, user_id: str) -> str | None:
-    """The job the coordinator's hello ends by offering. Nothing starts until the person says yes.
-
-    A bot on a very small model can't do that job, so its hello says how to change the model instead.
-    Null for any other bot or person than the two setup introduced, after their first week, and on a
-    computer without a graphics card known to run a useful model.
-    """
+def _own_model(config, bot_id: str) -> tuple[bool, bool]:
+    """Whether the bot's model runs on this computer, and whether it is a very small one."""
     from ..utils.db import get_shared_engine
-    from .ollama.bot_fit import card_runs_a_model
 
-    if not in_first_week(get_runtime_settings_store(config), bot_id, user_id):
-        return None
     with get_shared_engine(config).connect() as conn:
         local = local_model(conn, bot_id)
-    if local and runs_small(config, *local):
-        return TOO_SMALL
-    if not card_runs_a_model(install_facts(config)):
+    return local is not None, bool(local) and runs_small(config, *local)
+
+
+def tour(config, bot_id: str, user_id: str) -> str:
+    """How this bot shows someone around. A very small model can't do a job on the way, so it only tells.
+
+    The first week's tour closes by offering to look for a free AI model, on a computer with a graphics
+    card known to run a useful one. Nothing starts until the person says yes.
+    """
+    from .ollama.bot_fit import card_runs_a_model
+
+    settings = get_runtime_settings_store(config)
+    voice = {"voice": "Voice is on here." if settings.get_value("global", "*", "tenant.voice_enabled") is True
+             else "Voice is off here."}
+    local, small = _own_model(config, bot_id)
+    if small:
+        return prompt_text(TOUR_SMALL_KEY, bot_id, voice, config=config)
+    offered = in_first_week(settings, bot_id, user_id) and card_runs_a_model(install_facts(config))
+    return prompt_text(TOUR_KEY, bot_id, {**voice, "offer": (
+        "When they're finished with the tour, send this by itself, with no other question, word for word: "
+        + OFFERS["faster" if local else "graphics"]) if offered else ""}, config=config).rstrip()
+
+
+def tour_note(config, bot_id: str, user_id: str, messages: list) -> str | None:
+    """The tour, for a bot outside its first week, right after a message that asks for it.
+
+    ``messages`` are the ones the bot can't look back on with this note in them: only the newest for a bot
+    that keeps its own transcript, the whole chat for one whose chat is sent again each turn. A day later
+    the tour is over; "carry on with the tour" asks for it again.
+    """
+    since = datetime.now(UTC).timestamp() - timedelta(days=1).total_seconds()
+    if not any(message.role == "user" and message.timestamp >= since and _TOUR.fullmatch(str(message.content or "").strip())
+               for message in messages):
         return None
-    return OFFERS["faster" if local else "graphics"]
+    try:
+        return tour(config, bot_id, user_id)
+    except (SQLAlchemyError, LookupError, ValueError, TypeError, RuntimeError) as exc:
+        log.warning("Could not read the tour (%s)", type(exc).__name__)
+        return None
 
 
 def in_first_week(settings, bot_id: str, user_id: str) -> bool:
@@ -155,22 +190,25 @@ def runs_small(config, access_key: str, model: str) -> bool:
     from .model_discovery import discover_models
     from .ollama.bot_fit import is_small
 
+    if (access_key, model) in _SMALL:
+        return _SMALL[access_key, model]
     listing = "llama-server" if access_key == "llama-server" else "ollama"
     try:
         rows = discover_models(listing, config, access_key)
-    except Exception as error:  # noqa: BLE001 - the hello matters more
+    except Exception as error:  # noqa: BLE001 - the message matters more
         log.warning("Could not read the model's size: %s", type(error).__name__)
         return False
-    return any(is_small(row) for row in rows if row["id"] == model)
+    small = any(is_small(row) for row in rows if row["id"] == model)
+    _SMALL[access_key, model] = small
+    return small
 
 
 def hello(config, bot_id: str, user_id: str, *, report: bool) -> str:
     """What to ask of the coordinator for its first message; ``report`` when it comes with one."""
-    ending = offer(config, bot_id, user_id)
-    return prompt_text(HELLO_PROMPT_KEY, bot_id, {
-        "then": "Then give the report. " if report else "",
-        "ending": f"End with this paragraph, word for word: {ending}\n" if ending else "",
-    }, config=config)
+    then = {"then": "Then give the report. " if report else ""}
+    if _own_model(config, bot_id)[1]:
+        return prompt_text(HELLO_SMALL_KEY, bot_id, {**then, "ending": TOO_SMALL}, config=config)
+    return prompt_text(HELLO_PROMPT_KEY, bot_id, then, config=config)
 
 
 def owes_hello(config, bot_id: str, user_id: str) -> bool:
@@ -248,12 +286,8 @@ def week_prompt(config, *, bot_id: str, user_id: str) -> str | None:
         settings = get_runtime_settings_store(config)
         if settings.engine is None or not in_first_week(settings, bot_id, user_id):
             return None
-        voice = settings.get_value("global", "*", "tenant.voice_enabled") is True
         return prompt_text(WEEK_PROMPT_KEY, bot_id, {
-            "facts": _facts_lines(install_facts(config)),
-            "voice": ("Voice is on here, so the phone button calls you and they can talk instead."
-                      if voice else "Voice is off here, so don't mention it."),
-        }, config=config)
+            "facts": _facts_lines(install_facts(config)), "tour": tour(config, bot_id, user_id)}, config=config)
     except (SQLAlchemyError, KeyError, ValueError, TypeError) as exc:
         # Guidance is optional; a missing or unreadable store must not block chat.
         log.warning("Could not read the first week's guidance (%s)", type(exc).__name__)

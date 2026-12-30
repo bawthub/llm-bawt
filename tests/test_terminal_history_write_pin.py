@@ -24,7 +24,7 @@ def service(*, explicit=None):
         Message(role="user", content="unsummarized prior-session context"),
         Message(role="assistant", content="current-session context"),
     ]
-    bawt.history_manager = SimpleNamespace(load_history=Mock(), add_message=Mock())
+    bawt.history_manager = SimpleNamespace(load_history=Mock(), add_message=Mock(), messages=list(history))
     bawt._refresh_history_if_stale = Mock()
     bawt.invalidate_history_cache = Mock()
     bawt._build_context_messages = Mock(return_value=history)
@@ -115,3 +115,33 @@ def test_the_phone_note_follows_a_first_week_message_and_is_never_saved(monkeypa
     bawt.prepare_messages_for_query("on my phone", context_suffix=suffix)
     assert bawt._build_context_messages.call_args.kwargs["context_suffix"] == sent
     assert "note" not in str(bawt.history_manager.add_message.call_args)
+
+
+@pytest.mark.parametrize("model_type, first, then", [("agent_backend", "tour", None), ("openai", "tour", "tour")])
+def test_the_tour_follows_the_message_that_asks_and_stays_while_a_bot_without_a_transcript_needs_it(
+        monkeypatch, model_type, first, then):
+    monkeypatch.setattr(first_run, "tour", lambda *args: "tour")
+    bawt, _ = service()
+    bawt.model_definition = {"type": model_type}
+
+    def sent(prompt):
+        bawt.prepare_messages_for_query(prompt)
+        assert "tour'" not in str(bawt.history_manager.add_message.call_args)
+        return bawt._build_context_messages.call_args.kwargs["context_suffix"]
+
+    assert sent("hello") is None
+    assert sent("Show me around") == first
+    bawt.history_manager.messages = [Message(role="user", content="Show me around")]
+    assert sent("I'm a baker") == then
+    bawt.history_manager.messages[0].timestamp -= 2 * 24 * 3600
+    assert sent("Any news?") is None
+
+
+@pytest.mark.parametrize("message, asks", [
+    ("Show me around", True), ("okay, can you show me around BawtHub please?", True), ("Nova, show me around!", True),
+    ("Carry on with the tour", True), ("start the tour again", True), ("Take the tour now.", True), ("/tour", True),
+    ("Show me around the castle", False), ("Write a page called show me around for my hotel", False),
+    ("Plan a tour of Rome", False), ("", False)])
+def test_only_a_message_that_asks_for_the_tour_gets_it(monkeypatch, message, asks):
+    monkeypatch.setattr(first_run, "tour", lambda *args: "tour")
+    assert first_run.tour_note(None, "helper", "sam", [Message(role="user", content=message)]) == ("tour" if asks else None)
