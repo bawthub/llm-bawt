@@ -39,4 +39,6 @@ class BoundedWorker(_BoundedWorker):
     busy_error = RecallError
 
 
-DATABASE_WORKER = BoundedWorker(4, "recall-db", wait_seconds=BRIEF_WAIT_SECONDS)
+# A recall searches its sources at once, two of them slow database reads, and four
+# recalls may run together. About half the process's shared connection pool.
+DATABASE_WORKER = BoundedWorker(8, "recall-db", wait_seconds=BRIEF_WAIT_SECONDS)

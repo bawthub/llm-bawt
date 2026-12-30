@@ -9,7 +9,7 @@ from llm_bawt.recall.contracts import RecallError, RecallScope
 from llm_bawt.recall.http import BoundedHTTP
 from llm_bawt.memory.read_scope import MESSAGE_AUTHORITY
 from llm_bawt.recall.postgres import (
-    MessageSource, RecallDatabase, ToolEvidenceSource,
+    SLOW_SEARCH_MS, MessageSource, RecallDatabase, ToolEvidenceSource,
 )
 from llm_bawt.recall.task_source import TaskSource
 from llm_bawt.retrieval.query import literal_regex
@@ -222,7 +222,7 @@ async def test_postgres_read_projects_bounded_excerpt_without_legacy_mutating_se
     # The role is checked before a message's text is read (TASK-4028).
     assert exact.count("m.content ~* :exact_any") == 1
     assert "CASE WHEN m.role IN ('user', 'assistant') THEN m.content ~* :exact_any END" in exact
-    assert db.timeouts == [4000]
+    assert db.timeouts == [SLOW_SEARCH_MS]
 
 
 def test_exact_any_is_one_literal_regex():
