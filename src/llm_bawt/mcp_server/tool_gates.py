@@ -126,9 +126,9 @@ def _bind_admin_change(arguments: dict[str, Any]) -> dict[str, Any]:
 
 def _admin_change_consent(_arguments: dict[str, Any], _caller_context: dict[str, Any]) -> Callable[[], None] | None:
     """With "Let bots change admin settings" on, the person has already said yes."""
-    from ..bot_admin_access import is_enabled
+    from .admin_change_tools import said_yes_already
 
-    return (lambda: None) if is_enabled() else None
+    return (lambda: None) if said_yes_already() else None
 
 
 # tool name -> (severity, prompt builder, argument binder); its title is in approvals.gated_titles

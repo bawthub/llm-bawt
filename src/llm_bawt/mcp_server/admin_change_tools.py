@@ -17,7 +17,7 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 from fastapi import HTTPException
 
-from .. import bot_admin_access
+from .. import bot_admin_access, computer_access
 from ..bawthub_auth import service_auth
 from ..bot_access import BotAccessError
 from ..bot_admin_access.describe import effect, split_path, title
@@ -32,6 +32,15 @@ TIMEOUT_SECONDS = 65
 #: The card shows the whole change, so a longer one can't be put to the person.
 MAX_SHOWN = 8000
 MAX_RESULT = 20_000
+
+
+def said_yes_already() -> bool:
+    """Whether changes run without a card: only with that setting on, and computer access too.
+
+    With computer access off, a change could still reach the home network (an MCP
+    server's address, another computer), so each one is put to the person.
+    """
+    return bot_admin_access.is_enabled() and not computer_access.tools_held()
 
 
 def _payload(body: dict[str, Any] | None) -> bytes:
@@ -146,7 +155,7 @@ async def admin_change(
             bot_id=caller.bot_id, user_id=caller.user_id, issued_at=0)
     except BotAccessError:
         turn = None
-    if turn is None or (approved is None and not bot_admin_access.is_enabled()):
+    if turn is None or (approved is None and not said_yes_already()):
         return {"status": "denied", "error": "This change needs the user's approval"}
     try:
         decoded, query = split_path(path)

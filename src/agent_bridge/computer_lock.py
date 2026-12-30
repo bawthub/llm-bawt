@@ -27,7 +27,6 @@ KEPT_MCP_SERVERS = frozenset({_BAWTHUB})
 #: BawtHub's own tools that reach the computer or the home network. The MCP
 #: server refuses them while locked, whichever harness calls.
 HELD_MCP_TOOLS = frozenset({
-    "admin_change",
     "browser_check_session",
     "computer_use",
     "home_audio_devices",

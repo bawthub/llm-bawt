@@ -87,6 +87,20 @@ def _bearer(token: str | None) -> str:
     return token
 
 
+def _grants(grants: list[dict]) -> list[Grant]:
+    if not isinstance(grants, list) or len(grants) > MAX_GRANTS:
+        raise McpServerError("invalid_field")
+    parsed = []
+    for g in grants:
+        if not isinstance(g, dict):
+            raise McpServerError("invalid_field")
+        scope_type, scope_id = g.get("scope_type"), g.get("scope_id")
+        if scope_type not in GRANT_SCOPES or not isinstance(scope_id, str) or not 0 < len(scope_id) <= 100:
+            raise McpServerError("invalid_field")
+        parsed.append(Grant(scope_type, scope_id))
+    return parsed
+
+
 def tool_name(slug: str, tool: str) -> str:
     return f"{slug}{TOOL_SEPARATOR}{tool}"
 
@@ -119,7 +133,7 @@ class McpServers:
         return server
 
     def create(self, *, slug: str, name: str, url: str, transport: str, auth_kind: str,
-               bearer_token: str | None, actor: str | None) -> dict:
+               bearer_token: str | None, actor: str | None, grants: list[dict] | None = None) -> dict:
         slug = validate_slug(slug)
         if transport not in TRANSPORTS or auth_kind not in AUTH_KINDS:
             raise McpServerError("invalid_field")
@@ -129,6 +143,7 @@ class McpServers:
             raise McpServerError("https_required")  # never send a credential in plaintext
         if auth_kind == "bearer" and not (bearer_token or "").strip():
             raise McpServerError("bearer_token_required")
+        parsed = _grants([] if grants is None else grants)
         token = _bearer(bearer_token) if auth_kind == "bearer" else None
         with self.oauth.fenced(server):
             if self.store.get(slug) is not None:
@@ -136,6 +151,8 @@ class McpServers:
             # Stale secrets from an earlier server with this slug must never attach to the new one.
             self.oauth.disconnect(slug)
             self.store.create(server, actor)
+            if parsed:
+                self.store.set_grants(slug, parsed, actor)
             if token:
                 self._write_bearer(server, token)
         return self.describe(server)
@@ -185,15 +202,7 @@ class McpServers:
             meta={"server_url": server.url, "generation": server.generation}, secret={"token": token}))
 
     def set_grants(self, slug: str, grants: list[dict], actor: str | None) -> dict:
-        if not isinstance(grants, list) or len(grants) > MAX_GRANTS:
-            raise McpServerError("invalid_field")
-        parsed = []
-        for g in grants:
-            scope_type, scope_id = (g or {}).get("scope_type"), (g or {}).get("scope_id")
-            if scope_type not in GRANT_SCOPES or not isinstance(scope_id, str) or not 0 < len(scope_id) <= 100:
-                raise McpServerError("invalid_field")
-            parsed.append(Grant(scope_type, scope_id))
-        self.store.set_grants(slug, parsed, actor)
+        self.store.set_grants(slug, _grants(grants), actor)
         return self.describe(self.get(slug))
 
     # --- use ----------------------------------------------------------------

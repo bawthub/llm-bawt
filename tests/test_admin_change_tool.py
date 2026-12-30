@@ -42,6 +42,7 @@ def desk(env, monkeypatch):  # noqa: F811
 
     real = httpx.AsyncClient
     monkeypatch.setattr(tools.httpx, "AsyncClient", lambda **_: real(transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(tools.computer_access, "tools_held", lambda: False)
     monkeypatch.setattr(tools, "app_url", lambda: "http://app.test")
     monkeypatch.setattr(tools, "web_url", lambda: "http://web.test")
     store = FakeStore(None, [])
@@ -117,6 +118,14 @@ def test_with_the_switch_on_it_runs_at_once(desk):
     desk.env[access.SETTING_KEY] = True
     assert desk.ask(SERVER)["status"] == "done"
     assert desk.store.rows == [] and len(desk.sent) == 1
+
+
+def test_with_computer_access_off_each_change_is_asked_for(desk, monkeypatch):
+    desk.env[access.SETTING_KEY] = True
+    monkeypatch.setattr(tools.computer_access, "tools_held", lambda: True)
+    assert desk.ask(SERVER)["status"] == "approval_required" and not desk.sent
+    assert asyncio.run(tools.admin_change(**SERVER))["status"] == "denied"
+    assert desk.approve()["status"] == "done" and len(desk.sent) == 1
 
 
 def test_without_a_yes_the_tool_itself_refuses(desk):
