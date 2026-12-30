@@ -11,12 +11,12 @@ from typing import Any
 
 from agent_bridge.events import AgentEvent, AgentEventKind as Kind
 
-from ..agent_backends.bridge_run_events import AgentTurnError
-from ..agent_backends.upstream_status import TurnCompactions, upstream_status_queue_item
-from .model_failure import ModelFailure, explain_recovered
-from .pending_tool_calls import PendingToolCallCorrelator
-from .turn_stream_finalize import turn_failure_suffix
-from .turn_terminal_fold import reply_finished
+from ...agent_backends.bridge_run_events import AgentTurnError
+from ...agent_backends.upstream_status import TurnCompactions, upstream_status_queue_item
+from ..model_failure import ModelFailure, explain_recovered
+from ..pending_tool_calls import PendingToolCallCorrelator
+from ..turn_stream_finalize import turn_failure_suffix
+from ..turn_terminal_fold import reply_finished
 
 
 @dataclass(frozen=True)

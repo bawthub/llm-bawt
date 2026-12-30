@@ -21,7 +21,7 @@ from llm_bawt.memory.cut_off_text import STOPPED_NOTE
 from llm_bawt.sessions.chat_pending_questions import PendingQuestion
 from llm_bawt.sessions.tool_call_store import ToolCallRecord
 from llm_bawt.sessions.turn_log_schema import TurnLog
-from llm_bawt.service import turn_terminal_failure as failure_mod
+from llm_bawt.service.recovery import run_failure as failure_mod
 from llm_bawt.service.model_failure import OFFLINE, ModelFailure
 from llm_bawt.service.turn_stream_finalize import turn_failure_suffix
 from llm_bawt.service.turn_terminal_evidence import load_recovery_evidence, recovery_candidate

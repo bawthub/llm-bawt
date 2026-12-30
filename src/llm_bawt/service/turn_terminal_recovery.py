@@ -16,7 +16,7 @@ from agent_bridge.terminal_replay import read_retained_run
 from .recovery.run_probe import BridgeRunProbe
 from .turn_execution import TurnExecution, turn_executions
 from .turn_terminal_evidence import load_recovery_evidence, recovery_candidate
-from .turn_terminal_failure import read_run_failure
+from .recovery.run_failure import read_run_failure
 from .turn_terminal_fold import IncompleteReplay, fold_retained_run, stopped_mid_reply
 from .turn_terminal_follower import TerminalFollower
 from .turn_terminal_observe import observe_bound_run
