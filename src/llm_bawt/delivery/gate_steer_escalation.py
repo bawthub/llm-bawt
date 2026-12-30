@@ -9,7 +9,7 @@ gate's own roster:
 * ``user_send_now`` (TASK-1749): the user forces their OWN queued chat
   message past the gates holding it. Only a QUEUED ordinary-chat row the
   same user authored qualifies; bot deliveries, scheduled prompts and
-  callbacks never do. The stamp names the exact gate generations it was
+  callbacks never pass a gate. The stamp names the exact gate generations it was
   forced past, so a later generation holds again. A busy target takes it as
   a ``now`` steer (it interrupts the running tool); an idle target starts a
   turn that is rostered as an ``accepted`` member of each forced gate, so a
@@ -36,6 +36,7 @@ KIND_QUIESCE_ESCALATE = "quiesce_escalate"
 KIND_QUIESCE_ABORT = "quiesce_abort"
 ESCALATION_KINDS = frozenset({KIND_USER_SEND_NOW, KIND_QUIESCE_ESCALATE, KIND_QUIESCE_ABORT})
 SEND_NOW_KEY = "send_now"
+SENT_INTO_TURN_KEY = "sent_into_turn"  # payload: the running turn the user's Send now names
 
 
 def record_gate_escalation(
@@ -150,8 +151,12 @@ def _user_chat_row(row: Mapping[str, Any], user_id: str) -> bool:
 
 def stamp_send_now(engine, delivery_id: str, user_id: str, *,
                    only_gate_ids: frozenset[int] | None = None,
-                   steer_turn_end_wait: bool = False) -> dict[str, Any]:
+                   steer_turn_end_wait: bool = False, default_user: str | None = None) -> dict[str, Any]:
     """Force the user's own held chat row past the gates holding it now.
+
+    ``steer_turn_end_wait`` is the user's button: a row that only waits for the
+    running turn joins it instead (TASK-3718). So may any other message shown
+    waiting in this user's chat (TASK-4824), though never past a gate.
 
     One transaction under ``lock_target``: the row must be QUEUED, the user's
     own ordinary chat, and held by at least one live gate. The stamp names
@@ -180,14 +185,17 @@ def stamp_send_now(engine, delivery_id: str, user_id: str, *,
         if row is None or row["status"] != "QUEUED":
             raise SendNowRefused(409, f"Delivery is {row['status'] if row else 'gone'}, not queued")
         if not _user_chat_row(row, user_id):
-            raise SendNowRefused(403, "Send now is only for your own chat message")
+            if not steer_turn_end_wait or not _waits_in_users_chat(row, user_id, default_user):
+                raise SendNowRefused(403, "Send now is only for messages in your own chat")
+            _refuse_held(conn, row, bot)
+            return _steer_into_running_turn(conn, row, bot, user=_row_user(row, default_user), own=False)
         blocks = blocking_gates(conn, bot, GateActor("delivery_claim", row["turn_id"]))
         if only_gate_ids is not None:
             blocks = [block for block in blocks if block.id in only_gate_ids]
         if not blocks and steer_turn_end_wait:
             # TASK-3718: nothing holds it but the bot's own running turn; it
             # joins that turn at its next step instead of waiting for its end.
-            return _steer_into_running_turn(conn, row, bot)
+            return _steer_into_running_turn(conn, row, bot, user=_row_user(row, default_user), own=True)
         if not blocks:
             raise SendNowRefused(409, "not_held")
         prior = SendNow.of(row)
@@ -208,37 +216,70 @@ def stamp_send_now(engine, delivery_id: str, user_id: str, *,
     return {"ok": True, "delivery_id": delivery_id, "bot_id": bot, "gate_ids": gate_ids}
 
 
-def _steer_into_running_turn(conn, row: Mapping[str, Any], bot: str) -> dict[str, Any]:
-    """Mark the user's turn-end wait row to steer the running turn (TASK-3718).
+def _json(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else json.loads(value or "{}")
 
-    The claim then steers it at ``next`` into a ready run in its conversation
-    (images only into a run that takes them), exactly like a queued typed send.
-    A reset, a pinned steer retry, inline media or a private message can't
-    steer and is refused.
+
+def _row_user(row: Mapping[str, Any], default_user: str | None) -> str:
+    """Whose chat the row is for, as the claim resolves it."""
+    return str(_json(row["payload_json"]).get("user") or default_user or "").strip()
+
+
+def _waits_in_users_chat(row: Mapping[str, Any], user_id: str, default_user: str | None) -> bool:
+    """A bot's or the system's message this user sees waiting in the target's chat."""
+    from .held import is_held_message
+    from .record import DeliveryRecord
+
+    return is_held_message(DeliveryRecord.from_mapping(row)) and _row_user(row, default_user).lower() == user_id
+
+
+def _refuse_held(conn, row: Mapping[str, Any], bot: str) -> None:
+    """Refuse a message a gate, a Stop or a live call holds: only the user's own words pass those."""
+    from .live_call_hold import waits_for_call
+    from .turn_gates import GateActor, gate_blocks
+
+    if waits_for_call(row) or gate_blocks(conn, bot, GateActor("delivery_claim", row["turn_id"])) is not None:
+        raise SendNowRefused(409, "system_held")
+
+
+def _steer_into_running_turn(conn, row: Mapping[str, Any], bot: str, *, user: str, own: bool) -> dict[str, Any]:
+    """Mark a turn-end wait row to steer the running turn (TASK-3718, TASK-4824).
+
+    The next claim takes it ahead of the queue (``preclaim.load_sent_into_turn``)
+    and steers it at ``next``: the user's own words into a ready run in their
+    conversation, exactly like a queued typed send, anyone else's like an
+    explicit steer. The mark names the run, so once that ends the row is an
+    ordinary queued one again. Whatever the claim could not steer is refused
+    here instead of acknowledged: a reset, a pinned steer retry, a scheduled
+    prompt, media the run can't take, a private message.
     """
     from agent_bridge.maintenance import is_new_command
 
     from ..sessions.private_prompts import PROMPT_KEY
+    from .auto import AUTO_KEY
     from .images import payload_steer_attachment_ids
+    from .turn_admission import classify_target
 
-    payload = row["payload_json"] if isinstance(row["payload_json"], dict) else json.loads(row["payload_json"] or "{}")
-    metadata = row.get("metadata_json") or {}
-    if isinstance(metadata, str):
-        metadata = json.loads(metadata or "{}")
-    if (metadata.get("new_session_intent") or (row.get("session_policy") or "continue") != "continue"
-            or row.get("delivery_mode") not in (None, "turn")
+    payload, metadata = _json(row["payload_json"]), _json(row.get("metadata_json"))
+    state = classify_target(conn, bot, exclude_turn_id=row["turn_id"])
+    active = state.executing
+    refused_by = row.get("target_turn_id") if row.get("delivery_mode") == "steer_rejected" else None
+    if (metadata.get("new_session_intent") or metadata.get("prompt_schedule")
+            or (row.get("session_policy") or "continue") != "continue"
+            or row.get("delivery_mode") not in (None, "turn", "steer_rejected")
+            or row.get("transport_accepted_at") is not None
+            or (active is not None and refused_by == active["id"])
             or payload.get("voice_input") or PROMPT_KEY in payload
             or is_new_command(row.get("message") or "")):
         raise SendNowRefused(409, "steer_not_possible")
     ids = payload_steer_attachment_ids(payload)
-    if ids is None:
+    if ids is None or (ids and not own):  # a bot delivery's steer carries no media
         raise SendNowRefused(409, "steer_images_unsupported")
     # The running run's own pinned caps decide now, so a click the claim would
     # leave waiting is refused here instead of acknowledged (TASK-3718 review).
     from ..steer_capabilities import IMAGES, NEXT, run_steer_caps
-    from .turn_admission import classify_target
+    from .steer_session import voice_steer_target_ready
 
-    active = classify_target(conn, bot, exclude_turn_id=row["turn_id"]).executing
     if active is None:
         raise SendNowRefused(409, "not_held")  # no run to join; it starts on its own
     caps = run_steer_caps(backend=active.get("agent_backend"), caps=active.get("agent_steer_caps"))
@@ -246,13 +287,17 @@ def _steer_into_running_turn(conn, row: Mapping[str, Any], bot: str) -> dict[str
         raise SendNowRefused(409, "steer_unsupported_transport")
     if ids and IMAGES not in caps:
         raise SendNowRefused(409, "steer_images_unsupported")
+    if any(str(open_turn.get("user_id") or "") != user for open_turn in state.rows) or (
+            own and not voice_steer_target_ready(conn, active, bot_id=bot, user_id=user,
+                                                 session_id=payload.get("session_id"))):
+        raise SendNowRefused(409, "steer_not_possible")
+    mark = {"prefer_steer": True, SENT_INTO_TURN_KEY: active["id"], **({"user_text_steer": True} if own else {})}
     conn.execute(sa_text("""
         UPDATE inter_bot_deliveries SET
-            payload_json = (payload_json - 'after_turn')
-                || '{"prefer_steer": true, "user_text_steer": true}'::jsonb,
+            payload_json = (payload_json - 'after_turn' - CAST(:auto AS text)) || CAST(:mark AS jsonb),
             available_at=LEAST(available_at, now()), next_retry_at=NULL, updated_at=now()
         WHERE id=:id
-    """), {"id": row["id"]})
+    """), {"id": row["id"], "auto": AUTO_KEY, "mark": json.dumps(mark)})
     return {"ok": True, "delivery_id": row["id"], "bot_id": bot, "gate_ids": [], "steer": True}
 
 
@@ -326,6 +371,7 @@ __all__ = [
     "ESCALATION_KINDS",
     "KIND_QUIESCE_ESCALATE",
     "KIND_USER_SEND_NOW",
+    "SENT_INTO_TURN_KEY",
     "SendNow",
     "SendNowRefused",
     "admit_send_now_steer",

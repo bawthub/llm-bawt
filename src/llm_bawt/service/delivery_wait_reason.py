@@ -19,8 +19,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Iterable
 
+from ..delivery.held import is_held_message
 from ..delivery.turn_gates import DENY, GateActor, GateBlock, gate_blocks
-from .held_messages import is_held_message
 from ..delivery.user_stop_hold import hold_owner
 
 logger = logging.getLogger(__name__)
