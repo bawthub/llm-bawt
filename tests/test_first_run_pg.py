@@ -152,6 +152,13 @@ def test_a_local_model_that_is_big_enough_or_of_unknown_size_keeps_the_offer(env
     assert first_run.OFFERS["faster"] in asked(env)[0]
 
 
+def test_a_local_model_is_sent_to_the_phone_page_when_a_message_mentions_a_phone(env, on_small_model):
+    for asks in ("Help me get BawtHub on my phone", "There is no app on my iPhone", "It's an Android."):
+        assert "/settings/phone-app" in first_run.phone_note(env.config, BOT, asks)
+    assert first_run.phone_note(env.config, BOT, "Play it on the headphones") is None
+    assert first_run.phone_note(env.config, "other", "Help me get BawtHub on my phone") is None  # no local model
+
+
 def test_the_offer_is_only_for_the_two_setup_introduced(env):
     env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     assert first_run.offer(env.config, BOT, USER) is None  # setup never ran

@@ -104,3 +104,14 @@ def test_invalid_write_pin_does_not_read_or_write_history(pin):
     bawt.history_manager.load_history.assert_not_called()
     bawt._refresh_history_if_stale.assert_not_called()
     bawt.history_manager.add_message.assert_not_called()
+
+
+@pytest.mark.parametrize("week, suffix, sent", [
+    ("guidance", None, "note"), ("guidance", "files", "files\n\nnote"), (None, "files", "files")])
+def test_the_phone_note_follows_a_first_week_message_and_is_never_saved(monkeypatch, week, suffix, sent):
+    monkeypatch.setattr(first_run, "week_prompt", lambda *args, **kwargs: week)
+    monkeypatch.setattr(first_run, "phone_note", lambda *args: "note")
+    bawt, _ = service()
+    bawt.prepare_messages_for_query("on my phone", context_suffix=suffix)
+    assert bawt._build_context_messages.call_args.kwargs["context_suffix"] == sent
+    assert "note" not in str(bawt.history_manager.add_message.call_args)

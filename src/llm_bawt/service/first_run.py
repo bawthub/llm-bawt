@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -25,6 +26,8 @@ SETTING_KEY = "setup.first_run"
 FACTS_KEY = "tenant.install_facts"
 WEEK_PROMPT_KEY = "setup.first_week"
 HELLO_PROMPT_KEY = "setup.first_hello"
+PHONE_PROMPT_KEY = "setup.phone_note"
+_PHONE = re.compile(r"\b(?:(?:smart|cell)?phones?|iphones?|android|mobile)\b", re.IGNORECASE)
 WEEK = timedelta(days=7)
 log = logging.getLogger(__name__)
 
@@ -251,4 +254,23 @@ def week_prompt(config, *, bot_id: str, user_id: str) -> str | None:
     except (SQLAlchemyError, KeyError, ValueError, TypeError) as exc:
         # Guidance is optional; a missing or unreadable store must not block chat.
         log.warning("Could not read the first week's guidance (%s)", type(exc).__name__)
+        return None
+
+
+def phone_note(config, bot_id: str, message: str) -> str | None:
+    """What a first-week bot on a local model is told right after a message that mentions a phone.
+
+    A small model skips the same guidance in the long week prompt and makes the steps up (TASK-4727).
+    """
+    from ..utils.db import get_shared_engine
+
+    if not _PHONE.search(message or ""):
+        return None
+    try:
+        with get_shared_engine(config).connect() as conn:
+            if local_model(conn, bot_id) is None:
+                return None
+        return prompt_text(PHONE_PROMPT_KEY, bot_id, config=config)
+    except (SQLAlchemyError, LookupError) as exc:
+        log.warning("Could not read the phone note (%s)", type(exc).__name__)
         return None
