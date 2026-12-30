@@ -16,6 +16,11 @@ from claude_agent_sdk.types import SessionKey, SessionStore, SessionStoreEntry
 _FOLDER_NAME = re.compile(r"[A-Za-z0-9._-]{1,255}")
 
 
+def project_folder(cwd: Path | str) -> str:
+    """The name the CLI gives the folder with a working directory's sessions."""
+    return re.sub(r"[^a-zA-Z0-9]", "-", str(cwd))
+
+
 def folder() -> Path:
     return Path.home() / ".claude" / "workspace-projects"
 
@@ -53,4 +58,4 @@ class WorkspaceSessions(SessionStore):
         return None
 
 
-__all__ = ["WorkspaceSessions", "find", "folder"]
+__all__ = ["WorkspaceSessions", "find", "folder", "project_folder"]

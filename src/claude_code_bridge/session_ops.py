@@ -6,7 +6,9 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from agent_bridge.bot_workspace.users import project_of
 from agent_bridge.bridge_sessions import BridgeSessionMixin
+from agent_bridge.computer_lock import WORKSPACE
 from agent_bridge.continuity import (
     SeedFraming,
     format_seed_ack,
@@ -18,10 +20,9 @@ from agent_bridge.continuity import (
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import is_new_command, new_command_follow_up
 
-from ._bridge_helpers import (
-    _SEED_CLI_VERSION,
-    _SEED_SANITIZE_RE,
-)
+from . import workspace_sessions
+from ._bridge_helpers import _SEED_CLI_VERSION
+from .workspace_sessions import project_folder
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
@@ -83,6 +84,7 @@ class ClaudeSessionMixin(BridgeSessionMixin):
         context_window: int | None,
         inject_messages: list | None,
         thread_session_id: str | None,
+        workspace_key: str | None = None,
         msg_id: str,
         async_redis,
         scope=None,
@@ -116,6 +118,7 @@ class ClaudeSessionMixin(BridgeSessionMixin):
         seed_stats = await self._seed_new_session(
             bot_slug, model, injected=inject_messages,
             thread_session_id=thread_session_id, framing=inject_seed_framing,
+            workspace_key=workspace_key,
         )
         if isinstance(seed_stats, dict) and seed_stats.get("reason") and not seed_stats.get("clean_start"):
             raise RuntimeError(f"new-session seed failed: {seed_stats['reason']}")
@@ -145,16 +148,13 @@ class ClaudeSessionMixin(BridgeSessionMixin):
         await self._ack(async_redis, msg_id)
         return None
 
-    def _project_slug(self, cwd: str) -> str:
-        """Reproduce the SDK's project-dir sanitization (non-alnum -> '-')."""
-        return _SEED_SANITIZE_RE.sub("-", cwd or "")
-
     def _render_seed_briefing(self, messages: list[dict], briefing: str) -> str:
         """The shared text-only briefing (``agent_bridge.continuity``)."""
         return render_seed_briefing(messages, briefing)
 
     def _write_seed_transcript(self, session_id: str, messages: list[dict],
-                               framing: SeedFraming, private_home: Path | None = None) -> Path:
+                               framing: SeedFraming, private_home: Path | None = None,
+                               workspace_key: str | None = None) -> Path:
         """Write a synthetic two-entry Claude Code transcript (user briefing +
         assistant ack) so the SDK can ``resume`` it into a fresh session.
 
@@ -164,9 +164,17 @@ class ClaudeSessionMixin(BridgeSessionMixin):
         past them cleanly). Ends on the assistant so the leaf is clean.
 
         A private session's goes in its ``private_home``: the SDK resumes from
-        there, and the history is deleted with it."""
-        slug = self._project_slug(self._cwd)
-        proj_dir = (private_home or Path.home() / ".claude") / "projects" / slug
+        there, and the history is deleted with it.
+
+        A workspace session's (``workspace_key``) goes with the bridge's copies of
+        those, and the turn that resumes it sends it over."""
+        if workspace_key:
+            cwd = str(project_of(workspace_key))
+            projects = workspace_sessions.folder()
+        else:
+            cwd = self._cwd
+            projects = (private_home or Path.home() / ".claude") / "projects"
+        proj_dir = projects / project_folder(cwd)
         proj_dir.mkdir(parents=True, exist_ok=True)
         path = proj_dir / f"{session_id}.jsonl"
 
@@ -178,7 +186,7 @@ class ClaudeSessionMixin(BridgeSessionMixin):
         common = {
             "isSidechain": False,
             "sessionId": session_id,
-            "cwd": self._cwd,
+            "cwd": cwd,
             "version": _SEED_CLI_VERSION,
             "gitBranch": "",
             "userType": "external",
@@ -228,6 +236,7 @@ class ClaudeSessionMixin(BridgeSessionMixin):
         thread_session_id: str | None = None,
         framing: SeedFraming | None = None,
         private_home: Path | None = None,
+        workspace_key: str | None = None,
     ) -> dict | None:
         """Seed a brand-new SDK session for ``bot_id`` from app-injected history.
         Writes the synthetic transcript, persists the minted session id, and
@@ -264,7 +273,7 @@ class ClaudeSessionMixin(BridgeSessionMixin):
             return {"seeded": False, "reason": "seed framing missing"}
         try:
             session_id = str(uuid.uuid4())
-            self._write_seed_transcript(session_id, messages, framing, private_home)
+            self._write_seed_transcript(session_id, messages, framing, private_home, workspace_key)
             # Persist the minted SDK session id onto the thread. A failed
             # persist is reported, not swallowed (TASK-2286): the caller
             # persists again once the turn runs, or fails a bare /new.
@@ -272,6 +281,7 @@ class ClaudeSessionMixin(BridgeSessionMixin):
             if thread_session_id:
                 persisted = await self._set_thread_session(
                     thread_session_id, bot_id, session_id, model,
+                    place=WORKSPACE if workspace_key else None,
                 )
         except Exception as e:
             logger.warning("Seed write/persist failed for %s: %s", bot_id, e)

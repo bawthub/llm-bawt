@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .computer_lock import is_locked, state_fields, state_from_fields, turn_place
+from .computer_lock import WORKSPACE, is_locked, state_fields, state_from_fields, turn_place
 from .continuity import (
     RESET_SKILLS_FIELD,
     SEED_FRAMING_FIELD,
@@ -144,6 +144,11 @@ class ChatSendCommand:
     def place(self) -> str | None:
         """Where this turn runs; see :func:`turn_place`."""
         return turn_place(self.computer_locked, private=bool(self.private_session))
+
+    @property
+    def workspace_key(self) -> str | None:
+        """The key of the workspace user this turn runs as, or None in the bridge."""
+        return self.session_key if self.place == WORKSPACE else None
 
     def to_fields(self) -> dict[str, str]:
         """The Redis fields for this command. Unset values are left out."""

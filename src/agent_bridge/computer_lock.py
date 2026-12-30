@@ -113,15 +113,14 @@ def state_from_fields(fields: Mapping[str, object]) -> str | None:
     return OPEN if fields.get(OPEN_FIELD) == "1" else None
 
 
-def claude_tool_allowed(name: str, remote_mcp: Iterable[str] = ()) -> bool:
+def claude_tool_allowed(name: str, remote_mcp: Iterable[str] = (), *, workspace: bool = False) -> bool:
     """Whether a locked Claude turn may call ``name``.
 
     ``remote_mcp``: the servers the owner added and granted to this bot.
+    ``workspace``: the CLI's own tools run there, so all of them are fine.
     """
-    if name in CLAUDE_TOOLS:
-        return True
     if not name.startswith("mcp__"):
-        return False
+        return workspace or name in CLAUDE_TOOLS
     server, _, tool = name[len("mcp__"):].partition("__")
     if server == _BAWTHUB:
         return tool not in HELD_MCP_TOOLS

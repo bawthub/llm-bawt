@@ -40,6 +40,8 @@ class WorkspaceHub:
         self._workspace: asyncio.StreamWriter | None = None
         self._connected = asyncio.Event()
         self._waiting: dict[str, asyncio.Future[_Stream]] = {}
+        #: This bridge's address as the workspace dialed it, the only one its rules open.
+        self.address: str | None = None
 
     @property
     def connected(self) -> bool:
@@ -48,6 +50,14 @@ class WorkspaceHub:
     @property
     def port(self) -> int:
         return self._servers[0].sockets[0].getsockname()[1]
+
+    async def wait(self) -> bool:
+        """Whether a workspace is there, or comes within :data:`WAIT_SECONDS`."""
+        try:
+            await asyncio.wait_for(self._connected.wait(), WAIT_SECONDS)
+        except TimeoutError:
+            return False
+        return True
 
     async def start(self) -> None:
         self._servers.append(await asyncio.start_server(self._from_workspace, "0.0.0.0", self._port))
@@ -83,6 +93,7 @@ class WorkspaceHub:
         if self._workspace:
             self._workspace.close()
         self._workspace = writer
+        self.address = writer.get_extra_info("sockname")[0]
         self._connected.set()
         log.info("workspace connected")
         while await receive_line(reader):

@@ -11,7 +11,6 @@ import asyncio
 import json
 import logging
 import os
-import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +22,7 @@ from agent_bridge import bridge_token
 from agent_bridge.continuity import fmt_tokens as _fmt_tokens  # noqa: F401
 from agent_bridge.private_home import claude_transcripts
 
+from . import workspace_sessions
 from .broker_http import broker_get
 
 logger = logging.getLogger("claude_code_bridge.bridge")
@@ -36,7 +36,6 @@ logger = logging.getLogger("claude_code_bridge.bridge")
 # (the CLI reads message content, not this), just keeps entries well-formed.
 _SEED_CLI_VERSION = "2.1.191"
 # Mirrors the SDK's _sanitize_path: every non-alphanumeric char -> '-'.
-_SEED_SANITIZE_RE = re.compile(r"[^a-zA-Z0-9]")
 
 
 def _usage_input_total(usage: dict | None) -> int:
@@ -133,12 +132,12 @@ def _pick_iteration_usage(
 
 
 def _session_transcript_path(session_id: str | None) -> Path | None:
-    """The CLI's on-disk ``<session_id>.jsonl``, in the normal or a private home."""
+    """``<session_id>.jsonl``: the CLI's own, in the normal or a private home, or our copy of a workspace one."""
     if not session_id:
         return None
     base = Path.home() / ".claude" / "projects"
     matches = list(base.glob(f"*/{session_id}.jsonl")) or claude_transcripts(session_id)
-    return matches[0] if matches else None
+    return matches[0] if matches else workspace_sessions.find(session_id)
 
 
 @dataclass(frozen=True)

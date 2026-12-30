@@ -19,6 +19,8 @@ from urllib.parse import quote
 FIRST_ID = 20_000
 #: The workspace's own volume. Both sides name a turn's home, so it is fixed here.
 STATE = Path("/var/lib/bawt-workspace")
+#: Project files, on the volume both sides have.
+PROJECTS = Path("/workspace")
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,15 @@ def home_of(session_key: str, state: Path = STATE) -> Path:
     """The home of a key's user. No two keys share one, and none holds a ``/`` or ``:``."""
     pair_of(session_key)
     return state / "homes" / quote(session_key, safe="")
+
+
+def project_of(session_key: str, projects: Path = PROJECTS) -> Path:
+    """The folder a bot and person's chats work in. Refuses a name that would leave it."""
+    bot, _, person = pair_of(session_key).partition(":")
+    for name in (bot, person):
+        if "/" in name or name.startswith("."):
+            raise ValueError(f"not a folder name: {name!r}")
+    return projects / bot / person
 
 
 class WorkspaceUsers:
@@ -73,4 +84,4 @@ class WorkspaceUsers:
         fresh.replace(self._path)
 
 
-__all__ = ["FIRST_ID", "WorkspaceUser", "WorkspaceUsers", "home_of", "pair_of"]
+__all__ = ["FIRST_ID", "WorkspaceUser", "WorkspaceUsers", "home_of", "pair_of", "project_of"]

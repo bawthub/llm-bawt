@@ -11,6 +11,7 @@ import signal
 import sys
 
 from agent_bridge.bridge_shell import wait_for_shutdown
+from agent_bridge.computer_lock import has_workspace
 from agent_bridge.publisher import RedisPublisher
 from agent_bridge.health_http import serve_health
 
@@ -19,6 +20,7 @@ from .bridge import ClaudeCodeBridge
 from .codex_sidecar import CodexSidecar, enabled as codex_sidecar_enabled
 from .proxy import ProxyServer
 from .sdk_internals import log_sdk_layout
+from .workspace_turn import Workspace
 
 
 async def _health_server(bridge: ClaudeCodeBridge, publisher: RedisPublisher, port: int) -> None:
@@ -159,6 +161,10 @@ def main() -> None:
             )
             logger.info("Anthropic-compat proxy active at %s", proxy_server.base_url)
 
+        if has_workspace():
+            bridge.workspace = Workspace.from_env()
+            await bridge.workspace.start()
+
         health_task = asyncio.create_task(
             _health_server(bridge, publisher, health_port)
         )
@@ -183,6 +189,8 @@ def main() -> None:
                 codex_task.cancel()
             await asyncio.gather(bridge_task, health_task, *([codex_task] if codex_task else []),
                                  return_exceptions=True)
+            if bridge.workspace is not None:
+                await bridge.workspace.close()
             if proxy_server is not None:
                 await proxy_server.stop()
 

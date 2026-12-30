@@ -45,7 +45,7 @@ from claude_code_bridge.tool_events import normalize_tool_result
 
 from .background_tasks import LEVEL_SUBTYPE
 from .context_env import compact_window_env, prompt_cache_ttl_env, proxy_context_window_env
-from .native_auth import LegacyNativeRoute, NativeAuthRoute
+from .native_auth import PROXY_LOGIN, LegacyNativeRoute, NativeAuthRoute
 from .proxy.request_context import (
     ProxyRequestContext,
     custom_header_env,
@@ -227,10 +227,7 @@ class ClaudeStreamMixin:
         sdk_env.update(hook_prompts_env(HOOK_PROMPT_KEYS))
         if use_proxy:
             sdk_env["ANTHROPIC_BASE_URL"] = self.proxy.base_url  # type: ignore[assignment]
-            # The SDK still requires *some* auth token to send; the
-            # proxy ignores it. Use a sentinel that obviously isn't
-            # a real Anthropic key so logs don't confuse anyone.
-            sdk_env["ANTHROPIC_AUTH_TOKEN"] = "proxy-routed"
+            sdk_env["ANTHROPIC_AUTH_TOKEN"] = PROXY_LOGIN
             # CLAUDE_CODE_OAUTH_TOKEN takes precedence over
             # ANTHROPIC_AUTH_TOKEN inside the CLI; clear it so
             # the SDK doesn't fall back to api.anthropic.com.
@@ -342,11 +339,13 @@ class ClaudeStreamMixin:
         run_id: str | None = None,
         fork_session: bool = False,
         computer_locked: bool = False,
+        workspace: bool = False,
         slash_command: bool = False,
     ) -> ClaudeAgentOptions:
         """Construct per-attempt options with isolated capability and MCP headers.
 
         ``computer_locked``: this turn may not touch the computer (TASK-4073).
+        ``workspace``: it runs in the bots' workspace, so it keeps its shell and files.
         ``slash_command``: the message is a CLI command, which a verbatim
         prompt would not run.
         """
@@ -359,12 +358,10 @@ class ClaudeStreamMixin:
         lock_options: dict = {}
         if computer_locked:
             mcp_servers = claude_mcp_servers(mcp_servers)
-            lock_options = {
-                "tools": list(CLAUDE_TOOLS),
-                "strict_mcp_config": True,  # no servers from the CLI's own files
-                # Otherwise the CLI reads the file behind any "@/path" in a message.
-                "verbatim_prompts": not slash_command,
-            }
+            lock_options = {"strict_mcp_config": True}  # no servers from the CLI's own files
+            if not workspace:
+                # Verbatim, or the CLI reads the file behind any "@/path" in a message.
+                lock_options |= {"tools": list(CLAUDE_TOOLS), "verbatim_prompts": not slash_command}
         # TASK-3162: route the browser through the local proxy so the run's
         # Playwright session is closed at teardown (the CLI never closes it).
         playwright = mcp_servers.get("playwright")
@@ -417,7 +414,7 @@ class ClaudeStreamMixin:
             add_dirs=self._add_dirs if self._add_dirs else [],
             stderr=stderr,
             env=sdk_env,
-            settings=claude_skill_settings(selection, settings_path, shell=not computer_locked),
+            settings=claude_skill_settings(selection, settings_path, shell=workspace or not computer_locked),
             **lock_options,
             effort=bot_effort,
             # Opt into summarized reasoning text. On Opus 4.7+ the

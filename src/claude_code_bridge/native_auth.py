@@ -41,6 +41,8 @@ from llm_bawt.settings_locations import MODELS_SETTINGS
 # token to start, and every Bash tool inherits it, so the real one stays out.
 GATEWAY_LOGIN = "sk-ant-oat01-held-by-the-bridge-gateway"
 GATEWAY_API_KEY = "sk-ant-api03-held-by-the-bridge-gateway"
+#: The CLI wants some login on a proxy route too; the proxy ignores it.
+PROXY_LOGIN = "proxy-routed"
 
 # Every inherited value that selects the Claude CLI's auth mode, credential
 # or upstream. Explicit routes set each one, so nothing leaks in from the

@@ -36,7 +36,7 @@ from .link import (
     send,
     send_line,
 )
-from .users import FIRST_ID, STATE, WorkspaceUser, WorkspaceUsers, home_of, pair_of
+from .users import FIRST_ID, PROJECTS, STATE, WorkspaceUser, WorkspaceUsers, home_of, pair_of, project_of
 
 log = logging.getLogger(__name__)
 
@@ -105,8 +105,7 @@ def stop_all(uid: int) -> None:
 class Places:
     """Where the workspace keeps things."""
 
-    #: Project files, shared with the bridge.
-    projects: Path = Path("/workspace")
+    projects: Path = PROJECTS
     #: Homes and the list of users: the workspace's own volume.
     state: Path = STATE
     #: Files one turn's program reads.
@@ -117,12 +116,9 @@ class Places:
 
         Call it with nothing of the user's running: root works in folders the user owned.
         """
-        bot, _, person = pair_of(session_key).partition(":")
-        for name in (bot, person):
-            if "/" in name or name.startswith("."):
-                raise ValueError(f"not a folder name: {name!r}")
-        self.projects.joinpath(bot).mkdir(mode=0o755, exist_ok=True)
-        project = self._own(self.projects / bot / person, 0, user.gid, 0o2770)
+        project = project_of(session_key, self.projects)
+        project.parent.mkdir(mode=0o755, exist_ok=True)
+        self._own(project, 0, user.gid, 0o2770)
         self.state.joinpath("homes").mkdir(mode=0o711, exist_ok=True)
         home = self._own(home_of(session_key, self.state), user.uid, user.uid, 0o700)
         turn = self.turns / str(user.uid)

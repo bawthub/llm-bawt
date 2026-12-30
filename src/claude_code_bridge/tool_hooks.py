@@ -23,7 +23,7 @@ from agent_bridge.bridge_prompts import bridge_prompt
 from agent_bridge.computer_lock import HELD_MESSAGE, claude_tool_allowed
 from claude_code_bridge.key_steps import KEY_TOOL, KeySteps
 from claude_code_bridge.playwright_preflight import playwright_syntax_error
-from claude_code_bridge.skill_hooks import command_gates
+from claude_code_bridge.skill_hooks import command_gates, record
 from claude_code_bridge.tool_approvals import hook_denies, hook_deny
 
 
@@ -195,6 +195,7 @@ class ClaudeToolHooksMixin:
         remote_mcp: tuple[str, ...] = (),
         cli_env: dict[str, str] | None = None,
         computer_locked: bool = False,
+        workspace: bool = False,
         key_steps: KeySteps | None = None,
     ):
         """Build the per-run PreToolUse hook bound to this turn (TASK-292).
@@ -213,7 +214,7 @@ class ClaudeToolHooksMixin:
             if key_steps is not None:
                 key_steps.note((input_data or {}).get("tool_name"), (input_data or {}).get("tool_input"))
             if computer_locked and not claude_tool_allowed(
-                str((input_data or {}).get("tool_name") or ""), remote_mcp,
+                str((input_data or {}).get("tool_name") or ""), remote_mcp, workspace=workspace,
             ):
                 # The turn starts without these tools; this holds if a CLI
                 # update offers one anyway (TASK-4073).
@@ -249,7 +250,12 @@ class ClaudeToolHooksMixin:
                 # so a tree's start snapshot precedes the command's effects.
                 # Attribution must never change whether a tool runs.
                 try:
-                    await self._observe_tool_for_turn_snapshot(request_id, session_key, input_data)
+                    if workspace:
+                        # Its files are over there, and so would be the CLI's own record of a loaded skill.
+                        if (input_data or {}).get("tool_name") == "Skill":
+                            await asyncio.to_thread(record, input_data, gate_env)
+                    else:
+                        await self._observe_tool_for_turn_snapshot(request_id, session_key, input_data)
                 except Exception:
                     logger.debug("turn snapshot observe failed", exc_info=True)
                 # TASK-1095: the CLI fires PreToolUse immediately before running
