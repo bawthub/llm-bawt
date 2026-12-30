@@ -137,7 +137,7 @@ async def _bell(row: dict) -> None:
         "Send the user an artifact (chat card + Playground). Revise any artifact by "
         "`bh-playground pull`, Edit, `push`, then asset_id+replaces; content+format only for "
         "a small first send. App UI mockups: put <meta name=bawthub-styles content=app> in "
-        "the HTML for the app's CSS. Before saying a page is ready, look once: "
+        "the HTML for the app's CSS. Look before calling a page ready: "
         "playground_read picture=true."
     ),
 )
