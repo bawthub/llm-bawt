@@ -230,7 +230,7 @@ def _resolve_user_attachments(views: list[dict]) -> None:
     held = [view for view in views if view.get("user_attachments")]
     if not held:
         return
-    from ..shown_attachments import shown_attachments
+    from ..attachments.shown import shown_attachments
 
     for view, shown in zip(held, shown_attachments(*(view["user_attachments"] for view in held))):
         view["user_attachments"] = shown

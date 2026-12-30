@@ -11,8 +11,8 @@ def shown_attachments(*messages: list[dict[str, Any]] | None) -> list[list[dict[
     """
     if not any(messages):
         return [[] for _ in messages]
-    from ..media.serializers import enrich_attachments_for_messages
-    from .dependencies import get_media_asset_store, get_service
+    from ...media.serializers import enrich_attachments_for_messages
+    from ..dependencies import get_media_asset_store, get_service
 
     shells = [{"attachments": refs or []} for refs in messages]
     try:

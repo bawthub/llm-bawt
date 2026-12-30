@@ -18,12 +18,12 @@ from agent_bridge.maintenance import is_new_command
 
 from ..bot_types import durable_agent_backend
 from ..delivery.images import payload_steer_attachment_ids
+from ..delivery.queued_send_join import join_waiting_send
 from ..inspection_admission import INSPECTION_QUEUE_FIELD, restore_queued_admission
 from ..message_authorship import AuthorReference
 from ..request_identity import AdmissionUnavailable, canonical_uuid
 from .delivery_reply import IN_FLIGHT_RECEIPT, QUEUED_RECEIPT
 from .delivery_wait_reason import wait_reason as read_wait_reason
-from .queued_send_join import join_waiting_send
 from ..utils.bot_lock import lock_target
 
 logger = logging.getLogger(__name__)

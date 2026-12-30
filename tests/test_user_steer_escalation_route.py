@@ -114,7 +114,7 @@ async def test_cancel_hands_back_the_whole_message(monkeypatch):
     monkeypatch.setattr("llm_bawt.bots.BotManager", lambda config: SimpleNamespace(
         get_bot=lambda bot: SimpleNamespace(agent_backend="claude-code")))
     monkeypatch.setattr("llm_bawt.agent_backends.agent_bridge.get_agent_subscriber", lambda: subscriber)
-    monkeypatch.setattr("llm_bawt.service.shown_attachments.shown_attachments", lambda *messages: list(messages))
+    monkeypatch.setattr("llm_bawt.service.attachments.shown.shown_attachments", lambda *messages: list(messages))
     reply = await chat.chat_steer_cancel(chat.ChatSteerEscalateRequest(
         turn_id="turn-1", message_id="message-1", bot_id="sample-bot", user_id="operator"))
     assert reply["user_text"] == "one\n\ntwo" and reply["user_attachments"] == [{"asset_id": "ma_1"}]
