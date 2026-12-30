@@ -41,7 +41,8 @@ def make_bridge(kind):
 
 def send(bridge, request_id, redis, **extra):
     handler = getattr(bridge, "_handle_send", None) or bridge._handle_send_command
-    return handler({"request_id": request_id, "session_key": "bot:user", "message": "hello",
+    # A command that doesn't say the computer is open is locked (TASK-4888).
+    return handler({"request_id": request_id, "session_key": "bot:user", "message": "hello", "computer_open": "1",
                     "model": "test-model", "trigger_message_id": "trigger", **extra}, request_id, redis)
 
 
