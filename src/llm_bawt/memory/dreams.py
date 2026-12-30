@@ -304,17 +304,17 @@ def any_dream(conn, bot_id: str, user_id: str) -> bool:
     return conn.execute(text(f"SELECT 1 {VISIBLE} LIMIT 1"), _scope(bot_id, user_id)).first() is not None
 
 
-def recent_recipes(conn, bot_id: str, user_id: str, limit: int) -> list[dict[str, Any]]:
-    """The newest dreams' recipes and text, so the next one avoids their objects."""
-    return [{"recipe": r.recipe or {}, "content": r.content} for r in conn.execute(text(
-        f"SELECT recipe, content FROM {TABLE} WHERE bot_id = :b AND user_id = :u AND status = 'done' "
+def recent(conn, bot_id: str, user_id: str, limit: int) -> list[dict[str, Any]]:
+    """The newest dreams' recipes and one-line versions, so the next one is different."""
+    return [{"recipe": r.recipe or {}, "gist": r.gist} for r in conn.execute(text(
+        f"SELECT recipe, gist FROM {TABLE} WHERE bot_id = :b AND user_id = :u AND status = 'done' "
         "ORDER BY dreamed_at DESC LIMIT :n"), {"b": bot_id, "u": user_id, "n": limit})]
 
 
 # ---------------------------------------------------------------------- delete
 
 def wipe_for_messages(conn, bot_ids: Iterable[str], message_ids: list[str]) -> int:
-    """Delete the dreams that followed, or drew a scrap from, permanently wiped messages."""
+    """Delete the dreams that followed, or were dreamed with, permanently wiped messages or summaries."""
     return conn.execute(text(
         f"DELETE FROM {TABLE} WHERE bot_id = ANY(:bots) AND (anchor_message_id = ANY(:ids)"
         " OR (jsonb_typeof(recipe->'source_message_ids') = 'array'"

@@ -426,6 +426,7 @@ class HistoryManager:
         compaction: "CompactionWindow | None" = None,
         seed_size: "SeedSize | None" = None,
         seed_anchor: float | None = None,
+        include_dreams: bool = True,
     ) -> ContextPayload:
         """The ONE context-assembly handler for chat turns and agent seeds (TASK-493).
 
@@ -444,6 +445,7 @@ class HistoryManager:
             seed_size: an explicit ``/new`` size (TASK-3395), counted back from
                 ``seed_anchor``. Without it an inline turn uses the size its
                 session was started with.
+            include_dreams: False leaves the bot's dreams out.
         """
         inline = delivery != "seed"
         session_id, seed = self._session_seed() if inline else (None, None)
@@ -475,7 +477,7 @@ class HistoryManager:
                     self._summary_source
                     if callable(getattr(self._db_backend, "get_messages_for_summary", None)) else None
                 ),
-                dreams=self._dreams(),
+                dreams=self._dreams() if include_dreams else [],
                 bot_id=self.bot_id,
             )
             # Opening summaries into messages can use up a limited read. Read

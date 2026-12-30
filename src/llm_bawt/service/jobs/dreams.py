@@ -18,16 +18,17 @@ import logging
 import time
 from datetime import datetime, timedelta
 from datetime import time as clock
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from ...memory import dreams
 from ...memory.dream_recipe import (
-    AVOID_LAST, MAX_TOKENS, DreamFailed, dream_prompt, draw_scraps, make_dream, write_dream,
+    AVOID_LAST, MAX_TOKENS, DreamFailed, dream_prompt, make_dream, waking_talk, write_dream,
 )
 from ...runtime_setting_resolution import resolve_bot_runtime_setting
 from ...user_time_zone import user_time_zone
-from .own_model import CannotAsk, active_chat_bots, can_ask, own_model, user_name
+from .own_model import CannotAsk, active_chat_bots, can_ask, model_ref, own_model
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +39,8 @@ NIGHT_STARTS, NIGHT_ENDS = clock(2), clock(6)
 #: How long someone up late is quiet before the bot dreams, from their last message.
 QUIET_SECONDS = 30 * 60
 CHECK_SECONDS = 15 * 60
+#: Kept free of conversation for the writing prompt.
+PROMPT_TOKENS = 1000
 
 
 def _dreams_on(config: Any, bot: Any) -> bool:
@@ -77,6 +80,30 @@ def bots_owed_a_dream(service: Any) -> list[str]:
             if _waiting(service.config, engine, bot.slug) and can_ask(service, bot)]
 
 
+def _conversation(service: Any, bot: Any, user_id: str) -> list[Any]:
+    """What the bot would carry into its next reply to this user, without its dreams.
+
+    Its summaries and recent messages go in whatever it is set to carry from one
+    conversation to the next: a dream is not a conversation.
+    """
+    from ...core.base import bot_base_prompt
+    from ...memory.history import HistoryManager
+    from ...memory.postgresql_short_term import PostgreSQLShortTermManager
+    from ...utils.token_estimate import estimate_message_tokens
+
+    config = service.config
+    history = HistoryManager(
+        client=None, config=config, bot_id=bot.slug, user_id=user_id,
+        db_backend=PostgreSQLShortTermManager(config, bot_id=bot.slug, user_id=user_id),
+        settings_getter=partial(resolve_bot_runtime_setting, config, bot.slug))
+    history.load_history()
+    budget = config.resolve_context_budget(model_ref(service, bot))[2]
+    if budget > 0:
+        budget = max(1, budget - PROMPT_TOKENS - estimate_message_tokens(bot_base_prompt(config, bot) or ""))
+    return waking_talk(history.build_context_payload(
+        delivery="seed", max_tokens=budget, include_dreams=False).seed_messages)
+
+
 def _show(engine, held: dreams.Claim) -> None:
     """Put the finished dream in every open chat window."""
     from ...sessions.session_events import publish_dream
@@ -105,16 +132,10 @@ def run_dreams(service: Any, bot_id: str) -> dict[str, Any]:
             continue
         try:
             with engine.connect() as conn:
-                recent = dreams.recent_recipes(conn, bot_id, held.user_id, AVOID_LAST)
-
-            def draw():
-                with engine.connect() as conn:
-                    return draw_scraps(conn, bot_id, held.user_id, held.anchor_at)
-
+                recent = dreams.recent(conn, bot_id, held.user_id, AVOID_LAST)
             content, gist, recipe = make_dream(
                 own_model(service, bot, job="dreams", max_tokens=MAX_TOKENS),
-                bot_id=bot_id, user_name=user_name(service, held.user_id),
-                draw=draw, recent=recent)
+                bot_id=bot_id, conversation=_conversation(service, bot, held.user_id), recent=recent)
             with engine.begin() as conn:
                 saved = dreams.publish(conn, held, content=content, gist=gist, recipe=recipe, now=time.time())
             result["dreamed" if saved else "superseded"] += 1
@@ -137,7 +158,8 @@ def dream_on_request(service: Any, bot_id: str, user_id: str) -> dict[str, str]:
     """A dream the user asked for (TASK-4517), whether or not Dreams is on. Saves nothing.
 
     ``{"dream"}`` from the bot's own model, or for a model that can't be called
-    alone ``{"prompt"}``, with which the bot writes one in its own turn.
+    alone ``{"prompt"}``, with which the bot writes one in its own turn, where it
+    already has the conversation.
     """
     from ...bots import BotManager
     from ...utils.db import get_shared_engine
@@ -146,15 +168,10 @@ def dream_on_request(service: Any, bot_id: str, user_id: str) -> dict[str, str]:
     bot = BotManager(service.config).get_bot(bot_id)
     if bot is None:
         raise DreamFailed("that bot doesn't exist")
-
-    def draw():
-        with engine.connect() as conn:
-            return draw_scraps(conn, bot_id, user_id, time.time())
-
     with engine.connect() as conn:
-        recent = dreams.recent_recipes(conn, bot_id, user_id, AVOID_LAST)
-    about = {"bot_id": bot_id, "user_name": user_name(service, user_id), "recent": recent}
+        recent = dreams.recent(conn, bot_id, user_id, AVOID_LAST)
     if not can_ask(service, bot):
-        return {"prompt": dream_prompt(scraps=draw(), **about)}
+        return {"prompt": dream_prompt(bot_id, recent)[0]}
     ask = own_model(service, bot, job="dreams", max_tokens=MAX_TOKENS)
-    return {"dream": write_dream(ask, draw=draw, **about)[0]}
+    conversation = _conversation(service, bot, user_id)
+    return {"dream": write_dream(ask, bot_id=bot_id, conversation=conversation, recent=recent)[0]}

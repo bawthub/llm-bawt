@@ -241,20 +241,16 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         category="chat",
         metadata={"notes": "Added to a chat bot's prompt when no image provider is connected."},
     ),
-    "dreams.boil": PromptDefinition(
-        key="dreams.boil", title="Dreams: Boil Down A Line", category="dreams",
-        required_vars=("line",),
-        metadata={"notes": "Turns one line of an old chat into a few plain nouns for a dream."},
-    ),
     "dreams.write": PromptDefinition(
         key="dreams.write", title="Dreams: Write The Dream", category="dreams",
-        required_vars=("scraps", "shape", "ending", "extras"),
+        required_vars=("shape", "ending", "lately"),
+        metadata={"notes": "Sent after the bot's personality and its recent conversation. Says how dreams go, "
+                           "never what to dream about."},
     ),
-    "dreams.raw_lines": PromptDefinition(
-        key="dreams.raw_lines", title="Dreams: Lines To Pick From", category="dreams",
-        required_vars=("lines",),
-        metadata={"notes": "Stands in for the boiled-down nouns when a bot on a subscription sign-in is asked for "
-                           "a dream and writes it in its own turn."},
+    "dreams.lately": PromptDefinition(
+        key="dreams.lately", title="Dreams: The Last Few", category="dreams",
+        required_vars=("dreams",),
+        metadata={"notes": "Fills {lately} once the bot has dreamed, so the next one is different."},
     ),
     "dreams.gist": PromptDefinition(
         key="dreams.gist", title="Dreams: One-Line Version", category="dreams",
@@ -266,20 +262,12 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         required_vars=("fear",),
         metadata={"notes": "Used for about one dream in four."},
     ),
-    "dreams.user_present": PromptDefinition(
-        key="dreams.user_present", title="Dreams: The User Is There", category="dreams",
-        required_vars=("user",),
-    ),
-    "dreams.wrong_face": PromptDefinition(
-        key="dreams.wrong_face", title="Dreams: Wrong Face", category="dreams",
-    ),
     **{
         f"dreams.{key}": PromptDefinition(
             key=f"dreams.{key}", title=f"Dreams: {title}", category="dreams",
             metadata={"notes": "One per line. Each dream draws one at random."},
         )
-        for key, title in (("shapes", "Shapes"), ("endings", "Calm Endings"), ("fears", "Fears"),
-                           ("feelings", "Feelings"), ("odd_things", "Odd Things"))
+        for key, title in (("shapes", "Shapes"), ("endings", "Calm Endings"), ("fears", "Fears"))
     },
     "companion.memory_tools": PromptDefinition(
         key="companion.memory_tools",
