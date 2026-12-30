@@ -26,8 +26,10 @@ pytestmark = pytest.mark.integration
 def stopped_app(rig, private_redis, persisted_master_key, tmp_path, monkeypatch):
     """The app as ``uvicorn`` starts it, on a private database and Redis, with no providers.
 
-    Replaced: the MCP server (it takes a port) and the embedding model (a download).
+    Replaced: the MCP server (it takes a port), the embedding model (a download) and the
+    task board (the web app serves it; the task-chain loop reads it on its first pass).
     """
+    from llm_bawt import assigned_cards_notice
     from llm_bawt.memory import embeddings
 
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -37,6 +39,7 @@ def stopped_app(rig, private_redis, persisted_master_key, tmp_path, monkeypatch)
     monkeypatch.setenv("SKILL_SOURCES_ROOT", str(tmp_path / "skills"))
     monkeypatch.setattr(api, "ensure_mcp_server", lambda config: None)
     monkeypatch.setattr(embeddings, "generate_embedding", lambda text: None)
+    monkeypatch.setattr(assigned_cards_notice, "_fetch_board", lambda timeout: [])
     thresholds = gc.get_threshold()
     try:
         yield TestClient(api.app, raise_server_exceptions=False,
