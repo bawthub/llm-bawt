@@ -79,6 +79,21 @@ def test_an_unreliable_reading_says_nothing_about_the_gpu(server):
         assert (result["cpu"], result["spilled"], result["bytes"]) == (None, False, None)
 
 
+def test_a_model_another_request_pushed_out_is_loaded_again_to_be_measured(server, monkeypatch):
+    running, loads, post = server["ps"], [], ollama_context.httpx.post
+    server["ps"] = []
+
+    def generate(url, json, headers, timeout):
+        loads.append("prompt" in json)
+        if len(loads) == 2:
+            server["ps"] = running
+        return post(url, json, headers, timeout)
+
+    monkeypatch.setattr(ollama_context.httpx, "post", generate)
+    assert try_size(ROOT, {}, "m:8b", 64 * K)["bytes"] == 9_000
+    assert loads == [True, False]
+
+
 def test_a_size_far_below_the_file_is_not_shown(server):
     server["ps"][0].update(size=900, size_vram=900)
     assert try_size(ROOT, {}, "m:8b", 64 * K)["bytes"] is None

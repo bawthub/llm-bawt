@@ -90,10 +90,9 @@ def try_size(
     ``cpu`` means none of the model is on a GPU; None means Ollama's answer
     doesn't say, so nothing may be claimed about the GPU either way.
     """
-    response = _post(root, headers, "/api/generate", {
-        "model": model, "prompt": prompt, "stream": False, "keep_alive": "30s",
-        "options": {"num_ctx": tokens, "num_predict": _TRIAL_TOKENS, "temperature": 0},
-    }, LOAD_TIMEOUT)
+    load = {"model": model, "stream": False, "keep_alive": "30s",
+            "options": {"num_ctx": tokens, "num_predict": _TRIAL_TOKENS, "temperature": 0}}
+    response = _post(root, headers, "/api/generate", {**load, "prompt": prompt}, LOAD_TIMEOUT)
     if response.status_code == 404:
         raise OllamaContextError(f"{model} is no longer on this Ollama server.")
     body = _json(response)
@@ -106,6 +105,11 @@ def try_size(
     speed = count / duration * 1e9 if count and duration else None
     read, reading = body.get("prompt_eval_count") or 0, body.get("prompt_eval_duration")
     running = _size_of(_models(root, headers, "/api/ps"), model)
+    if not running:
+        # A request that waited behind this one took the model's place before it could be
+        # measured. Without a prompt Ollama only loads the model (TASK-4876).
+        _post(root, headers, "/api/generate", load, LOAD_TIMEOUT)
+        running = _size_of(_models(root, headers, "/api/ps"), model)
     size, on_gpu = running.get("size"), running.get("size_vram")
     known = isinstance(size, int) and size > 0
     file_size = _size_of(_models(root, headers, "/api/tags"), model).get("size")
