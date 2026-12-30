@@ -183,6 +183,24 @@ def test_a_picked_avatar_goes_only_to_the_owning_users_stream(monkeypatch):
     assert subscriber.publish_user_rows_event.await_count == 1
 
 
+@pytest.mark.parametrize("extra, accepted", [
+    ({"scope": "pin", "bot": "sample"}, True),
+    ({"scope": "pin", "bot": "sample", "modelPath": None}, True),
+    ({"scope": "now", "bot": "sample"}, True),
+    ({"scope": "now", "bot": "sample", "modelPath": None}, False),
+    ({"scope": "pin"}, False),
+    ({"bot": "sample"}, False),
+    ({"modelPath": None}, False),
+])
+def test_an_avatar_change_for_one_bot_names_it(monkeypatch, extra, accepted):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="6-2"))
+    body = {**AVATAR_MODEL, **extra}
+    status = _client(monkeypatch, subscriber).post("/v1/events/avatar-model-changed", json=body).status_code
+    assert status == (202 if accepted else 422)
+    if accepted:
+        assert subscriber.publish_user_rows_event.await_args.args == ("user-a", body)
+
+
 def test_clip_tuning_goes_only_to_the_owning_users_stream(monkeypatch):
     subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="6-0"))
     response = _client(monkeypatch, subscriber).post("/v1/events/avatar-clip-tuning-changed", json=CLIP_TUNING)

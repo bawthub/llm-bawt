@@ -64,6 +64,13 @@ async def test_names_change_the_avatar_or_preset(hub, asked, sent):
 
 
 @pytest.mark.anyio
+async def test_a_pinned_bots_change_is_reported_as_just_for_now(hub):
+    hub.body = {"avatar": "MossFox", "just_for_now": True, "presets": []}
+    message = (await avatar_preset_tools.avatar_preset(bot_id="sample", avatar="MossFox"))["message"]
+    assert "just for now" in message and not message.startswith("Saved")
+
+
+@pytest.mark.anyio
 async def test_hub_errors_pass_through(hub):
     hub.status, hub.body = 404, {"error": "No preset named Cape. Presets: Sweater, Dress"}
     assert await avatar_preset_tools.avatar_preset(bot_id="sample", preset="Cape") == hub.body
