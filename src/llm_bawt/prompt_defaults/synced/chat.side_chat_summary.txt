@@ -1,0 +1,4 @@
+[Its first {count} messages, summarized]
+{summary}
+
+[Its latest messages]
