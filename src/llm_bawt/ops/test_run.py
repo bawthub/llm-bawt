@@ -583,8 +583,8 @@ class Cancelled(RuntimeError):
 
 
 class Moved(RuntimeError):
-    """The other test host has room now, so the run stops waiting here and
-    starts over there (:mod:`test_host`)."""
+    """The other host has room now, so the run stops waiting on this one and
+    starts over there (:mod:`test_host`). A run moves at most once."""
 
 
 def job_finished(jobs_root, job_id: str) -> bool:
@@ -1138,19 +1138,24 @@ def _release_unit(api, ledger, unit: str, cids: list) -> None:
     ledger.release(unit)
 
 
+def job_need(job: dict) -> dict:
+    """What a suite job reserves: its own limits plus its database's."""
+    pg = bool(job.get("postgres"))
+    return {"memory_mb": job.get("memory_mb", 6144) + pg * PG_MEMORY_MB, "cpus": job.get("cpus", 4) + pg * PG_CPUS}
+
+
 def _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit, ledger, deps_vol=None,
-             tests=None, report=None) -> dict:
+             tests=None, report=None, begun=None) -> dict:
     started = time.monotonic()
     url = None
-    memory, cpus = job.get("memory_mb", 6144), job.get("cpus", 4)
-    if job.get("postgres"):
-        memory, cpus = memory + PG_MEMORY_MB, cpus + PG_CPUS
     # The suite and its database are one unit: reserved together, before
     # either container exists, and freed together after both are removed.
     unit = f"{job_id}:{job['name']}"
-    queued = _reserve(ledger, unit, job_id, report, memory_mb=memory, cpus=cpus, host_cpus=host_cpus,
+    queued = _reserve(ledger, unit, job_id, report, **job_need(job), host_cpus=host_cpus,
                       alive=lambda other: job_alive(api, other), usage=lambda: unit_usage_mb(api),
                       sleep=api.fenced_sleep)
+    if begun is not None:
+        begun.append(unit)
     mine: list = []
     try:
         binding = socket_volume = scratch_volume = None
@@ -1279,7 +1284,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
     volumes)``, which puts the images and the commit there and returns the
     spec to run (:mod:`test_host`).
 
-    ``room_elsewhere()`` says whether the other host could take this run now.
+    ``room_elsewhere(begun)`` says whether the other host could take this run
+    now; ``begun`` grows as test jobs are admitted here, also while it decides.
     It is asked while the run waits for room here and no test job has ended;
     a yes removes what the run made here and raises :class:`Moved`. A job that
     is still running starts over there, along with the ones that wait."""
@@ -1311,6 +1317,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
             raise Cancelled(f"test_run cancelled by {by or 'its submitter'}" + (f": {note}" if note else ""))
 
     waits: dict = {}
+    entries: dict = {}
+    begun: list = []
     report_lock = threading.Lock()
 
     def report(unit, info):
@@ -1332,7 +1340,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
                     pass
 
     def check_move():
-        if room_elsewhere is not None and room_elsewhere():
+        # Asking takes a while: a test that ended meanwhile settles it.
+        if room_elsewhere is not None and room_elsewhere(begun) and not entries:
             raise Moved("the other test host has room")
 
     def admission_wait(seconds):  # main-thread admission waits end on a cancel
@@ -1396,12 +1405,11 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict, *, host_cpus: in
                                                       "Labels": labels(job_id, "network")})
         network_made = n["network"]
         jobs = spec["suites"][suite]
-        entries: dict = {}
 
         def one(job):
             try:
                 entries[job["name"]] = _run_job(api, spec, job, job_id, n, created, volumes, host_cpus, commit,
-                                                ledger, deps_vol, args.get("tests"), report=report)
+                                                ledger, deps_vol, args.get("tests"), report=report, begun=begun)
             except Exception as exc:  # recorded; the job counts as not passed
                 entries[job["name"]] = {"name": job["name"], "targets": job["targets"], "exit": None,
                                         "passed": False, "error": f"{type(exc).__name__}: {exc}"[:2000]}
