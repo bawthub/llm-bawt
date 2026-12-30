@@ -62,7 +62,7 @@ BUSY_CUES = ("{bot}'s still here.", "Yes, {bot}'s still on it.")
 _ASKED = {
     DOING: "They just asked what {bot} is doing: say it",
     THERE: "They just asked if anyone is still there: say that {bot} is still here, and what {bot} is doing now",
-    FAILED: "They just asked if anything failed: say only which step did, nothing about what came after, or that no step failed so far",
+    FAILED: "They just asked if anything failed: say which step did, or that no step failed so far",
 }
 NONE_FAILED = "- none has failed so far"
 #: For a failed step the model had no words for. ``{bot}`` is the bot's name.
@@ -435,7 +435,8 @@ class Narrator:
             self._steps_asked = now
             open_ = {i: step for i, step in self._steps.items() if not step.reported}
             if self._asks == FAILED and not held:
-                open_ = {i: step for i, step in self._steps.items() if step.error is not None}
+                # with what runs now, or it makes up what came after the failure
+                open_ = {i: step for i, step in self._steps.items() if step.error is not None or step.ended is None}
             elif held:
                 line, open_ = self._cue(FAILED_CUES), self._failed_steps()
             elif not self._failed_steps():  # what it does now matters most
@@ -482,12 +483,16 @@ class Narrator:
                 say += ", and what it asks them or tells them to do must be in it"
         else:
             told = "\n".join(lines((self._steps[i] for i in steps), now))
+            if self._asks == FAILED and not any(self._steps[i].error is not None for i in steps):
+                told = f"{NONE_FAILED}\n{told}".strip()
             if self.listener:  # a title it would repeat word for word
                 told = re.sub(rf"\b{re.escape(self.listener)}\b", "the listener", told)
-            parts.append(f"<steps>\n{told or NONE_FAILED}\n</steps>")
+            parts.append(f"<steps>\n{told}\n</steps>")
             say = f"SAY: {kind}, {_length(PROGRESS_WORDS)}"
             if self._asks:
                 say += f". {_ASKED[self._asks].format(bot=self.bot)}, also if you told them before"
+                if self._asks == FAILED and all(self._steps[i].ended is not None for i in steps):
+                    say += f". Between two steps now: not a word on what {self.bot} is doing, retrying or looking at"
         if not self.pronoun:
             say += f". Always \"{self.bot}\" by name or left out, never \"he\", \"she\" or \"they\""
         else:

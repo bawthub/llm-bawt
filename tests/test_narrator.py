@@ -488,12 +488,16 @@ def test_a_bot_that_isnt_busy_answers_for_itself() -> None:
 
 
 @pytest.mark.parametrize("failed", [True, False])
-def test_asked_if_anything_failed_it_knows(failed) -> None:
+@pytest.mark.parametrize("running", [True, False])
+def test_asked_if_anything_failed_it_knows(failed, running) -> None:
     n = _busy("Did anything fail so far?", failed=failed)
-    n.feed(StepStarted("1", "Bash", {"description": "Count the folders"}), 10.0)
+    if running:
+        n.feed(StepStarted("1", "Bash", {"description": "Count the folders"}), 10.0)
     ask = n.poll(10.0)
     told = ask.messages[-1]["content"]
-    assert ask.kind == PROGRESS and "asked if anything failed" in told and "Count the folders" not in told
+    assert ask.kind == PROGRESS and "asked if anything failed" in told
+    # It hears what runs now, or that nothing does: else it makes up what came after the failure.
+    assert ("Count the folders" in told) is running and ("Between two steps now" in told) is not running
     assert ("failed: Read; title=Read the backup status" in told) is failed
     assert ("none has failed so far" in told) is not failed
 
