@@ -502,7 +502,8 @@ def test_queued_cancellation_leaves_active_run_untouched(monkeypatch):
 def test_steer_defaults_to_next_and_requires_origin_for_user_lifecycle():
     async def run():
         harness = _SendHarness()
-        active = SimpleNamespace(request_id="target-run", steer=AsyncMock(), cancel_queued=AsyncMock())
+        active = SimpleNamespace(request_id="target-run", steer=AsyncMock(return_value=None),
+                                 cancel_queued=AsyncMock())
         harness._session_queue.set_active_client(SESSION, active)
         await harness._handle_steer({
             "session_key": SESSION, "request_id": "steer-1",
@@ -542,7 +543,7 @@ def test_steer_rpc_passes_app_rendered_framing_through():
     """TASK-1300: the bridge forwards registry text and the RPC id verbatim."""
     async def run():
         harness = _SendHarness()
-        active = SimpleNamespace(request_id="target-run", steer=AsyncMock(),
+        active = SimpleNamespace(request_id="target-run", steer=AsyncMock(return_value=None),
                                  escalate=AsyncMock(return_value="escalated"))
         harness._session_queue.set_active_client(SESSION, active)
         await harness._handle_steer({
@@ -569,7 +570,8 @@ def test_cancel_queued_targets_one_active_message_without_interrupting():
     async def run():
         harness = _SendHarness()
         active = SimpleNamespace(request_id="target-run", steer=AsyncMock(),
-                                 cancel_queued=AsyncMock(return_value="cancelled"))
+                                 cancel_queued=AsyncMock(return_value="cancelled"),
+                                 taken_back={"id-1": "the whole message"}.get)
         harness._session_queue.set_active_client(SESSION, active)
         await harness._handle_steer({
             "session_key": SESSION, "request_id": "cancel-1", "steer_action": "cancel",
@@ -578,7 +580,8 @@ def test_cancel_queued_targets_one_active_message_without_interrupting():
         active.cancel_queued.assert_awaited_once_with("id-1")
         active.steer.assert_not_awaited()
         harness._publisher.publish_rpc_result.assert_called_once_with(
-            "cancel-1", {"ok": True, "detail": "cancelled", "active_request_id": "target-run", "can_escalate": False, "can_cancel": False},
+            "cancel-1", {"ok": True, "detail": "cancelled", "active_request_id": "target-run", "can_escalate": False,
+                         "can_cancel": False, "taken_back": "the whole message"},
         )
     asyncio.run(run())
 
