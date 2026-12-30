@@ -730,20 +730,29 @@ class OpsStore(DatabaseStore):
         """QUEUED -> CANCELLED for a job nothing was handed to yet (TASK-2905).
         The same CAS shape as :meth:`fail_stale_queued`: it races
         ``claim_job``'s QUEUED CAS and whichever commits first wins, so a
-        claimed job is never cancelled here. True when it cancelled it."""
+        claimed job is never cancelled here. The result callback goes in the
+        same write, before the outbox can see a finished job. True when it
+        cancelled it."""
         self._require()
         if self.engine.dialect.name != "postgresql":
             return False
         with self.engine.begin() as conn:
             result = conn.execute(text(
-                "UPDATE ops_jobs SET state = :cancelled, finished_at = now(), error_text = :error"
-                " WHERE id = :id AND state = :queued AND dispatched_at IS NULL"),
+                "UPDATE ops_jobs SET state = :cancelled, finished_at = now(), error_text = :error,"
+                " receipt_callback_json = NULL WHERE id = :id AND state = :queued AND dispatched_at IS NULL"),
                 {"cancelled": JOB_CANCELLED, "queued": JOB_QUEUED, "id": job_id, "error": error_text})
             if result.rowcount == 1:
                 append_job_transition_by_id(getattr(self, "events", None), conn, job_id)
         if result.rowcount == 1:
             self.settle_gpu_reconcile(self.get_job(job_id))
         return result.rowcount == 1
+
+    def drop_receipt_callback(self, job_id):
+        """Stop a job's result from waking its caller, unless it already did (TASK-4820)."""
+        self._require()
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE ops_jobs SET receipt_callback_json = NULL"
+                              " WHERE id = :id AND receipt_callback_delivery_id IS NULL"), {"id": job_id})
 
     def touch_reconcile(self, job_id):
         self._transition(job_id, JOB_OPEN_STATES, {"last_reconcile_at": _utcnow()})
