@@ -64,8 +64,9 @@ def test_parallel_tools_match_their_own_results():
     assert [c.result for c in translator.tool_calls] == ["one", "(completed)"]
 
 
-def test_only_a_run_read_back_stamps_tool_times():
-    start = event(Kind.TOOL_START, tool_name="Read", tool_use_id="a")
+@pytest.mark.parametrize("kind", [Kind.TOOL_PENDING, Kind.TOOL_START])
+def test_only_a_run_read_back_stamps_tool_times(kind):
+    start = event(kind, tool_name="Read", tool_use_id="a")
     assert "ts" not in run(start)[1][0]
     assert run(start, stamp_tools=True)[1][0]["ts"] == AT.timestamp()
 

@@ -535,7 +535,7 @@ class ToolEventInterceptor:
             if not isinstance(arguments, dict) or not arguments:
                 return
             row["args_seq"] += 1
-            self.publish({**row, "arguments": arguments, "ts": time.time()})
+            self.publish({**row, "arguments": arguments})
             return
         cid = self._pending_call_ids.setdefault(tool_use_id, f"call_{uuid.uuid4().hex[:8]}")
         row = {
@@ -558,7 +558,7 @@ class ToolEventInterceptor:
             # Queued until PreToolUse reports execution, like the real start.
             "exec_tracked": True,
             "response_id": item.get("response_id"),
-            "ts": time.time(),
+            "ts": item.get("ts") or time.time(),
             "text_offset": self.state.text_chars,
             "reasoning_offset": self.state.reasoning_units,
             # Orders the partial-args updates; the UI keeps the newest.
@@ -569,9 +569,13 @@ class ToolEventInterceptor:
 
     def _on_tool_call(self, item: dict) -> None:
         text_chars = self.state.text_chars
+        # TASK-4859: a call keeps the time its row first appeared. Taking the
+        # later start moved the card past messages sent while the model was
+        # still writing the call, so it was torn down and redrawn.
+        shown = {}
         if item.get("tool_use_id"):
             self._started_tool_use_ids.add(item["tool_use_id"])
-            self._pending_rows.pop(item["tool_use_id"], None)
+            shown = self._pending_rows.pop(item["tool_use_id"], {})
         cid = (
             self._pending_call_ids.pop(item.get("tool_use_id") or "", None)
             or f"call_{uuid.uuid4().hex[:8]}"
@@ -624,7 +628,7 @@ class ToolEventInterceptor:
             "exec_tracked": bool(item.get("exec_tracked")),
             # TASK-2110: requesting LLM response (None = unknown).
             "response_id": item.get("response_id"),
-            "ts": item.get("ts") or time.time(),
+            "ts": shown.get("ts") or item.get("ts") or time.time(),
             "text_offset": text_chars,
             # TASK-3118: reasoning units before this call (see ToolCallRecord).
             "reasoning_offset": self.state.reasoning_units,

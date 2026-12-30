@@ -565,6 +565,22 @@ def test_pending_tool_row_streams_partial_args_until_the_real_start():
     assert [e["_type"] for e in h.published if e["_type"] == "text_delta"] == ["text_delta"], h.published
 
 
+def test_a_call_keeps_the_time_its_row_first_appeared():
+    # TASK-4859: a message sent while the model writes the call sorts after
+    # the card already on screen, live and from the saved start.
+    h = _make()
+    list(h.it.run([
+        {"event": "tool_pending", "name": "Write", "tool_use_id": "tu1", "ts": 100.0},
+        {"event": "tool_pending", "name": "Write", "tool_use_id": "tu1", "ts": 108.0,
+         "arguments": {"file_path": "a.txt"}},
+        {"event": "tool_call", "name": "Write", "arguments": {"file_path": "a.txt"},
+         "tool_use_id": "tu1", "ts": 115.0},
+        {"event": "tool_call", "name": "Read", "arguments": {}, "tool_use_id": "tu2", "ts": 116.0},
+    ]))
+    starts = [e for e in h.published if e.get("event") == "tool_start"]
+    assert [e["ts"] for e in starts] == [100.0, 100.0, 100.0, 116.0]
+
+
 def test_speech_idle_speaks_held_text_while_the_model_thinks():
     """TASK-3455: text without a paragraph break stays unspoken through a
     thinking pause unless the quiet stream ends the speech block."""

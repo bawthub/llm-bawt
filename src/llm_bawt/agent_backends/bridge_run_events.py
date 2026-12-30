@@ -234,7 +234,7 @@ class RunEventTranslator:
         # TASK-3670: args the model is still writing.
         if event.tool_arguments:
             item["arguments"] = event.tool_arguments
-        return [item]
+        return [self._stamped(item, event)]
 
     def _stamped(self, item: dict[str, Any], event) -> dict[str, Any]:
         if self.stamp_tools:
