@@ -385,3 +385,32 @@ def test_a_question_asked_again_gets_its_answer_told_in_full(chat, again):
     narrator.feed(TextDelta("Still lib, local and share."), 1.0)
     narrator.feed(TurnEnded(), 1.0)
     assert ("told in full again" in narrator.poll(1.0).messages[-1]["content"]) is again
+
+
+def _asked_while_it_runs() -> Narrator:
+    n = Narrator("Sam", "he", named=True, lines=[(0.0, "He's checking the free disk space.")])
+    n.feed(UserSaid("What are you doing right now?", asks_doing=True), 10.0)
+    n.feed(StepStarted("1", "Bash", {"description": "Check the free disk space"}), 9.0)
+    return n
+
+
+def test_asked_what_it_does_the_running_step_is_told_at_once_though_told_before() -> None:
+    n = _asked_while_it_runs()
+    ask = n.poll(10.0)
+    assert ask.kind == PROGRESS and "just asked what Sam is doing" in ask.messages[-1]["content"]
+    assert n.words("-") is None  # no answer is a failed call here, not silence
+    n.spoke(n.words("He's checking the free disk space."), 10.5)
+    assert n.lines[-1] == (10.5, "He's checking the free disk space.")
+    assert _until_ask(n, 10.5, 40.0) == (None, None)
+
+
+def test_after_that_it_goes_on_telling_the_turn() -> None:
+    n = _asked_while_it_runs()
+    n.poll(10.0)
+    n.spoke(n.words("He's checking the free disk space."), 10.5)
+    n.feed(StepEnded("1"), 20.0)
+    n.feed(TextDelta("I was on the disk, it is 72% full. "), 20.0)
+    n.feed(StepStarted("2", "Bash", {"description": "Read the backup status"}), 20.5)
+    ask = n.poll(20.6)
+    assert ask.kind == REPLY and "72% full" in ask.messages[-1]["content"]
+    assert "You just said" in ask.messages[-1]["content"] and "<said>" not in ask.messages[-1]["content"]

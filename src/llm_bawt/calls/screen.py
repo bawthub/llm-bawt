@@ -64,12 +64,11 @@ class Item:
 class Choice(BaseModel):
     """What was picked: the answer of ``decide`` and the question to ``act``."""
 
-    do: Literal["open", "back", "close", "ask", "tell"]
+    do: Literal["open", "back", "close", "ask"]
     path: str = Field("", max_length=nav.MAX_PATH)
     task: str = Field("", max_length=64)
     label: str = Field("", max_length=MAX_LABEL)
     other: str = Field("", max_length=MAX_LABEL)  # with ``ask``: the second one
-    line: str = Field("", max_length=400)  # with ``tell``: what the bot is doing (calls/progress.py)
 
 
 def _field(row: Any, name: str) -> Any:
@@ -259,8 +258,6 @@ async def act(choice: Choice, *, bot_id: str, user_id: str) -> tuple[str, str]:
     The words come from what the window reported, never from what was asked of it.
     """
     link = ""
-    if choice.do == "tell":
-        return choice.line, choice.line
     if choice.do == "ask":
         said = prompt_text("calls.screen_which", bot_id, {"first": choice.label, "second": choice.other})
         return said, said

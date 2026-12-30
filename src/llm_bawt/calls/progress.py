@@ -1,8 +1,6 @@
 """What the bot is doing, from its own running turn (TASK-4747).
 
-"What are you doing?" on a call is answered from the steps that turn really took,
-without a message to the bot, which would have to stop and answer it. When no turn of
-this chat is running, or the words want anything else, the bot gets them as usual.
+Narrator tells it on a call, at once when it is asked, while the bot works on.
 """
 from __future__ import annotations
 
@@ -13,16 +11,11 @@ from typing import Any
 
 from sqlalchemy import text
 
-from agent_bridge.secret_scrub import scrub_text
+from ..narrator.steps import MAX_STEPS, Step
 
-from ..narrator.core import QUIET, plain, spoken_line
-from ..narrator.steps import MAX_STEPS, THINKING, Step, lines
-
-PROMPT_KEY = "calls.doing"
 MAX_SAID = 120  # longer is more than "what are you doing"
-WROTE_CHARS = 400
 
-#: Only words like these are worth a model's time; it still decides.
+#: Words like these are answered with the running step.
 _MAY_ASK = re.compile(
     r"\bwhat('s|’s| is| are|'re|’re)?\s+(you|it|that|happening|going on|taking)\b"
     r"|\bhow('s|’s| is| are|'re|’re)?\s+(it|that|things|you|we|far|long|much\s+longer)\b"
@@ -69,24 +62,3 @@ def running_turn(turns: Any, rows: list[Any], *, bot_id: str, user_id: str) -> A
     ids = {(row.get("id") or row.get("db_id")) if isinstance(row, dict) else
            (getattr(row, "id", None) or getattr(row, "db_id", None)) for row in rows}
     return turn if turn.trigger_message_id in ids else None
-
-
-def _context(words: Any) -> str:
-    """Whole before it is cut: half a secret isn't recognized as one."""
-    return plain(scrub_text(str(words or ""))).strip()
-
-
-def question(said: str, turn: Any, steps: dict[str, Step]) -> str:
-    """The message the small model answers."""
-    wrote = _context(turn.response_text)[-WROTE_CHARS:]
-    told = "\n".join(lines(steps.values(), time.time()) or [THINKING])
-    return (f"<asked>{_context(turn.user_prompt)[:WROTE_CHARS]}</asked>\n<steps>\n{told}\n</steps>\n"
-            f"<wrote>{wrote}</wrote>\n<said>{_context(said)[:MAX_SAID]}</said>")
-
-
-def parse(answer: str | None) -> str | None:
-    """The line to say, or None when the words are the bot's to answer."""
-    if not (answer or "").strip() or re.fullmatch(r"\W*bot\W*", answer or "", re.IGNORECASE):
-        return None
-    line = spoken_line(scrub_text(answer or ""), one_sentence=True)
-    return None if line == QUIET else line

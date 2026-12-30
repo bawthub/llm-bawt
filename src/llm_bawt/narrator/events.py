@@ -8,6 +8,7 @@ from typing import Any
 @dataclass(frozen=True)
 class UserSaid:
     text: str
+    asks_doing: bool = False  # like "what are you doing?": the running step answers it
 
 
 @dataclass(frozen=True)

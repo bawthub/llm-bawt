@@ -124,6 +124,7 @@ class Narrator:
     answers: list[tuple[float, str, str]] = field(default_factory=list)
     _said: list[str] = field(default_factory=list)
     _asks_again: bool = False  # they said much the same earlier in the chat
+    _asks_doing: bool = False  # they want to know what the bot is doing, and weren't told yet
     _reply: str = ""
     _earlier: int = 0  # characters of it, at the start, from before the bot had the last message
     _steps: dict[str, Step] = field(default_factory=dict)
@@ -147,6 +148,7 @@ class Narrator:
                 return
             self._said.append(event.text.strip())
             self._asks_again = self._said_before(event.text)
+            self._asks_doing = event.asks_doing
             self._retold = self._over = self._moved_on = False
             self._heard_due, self._heard_at = True, now
             self._quiet_from = min(self._quiet_from, now)  # the user talks: we stop
@@ -198,6 +200,8 @@ class Narrator:
             return None
         if not self._failures and self._wrong_person(line, ask):
             return None
+        if ask.kind == PROGRESS and self._asks_doing:
+            return None if line == QUIET else line  # told again: they asked
         if ask.kind == PROGRESS and (line == QUIET or self._repeats(line, ask.at)):
             return self._cue(FAILED_CUES) if self._failed_steps() else QUIET
         return line
@@ -277,7 +281,10 @@ class Narrator:
             while self.history and self.history[0]["role"] != "user":
                 self.history.pop(0)
         self._heard_due = len(self._said) > ask.said
-        if ask.kind == REPLY:
+        answered = ask.kind == PROGRESS and self._asks_doing
+        if answered:  # so what the bot says to it later is mostly told
+            self._asks_doing, self._retold = False, True
+        if ask.kind == REPLY or answered:
             self._said = self._said[ask.said:]
         self._reply = self._reply[ask.reply_chars:]
         self._earlier = max(0, self._earlier - ask.reply_chars)
@@ -318,7 +325,11 @@ class Narrator:
 
     def _steps_due(self, now: float) -> bool:
         silent = now - self._quiet_from
-        if now - self._steps_asked < STEP_ASK_SEC or not (news := self._news()):
+        if now - self._steps_asked < STEP_ASK_SEC:
+            return False
+        if self._asks_doing and any(step.ended is None for step in self._steps.values()):
+            return True
+        if not (news := self._news()):
             return False
         if silent >= QUICK_STEPS_GAP_SEC and any(now - step.since >= QUICK_STEPS_GAP_SEC for step in news):
             return True
@@ -435,6 +446,8 @@ class Narrator:
                 told = re.sub(rf"\b{re.escape(self.listener)}\b", "the listener", told)
             parts.append(f"<steps>\n{told}\n</steps>")
             say = f"SAY: {kind}, {_length(PROGRESS_WORDS)}"
+            if self._asks_doing:
+                say += f". They just asked what {self.bot} is doing: say it, also if you told them before"
         if not self.pronoun:
             say += f". Always \"{self.bot}\" by name or left out, never \"he\", \"she\" or \"they\""
         else:

@@ -1,7 +1,6 @@
 """TASK-4246: what llm-bawt gives and keeps for a call a live speech model answers."""
 from __future__ import annotations
 
-import asyncio
 import threading
 import time
 import uuid
@@ -304,16 +303,14 @@ def seen(env, monkeypatch):
     from llm_bawt import ui_navigation as nav
     from llm_bawt.calls import screen
 
-    state = SimpleNamespace(answer="open 1", answers={}, together=None, outcome=nav.NAVIGATED, asked=[], moved=[])
+    state = SimpleNamespace(answer="open 1", outcome=nav.NAVIGATED, asked=[], moved=[])
 
     async def pages():
         return [{"path": "/settings/models", "label": "Models"}]
 
     async def answer(_service, _bot, prompt, message, *, seconds):
         state.asked.append(message)
-        if state.together:  # each answer comes only once both were asked
-            await asyncio.wait_for(state.together.wait(), seconds)
-        return state.answers.get(prompt, state.answer)
+        return state.answer
 
     async def with_redis(ask):
         return await ask(None)
@@ -433,26 +430,9 @@ def at_work(env, monkeypatch, *, user=USER, trigger=None):
     return turn
 
 
-def test_what_are_you_doing_is_answered_from_the_running_turns_steps(env, seen, monkeypatch):
-    """TASK-4747"""
-    at_work(env, monkeypatch)
-    seen.answer = "Testing the export fix."
-    assert show(env, "What are you doing?") == "Testing the export fix."
-    [asked] = seen.asked
-    steps = asked.partition("<steps>\n")[2].partition("\n</steps>")[0].splitlines()
-    assert [line.partition(":")[0] for line in steps] == ["- over", "- failed", "- running, over a minute now"]
-    assert steps[2].endswith("run tests; title=Test the export")
-    for hidden in ("hunter2", "raw output", "helper", "TASK-12"):
-        assert hidden not in asked
-    rows = env.memory.get_messages(limit=9)[1:]
-    assert [(r["role"], r["content"], r["author"]["entity_id"]) for r in rows] == [
-        ("user", "What are you doing?", USER), ("assistant", "Testing the export fix.", "narrator")]
-    assert not seen.moved
-
-
 def test_what_the_call_answers_while_the_bot_writes_stays_with_that_reply(env, seen, monkeypatch):
     """TASK-4833: as words sent into the turn do, so it isn't shown above the reply."""
-    turn, seen.answer, written = at_work(env, monkeypatch), "Testing the export fix.", [7, 90]
+    turn, written = at_work(env, monkeypatch), [7, 90]
 
     async def turn_text_offset(*who):
         assert who == (BOT, USER, turn.id)
@@ -461,7 +441,7 @@ def test_what_the_call_answers_while_the_bot_writes_stays_with_that_reply(env, s
     monkeypatch.setattr(route.get_service(), "_redis_subscriber", SimpleNamespace(turn_text_offset=turn_text_offset),
                         raising=False)
     for _ in range(2):  # a repeat, when there is more of the reply, doesn't move it
-        show(env, "What are you doing?")
+        show(env, "open the models page")
     with env.engine.connect() as conn:
         rows = conn.execute(text("SELECT role, tells_message_id, interrupt_source_message_id, interrupt_content_offset "
                                  "FROM messages WHERE id LIKE 'lv-app-%' ORDER BY timestamp")).all()
@@ -471,47 +451,28 @@ def test_what_the_call_answers_while_the_bot_writes_stays_with_that_reply(env, s
             for *_, m in env.shown] == [(None, asked, 7), (asked, None, None)] * 2
 
 
-@pytest.mark.parametrize("answer", ["bot", "Bot.", "", None])
-def test_words_that_want_more_than_that_are_the_bots(env, seen, monkeypatch, answer):
-    at_work(env, monkeypatch)
-    seen.answer = answer
-    assert show(env, "How is it that nine failed?") is None and len(seen.asked) == 1
-
-
 def test_the_screen_still_moves_while_the_bot_works(env, seen, monkeypatch):
     """"Progress" and "status" are also names of things to open."""
     env.memory.add_message("assistant", f"[Progress](/bots/playground?open={PALETTE})", author_entity_type="bot",
                            author_entity_id=BOT)
     at_work(env, monkeypatch)
-    seen.answers["calls.doing"], seen.together = "bot", asyncio.Barrier(2)
     assert show(env, "Open the progress page") == "It's open." and seen.moved
-    assert len(seen.asked) == 2
 
 
-def test_no_secret_reaches_the_model_that_tells_of_the_work(env, seen, monkeypatch):
-    turn = at_work(env, monkeypatch)
-    turn.user_prompt = "Rotate it with password=sample-secret, " + "then check it. " * 30
-    turn.response_text = "Setting password: " + "k" * 390 + "sample-secret now."
-    seen.answer = "Rotating it with password=sample-secret."
-    assert "sample-secret" not in show(env, "What are you doing? password=sample-secret")
-    [asked] = seen.asked
-    assert "sample-secret" not in asked and "kkk" not in asked and "Rotate it with" in asked
+def test_what_are_you_doing_goes_on_to_the_bot_and_narrator(env, seen, monkeypatch):
+    """TASK-4864: an answer of the call's own would end what Narrator tells of the running turn."""
+    at_work(env, monkeypatch)
+    assert show(env, "What are you doing?") is None and not seen.asked
 
 
 @pytest.mark.parametrize(("said", "asks"), [
     ("What are you doing?", True), ("How's it going?", True), ("How much longer?", True), ("What's taking so long?", True),
     ("Are you still there?", True), ("Did the tests pass?", False), ("Make it blue", False), ("How are you " + "x" * 200, False),
 ])
-def test_only_words_that_may_ask_how_it_goes_cost_a_models_time(said, asks):
+def test_which_words_ask_how_it_goes(said, asks):
     from llm_bawt.calls import progress
 
     assert progress.may_ask(said) is asks
-
-
-@pytest.mark.parametrize("other", [{"user": "kim"}, {"trigger": "a-message-of-another-chat"}])
-def test_work_in_another_chat_is_not_told_of(env, seen, monkeypatch, other):
-    at_work(env, monkeypatch, **other)
-    assert show(env, "What are you doing?") is None and not seen.asked
 
 
 @pytest.fixture

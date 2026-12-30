@@ -11,6 +11,7 @@ from typing import Any
 
 from ...clients.usage_hook import report_usage
 from ...default_user import request_user_id
+from ...calls.progress import may_ask
 from ...narrator.core import CUE_GAP_SEC, QUIET, Narrator
 from ...narrator.events import StepStarted, TextDelta, TurnEnded, UserSaid
 from ...narrator.live import LiveNarration, Stream
@@ -284,7 +285,7 @@ async def start_narration(service: Any, request: Any, say: Callable[[str, int], 
     narration = LiveNarration(stream, say, narrator=narrator)
     if running.written is not None:
         narration.hand_over(running.untold, running.written)
-    narration.feed(UserSaid(said))
+    narration.feed(UserSaid(said, asks_doing=may_ask(said)))
     # The bot takes these words only once its step is over, a minute on: until then the
     # turn's events don't come here, and what it is doing is all there is to tell.
     for id_, step in running.steps.items():

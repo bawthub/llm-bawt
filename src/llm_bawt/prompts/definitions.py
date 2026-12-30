@@ -1348,16 +1348,6 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "(TASK-4746, llm_bawt/calls/screen.py). The code takes only the answers named here."
         )},
     ),
-    "calls.doing": PromptDefinition(
-        key="calls.doing",
-        title="On a Call: What the Bot Is Doing",
-        category="calls",
-        required_vars=("bot_name",),
-        metadata={"notes": (
-            "Instructions for the small text model that answers \"what are you doing?\" from the running turn's "
-            "steps (TASK-4747, llm_bawt/calls/progress.py). The answer bot sends the words to the bot."
-        )},
-    ),
     "calls.screen_opened": PromptDefinition(
         key="calls.screen_opened",
         title="On a Call, Said Aloud: It Opened",

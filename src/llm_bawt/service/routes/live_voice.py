@@ -18,7 +18,6 @@ The rest are for the voice backend, service bearer only:
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from dataclasses import asdict
@@ -191,20 +190,6 @@ def _listed(scope: dict, rows: list, pages: list) -> list[screen.Item]:
         bots=handover.display_names(engine, (tags.known_bots - tags.private_bots) | {bot_id}))
 
 
-async def _doing(scope: dict, rows: list, said: str) -> screen.Choice | None:
-    """What the bot is doing, when that is asked while it is at work here."""
-    def work() -> str | None:
-        turns = get_service()._turn_log_store
-        turn = progress.running_turn(turns, rows, bot_id=scope["bot_id"], user_id=scope["user_id"])
-        return turn and progress.question(said, turn, progress.recorded_steps(turns.engine, turn.id))
-
-    if not progress.may_ask(said) or not (asked := await run_in_threadpool(work)):
-        return None
-    line = progress.parse(await answer_once(
-        get_service(), scope["bot_id"], progress.PROMPT_KEY, asked, seconds=DECIDE_SECONDS))
-    return screen.Choice(do="tell", line=line[:400]) if line else None
-
-
 async def _to_show(scope: dict, rows: list, said: str) -> screen.Choice | None:
     """What they want on the screen, if that is what they ask."""
     rows = [row for row in rows if screen.from_the_bot(row)]
@@ -232,10 +217,7 @@ async def decide_screen(request: Request):
     body = await read_body(request, ScreenWords)
     scope = await _checked(body)
     rows = await run_in_threadpool(lambda: live_voice.chat_rows(get_service(), **scope))
-    # Side by side: the caller waits for one answer's time, also when words like
-    # "show me the progress report" could be either.
-    line, shown = await asyncio.gather(_doing(scope, rows, body.text), _to_show(scope, rows, body.text))
-    choice = line or shown
+    choice = await _to_show(scope, rows, body.text)
     return {"choice": choice.model_dump() if choice else None}
 
 
