@@ -32,8 +32,8 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 SETTING_KEY = "maintenance_model"
-#: The model this module registered for jobs, so Setup never makes it every
-#: bot's chat model by default (TASK-3524).
+#: The models this module registered for itself, so Setup never makes one every
+#: bot's chat model by default (TASK-3524). A list, or one ref on older installs.
 AUTO_REGISTERED_KEY = "setup.jobs_only_model"
 _MISS_TTL_SECONDS = 60.0
 
@@ -129,6 +129,11 @@ _SMALL_MARKERS = ("haiku", "mini", "flash-lite", "flash", "nano", "small", "lite
 # Not plain chat models, so never a job model, whatever tier or price they name.
 _NOT_CHAT = re.compile(
     r"(realtime|audio|transcribe|tts|image|imagine|video|search|embed|vision|moderation|multi-agent)")
+#: OpenRouter's job model when it has one: in our test it did every job at least as well
+#: as Haiku, most for less (TASK-4911). A full match, so no dated or special version.
+DEEPSEEK_FLASH = r"deepseek/deepseek-v[\d.]+-flash"
+#: OpenRouter's slow, sealed, free and experimental versions of a model.
+_ROUTER_VARIANT = re.compile(r":|(?:^|[-_])exp(?:erimental)?(?:[-_]|$)")
 _PREMIUM = {"pro", "max", "ultra", "opus", "heavy"}  # only decides between models without a price
 
 
@@ -142,7 +147,7 @@ def _catalog(config: Any) -> Any:
 
 
 def _rank_small(endpoints: Any) -> list[str]:
-    """Small-tier refs among ``endpoints``: best marker first, newest version first within a marker."""
+    """Small-tier refs among ``endpoints``: OpenRouter's DeepSeek Flash, then the best marker, newest version first."""
     ranked = []
     for other in endpoints:
         name = other.model.key.lower()
@@ -152,6 +157,13 @@ def _rank_small(endpoints: Any) -> list[str]:
             continue
         if _NOT_CHAT.search(name):
             continue
+        if other.access_path.vendor == "openrouter":
+            upstream = (other.upstream_model_id or name).lower()
+            if _ROUTER_VARIANT.search(upstream):
+                continue
+            if re.fullmatch(DEEPSEEK_FLASH, upstream):
+                ranked.append((-1, _version_key(upstream), other.ref))
+                continue
         tokens = re.split(r"[^a-z0-9]+", name)
         joined = "-".join(tokens)
         for rank, marker in enumerate(_SMALL_MARKERS):
@@ -258,11 +270,19 @@ def _reload_catalog(config: Any) -> None:
         config.install_model_catalog(ModelCatalogStore(get_model_catalog_engine(config)).load())
 
 
+def auto_registered(value: Any) -> set[str]:
+    """The refs in a stored ``AUTO_REGISTERED_KEY``."""
+    refs = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    return {ref for ref in refs if isinstance(ref, str)}
+
+
 def _mark_auto_registered(config: Any, ref: str) -> None:
     try:
         from ..runtime_settings import RuntimeSettingsStore
 
-        RuntimeSettingsStore(config).set_value("global", "*", AUTO_REGISTERED_KEY, ref)
+        store = RuntimeSettingsStore(config)
+        known = auto_registered(store.get_value("global", "*", AUTO_REGISTERED_KEY))
+        store.set_value("global", "*", AUTO_REGISTERED_KEY, sorted(known | {ref}))
     except Exception as error:
         log.warning("could not record %s as jobs-only: %s", ref, error)
 
@@ -280,8 +300,10 @@ def _live_rows(config: Any, path_key: str, vendor: str) -> dict[str, dict]:
     return {r["id"]: r for r in listed if r.get("id") and ":" not in r["id"]}
 
 
-def _small_ids(rows: dict[str, dict]) -> list[str]:
-    return _rank_small(SimpleNamespace(ref=i, model=SimpleNamespace(key=i)) for i in rows)
+def _small_ids(rows: dict[str, dict], vendor: str) -> list[str]:
+    path = SimpleNamespace(vendor=vendor)
+    return _rank_small(SimpleNamespace(ref=i, model=SimpleNamespace(key=i), upstream_model_id=i, access_path=path)
+                       for i in rows)
 
 
 def _cheapest_ids(rows: dict[str, dict]) -> list[str]:
@@ -316,6 +338,17 @@ def _register(config: Any, path_key: str, vendor: str, row: dict) -> str | None:
     return ref if _usable(config, ref, "live list model") else None
 
 
+def _register_haiku(config: Any, path_key: str, vendor: str, rows: dict[str, dict], small: list[str]) -> None:
+    """Narrator only ever picks a Haiku by itself, so one listed beside the job model is added too."""
+    haiku = next((i for i in small if "haiku" in i.lower()), None)
+    if haiku is None:
+        return
+    try:
+        _register(config, path_key, vendor, rows[haiku])
+    except Exception as error:  # the jobs have their model either way
+        log.warning("could not register %s for Narrator: %s", haiku, error)
+
+
 def register_model_from_live_lists(config: Any) -> str | None:
     """Register and return a job model from the connected keys' live lists.
 
@@ -332,9 +365,12 @@ def register_model_from_live_lists(config: Any) -> str | None:
         if not _connected(config, path_key):
             continue
         rows = _live_rows(config, path_key, vendor)
-        for model_id in _small_ids(rows)[:1]:
+        small = _small_ids(rows, vendor)
+        for model_id in small[:1]:
             ref = _register(config, path_key, vendor, rows[model_id])
             if ref:
+                if "haiku" not in model_id.lower():
+                    _register_haiku(config, path_key, vendor, rows, small)
                 return ref
         lists.append((path_key, vendor, rows))
     for path_key, vendor, rows in lists:

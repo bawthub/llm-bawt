@@ -35,6 +35,9 @@ class _Store:
 
     marks: list = []
 
+    def get_value(self, *key):
+        return next((m[3] for m in reversed(_Store.marks) if m[:3] == key), None)
+
 
 def _setup(monkeypatch, bots, defs, keys=None):
     _Store.writes = []
@@ -110,19 +113,19 @@ def test_resolve_job_model_fills_only_maintenance_model(monkeypatch):
     assert rs.resolve_job_model(None, "extraction_model") is None
 
 
-def _catalog_config(endpoints):
+def _catalog_config(endpoints, vendor="v", upstream=None):
     from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
 
     paths, rows = {}, []
     for i, ref in enumerate(endpoints, 1):
         model_key, path_key = ref.split("@")
         path = paths.setdefault(path_key, AccessPath(
-            id=len(paths) + 1, key=path_key, vendor="v", protocol="chat-completions",
+            id=len(paths) + 1, key=path_key, vendor=vendor, protocol="chat-completions",
             base_url=None, auth_mechanism="api-key"))
         rows.append(ModelEndpoint(id=i, model=ModelIdentity(id=i, key=model_key, vendor="v", display_name=model_key,
                                                              description=None, default_context_window=None,
                                                              default_tool_support=None, compact_threshold=None),
-                                  access_path=path, upstream_model_id=None))
+                                  access_path=path, upstream_model_id=(upstream or {}).get(model_key)))
     catalog = ModelCatalog(rows)
     return SimpleNamespace(ensure_model_catalog=lambda: catalog)
 
@@ -191,6 +194,7 @@ def test_fresh_install_keyed_connection_without_models_registers_its_small_model
             return {"auth_mechanism": "api-key", "access_path": "keyed-chat"}
         return defs.get(ref)
 
+    _Store.marks = []
     monkeypatch.setattr("llm_bawt.service.background_clients.resolve_background_model",
                         lambda _c, ref: (lambda d: (_ for _ in ()).throw(d) if isinstance(d, Exception) else d)(
                             usable_after_register(_c, ref)))
@@ -218,7 +222,7 @@ def test_fresh_install_keyed_connection_without_models_registers_its_small_model
     assert registered == ["acme/tiny-2-mini@keyed-chat"]
     assert _Store.writes == [("global", "*", "maintenance_model", "acme/tiny-2-mini@keyed-chat")]
     # Setup must not offer it as every bot's chat model (TASK-3524).
-    assert ("global", "*", md.AUTO_REGISTERED_KEY, "acme/tiny-2-mini@keyed-chat") in _Store.marks
+    assert ("global", "*", md.AUTO_REGISTERED_KEY, ["acme/tiny-2-mini@keyed-chat"]) in _Store.marks
 
 
 GROK_LIST = [
@@ -264,7 +268,7 @@ def test_grok_only_list_uses_its_cheapest_chat_model(monkeypatch):
     ref = "grok-4.20-0309-non-reasoning@xai-chat"
     assert md.ensure_default_maintenance_model(_catalog_config(["opus@sub"])) == ref
     assert registered == [ref]
-    assert ("global", "*", md.AUTO_REGISTERED_KEY, ref) in _Store.marks
+    assert ("global", "*", md.AUTO_REGISTERED_KEY, [ref]) in _Store.marks
 
 
 def test_a_small_model_on_a_later_connection_beats_the_cheapest_on_an_earlier_one(monkeypatch):
@@ -283,6 +287,71 @@ def test_a_model_the_owner_already_added_is_not_marked_jobs_only(monkeypatch):
 def test_unpriced_list_avoids_premium_models_and_prefers_the_newest():
     rows = {i: {"id": i} for i in ("acme-4-pro", "acme-2", "acme-3", "acme-3-image")}
     assert md._cheapest_ids(rows) == ["acme-3", "acme-2", "acme-4-pro"]
+
+
+FLASH, HAIKU = "deepseek/deepseek-v4.1-flash", "anthropic/claude-haiku-5.5"
+ROUTER_LIST = [{"id": i} for i in (
+    HAIKU, "deepseek/deepseek-v4-flash", FLASH, "deepseek/deepseek-v4.1-flash-1214", "deepseek/deepseek-v9-flash:batch",
+    "deepseek/deepseek-v9-flash:tee", "deepseek/deepseek-v9-flash-vision-exp", "deepseek/deepseek-v9-flash-exp",
+    "~deepseek/deepseek-flash-latest", "openai/gpt-9-mini")]
+
+
+def test_openrouter_uses_deepseek_flash_and_keeps_a_haiku_for_narrator(monkeypatch):
+    registered = _live(monkeypatch, {"openrouter": ROUTER_LIST}, [("openrouter-chat", "openrouter")])
+    flash, haiku = f"{FLASH}@openrouter-chat", f"{HAIKU}@openrouter-chat"
+    assert md.ensure_default_maintenance_model(_catalog_config(["opus@sub"])) == flash
+    assert registered == [flash, haiku]
+    assert _Store.writes == [("global", "*", "maintenance_model", flash)]
+    assert _Store.marks[-1][3] == sorted([flash, haiku])  # Setup offers neither as a chat model
+
+
+def test_a_haiku_that_cannot_be_added_does_not_cost_the_jobs_their_model(monkeypatch):
+    _live(monkeypatch, {"openrouter": ROUTER_LIST}, [("openrouter-chat", "openrouter")])
+    register = md._register
+
+    def fail_haiku(config, path_key, vendor, row):
+        if "haiku" in row["id"]:
+            raise RuntimeError("database is away")
+        return register(config, path_key, vendor, row)
+
+    monkeypatch.setattr(md, "_register", fail_haiku)
+    assert md.ensure_default_maintenance_model(_catalog_config(["opus@sub"])) == f"{FLASH}@openrouter-chat"
+
+
+def test_openrouter_without_deepseek_flash_keeps_the_old_order(monkeypatch):
+    rows = [row for row in ROUTER_LIST if row["id"] not in (FLASH, "deepseek/deepseek-v4-flash")]
+    registered = _live(monkeypatch, {"openrouter": rows}, [("openrouter-chat", "openrouter")])
+    assert md.ensure_default_maintenance_model(_catalog_config(["opus@sub"])) == f"{HAIKU}@openrouter-chat"
+    assert registered == [f"{HAIKU}@openrouter-chat"]
+
+
+def test_registered_openrouter_models_are_judged_by_their_id_there():
+    upstream = {"ds": FLASH, "haiku": HAIKU, "ds-flash-batch": f"{FLASH}:batch", "ds-flash-exp": f"{FLASH}-exp"}
+    refs = [f"{key}@openrouter-chat" for key in upstream]
+    ranked = md.small_siblings(_catalog_config(refs, "openrouter", upstream), "haiku@openrouter-chat")
+    assert ranked == ["ds@openrouter-chat", "haiku@openrouter-chat"]
+
+
+def test_another_connection_keeps_its_order():
+    upstream = {"deepseek-flash": FLASH, "haiku": HAIKU}
+    refs = [f"{key}@other-api" for key in upstream]
+    assert md.small_siblings(_catalog_config(refs, "v", upstream), "haiku@other-api") == [
+        "haiku@other-api", "deepseek-flash@other-api"]
+
+
+def test_an_install_with_a_job_model_keeps_it(monkeypatch):
+    _live(monkeypatch, {"openrouter": ROUTER_LIST}, [("openrouter-chat", "openrouter")])
+    _Store.explicit = f"{HAIKU}@openrouter-chat"
+    assert md.ensure_default_maintenance_model(_catalog_config(["opus@sub"])) == _Store.explicit
+    assert _Store.writes == []
+
+
+@pytest.mark.parametrize("stored, refs", [("a@x", {"a@x"}), (["a@x", "b@x"], {"a@x", "b@x"}), (None, set())])
+def test_setup_reads_the_models_jobs_added_old_and_new(monkeypatch, stored, refs):
+    from llm_bawt.service import setup_preset_state as state
+
+    monkeypatch.setattr(state, "_settings", lambda _c: SimpleNamespace(get_value=lambda *_: stored))
+    assert state.jobs_only_refs(None) == refs
 
 
 def _probe(monkeypatch, reachable):

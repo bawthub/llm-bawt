@@ -27,7 +27,7 @@ def usable_endpoints(config) -> list[presets.EndpointChoice]:
     endpoints = [ep for ep in catalog.endpoints()
                  if harness_for_agent_backend(FIRST_BOT_AGENT_BACKEND, ep.access_path)]
     connections = access_path_connections(config, {ep.access_path.key for ep in endpoints})
-    jobs_only = jobs_only_ref(config)
+    jobs_only = jobs_only_refs(config)
     chosen = chosen_endpoint_id(config)
     usable = []
     for ep in endpoints:
@@ -38,19 +38,18 @@ def usable_endpoints(config) -> list[presets.EndpointChoice]:
         usable.append(presets.EndpointChoice(
             ep.id, ep.ref, ep.access_path.vendor.lower(),
             subscription=ep.access_path.auth_mechanism == "oauth",
-            jobs_only=ep.ref == jobs_only, chosen=ep.id == chosen))
+            jobs_only=ep.ref in jobs_only, chosen=ep.id == chosen))
     return usable
 
 
-def jobs_only_ref(config) -> str | None:
-    """The model background jobs registered for themselves, if any (TASK-3524)."""
-    from .maintenance_default import AUTO_REGISTERED_KEY
+def jobs_only_refs(config) -> set[str]:
+    """The models background work registered for itself (TASK-3524)."""
+    from .maintenance_default import AUTO_REGISTERED_KEY, auto_registered
 
     try:
-        value = _settings(config).get_value("global", "*", AUTO_REGISTERED_KEY)
+        return auto_registered(_settings(config).get_value("global", "*", AUTO_REGISTERED_KEY))
     except Exception:  # noqa: BLE001 — unknown: nothing is excluded
-        return None
-    return value if isinstance(value, str) else None
+        return set()
 
 
 def _known_tags(store) -> set[str] | None:
