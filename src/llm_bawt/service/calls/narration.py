@@ -9,8 +9,8 @@ from typing import Any
 
 from ...clients.usage_hook import report_usage
 from ...default_user import request_user_id
-from ...narrator.core import Narrator
-from ...narrator.events import UserSaid
+from ...narrator.core import QUIET, Narrator
+from ...narrator.events import TextDelta, TurnEnded, UserSaid
 from ...narrator.live import LiveNarration, Stream
 from ..chat_message_text import last_user_text
 
@@ -190,37 +190,68 @@ async def answer_once(service: Any, bot_id: str, prompt_key: str, message: str, 
         return None
 
 
-def _chat_so_far(service: Any, request: Any, *, bot_id: str, bot_name: str, user_id: str,
-                 said: str) -> tuple[list[dict[str, str]], str]:
-    from ...calls.narrator_chat import chat_so_far
+def _narrator(service: Any, *, bot_id: str, user_id: str, session_id: str | None, pronoun: str,
+              said: str = "", said_id: str | None = None) -> tuple[Narrator, Stream] | None:
+    """Narrator with the chat so far, and its model. None when it has no model."""
+    from ...bots import BotManager
+    from ...calls.narrator_chat import chat_so_far, spoke_lately
+    from ..jobs.own_model import known_user_name
 
+    bot = BotManager(service.config).get_bot(bot_id)
+    chat, writing, listener = [], "", ""
     try:
-        return chat_so_far(service, bot_id=bot_id, bot_name=bot_name, user_id=user_id,
-                           session_id=request.session_id or None, said=said, said_id=request.user_message_id)
+        chat, writing = chat_so_far(service, bot_id=bot_id, bot_name=bot.name, user_id=user_id,
+                                    session_id=session_id, said=said, said_id=said_id)
+        listener = known_user_name(service, user_id)
     except Exception as error:  # noqa: BLE001 - it can still tell what is new
         log.warning("Narrator starts without the chat: %s", type(error).__name__)
-        return [], ""
+    if (stream := _stream_for(service, bot_id, chat=chat)) is None:
+        return None
+    return Narrator(bot=bot.name, pronoun=pronoun, listener=listener, named=spoke_lately(chat),
+                    history=[*chat, {"role": "user", "content": writing}] if writing else list(chat)), stream
 
 
 async def start_narration(service: Any, request: Any, say: Callable[[str, int], None]) -> LiveNarration | None:
     """Narrator for this request, already told what the user said; None when it can't run,
     and then the call speaks the reply itself."""
-    from ...bots import BotManager
-
-    bot_id = request.bot_id or service._default_bot
     said = last_user_text(request.messages) or ""
     try:
-        bot = BotManager(service.config).get_bot(bot_id)
-        chat, writing = await asyncio.to_thread(
-            _chat_so_far, service, request, bot_id=bot_id, bot_name=bot.name,
-            user_id=await request_user_id(service.config, request.user), said=said)
-        stream = await asyncio.to_thread(_stream_for, service, bot_id, chat=chat)
+        user_id = await request_user_id(service.config, request.user)
+        made = await asyncio.to_thread(
+            _narrator, service, bot_id=request.bot_id or service._default_bot, user_id=user_id,
+            session_id=request.session_id or None, pronoun=request.narrator_pronoun,
+            said=said, said_id=request.user_message_id)
     except Exception as error:  # noqa: BLE001 - the reply matters more than its short version
         log.warning("Narrator can't start: %s", type(error).__name__)
         return None
-    if stream is None:
+    if made is None:
         return None
-    history = [*chat, {"role": "user", "content": writing}] if writing else chat
-    narration = LiveNarration(stream, say, narrator=Narrator(bot=bot.name, history=history))
+    narration = LiveNarration(made[1], say, narrator=made[0])
     narration.feed(UserSaid(said))
     return narration
+
+
+async def retell(service: Any, *, bot_id: str, user_id: str, session_id: str | None, text: str,
+                 pronoun: str, seconds: float) -> str | None:
+    """One closing line for ``text``, which the bot wrote and the caller hasn't heard: they
+    talked over it, or another turn wrote it. Empty when they were told all of it. None when
+    the model failed, and why is logged."""
+    def ask() -> str | None:
+        made = _narrator(service, bot_id=bot_id, user_id=user_id, session_id=session_id, pronoun=pronoun)
+        if made is None:
+            raise LookupError("no model")
+        narrator, stream = made
+        narrator.may_be_told = narrator.named
+        narrator.feed(TextDelta(text), 0.0)
+        narrator.feed(TurnEnded(), 0.0)
+        due = narrator.poll(0.0)
+        return "" if due is None else narrator.words("".join(stream(due.messages)))
+
+    try:
+        line = await asyncio.wait_for(asyncio.to_thread(ask), seconds)
+        if line is None:
+            raise ValueError("no words")
+    except Exception as error:  # noqa: BLE001 - the call reads it out as written
+        log.warning("Narrator couldn't retell what waited (bot=%s): %s", bot_id, str(error) or type(error).__name__)
+        return None
+    return "" if line == QUIET else line

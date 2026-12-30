@@ -30,7 +30,7 @@ class Step:
     writing: bool = False
     ended: float | None = None
     error: str | None = None
-    told_at: float | None = None  # when a line last covered it
+    told_as: str | None = None  # how it was described when a line last covered it
     reported: bool = False  # its end was in a message to the model
 
     @property
