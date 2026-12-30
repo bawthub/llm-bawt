@@ -5,25 +5,36 @@ import os
 import subprocess
 import sys
 
-import pytest
-
 from agent_bridge.bridge_token import BROKER
 
 SECRET = "fixture-broker-secret"
-linux_user = pytest.mark.skipif(
-    not sys.platform.startswith("linux") or os.geteuid() == 0,
-    reason="root may read any process",
-)
 
 # Runs as a bridge would: protect, then act as a bot's shell in a child process.
+# Root may read any process, so root first becomes an ordinary user. A root with
+# no capabilities (the test runner) can't switch and has no such power anyway.
+# Switching alone makes a process private; prctl(PR_SET_DUMPABLE, 1) undoes
+# that, so only protect() can be what refuses the shell.
 BRIDGE = """
-import os, subprocess, sys
+import ctypes, os, subprocess, sys
 from agent_bridge import bridge_token, own_secrets
+
+def bot_shell():
+    shell = "env; tr '\\\\0' '\\\\n' < /proc/%d/environ || echo refused" % os.getpid()
+    return subprocess.run(["sh", "-c", shell], capture_output=True, text=True, cwd="/").stdout
+
+if os.geteuid() == 0:
+    try:
+        os.setgroups([])
+        os.setgid(65534)
+        os.setuid(65534)
+    except PermissionError:
+        pass
+    assert ctypes.CDLL(None).prctl(4, 1, 0, 0, 0) == 0
+print("open-before", "refused" not in bot_shell())
 own_secrets.protect()
 print("held", bridge_token.headers().get("X-Bridge-Token"))
 print("accepts", bridge_token.accepts("wrong"), bridge_token.accepts(bridge_token.held()))
-shell = "env; tr '\\\\0' '\\\\n' < /proc/%d/environ || echo refused" % os.getpid()
-out = subprocess.run(["sh", "-c", shell], capture_output=True, text=True).stdout
+out = bot_shell()
 print("bot-sees-secret", bridge_token.held() in out)
 print("bot-refused", "refused" in out)
 """
@@ -35,16 +46,15 @@ def _run(env: dict[str, str], stdin: str = "") -> str:
                           capture_output=True, text=True, check=True).stdout
 
 
-@linux_user
 def test_a_child_process_cannot_read_the_secret_but_the_bridge_still_sends_it():
     out = _run({BROKER.legacy_env: SECRET})
+    assert "open-before True" in out
     assert f"held {SECRET}" in out
     assert "accepts False True" in out
     assert "bot-sees-secret False" in out
     assert "bot-refused True" in out
 
 
-@linux_user
 def test_the_codex_harness_gets_the_secret_on_stdin():
     from agent_bridge.own_secrets import STDIN_ENV
 
