@@ -41,7 +41,7 @@ def _shipped() -> set[str]:
 # Dockerfile.agent-bridge installs it; one that runs somewhere else goes in
 # ELSEWHERE in docker/check-agent-commands.py.
 IMAGE_TOOLS = {"curl", "echo", "git", "grep", "mkdir", "mktemp", "node", "npx",
-               "pgrep", "pkill", "rm", "setsid", "ssh"}
+               "pg_dump", "pgrep", "pkill", "python3", "rm", "setsid", "ssh"}
 
 
 def test_every_command_named_to_bots_is_in_the_image():
