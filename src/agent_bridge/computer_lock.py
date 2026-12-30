@@ -12,6 +12,7 @@ the deployment's job.
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable, Mapping
 
 #: Why a turn is locked. Sent only when it is.
@@ -21,6 +22,12 @@ FIELD = "computer_access"
 OPEN_FIELD = "computer_open"
 LOCKED = "locked"
 OPEN = "open"
+
+#: Where a locked turn runs when the install has a bot workspace (TASK-4939): its
+#: commands and files are there, and only the network to the computer is closed.
+WORKSPACE = "workspace"
+#: Set to "1" on the app and the bridges by an install that has one.
+WORKSPACE_ENV = "BAWT_WORKSPACE"
 
 #: The only CLI tools a locked Claude turn has. An allowlist, so a tool added
 #: by a CLI update stays out. WebFetch is absent because it fetches from this
@@ -78,6 +85,19 @@ def is_locked(state: object) -> bool:
     return state != OPEN
 
 
+def has_workspace() -> bool:
+    return os.environ.get(WORKSPACE_ENV) == "1"
+
+
+def turn_place(locked: bool, *, private: bool) -> str | None:
+    """Where a turn runs: :data:`WORKSPACE`, or None for the bridge itself.
+
+    The app and the bridge both ask, so a session is only resumed where it began.
+    A private session stays in the bridge, without the tools that reach the computer.
+    """
+    return WORKSPACE if locked and not private and has_workspace() else None
+
+
 def state_fields(state: str | None) -> dict[str, str]:
     """The command fields that carry ``state``."""
     if state is None:
@@ -130,5 +150,6 @@ def codex_overrides(configured_servers: Iterable[str]) -> tuple[str, ...]:
 
 
 __all__ = ["CLAUDE_TOOLS", "FIELD", "HELD_MCP_TOOLS", "HELD_MESSAGE", "LOCKED", "OPEN", "OPEN_FIELD",
-           "claude_mcp_servers", "claude_tool_allowed", "codex_overrides", "codex_sandbox", "is_locked",
-           "state_fields", "state_from_fields"]
+           "WORKSPACE", "WORKSPACE_ENV",
+           "claude_mcp_servers", "claude_tool_allowed", "codex_overrides", "codex_sandbox", "has_workspace",
+           "is_locked", "state_fields", "state_from_fields", "turn_place"]

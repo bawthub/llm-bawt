@@ -160,6 +160,20 @@ def claude_options(**overrides):
         "stderr": None, "task_turn_capability": "cap", **overrides})
 
 
+@pytest.mark.parametrize("installed, state, private, place", [
+    ("1", "locked", None, "workspace"),
+    ("1", None, None, "workspace"),
+    ("1", "open", None, None),
+    ("1", "locked", "private-1", None),
+    ("", "locked", None, None),
+])
+def test_a_locked_turn_runs_in_the_workspace_when_there_is_one(monkeypatch, installed, state, private, place):
+    monkeypatch.setenv("BAWT_WORKSPACE", installed)
+    command = ChatSendCommand(session_key="a:b", message="hi", request_id="r",
+                              computer_access=state, private_session=private)
+    assert command.place == place
+
+
 def test_locked_claude_options_leave_only_the_free_tools():
     locked = claude_options(computer_locked=True)
     assert locked.tools == list(lock.CLAUDE_TOOLS) and locked.strict_mcp_config

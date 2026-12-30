@@ -15,7 +15,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from agent_bridge.computer_lock import LOCKED
+from agent_bridge.computer_lock import LOCKED, has_workspace, turn_place
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +104,15 @@ def tools_held() -> bool:
     from .utils.db import get_shared_engine
 
     return lock_state(get_shared_engine(Config())) is not None
+
+
+def next_place(engine, session_id: str) -> str | None:
+    """Where a turn in ``session_id`` would run now (``computer_lock.turn_place``)."""
+    if not has_workspace():
+        return None
+    from .sessions.persistence import is_private_session
+
+    return turn_place(lock_state(engine) is not None, private=is_private_session(session_id))
 
 
 def turn_lock(engine, backend: str) -> str | None:

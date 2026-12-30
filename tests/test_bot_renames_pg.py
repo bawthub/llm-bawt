@@ -108,7 +108,8 @@ def test_a_new_name_is_saved_at_once_and_the_id_follows_when_idle(rig, fresh):  
 def test_an_open_conversation_goes_on_in_a_session_that_knows_the_new_id(rig, fresh):  # noqa: F811
     slug = rig.new_slug()
     _create(rig, slug)
-    keys = {"agent_session_keys": {"claude_code": "sdk-1"}, "agent_session_key_models": {"claude_code": "m"}}
+    keys = {"agent_session_keys": {"claude_code": "sdk-1"}, "agent_session_key_models": {"claude_code": "m"},
+            "agent_session_key_places": {"claude_code": "workspace"}}
     before = {"open": ("active", keys | {"title": "Plans"}), "old": ("archived", keys),
               "side": ("active", keys | {"side_of": "open"}), "unused": ("active", {})}
     with rig.engine.begin() as conn:

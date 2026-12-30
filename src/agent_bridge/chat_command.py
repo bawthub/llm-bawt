@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .computer_lock import is_locked, state_fields, state_from_fields
+from .computer_lock import is_locked, state_fields, state_from_fields, turn_place
 from .continuity import (
     RESET_SKILLS_FIELD,
     SEED_FRAMING_FIELD,
@@ -139,6 +139,11 @@ class ChatSendCommand:
     @property
     def computer_locked(self) -> bool:
         return is_locked(self.computer_access)
+
+    @property
+    def place(self) -> str | None:
+        """Where this turn runs; see :func:`turn_place`."""
+        return turn_place(self.computer_locked, private=bool(self.private_session))
 
     def to_fields(self) -> dict[str, str]:
         """The Redis fields for this command. Unset values are left out."""

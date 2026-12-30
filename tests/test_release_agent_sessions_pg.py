@@ -13,7 +13,8 @@ pytestmark = pytest.mark.integration
 ROWS = {
     # id: (status, private, metadata); "back-today" was reopened and archived again today.
     "archived": ("archived", False, '{"agent_session_keys": {"claude_code": "k-archived", "codex": "c-1"},'
-                                    ' "agent_session_key_models": {"claude_code": "m", "codex": "n"}, "title": "Kept"}'),
+                                    ' "agent_session_key_models": {"claude_code": "m", "codex": "n"},'
+                                    ' "agent_session_key_places": {"claude_code": "workspace"}, "title": "Kept"}'),
     "other-bot": ("archived", None, '{"agent_session_keys": {"claude_code": "k-other"}}'),
     "active": ("active", False, '{"agent_session_keys": {"claude_code": "k-active"}}'),
     "side": ("archived", False, '{"agent_session_keys": {"claude_code": "k-side"}, "side_of": "active"}'),
@@ -49,7 +50,7 @@ def test_only_named_archived_threads_lose_their_key(private_pg, private_module_d
     note = released.pop("agent_session_released")
     assert note["key"] == "k-archived" and note["at"]
     assert released == {"agent_session_keys": {"codex": "c-1"},
-                        "agent_session_key_models": {"codex": "n"}, "title": "Kept"}
+                        "agent_session_key_models": {"codex": "n"}, "agent_session_key_places": {}, "title": "Kept"}
     assert meta["other-bot"]["agent_session_keys"] == {}
     for sid in ("active", "side", "private", "unnamed", "back-today"):
         assert meta[sid]["agent_session_keys"]["claude_code"] == f"k-{sid}"

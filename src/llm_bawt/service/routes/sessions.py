@@ -176,6 +176,9 @@ class AgentSessionKeyRequest(BaseModel):
         default=None,
         description="Model the SDK session was created with (drives resume-vs-reset)",
     )
+    place: str | None = Field(
+        default=None, description="Where the session runs, when that isn't the bridge itself",
+    )
 
 
 class ReleaseAgentSessionsRequest(BaseModel):
@@ -716,9 +719,14 @@ async def put_agent_session_key(
         # A replaced key must not inherit stale model metadata from its
         # predecessor. No model means resume without a model gate.
         models.pop(key_name, None)
+    places = dict(meta.get("agent_session_key_places") or {})
+    places.pop(key_name, None)
+    if body.place:
+        places[key_name] = body.place
     patch: dict = {
         "agent_session_keys": keys,
         "agent_session_key_models": models,
+        "agent_session_key_places": places,
     }
     ok = await storage.sessions.update_session_metadata(session_id, patch, bot_id=effective_bot)
     if not ok:

@@ -240,7 +240,7 @@ def request_side(engine, request: Any, *, claimed: bool, user_prompt: str) -> bo
 
 
 def fork_binding(binding: dict, backend_name: str, parent: Mapping[str, Any] | None,
-                 model: str | None) -> None:
+                 model: str | None, *, place: str | None = None) -> None:
     """Complete a side session's binding: its lane and, before it has a provider
     session of its own, the main session it starts from."""
     binding["lane"] = SIDE_LANE
@@ -249,7 +249,7 @@ def fork_binding(binding: dict, backend_name: str, parent: Mapping[str, Any] | N
     from .agent_session_key import resolve_agent_session_key
 
     key = resolve_agent_session_key(
-        metadata_of((parent or {}).get("session_metadata")), backend_name, model,
+        metadata_of((parent or {}).get("session_metadata")), backend_name, model, place=place,
     )
     if key and backend_name == "claude-code":
         binding["thread_resume_id"] = key
