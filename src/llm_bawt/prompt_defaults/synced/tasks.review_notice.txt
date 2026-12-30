@@ -1,9 +1,1 @@
-[Card to check: done_by has finished its part of this card, which you coordinate. The facts are below; the card has the rest. If its status is REVIEW, check the evidence, then do one of these now:
-- COMPLETED, if everything the user asked for is done and shown to work.
-- Send it back in one tasks_update: IN_PROGRESS, with what is missing at the top of response. BawtHub tells done_by, so don't message them.
-- NEEDS_USER with check_links, only for a step or decision nobody else can take.
-Leave any other status as it is unless it's wrong.
-If asked_by is there, that person is still waiting for the result, and answer is what the worker said. After checking:
-- If asked_bot is you, write the result itself in this reply (the list, the numbers, the text), not a summary or a pointer to the card. If something is needed from them, end with that one question.
-- If it is another bot, send it the result with bots_send_message (with task_id) to pass on in their chat.
-Don't repeat a result this chat already shows, or message anyone just to say thanks.]
+[Card to check: done_by has finished its part of this card, which you coordinate. Check it, then close it, send it back or pass it to the user, and get the result to asked_by if named. Steps: agent-system skill, Card checks.]

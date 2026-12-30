@@ -49,8 +49,7 @@ from ..bawthub_auth.task_api import API_PREFIX
 from ..service_urls import web_url
 from ..bot_tags.capabilities import COORDINATE as COORDINATOR_CAPABILITY
 from ..bot_tags.grants import capability_holders
-from ..delivery.notice import send_system_notice, with_facts
-from ..prompts.text import prompt_text
+from ..delivery.notice import send_system_notice
 from ..service.model_failure import failure_in
 from ..turn_task import normalize_task_ref, resolve_turn_tasks
 from . import prompts
@@ -59,6 +58,7 @@ from .evidence import ESCALATION_KIND, OWNER_KIND, gather
 from .review_notice import ReviewNotices
 from .rules import card_key, card_refs, coordinator_of, is_checked, missing, next_event, owner, running, waits_on
 from .schema import EPOCH_EVENT
+from .steps import notice_text
 from .wakeup_staleness import fetch_reviews, fetch_task
 
 logger = logging.getLogger(__name__)
@@ -532,7 +532,7 @@ class ChainChecker:
     def _send(self, bot_id: str, prompt_key: str, facts: dict[str, Any], task_ref: str | None,
               *, key: str, kind: str):
         record, _ = send_system_notice(
-            self.deliveries, bot_id, with_facts(prompt_text(prompt_key, bot_id), facts),
+            self.deliveries, bot_id, notice_text(self.deliveries, bot_id, prompt_key, facts),
             key=key, kind=kind, user=None, task_id=task_ref,
             metadata={"task_chain": {"kind": kind}}, announce=self.on_enqueued,
         )

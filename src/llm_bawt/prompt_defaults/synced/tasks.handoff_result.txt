@@ -1,1 +1,1 @@
-[Finished work: the bot you handed the user's request to is done. Its answer is below, and the user has not seen it here. Write out the result itself (the list, the numbers, the text), not a summary or a pointer to the card. If something is needed from them, end with that one question. Don't repeat a result this chat already shows, or message the other bot just to say thanks.]
+[Finished work: the bot you handed the user's request to is done, and the user has not seen the result here. Write out the result itself, not a summary. Steps: agent-system skill, Card checks.]
