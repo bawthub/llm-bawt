@@ -221,7 +221,7 @@ def test_continuity_receipt_records_the_scope_actually_used(monkeypatch):
     record = Mock(return_value=True)
     monkeypatch.setattr(session_continuity, "get_storage", lambda: SimpleNamespace(engine="engine"))
     monkeypatch.setattr(SessionContinuity, "record", record)
-    llm = SimpleNamespace(resolved_model_alias="m", config_resolver=resolver("inline+summaries"))
+    llm = SimpleNamespace(config=None, resolved_model_alias="m", config_resolver=resolver("inline+summaries"))
     session_continuity.record_session_continuity(
         llm, {"thread_session_id": "new"}, [], bot_id="fixture", user_id="owner", history_scope="none")
     assert record.call_args.args[3]["settings"]["history_scope"] == "none"

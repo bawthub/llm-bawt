@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from ..memory.session_continuity import SessionContinuity
 from ..memory.storage import get_storage
+from ..user_time_zone import user_time_zone
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +37,8 @@ def record_session_continuity(llm_bawt, binding, messages, *, bot_id, user_id, h
         report_empty = report_empty and (binding or {}).get("session_policy") != "reset_without_history"
         manifest = SessionContinuity.manifest(messages, settings=settings,
                                               model=llm_bawt.resolved_model_alias,
-                                              report_empty=report_empty)
+                                              report_empty=report_empty,
+                                              time_zone=user_time_zone(llm_bawt.config, user_id))
         if delivered and manifest["status"] == "prepared":
             manifest["status"] = "restored"
         if manifest.get("empty_reason"):

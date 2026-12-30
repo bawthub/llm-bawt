@@ -63,12 +63,14 @@ class SessionContinuity:
 
     @staticmethod
     def manifest(messages: list[dict], *, settings: dict, model: str | None,
-                 report_empty: bool = True) -> dict:
+                 report_empty: bool = True, time_zone: str | None = None) -> dict:
         timestamps = [m["timestamp"] for m in messages if m.get("timestamp")]
         return {
             "version": 1,
             "status": "prepared" if messages else "empty",
             "captured_at": time.time(),
+            # The user's zone at capture: the receipt's dates are in it (TASK-4834).
+            "time_zone": time_zone,
             "payload_digest": continuity_digest(messages),
             "model": model,
             "settings": settings,

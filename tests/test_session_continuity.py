@@ -203,7 +203,9 @@ def test_capture_uses_destination_owner_and_actual_payload(monkeypatch):
     record = Mock(return_value=True)
     monkeypatch.setattr(session_continuity, "get_storage", lambda: SimpleNamespace(engine="private-engine"))
     monkeypatch.setattr(SessionContinuity, "record", record)
-    llm = SimpleNamespace(resolved_model_alias="test-model", config_resolver=SimpleNamespace(
+    monkeypatch.setattr(session_continuity, "user_time_zone",
+                        lambda config, user: {("cfg", "actual-owner"): "America/New_York"}[config, user])
+    llm = SimpleNamespace(config="cfg", resolved_model_alias="test-model", config_resolver=SimpleNamespace(
         resolve_scalar=lambda key: SimpleNamespace(value="inline" if key == "history_scope" else 42),
     ))
     messages = payload()
@@ -214,6 +216,7 @@ def test_capture_uses_destination_owner_and_actual_payload(monkeypatch):
     assert manifest["source_message_ids"] == ["summary", "message"]
     assert manifest["settings"]["history_scope"] == "inline"
     assert manifest["model"] == "test-model"
+    assert manifest["time_zone"] == "America/New_York"
     assert messages == payload()
 
 

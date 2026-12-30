@@ -9,7 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from .maintenance import RESET_CONFIRMATION
 
@@ -135,12 +136,22 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
-def _seed_span(oldest, newest) -> str:
+def _seed_span(seed: dict) -> str:
+    """`` from Dec 29`` in the user's own days; "" without a recorded zone, never a guess at UTC.
+
+    A year shows only when it isn't the year the seed was captured in. That
+    is read from the record, so the same record always gives the same text.
+    """
     try:
-        first, last = (datetime.fromtimestamp(float(ts), timezone.utc).strftime("%Y-%m-%d")
-                       for ts in (oldest, newest))
-    except (TypeError, ValueError, OverflowError, OSError):
+        zone = ZoneInfo(seed["time_zone"])
+        oldest, newest, captured = (
+            datetime.fromtimestamp(float(ts), zone)
+            for ts in (seed.get("oldest_timestamp"), seed.get("newest_timestamp"),
+                       seed.get("captured_at") or seed.get("newest_timestamp")))
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return ""
+    first, last = (f"{day:%b} {day.day}" + (f", {day.year}" if day.year != captured.year else "")
+                   for day in (oldest, newest))
     return f" from {first}" if first == last else f" from {first} to {last}"
 
 
@@ -202,8 +213,8 @@ def format_reset_receipt(seed: dict | None, skills: dict | None = None) -> str:
 
     ``seed`` holds counts of what was actually restored (``summary_count``,
     ``message_count``, ``approx_tokens``, ``oldest_timestamp``,
-    ``newest_timestamp``); None or no countable bucket is the plain
-    confirmation. Zero buckets are omitted. ``skills`` (TASK-1750) is
+    ``newest_timestamp``) and the user's ``time_zone``, which the dates need;
+    None or no countable bucket is the plain confirmation. Zero buckets are omitted. ``skills`` (TASK-1750) is
     ``{"refs": [...], "tokens": N}`` for the skill bodies the session's
     prompt render carried, plus TASK-2892's optional ``working_memory``
     (``{"state", "items", "tokens"}``) from the same render; None, malformed
@@ -223,7 +234,7 @@ def format_reset_receipt(seed: dict | None, skills: dict | None = None) -> str:
     if not buckets:
         return f"{RESET_CONFIRMATION}{clause}"
     size = fmt_tokens(_count(seed.get("approx_tokens")))
-    span = _seed_span(seed.get("oldest_timestamp"), seed.get("newest_timestamp"))
+    span = _seed_span(seed)
     return (f"{RESET_CONFIRMATION} Carried over {' and '.join(buckets)}{span} (about {size} tokens)."
             f"{_seed_size_clause(seed)}{clause}")
 
