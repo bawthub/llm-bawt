@@ -113,21 +113,27 @@ class Publisher(CommandPublisherMixin):
         self._pub_redis = SimpleNamespace(xadd=AsyncMock(return_value="1-0"))
 
 
-@pytest.mark.parametrize("state, sent", [(None, False), ("locked", True), ("unknown", True)])
-def test_the_command_carries_any_lock_state_and_nothing_when_open(state, sent):
+@pytest.mark.parametrize("state, sent", [(None, {}), ("open", {"computer_open": "1"}),
+                                         ("locked", {"computer_access": "locked"}),
+                                         ("unknown", {"computer_access": "unknown"})])
+def test_the_command_says_open_or_why_it_is_locked(state, sent):
     assert command_for({}, computer_access=state)["computer_access"] == state
     publisher = Publisher()
     asyncio.run(publisher.send_command(
         backend="claude-code", session_key="s", message="hi", request_id="r", computer_access=state))
     (call,) = [c for c in publisher._pub_redis.xadd.call_args_list if c.args[0] == COMMANDS_STREAM]
-    assert (lock.FIELD in call.args[1]) is sent
+    assert {k: v for k, v in call.args[1].items() if k in (lock.FIELD, lock.OPEN_FIELD)} == sent
+    assert ChatSendCommand.from_fields(call.args[1]).computer_locked is (state != "open")
 
 
-@pytest.mark.parametrize("value, locked", [(None, False), ("locked", True), ("unknown", True),
-                                           ("", True), ("a word from a later release", True)])
-def test_any_field_value_locks_the_turn(value, locked):
-    fields = FIELDS if value is None else {**FIELDS, lock.FIELD: value}
-    assert ChatSendCommand.from_fields(fields).computer_locked is locked
+@pytest.mark.parametrize("sent, locked", [
+    ({lock.OPEN_FIELD: "1"}, False),
+    ({}, True), ({lock.OPEN_FIELD: ""}, True), ({lock.OPEN_FIELD: "yes"}, True),
+    *(({lock.FIELD: value}, True) for value in ("locked", "unknown", "", "open", "a later release's word")),
+    ({lock.FIELD: "locked", lock.OPEN_FIELD: "1"}, True),
+])
+def test_only_the_open_mark_alone_opens_the_turn(sent, locked):
+    assert ChatSendCommand.from_fields({**FIELDS, **sent}).computer_locked is locked
 
 
 # ---- claude --------------------------------------------------------------------
@@ -249,7 +255,7 @@ def test_every_agent_turn_carries_the_lock_to_its_bridge(engine, monkeypatch, al
     list(backend.stream_raw("/compact", config, attachments=[attachment]))
     assert sent["message"] == "/compact" and sent["attachments"] == [attachment]
     list(backend.stream_raw("hello", config))
-    assert sent["computer_access"] == (None if allowed else lock.LOCKED)
+    assert sent["computer_access"] == (lock.OPEN if allowed else lock.LOCKED)
     assert sent["message"].endswith("hello") and (sent["message"] == "hello") is allowed
 
 

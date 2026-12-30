@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .computer_lock import FIELD as COMPUTER_ACCESS_FIELD, is_locked
+from .computer_lock import is_locked, state_fields, state_from_fields
 from .continuity import (
     RESET_SKILLS_FIELD,
     SEED_FRAMING_FIELD,
@@ -126,8 +126,8 @@ class ChatSendCommand:
     injected_skills: Sequence[str] | str | None = None
     # TASK-1692: "locked"/"asked" while the user is in the room; the git hook reads it.
     room_freeze: str | None = None
-    # TASK-4073: any value, even a blank or unknown one, keeps this turn off the
-    # computer (agent_bridge.computer_lock). Read it through computer_locked.
+    # TASK-4073: only computer_lock.OPEN lets this turn use the computer; unset
+    # or any other value keeps it off. Read it through computer_locked.
     computer_access: str | None = None
     #: Names of fields that arrived with a value this reader had to drop.
     invalid: frozenset[str] = field(default=frozenset(), repr=False)
@@ -178,8 +178,7 @@ class ChatSendCommand:
             if self.room_freeze not in ROOM_FREEZE_STATES:
                 raise ValueError(f"unknown room_freeze state {self.room_freeze!r}")
             fields[ROOM_FREEZE_FIELD] = self.room_freeze
-        if self.computer_access is not None:
-            fields[COMPUTER_ACCESS_FIELD] = self.computer_access
+        fields.update(state_fields(self.computer_access))
         if self.system_prompt_delivery is not None:
             if self.system_prompt_delivery not in SYSTEM_PROMPT_DELIVERY_MODES:
                 raise ValueError("Unsupported system prompt delivery mode")
@@ -332,7 +331,7 @@ class ChatSendCommand:
             skill_selection=fields.get(SELECTION_FIELD),
             injected_skills=fields.get(INJECTED_FIELD),
             room_freeze=fields.get(ROOM_FREEZE_FIELD),
-            computer_access=fields.get(COMPUTER_ACCESS_FIELD),
+            computer_access=state_from_fields(fields),
             invalid=frozenset(invalid),
         )
 

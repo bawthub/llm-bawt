@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
 from agent_bridge.abort_contract import ABORT_RPC_TIMEOUT_S
+from agent_bridge.computer_lock import OPEN
 from agent_bridge.events import AgentEventKind
 from agent_bridge.logfmt import bind_log_context, carry_log_context
 
@@ -404,7 +405,8 @@ class AgentBridgeBackend(AgentBackend):
                 config, backend=self.name, prompt=prompt, session_key=session_key,
                 request_id=request_id, attachments=attachments,
                 trigger_message_id=trigger_message_id, room_freeze=room_freeze,
-                computer_access=computer_state, seed_framing=seed_framing, remote_mcp=remote_mcp,
+                computer_access=OPEN if computer_state is None else computer_state,
+                seed_framing=seed_framing, remote_mcp=remote_mcp,
                 private_session=_private_session(config.get("thread_session_id")),
                 on_house_fallback=house_fallback_for(config),
             )

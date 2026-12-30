@@ -2,16 +2,25 @@
 
 A new install starts locked. Until a signed-in person allows it, no bot runs a
 command, reads a file or reaches the home network. Asking a bot not to is not
-enough, so the lock takes the tools away: the app sends :data:`FIELD` with the
-turn and each harness starts without them. A field this module doesn't know
-locks the turn, so a mistake never opens the computer.
+enough, so the lock takes the tools away: the app says with each turn whether
+the computer is open, and a harness told anything else, or nothing, starts
+without them. A mistake never opens the computer.
+
+This is a safe default, not proof of who sent a command: whoever can write to
+the bridges' Redis can write the open mark too. Keeping others out of Redis is
+the deployment's job.
 """
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
+#: Why a turn is locked. Sent only when it is.
 FIELD = "computer_access"
+#: Sent as "1" with a turn that may use the computer, instead of :data:`FIELD`.
+#: Its own field, because a bridge from before it locks on any FIELD value.
+OPEN_FIELD = "computer_open"
 LOCKED = "locked"
+OPEN = "open"
 
 #: The only CLI tools a locked Claude turn has. An allowlist, so a tool added
 #: by a CLI update stays out. WebFetch is absent because it fetches from this
@@ -64,9 +73,24 @@ CODEX_SANDBOX_LOCKED = "read-only"
 CODEX_SANDBOX_OPEN = "danger-full-access"
 
 
-def is_locked(value: object) -> bool:
-    """Whether a command's field value locks the turn. Absent means open."""
-    return value is not None
+def is_locked(state: object) -> bool:
+    """Whether a command's state locks the turn: everything but :data:`OPEN` does."""
+    return state != OPEN
+
+
+def state_fields(state: str | None) -> dict[str, str]:
+    """The command fields that carry ``state``."""
+    if state is None:
+        return {}
+    return {OPEN_FIELD: "1"} if state == OPEN else {FIELD: state}
+
+
+def state_from_fields(fields: Mapping[str, object]) -> str | None:
+    """The state a command's fields carry; None when they say nothing."""
+    reason = fields.get(FIELD)
+    if reason is not None:
+        return LOCKED if reason == OPEN else str(reason)
+    return OPEN if fields.get(OPEN_FIELD) == "1" else None
 
 
 def claude_tool_allowed(name: str, remote_mcp: Iterable[str] = ()) -> bool:
@@ -105,5 +129,6 @@ def codex_overrides(configured_servers: Iterable[str]) -> tuple[str, ...]:
     )
 
 
-__all__ = ["CLAUDE_TOOLS", "FIELD", "HELD_MCP_TOOLS", "HELD_MESSAGE", "LOCKED", "claude_mcp_servers",
-           "claude_tool_allowed", "codex_overrides", "codex_sandbox", "is_locked"]
+__all__ = ["CLAUDE_TOOLS", "FIELD", "HELD_MCP_TOOLS", "HELD_MESSAGE", "LOCKED", "OPEN", "OPEN_FIELD",
+           "claude_mcp_servers", "claude_tool_allowed", "codex_overrides", "codex_sandbox", "is_locked",
+           "state_fields", "state_from_fields"]

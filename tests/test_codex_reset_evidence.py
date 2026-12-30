@@ -108,7 +108,7 @@ def harness(monkeypatch):
     state.redis = SimpleNamespace(xack=AsyncMock())
     state.threads = SimpleNamespace(start=MagicMock(), resume=MagicMock())
     state.fields = {
-        "request_id": "reset-run", "session_key": "review-bot:operator", "bot_id": "review-bot",
+        "request_id": "reset-run", "computer_open": "1", "session_key": "review-bot:operator", "bot_id": "review-bot",
         "message": TASK, "model": "codex-fixture", "trigger_message_id": "task-trigger",
         "thread_session_id": "successor-thread", "thread_resume_id": "previous-provider",
         "bridge_reset_action": "reset_follow_up", "inject_messages": "[]",
