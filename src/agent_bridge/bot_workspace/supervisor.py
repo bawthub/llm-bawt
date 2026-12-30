@@ -36,12 +36,14 @@ from .link import (
     send,
     send_line,
 )
-from .users import FIRST_ID, PROJECTS, STATE, WorkspaceUser, WorkspaceUsers, home_of, pair_of, project_of
+from .users import FIRST_ID, PROJECTS, SENT, STATE, WorkspaceUser, WorkspaceUsers, home_of, name_user, project_of
 
 log = logging.getLogger(__name__)
 
 #: How often this network's own public address is checked again.
 ADDRESS_SECONDS = 60.0
+#: How often the bridge hears what the running programs are doing.
+WORK_SECONDS = 5.0
 _PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 #: Signals a relay may pass on.
 _SIGNALS = {signal.SIGTERM, signal.SIGINT, signal.SIGKILL}
@@ -85,6 +87,19 @@ def processes_of(uid: int, proc: Path = Path("/proc")) -> list[int]:
     return found
 
 
+def work_of(uid: int, proc: Path = Path("/proc")) -> list[list[Any]]:
+    """Each process of ``uid``: its number, start time, processor time so far and name."""
+    found: list[list[Any]] = []
+    for pid in processes_of(uid, proc):
+        try:
+            before, _, rest = (proc / str(pid) / "stat").read_text().rpartition(")")
+        except OSError:
+            continue  # it just ended
+        fields = rest.split()
+        found.append([pid, int(fields[19]), sum(map(int, fields[11:15])), before.partition("(")[2]])
+    return found
+
+
 def _as(uid: int) -> dict[str, Any]:
     return {"user": uid, "group": uid, "extra_groups": []}
 
@@ -118,9 +133,9 @@ class Places:
         """
         project = project_of(session_key, self.projects)
         project.parent.mkdir(mode=0o755, exist_ok=True)
-        self._own(project, 0, user.gid, 0o2770)
+        self.own(project, 0, user.gid, 0o2770)
         self.state.joinpath("homes").mkdir(mode=0o711, exist_ok=True)
-        home = self._own(home_of(session_key, self.state), user.uid, user.uid, 0o700)
+        home = self.own(home_of(session_key, self.state), user.uid, user.uid, 0o700)
         turn = self.turns / str(user.uid)
         if turn.exists():
             shutil.rmtree(turn)
@@ -139,7 +154,7 @@ class Places:
         return project, home, turn
 
     @staticmethod
-    def _own(path: Path, uid: int, gid: int, mode: int) -> Path:
+    def own(path: Path, uid: int, gid: int, mode: int) -> Path:
         path.mkdir(exist_ok=True)
         if path.is_symlink():
             raise RuntimeError(f"{path} is a link")
@@ -160,13 +175,12 @@ def command_for(user: WorkspaceUser, program: str, argv: Iterable[str], turn: Pa
     ]
 
 
-def environment_for(session_key: str, passed: Mapping[str, str], project: Path, home: Path,
-                    turn: Path) -> dict[str, str]:
+def environment_for(name: str, passed: Mapping[str, str], project: Path, home: Path, turn: Path) -> dict[str, str]:
     """The passed variables, with everything that names a place set here."""
     return {
         **passed,
         "HOME": str(home), "PWD": str(project), "TMPDIR": str(turn / "tmp"),
-        "USER": pair_of(session_key).partition(":")[0], "SHELL": "/bin/bash", "LANG": "C.UTF-8",
+        "USER": name, "LOGNAME": name, "SHELL": "/bin/bash", "LANG": "C.UTF-8",
         "PATH": f"{home}/.local/bin:{_PATH}",
         # Main and side chat own files in the same project folder.
         # The image's own settings point at a file only the bridge may read.
@@ -251,19 +265,34 @@ class Supervisor:
         self._program = program
         self._jobs: set[asyncio.Task[None]] = set()
         self._user_locks: dict[int, asyncio.Lock] = {}
+        #: The user and first process of each running program, by key.
+        self._running: dict[str, tuple[int, int]] = {}
 
     async def serve(self) -> None:
         """Wait for work on one connection to the bridge, until it closes."""
         reader, writer = await asyncio.open_connection(self._host, self._port)
+        telling: asyncio.Task[None] | None = None
         try:
             await send_line(writer, {"secret": self._secret})
             log.info("connected to the bridge")
+            telling = asyncio.create_task(self._tell_work(writer))
             while message := await receive_line(reader):
                 task = asyncio.create_task(self._job(str(message["job"])))
                 self._jobs.add(task)
                 task.add_done_callback(self._jobs.discard)
         finally:
+            if telling:
+                telling.cancel()
             writer.close()
+
+    async def _tell_work(self, writer: asyncio.StreamWriter) -> None:
+        """The bridge can't see these processes, and ends a turn that does nothing."""
+        while True:
+            await asyncio.sleep(WORK_SECONDS)
+            running = dict(self._running)
+            work = await asyncio.to_thread(
+                lambda: {key: {"first": first, "processes": work_of(uid)} for key, (uid, first) in running.items()})
+            await send_line(writer, {"work": work})
 
     async def _job(self, job: str) -> None:
         try:
@@ -306,13 +335,15 @@ class Supervisor:
                 await save_session(user, home, str(session), reader)
             process = await asyncio.create_subprocess_exec(
                 *command_for(user, program, start["argv"], turn),
-                env=environment_for(key, start["env"], project, home, turn), cwd=project,
+                env=environment_for(name_user(user, key, home), start["env"], project, home, turn), cwd=project,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 umask=0o002, start_new_session=True,
             )
+            self._running[key] = user.uid, process.pid
             try:
                 return await self._carry(process, user, reader, writer)
             finally:
+                del self._running[key]
                 await asyncio.to_thread(stop_all, user.uid)
                 await process.wait()
 
@@ -375,6 +406,7 @@ async def _main() -> None:
     internet = Internet(fence, refused)
     places = Places()
     places.state.mkdir(mode=0o711, parents=True, exist_ok=True)
+    places.own(SENT, secret.stat().st_uid, 0, 0o711)
     supervisor = Supervisor(host=door, port=LINK_PORT, secret=secret.read_text().strip(), internet=internet,
                             users=WorkspaceUsers(places.state / "users.json"), places=places)
     watching = asyncio.create_task(internet.watch())

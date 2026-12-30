@@ -10,12 +10,14 @@ from pathlib import Path
 
 import pytest
 
+from agent_bridge import turn_files
 from agent_bridge.bot_workspace import hub as hub_module
 from agent_bridge.bot_workspace import supervisor
 from agent_bridge.bot_workspace.fence import NOT_PUBLIC, TABLE, Fence, FenceError
 from agent_bridge.bot_workspace.hub import WorkspaceHub
 from agent_bridge.bot_workspace.relay import private_arguments, start_message
-from agent_bridge.bot_workspace.users import WorkspaceUsers, home_of, pair_of
+from agent_bridge.bot_workspace.users import WorkspaceUser, WorkspaceUsers, home_of, name_user, pair_of
+from claude_code_bridge.turn_activity import WorkspaceActivityProbe
 
 
 class Kernel:
@@ -165,6 +167,8 @@ def running(tmp_path, monkeypatch):
     monkeypatch.setattr(supervisor, "_as", lambda uid: {})
     monkeypatch.setattr(supervisor.Places, "prepare", lambda self, key, user, files: (tmp_path,) * 3)
 
+    monkeypatch.setattr(supervisor, "name_user", lambda user, key, home: "ada")
+
     async def join(check, secret="s3"):
         hub = WorkspaceHub("s3", port=0, socket=tmp_path / "hub.sock")
         await hub.start()
@@ -249,6 +253,59 @@ def test_the_program_ends_with_its_relay(running, tmp_path):
             await asyncio.sleep(0.05)
 
     asyncio.run(join(check))
+
+
+def test_the_bridge_hears_which_programs_work(running, monkeypatch):
+    join, relay, _ = running
+    monkeypatch.setattr(supervisor, "WORK_SECONDS", 0.05)
+    # The test's programs run as this user, not as the workspace's.
+    real = supervisor.work_of
+    monkeypatch.setattr(supervisor, "work_of", lambda uid: real(os.getuid()))
+
+    async def check(hub):
+        process = await relay("echo $$; while read line; do i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done; "
+                              "echo done; done")
+        pid = int(await process.stdout.readline())
+        probe = WorkspaceActivityProbe(lambda: hub.work.get("ada:sam"))
+        while not (idle := probe.sample(0.0)):
+            await asyncio.sleep(0.02)
+        assert idle.root[0] == pid and idle.names[pid] == "sh"
+        process.stdin.write(b"go\n")
+        await process.stdout.readline()
+        used = idle.ticks[idle.root]
+        while (busy := probe.sample(1.0)).ticks[busy.root] <= used:
+            await asyncio.sleep(0.02)
+        process.kill()
+        while hub.work:
+            await asyncio.sleep(0.02)
+        assert probe.sample(2.0) is None
+
+    asyncio.run(join(check))
+
+
+def test_a_user_is_listed_by_name_once(tmp_path):
+    for file in ("passwd", "group"):
+        (tmp_path / file).write_text("root:x:0:0\n")
+    main, side = WorkspaceUser(20_001, 20_000), WorkspaceUser(20_002, 20_000)
+    for _ in range(2):
+        assert name_user(main, "ada:sam", Path("/h/main"), tmp_path) == "ada-20001"
+    name_user(side, "ada:sam:side", Path("/h/side"), tmp_path)
+    assert (tmp_path / "passwd").read_text().splitlines()[1:] == [
+        "ada-20001:x:20001:20001::/h/main:/bin/bash", "ada-20002:x:20002:20002::/h/side:/bin/bash"]
+    assert (tmp_path / "group").read_text().count("ada-20000:x:20000:") == 1
+
+
+def test_attached_files_go_where_only_the_turn_finds_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(turn_files, "SENT", tmp_path)
+    names = set()
+    for _ in range(2):
+        turn, root = turn_files.workspace_turn_files()
+        _, note = turn_files.save_turn_files(
+            [{"mimeType": "text/plain", "content": "aGk=", "filename": "a.txt", "save_only": True}], turn, root)
+        path = tmp_path / turn / "a.txt"
+        assert str(path) in note and path.read_text() == "hi" and path.stat().st_mode & 0o004
+        names.add(turn)
+    assert len(names) == 2 and all(len(name) == 32 for name in names)
 
 
 def test_a_wrong_secret_is_not_the_workspace(running, monkeypatch):

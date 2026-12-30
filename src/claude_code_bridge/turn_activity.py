@@ -11,8 +11,9 @@ hard ceiling.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from .run_teardown import ProcTable
 
@@ -117,3 +118,21 @@ class TreeActivityProbe:
             live_processes=len(after.ticks),
             names=names,
         )
+
+
+class WorkspaceActivityProbe(TreeActivityProbe):
+    """The same for a program in the bots' workspace, which says what it runs."""
+
+    def __init__(self, work: Callable[[], Mapping[str, Any] | None]) -> None:
+        super().__init__(lambda: None)
+        self._work = work
+
+    def sample(self, at: float) -> TreeSample | None:
+        work = self._work()
+        if not work:
+            return None
+        ticks = {(pid, start): used for pid, start, used, _ in work["processes"]}
+        root = next((key for key in ticks if key[0] == work["first"]), None)
+        if root is None:
+            return None
+        return TreeSample(at=at, root=root, ticks=ticks, names={pid: name for pid, _, _, name in work["processes"]})

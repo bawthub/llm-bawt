@@ -298,6 +298,11 @@ class SendAttempt:
         self.stderr_lines.append(line)
         logger.warning("CLI stderr: %s", line)
 
+    def _activity(self, client: Any) -> TreeActivityProbe:
+        if (key := self.turn.req.workspace_key) and self.bridge.workspace:
+            return self.bridge.workspace.activity(key)
+        return TreeActivityProbe(lambda: getattr(cli_process(client), "pid", None))
+
     # -- run -----------------------------------------------------------------
 
     async def run(self, client: Any) -> None:
@@ -314,7 +319,7 @@ class SendAttempt:
             liveness=self._workers,
             stop_task=getattr(client, "stop_task", None),
             background_wait=self._run.background_wait_remaining,
-            activity=TreeActivityProbe(lambda: getattr(cli_process(client), "pid", None)),
+            activity=self._activity(client),
         )
         self._register()
         # Cooperative abort check — runs before every SDK `__anext__`, so an

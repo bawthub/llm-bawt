@@ -12,7 +12,7 @@ from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.chat_command import ChatSendCommand
 from agent_bridge.computer_lock import WORKSPACE
 from agent_bridge.private_home import codex_env, files_root
-from agent_bridge.turn_files import prepare_turn_files, turn_dir, with_note
+from agent_bridge.turn_files import prepare_turn_files, turn_dir, with_note, workspace_turn_files
 from agent_bridge.user_scope import session_user
 from agent_bridge.send_admission import admit_send
 from agent_bridge.events import AgentEventKind
@@ -172,7 +172,8 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                 private_session = command.private_session
                 turn_files_root = files_root("codex", bot_slug, private_session)
                 attachments, files_note = await prepare_turn_files(
-                    command.attachments, request_id, turn_files_root)
+                    command.attachments,
+                    *(workspace_turn_files() if command.workspace_key else (request_id, turn_files_root)))
                 image_dir = turn_dir(request_id, turn_files_root)
                 message = with_note(message, files_note)
 

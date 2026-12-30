@@ -6,8 +6,9 @@ import logging
 import os
 import secrets
 from pathlib import Path
+from typing import Any
 
-from .link import HUB_SOCKET, LINK_PORT, private_server, receive_line, same_secret, send_line, splice
+from .link import HUB_SOCKET, LINK_PORT, MAX_FRAME, private_server, receive_line, same_secret, send_line, splice
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +43,8 @@ class WorkspaceHub:
         self._waiting: dict[str, asyncio.Future[_Stream]] = {}
         #: This bridge's address as the workspace dialed it, the only one its rules open.
         self.address: str | None = None
+        #: What each running program is doing, by session key: the workspace's latest word.
+        self.work: dict[str, dict[str, Any]] = {}
 
     @property
     def connected(self) -> bool:
@@ -60,7 +63,7 @@ class WorkspaceHub:
         return True
 
     async def start(self) -> None:
-        self._servers.append(await asyncio.start_server(self._from_workspace, "0.0.0.0", self._port))
+        self._servers.append(await asyncio.start_server(self._from_workspace, "0.0.0.0", self._port, limit=MAX_FRAME))
         self._servers.append(await private_server(self._from_relay, self._socket))
 
     async def close(self) -> None:
@@ -91,12 +94,13 @@ class WorkspaceHub:
         self.address = writer.get_extra_info("sockname")[0]
         self._connected.set()
         log.info("workspace connected")
-        while await receive_line(reader):
-            pass
+        while said := await receive_line(reader):
+            self.work = said.get("work") or {}
         writer.close()
         if self._workspace is writer:
             self._workspace = None
             self._connected.clear()
+            self.work = {}
             log.warning("workspace disconnected")
 
     async def _from_relay(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

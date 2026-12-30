@@ -32,6 +32,7 @@ from agent_bridge.bot_workspace.hub import WorkspaceHub, load_or_make_secret
 from agent_bridge.bot_workspace.users import home_of, project_of
 
 from .native_auth import GATEWAY_API_KEY, GATEWAY_LOGIN, PROXY_LOGIN
+from .turn_activity import WorkspaceActivityProbe
 from .workspace_door import DOOR_PORT, Door
 from .workspace_sessions import WorkspaceSessions, project_folder
 
@@ -150,6 +151,10 @@ class Workspace:
         await self._door.close()
         if self._programs:
             shutil.rmtree(self._programs, ignore_errors=True)
+
+    def activity(self, key: str) -> WorkspaceActivityProbe:
+        """What tells a working turn of ``key`` from a stuck one."""
+        return WorkspaceActivityProbe(lambda: self._hub.work.get(key))
 
     async def ready(self) -> None:
         if not await self._hub.wait():

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -21,6 +22,9 @@ FIRST_ID = 20_000
 STATE = Path("/var/lib/bawt-workspace")
 #: Project files, on the volume both sides have.
 PROJECTS = Path("/workspace")
+#: What people attach. The bridge owns it and nobody can list it: a turn is told the
+#: full name of its own folder there, which can't be guessed.
+SENT = PROJECTS / ".sent"
 
 
 @dataclass(frozen=True)
@@ -84,4 +88,17 @@ class WorkspaceUsers:
         fresh.replace(self._path)
 
 
-__all__ = ["FIRST_ID", "WorkspaceUser", "WorkspaceUsers", "home_of", "pair_of", "project_of"]
+def name_user(user: WorkspaceUser, session_key: str, home: Path, etc: Path = Path("/etc")) -> str:
+    """List the user and its groups by name, which ``whoami``, git and ssh look for."""
+    bot = re.sub(r"[^A-Za-z0-9_-]", "_", session_key.partition(":")[0])
+    name = f"{bot}-{user.uid}"
+    for file, line in (("group", f"{bot}-{user.gid}:x:{user.gid}:"), ("group", f"{name}:x:{user.uid}:"),
+                       ("passwd", f"{name}:x:{user.uid}:{user.uid}::{home}:/bin/bash")):
+        path = etc / file
+        if line not in path.read_text().splitlines():
+            with path.open("a") as listed:
+                listed.write(f"{line}\n")
+    return name
+
+
+__all__ = ["FIRST_ID", "SENT", "WorkspaceUser", "WorkspaceUsers", "home_of", "name_user", "pair_of", "project_of"]

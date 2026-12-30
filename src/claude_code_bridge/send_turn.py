@@ -11,7 +11,7 @@ from agent_bridge.bridge_prompts import refresh_bridge_prompts
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import is_compact_command
 from agent_bridge.private_home import files_root
-from agent_bridge.turn_files import prepare_turn_files, with_note
+from agent_bridge.turn_files import prepare_turn_files, with_note, workspace_turn_files
 from agent_bridge.user_scope import session_user
 import llm_bawt.claude_accounts as claude_accounts
 
@@ -119,8 +119,8 @@ class SendTurn:
         # TASK-3368: every attachment is saved for the agent's file tools;
         # only images go to the model inline, the rest is just a path.
         attachments, files_note = await prepare_turn_files(
-            req.attachments, self.request_id,
-            files_root("claude", req.bot_slug, req.private_session))
+            req.attachments, *(workspace_turn_files() if req.workspace_key else (
+                self.request_id, files_root("claude", req.bot_slug, req.private_session))))
         self.message = with_note(self.message, files_note)
         if req.computer_locked and is_compact_command(self.message) and "@" in self.message:
             # A command can't go to the CLI verbatim, and the CLI reads the
