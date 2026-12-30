@@ -103,7 +103,9 @@ def get_delivery(delivery_id: str, user_id: OwnerUser = None):
     record = _dispatcher().store.get(delivery_id, user_id=user_id)
     if record is None or "prompt_schedule" in (record.metadata or {}):
         raise HTTPException(status_code=404, detail="Delivery not found")
-    return record.to_api()
+    view = record.to_api()
+    _resolve_user_attachments([view])
+    return view
 
 
 @router.get("/v1/inter-bot-deliveries/{delivery_id}/reply", tags=["Inter-Bot Deliveries"])
@@ -228,16 +230,10 @@ def _resolve_user_attachments(views: list[dict]) -> None:
     held = [view for view in views if view.get("user_attachments")]
     if not held:
         return
-    from ...media.serializers import enrich_attachments_for_messages
-    from ..dependencies import get_media_asset_store
+    from ..shown_attachments import shown_attachments
 
-    shells = [{"attachments": view["user_attachments"]} for view in held]
-    try:
-        enrich_attachments_for_messages(shells, get_media_asset_store(get_service().config))
-    except Exception:
-        shells = [{} for _ in held]  # the row still restores, without thumbnails
-    for view, shell in zip(held, shells):
-        view["user_attachments"] = shell.get("attachments") or []
+    for view, shown in zip(held, shown_attachments(*(view["user_attachments"] for view in held))):
+        view["user_attachments"] = shown
 
 
 @router.post("/v1/inter-bot-deliveries/{delivery_id}/retry", tags=["Inter-Bot Deliveries"], status_code=202)
@@ -312,4 +308,6 @@ async def cancel_delivery(delivery_id: str, user_id: OwnerUser = None, notify: b
     if record is None or record.status != "CANCELLED":
         raise HTTPException(status_code=409, detail=f"Delivery in state {before.status} cannot be cancelled")
     await dispatcher._emit(record)
-    return record.to_api()
+    view = record.to_api()
+    await asyncio.to_thread(_resolve_user_attachments, [view])
+    return view

@@ -1,5 +1,6 @@
 """TASK-935: user escalation is scoped to its owning active turn."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -100,6 +101,23 @@ async def test_cancel_targets_original_turn_and_message_without_resending_text(m
         backend="claude-code", target_request_id="req-1",
         request_id="cancel_turn-1_message-1", origin="user", cancel=True,
     )
+
+
+@pytest.mark.anyio
+async def test_cancel_hands_back_the_whole_message(monkeypatch):
+    turn = SimpleNamespace(id="turn-1", bot_id="sample-bot", user_id="operator", status="streaming",
+                           ended_at=None, agent_session_key="sample-bot:operator", agent_request_id="req-1")
+    service = SimpleNamespace(config=object(), _turn_log_store=SimpleNamespace(get_turn=lambda _id: turn))
+    taken_back = json.dumps({"content": "one\n\ntwo", "session_id": "s", "attachment_ids": ["ma_1"]})
+    subscriber = SimpleNamespace(send_steer=AsyncMock(return_value={"ok": True, "taken_back": taken_back}))
+    monkeypatch.setattr(chat, "get_service", lambda: service)
+    monkeypatch.setattr("llm_bawt.bots.BotManager", lambda config: SimpleNamespace(
+        get_bot=lambda bot: SimpleNamespace(agent_backend="claude-code")))
+    monkeypatch.setattr("llm_bawt.agent_backends.agent_bridge.get_agent_subscriber", lambda: subscriber)
+    monkeypatch.setattr("llm_bawt.service.shown_attachments.shown_attachments", lambda *messages: list(messages))
+    reply = await chat.chat_steer_cancel(chat.ChatSteerEscalateRequest(
+        turn_id="turn-1", message_id="message-1", bot_id="sample-bot", user_id="operator"))
+    assert reply["user_text"] == "one\n\ntwo" and reply["user_attachments"] == [{"asset_id": "ma_1"}]
 
 
 @pytest.mark.anyio

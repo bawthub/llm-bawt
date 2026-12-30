@@ -23,6 +23,7 @@ from ..message_authorship import AuthorReference
 from ..request_identity import AdmissionUnavailable, canonical_uuid
 from .delivery_reply import IN_FLIGHT_RECEIPT, QUEUED_RECEIPT
 from .delivery_wait_reason import wait_reason as read_wait_reason
+from .queued_send_join import join_waiting_send
 from ..utils.bot_lock import lock_target
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,10 @@ class OrdinaryTurnDecision:
     # Absent for typed requests; false for holds, unready/unknown or unsafe runs.
     steer_capable: bool | None = None
     busy: bool | None = None
+    # TASK-4901: the submitted message, when it was added to the waiting one
+    # that ``user_message_id`` names.
+    joined_message_id: str | None = None
+    joined_text: str | None = None
 
     def receipt(self) -> dict[str, Any]:
         result = {
@@ -56,6 +61,8 @@ class OrdinaryTurnDecision:
             result["steer_capable"] = self.steer_capable
         if self.busy is not None:
             result["busy"] = self.busy
+        if self.joined_message_id:
+            result.update(joined_message_id=self.joined_message_id, joined_text=self.joined_text)
         if self.bot_id:
             result["bot_id"] = self.bot_id
         if self.user_id:
@@ -156,7 +163,7 @@ class OrdinaryTurnQueue:
         # TASK-3360: inline attachment bytes never enter the durable row.
         from ..sessions.private_attachments import vault_inline_data
 
-        payload = vault_inline_data(request.model_dump(exclude_none=True))
+        payload = vault_inline_data(request.model_dump(exclude_none=True, exclude={"join"}))
         voice_input = bool(getattr(request, "voice_input", False))
         raw_sender = getattr(request, "_internal_inter_bot_sender_id", None)
         # TASK-3406: the user's own typed text (a `/msg` from another chat, or a
@@ -203,6 +210,21 @@ class OrdinaryTurnQueue:
             }}
             if voice_input:
                 metadata["ordinary_chat"]["voice_input"] = True
+            if sender is None and message_id and not chat_reset:
+                # TASK-4901: one waiting message per person, before any row is written.
+                joined = join_waiting_send(
+                    conn, bot_id=bot_id, user_id=user_id, message_id=message_id,
+                    session_id=getattr(request, "session_id", None), message=user_prompt, payload=payload,
+                    join=getattr(request, "join", None),
+                )
+                if joined is not None:
+                    return OrdinaryTurnDecision(
+                        "queued", joined.turn_id, joined.user_message_id,
+                        joined.assistant_message_id, joined.id, joined.status,
+                        bot_id=bot_id, user_id=user_id, joined_message_id=message_id,
+                        joined_text=joined.message,
+                        wait_reason=read_wait_reason(conn, bot_id) if joined.status == "QUEUED" else None,
+                    )
             # Preserve the exact visible command. Only a trusted claimed
             # follow-up may override the bridge's outbound message with its task.
             from .session_lifecycle.execution import NewSessionExecution

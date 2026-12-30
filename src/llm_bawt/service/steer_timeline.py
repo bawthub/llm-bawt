@@ -9,6 +9,7 @@ from sqlalchemy import text
 from ..entity_presentation import EntityPresentationResolver
 from ..message_authorship import AuthorReference
 from ..utils.bot_partition import sanitize_table_name
+from .shown_attachments import shown_attachments
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ class SteerTimeline:
         with self.engine.connect() as conn:
             row = conn.execute(
                 text(
-                    "SELECT id, content, timestamp, session_id, "
+                    "SELECT id, content, timestamp, session_id, attachments, "
                     "author_entity_type, author_entity_id, "
                     "interrupt_source_message_id, interrupt_content_offset "
                     "FROM messages WHERE bot_id=:bot_id AND id=:message_id"
@@ -56,8 +57,11 @@ class SteerTimeline:
         log.warning("No live timeline anchor for steer %s in %s", self.message_id, self.turn_id)
         return None
 
-    async def publish(self, subscriber) -> None:
-        """Publishing is best effort; it must never undo successful persistence."""
+    async def publish(self, subscriber, *, joined_id: str | None = None) -> None:
+        """Publishing is best effort; it must never undo successful persistence.
+
+        ``joined_id``: the message whose text was just added to this one.
+        """
         try:
             message = await asyncio.to_thread(self._message)
             if not message:
@@ -70,6 +74,7 @@ class SteerTimeline:
             )
             from ..delivery.sent_times import sent_times
 
+            [attachments] = await asyncio.to_thread(shown_attachments, message.get("attachments"))
             sent = {} if author.entity_type != "user" else await asyncio.to_thread(
                 sent_times, self.engine, [self.message_id])
             event = {
@@ -85,6 +90,8 @@ class SteerTimeline:
                 "interrupt_content_offset": message["interrupt_content_offset"],
                 "ts": message["timestamp"],
                 "sent_at": sent.get(self.message_id),
+                "attachments": attachments,
+                **({"joined_message_id": joined_id} if joined_id else {}),
             }
             if not await subscriber.publish_tool_event(self.bot_id, self.user_id, event):
                 log.warning("Could not publish timeline event for steer %s", self.message_id)

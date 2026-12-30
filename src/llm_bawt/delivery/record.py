@@ -261,16 +261,26 @@ class DeliveryRecord:
             "duplicate": duplicate,
             # TASK-1822: a user's own held chat message isn't in history until it
             # dispatches, so a reloaded client rebuilds its row from this text.
-            "user_text": (self.private_text or self.message) if self.is_user_chat_queued else None,
+            # A cancelled one goes back to its sender to edit (TASK-4901).
+            "user_text": self._unsent_text if self.is_user_chat_unsent else None,
             # TASK-3660: tiny refs; the list route resolves them to URL blocks.
             "user_attachments": (
                 [{"asset_id": aid} for aid in self.user_attachment_ids]
-                if self.is_user_chat_queued else []
+                if self.is_user_chat_unsent else []
             ),
         }
 
     @property
-    def is_user_chat_queued(self) -> bool:
-        return (self.status == "QUEUED" and self.author_entity_type == "user"
+    def _unsent_text(self) -> str | None:
+        from ..sessions.private_prompts import PLACEHOLDER
+
+        # A cancelled private message's words may be gone; a placeholder isn't them.
+        if self.status == "CANCELLED" and self.message == PLACEHOLDER:
+            return self.private_text
+        return self.private_text or self.message
+
+    @property
+    def is_user_chat_unsent(self) -> bool:
+        return (self.status in ("QUEUED", "CANCELLED") and self.author_entity_type == "user"
                 and bool(self.metadata.get("ordinary_chat")))
 

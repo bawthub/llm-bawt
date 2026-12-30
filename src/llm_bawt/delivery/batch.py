@@ -102,24 +102,27 @@ def last_text(payload: dict[str, Any]) -> str | None:
     return content if isinstance(content, str) else None
 
 
+def runs_alone(meta: dict[str, Any], *, session_policy: str | None, task_id: str | None,
+               message_kind: str | None) -> bool:
+    """Whether a row with these fields asks for a turn of its own."""
+    from .session_choice import routes_to_card
+
+    # Context maintenance (/compact) must reach the harness verbatim.
+    # TASK-3261: a send asking for another session (task or fresh) runs alone.
+    return ((session_policy or "continue") != "continue" or message_kind == "CONTEXT_MAINTENANCE"
+            or bool(meta.get("context_action")) or routes_to_card(task_id, message_kind, meta)
+            or any(meta.get(key) for key in _SOLO_METADATA))
+
+
 def plain(row: dict[str, Any], *, user_id: str, config, connection=None) -> bool:
     """Whether ``row`` may share a turn with other rows. A caller holding a ``connection`` passes it."""
     from .user import resolve_delivery_user
 
     payload, meta = _as_dict(row.get("payload_json")), _as_dict(row.get("metadata_json"))
-    if (row.get("session_policy") or "continue") != "continue":
-        return False
-    # Context maintenance (/compact) must reach the harness verbatim.
-    if row.get("message_kind") == "CONTEXT_MAINTENANCE" or meta.get("context_action"):
+    if runs_alone(meta, session_policy=row.get("session_policy"), task_id=row.get("task_id"),
+                  message_kind=row.get("message_kind")):
         return False
     if payload.get("reply_mode") == "waited" or any(payload.get(key) for key in _SOLO_PAYLOAD):
-        return False
-    # TASK-3261: a send asking for another session (task or fresh) runs alone.
-    from .session_choice import routes_to_card
-
-    if routes_to_card(row.get("task_id"), row.get("message_kind"), meta):
-        return False
-    if any(meta.get(key) for key in _SOLO_METADATA):
         return False
     if last_text(payload) is None:
         return False

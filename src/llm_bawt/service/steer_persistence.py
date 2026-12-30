@@ -50,6 +50,39 @@ def persist_input_history(
     return True
 
 
+async def add_to_waiting_input(
+    service, *, destination: SteerDestination, message_id: str, joined_to: str | None, message: str,
+    attachment_refs: list[dict] | None, subscriber,
+) -> bool:
+    """Save an accepted message as part of the waiting one it joined (TASK-4901).
+
+    Without ``joined_to`` it is a repeat, whose row may hold more than its own
+    text by now. False when the caller must save this message by itself.
+    """
+    from .steer_timeline import SteerTimeline
+
+    def save() -> bool:
+        client = service.get_memory_client(destination.bot_id, destination.user_id)
+        if client is None:
+            return False
+        backend = client.get_short_term_manager()._backend
+        if joined_to:
+            return backend.add_to_message(joined_to, message_id, message, attachment_refs)
+        return backend.has_joined_messages(message_id)
+
+    try:
+        if not await asyncio.to_thread(save):
+            return False
+    except Exception:
+        log.exception("Could not add message %s to waiting %s in turn %s", message_id, joined_to, destination.turn_id)
+        return False
+    await SteerTimeline(
+        service, bot_id=destination.bot_id, user_id=destination.user_id,
+        turn_id=destination.turn_id, message_id=joined_to or message_id,
+    ).publish(subscriber, joined_id=message_id if joined_to else None)
+    return True
+
+
 async def persist_accepted_input(
     service, *,
     destination: SteerDestination,

@@ -24,7 +24,8 @@ def timeline():
         conn.execute(text("""CREATE TABLE messages (
             id TEXT, bot_id TEXT, content TEXT, timestamp REAL, session_id TEXT,
             author_entity_type TEXT, author_entity_id TEXT,
-            interrupt_source_message_id TEXT, interrupt_content_offset INTEGER
+            interrupt_source_message_id TEXT, interrupt_content_offset INTEGER,
+            attachments TEXT
         )"""))
     service = ServiceStub(_turn_log_store=SimpleNamespace(engine=engine))
     result = SteerTimeline(service, bot_id="target", user_id="operator", turn_id="turn-live", message_id="message-steer")
@@ -36,7 +37,7 @@ def persist(timeline, offset=12):
     with timeline.engine.begin() as conn:
         conn.execute(text("""INSERT INTO messages VALUES (
             'message-steer', 'target', 'Message from bot sender: ready', 123,
-            'session-target', 'bot', 'sender', 'trigger', :offset
+            'session-target', 'bot', 'sender', 'trigger', :offset, NULL
         )"""), {"offset": offset})
 
 
@@ -120,7 +121,7 @@ def test_publishes_canonical_message_to_recipient_not_sender(timeline, monkeypat
         "turn_id": "turn-live", "message_id": "message-steer", "session_id": "session-target",
         "content": "Message from bot sender: ready", "author": author,
         "interrupt_source_message_id": "trigger", "interrupt_content_offset": 12, "ts": 123.0,
-        "sent_at": None,
+        "sent_at": None, "attachments": [],
     })
 
 

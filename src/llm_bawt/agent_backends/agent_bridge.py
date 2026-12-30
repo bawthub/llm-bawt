@@ -29,6 +29,7 @@ from agent_bridge.abort_contract import ABORT_RPC_TIMEOUT_S
 from agent_bridge.computer_lock import OPEN
 from agent_bridge.events import AgentEventKind
 from agent_bridge.logfmt import bind_log_context, carry_log_context
+from agent_bridge.steer_contract import LIFECYCLE_UNCERTAIN
 
 from .base import AgentBackend
 from .bridge_command import _number, bridge_command
@@ -589,6 +590,12 @@ class AgentBridgeBackend(AgentBackend):
         if meta.get("origin") == "bot":
             # TASK-1300: settle the steered delivery row.
             await _settle_bot_steer(meta, run.execution)
+        elif meta.get("joined_to"):
+            # TASK-4901: this text belongs to the message it was added to, whose
+            # own events speak for both. Only its loss is news, told as theirs.
+            if state != LIFECYCLE_UNCERTAIN:
+                return
+            message_id = meta["joined_to"]
         elif message_id and bot_id and user_id:
             state, proof = await _readmit_stop_swept_steer(meta, bot_id, user_id)
         if not (message_id and state and bot_id and user_id):

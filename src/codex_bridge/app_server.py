@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_bridge.harness_telemetry import codex_telemetry_overrides
-from agent_bridge.steer_contract import STEER_RUN_FINISHING
+from agent_bridge.steer_contract import JOIN_ANY, STEER_RUN_FINISHING
 
 from .process_ledger import register_process
 
@@ -422,6 +422,10 @@ class PendingSteer:
 
     origin: str
     steer_rpc_id: str | None
+    # TASK-4901: the user's own message, which may share a bubble, and the
+    # still-unread message it was added to.
+    joinable: bool = False
+    joined_to: str | None = None
     accepted: bool = False
     started: bool = False
     resolved: asyncio.Event = field(default_factory=asyncio.Event)
@@ -482,8 +486,12 @@ class CodexAppServerRun:
         self.turn_done.set()
 
     async def steer(self, text: str, *, message_id: str | None, origin: str,
-                    steer_rpc_id: str | None, images: list[dict] | None = None) -> str:
+                    steer_rpc_id: str | None, images: list[dict] | None = None,
+                    join: str = "") -> str:
         """Add ``text`` to the running turn (``turn/steer``).
+
+        ``join`` (``JOIN_FIELD``) lets it be added to the user's message the turn
+        hasn't read yet (TASK-4901).
 
         Returns :data:`STEERED`, or :data:`STEERED_UNCONFIRMED` when the
         outcome is unknown (a timeout, or app-server gone after the write).
@@ -511,7 +519,9 @@ class CodexAppServerRun:
         pending = None
         if message_id:
             params["clientUserMessageId"] = message_id
-            pending = self.pending_steers[message_id] = PendingSteer(origin, steer_rpc_id)
+            head = self._join_head(message_id) if join else None
+            pending = self.pending_steers[message_id] = PendingSteer(
+                origin, steer_rpc_id, joinable=bool(join), joined_to=head if join in (JOIN_ANY, head) else None)
         try:
             await self.client.request("turn/steer", params, timeout=CONTROL_RPC_TIMEOUT_S)
         except BaseException as exc:
@@ -547,6 +557,13 @@ class CodexAppServerRun:
         finally:
             if pending is not None:
                 pending.resolved.set()
+
+    def _join_head(self, message_id: str) -> str | None:
+        """The user's message this turn hasn't read yet, if the next can join it."""
+        for uuid, pending in reversed(self.pending_steers.items()):
+            if pending.origin == "user" and pending.joined_to is None and uuid != message_id:
+                return uuid if pending.joinable and not pending.started else None
+        return None
 
     async def interrupt(self) -> str:
         """Ask app-server to interrupt the turn; returns a stop reason."""

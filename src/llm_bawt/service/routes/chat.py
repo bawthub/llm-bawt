@@ -5,6 +5,7 @@ import json
 import time
 from typing import TYPE_CHECKING, Any, Literal
 
+from agent_bridge.steer_contract import TAKEN_BACK_FIELD
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
@@ -18,7 +19,7 @@ from .bot_visibility import current_view
 from .service_auth import LimitedTo, limited_to, web_user
 from ...sessions.chat_pending_questions import UNANSWERED
 from ...user_time_zone import save_user_time_zone
-from ..steer_turn import ChatSteerRequest, ChatSteerResponse, _run_steer_caps, steer_active_turn
+from ..steer_turn import ChatSteerRequest, ChatSteerResponse, _run_steer_caps, composer_lock, steer_active_turn
 from ...statuses import TURN_RUNNING
 
 if TYPE_CHECKING:
@@ -205,7 +206,11 @@ async def chat_steer_escalate(request: ChatSteerEscalateRequest) -> dict:
 
 @router.post("/v1/chat/steer/cancel", tags=["Agent Backends"])
 async def chat_steer_cancel(request: ChatSteerEscalateRequest) -> dict:
-    """Withdraw one still-queued user steer; never interrupt active work."""
+    """Withdraw one still-queued user steer; never interrupt active work.
+
+    ``user_text`` and ``user_attachments`` are the whole message taken back,
+    with what was added to it from any window (TASK-4901); null when unknown.
+    """
     service = get_service()
     turn = await asyncio.to_thread(service._turn_log_store.get_turn, request.turn_id)
     if turn is None:
@@ -227,17 +232,28 @@ async def chat_steer_cancel(request: ChatSteerEscalateRequest) -> dict:
     if subscriber is None:
         raise HTTPException(status_code=503, detail="Agent bridge unavailable")
     try:
-        result = await subscriber.send_steer(
-            session_key=turn.agent_session_key, message="", message_id=request.message_id,
-            backend=backend, target_request_id=turn.agent_request_id,
-            request_id=f"cancel_{request.turn_id}_{request.message_id}",
-            origin="user", cancel=True,
-        )
+        # After any message still being added is saved, so none is saved later.
+        async with composer_lock(request.turn_id):
+            result = await subscriber.send_steer(
+                session_key=turn.agent_session_key, message="", message_id=request.message_id,
+                backend=backend, target_request_id=turn.agent_request_id,
+                request_id=f"cancel_{request.turn_id}_{request.message_id}",
+                origin="user", cancel=True,
+            )
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail=str(exc)) from exc
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=str(result.get("error") or "cancellation rejected"))
-    return {"ok": True, "detail": result.get("detail", "cancelled"), "message_id": request.message_id}
+    reply = {"ok": True, "detail": result.get("detail", "cancelled"), "message_id": request.message_id,
+             "user_text": None, "user_attachments": None}
+    if taken_back := result.get(TAKEN_BACK_FIELD):
+        from ..shown_attachments import shown_attachments
+
+        message = json.loads(taken_back)
+        refs = [{"asset_id": asset_id} for asset_id in message["attachment_ids"]]
+        reply["user_text"] = message["content"]
+        [reply["user_attachments"]] = await asyncio.to_thread(shown_attachments, refs)
+    return reply
 
 
 class ToolResultRequest(BaseModel):
