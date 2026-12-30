@@ -107,6 +107,7 @@ class Narrator:
     may_be_told: bool = False  # the first of the reply may be in the chat as told already
     history: list[dict[str, str]] = field(default_factory=list)
     _said: list[str] = field(default_factory=list)
+    _asks_again: bool = False  # they said much the same earlier in the chat
     _reply: str = ""
     _steps: dict[str, Step] = field(default_factory=dict)
     _over: bool = False
@@ -129,6 +130,7 @@ class Narrator:
             if not event.text.strip():
                 return
             self._said.append(event.text.strip())
+            self._asks_again = self._said_before(event.text)
             self._retold = self._over = self._moved_on = False
             self._heard_due, self._heard_at = True, now
             self._quiet_from = min(self._quiet_from, now)  # the user talks: we stop
@@ -302,6 +304,13 @@ class Narrator:
         return any(now - at < REPEAT_SEC and len(words & old) >= 0.7 * min(len(words), len(old))
                    for at, said in self._lines if words and (old := _content(said)))
 
+    def _said_before(self, text: str) -> bool:
+        """The same question again: the chat has its answer, but they want to hear it now."""
+        words = _content(text)
+        earlier = [said for message in self.history if message["role"] == "user"
+                   for said in _USER_WORDS.findall(message["content"])]
+        return len(words) >= 3 and any(len(words & _content(said)) >= 0.7 * len(words) for said in earlier)
+
     def _cue(self, cues: tuple[str, ...]) -> str:
         """The cue not heard for the longest."""
         cues = tuple(cue.format(bot=self.bot) for cue in cues)
@@ -384,6 +393,9 @@ class Narrator:
                 f". \"{self.bot}\" once, then \"{self.pronoun}\"")
         if kind == REPLY and self._said and not self.may_be_told:
             say += f". They know what they said: begin with what {self.bot} answers, not with <said>"
+        if kind == REPLY and self._asks_again and not self.may_be_told:
+            say += (". They ask this again, so the answer is told in full again, its names and numbers too, "
+                    "never \"the same\" or \"unchanged\"")
         if kind == REPLY and self._lines and not self._said:
             say += f". You just said \"{self._lines[-1][1]}\": nothing of that again"
         if self.listener and re.search(rf"\b(?:{re.escape(self.listener)}|the listener)\b", "\n".join(parts)):
@@ -421,6 +433,10 @@ def _short(line: str, words: int) -> str:
 def _opener(line: str) -> str:
     match = _WORD.search(line)
     return match.group(0).replace("’", "'").capitalize() if match else ""
+
+
+#: What the user said, in the chat so far or in what was new for an earlier line.
+_USER_WORDS = re.compile(r"(?:\A\[User\] |^<said>\n)(.*?)(?=\n</said>|\Z)", re.S | re.M)
 
 
 def _content(line: str) -> set[str]:
