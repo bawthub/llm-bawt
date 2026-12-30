@@ -504,3 +504,11 @@ def test_asked_if_anything_failed_it_knows(failed, running) -> None:
 
 def test_what_failed_before_is_no_news_unless_asked() -> None:
     assert _until_ask(_busy("Make it blue", failed=True), 10.0, 40.0) == (None, None)
+
+
+def test_a_failure_between_two_steps_comes_with_no_guess_at_the_next() -> None:
+    n = Narrator("Sam", "he", named=True, lines=[(-20.0, "One sec.")])
+    n.feed(StepStarted("0", "Bash", {"description": "Read the backup status"}), 0.0)
+    n.feed(StepEnded("0", "failed"), 10.0)
+    told = _until_ask(n, 10.2, 30.0)[1].messages[-1]["content"]
+    assert "failed: Bash" in told and "Between two steps now" in told
