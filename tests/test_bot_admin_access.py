@@ -14,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
 from llm_bawt.bawthub_auth import TokenCheck
-from llm_bawt.service import bot_admin_access as access
+from llm_bawt import bot_admin_access as access
 from llm_bawt.service.routes import all_routers, bawthub_relay, service_auth
 from llm_bawt.service.routes import bot_admin_access as access_routes
 from llm_bawt.service.routes.settings import is_protected_setting_key

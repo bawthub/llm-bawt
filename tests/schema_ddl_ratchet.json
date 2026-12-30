@@ -1,6 +1,7 @@
 {
   "claude_code_bridge/proxy/retry.py": 1,
   "llm_bawt/approvals/models.py": 4,
+  "llm_bawt/bot_admin_access/__init__.py": 1,
   "llm_bawt/bot_purge_execute.py": 1,
   "llm_bawt/integrations/email_account.py": 1,
   "llm_bawt/media/assets.py": 1,
@@ -16,7 +17,6 @@
   "llm_bawt/retrieval/metrics.py": 1,
   "llm_bawt/runtime_settings.py": 2,
   "llm_bawt/schema_bootstrap.py": 1,
-  "llm_bawt/service/bot_admin_access.py": 1,
   "llm_bawt/service/changed_files/store.py": 2,
   "llm_bawt/sessions/chat_pending_questions.py": 1,
   "llm_bawt/sessions/commit_authoring_turns.py": 1,

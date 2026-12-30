@@ -68,7 +68,6 @@ service.backend_harness
 service.background_clients
 service.background_service
 service.background_tasks
-service.bot_admin_access
 service.bridge_down_alert
 service.bridge_gate
 service.chat_message_text

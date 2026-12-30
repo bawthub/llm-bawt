@@ -45,7 +45,7 @@ def _provider_key(arguments: dict[str, Any]) -> str:
 
 
 def _admin_change(arguments: dict[str, Any]) -> str:
-    from ..mcp_server.admin_change_tools import title
+    from ..bot_admin_access.describe import title
 
     return title(arguments) or "Change a BawtHub setting"
 
@@ -74,7 +74,7 @@ def gated_effect(tool_name: str, arguments: Any) -> dict[str, str] | None:
     """
     if tool_name != "admin_change" or not isinstance(arguments, dict):
         return None
-    from ..mcp_server.admin_change_tools import effect
+    from ..bot_admin_access.describe import effect
 
     return effect(arguments)
 

@@ -1,6 +1,6 @@
 """``admin_change`` (TASK-4792): one admin change, approved by the person in the chat.
 
-A gated tool (``tool_gates``) for the routes in ``service/bot_admin_access.RULES``
+A gated tool (``tool_gates``) for the routes in ``bot_admin_access.RULES``
 while "Let bots change admin settings" is off: one Approve runs this one stored
 call, as the user of the bot's turn. It reaches nothing that setting wouldn't
 open, and the same checks run when the card is made and again before the change.
@@ -9,17 +9,18 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import Any, Literal
-from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
 from fastapi import HTTPException
 
+from .. import bot_admin_access
 from ..bawthub_auth import service_auth
 from ..bot_access import BotAccessError
-from ..service import bot_admin_access
+from ..bot_admin_access.describe import effect, split_path, title
 from ..service_urls import app_url, web_url
 from ..task_turn_context import TaskTurnContext
 from .approval_interceptor import current_approved_caller_context
@@ -31,17 +32,6 @@ TIMEOUT_SECONDS = 65
 #: The card shows the whole change, so a longer one can't be put to the person.
 MAX_SHOWN = 8000
 MAX_RESULT = 20_000
-
-
-def _split(path: str) -> tuple[str, list[tuple[str, str]]]:
-    """The decoded path and its query. Raises ValueError for one that could reach another route."""
-    parts = urlsplit(path)
-    decoded = unquote(parts.path, errors="strict")
-    lowered = parts.path.lower()
-    if (parts.scheme or parts.netloc or parts.fragment or "%2f" in lowered or "%5c" in lowered or "\\" in decoded
-            or not decoded.isprintable() or any(s in (".", "..") for s in decoded.split("/"))):
-        raise ValueError("path must be a plain BawtHub path such as /v1/... or /api/...")
-    return decoded, parse_qsl(parts.query, keep_blank_values=True)
 
 
 def _payload(body: dict[str, Any] | None) -> bytes:
@@ -72,29 +62,8 @@ def _fields(source: str, fields: Iterable[tuple[str, Any]]) -> list[str]:
     return [f"{source} {named(name)}: {_shown(value)}" for name, value in fields]
 
 
-def _described(describe: Callable[[str, str, dict[str, Any]], Any], arguments: dict[str, Any]) -> Any:
-    """``describe`` the call; None when its path can't be read."""
-    try:
-        path, query = _split(str(arguments.get("path") or ""))
-    except ValueError:
-        return None
-    body = arguments.get("body")
-    fields = {**dict(query), **(body if isinstance(body, dict) else {})}
-    # Routes that act on a bot read it from the query, so a bot_id in the body must not name another.
-    fields |= {name: value for name, value in query if name == "bot_id"}
-    return describe(str(arguments.get("method") or ""), path, fields)
-
-
-def title(arguments: dict[str, Any]) -> str:
-    return _described(bot_admin_access.title_for, arguments) or ""
-
-
-def effect(arguments: dict[str, Any]) -> dict[str, str] | None:
-    return _described(bot_admin_access.effect_for, arguments)
-
-
 def prompt(arguments: dict[str, Any]) -> str:
-    path, query = _split(arguments["path"])
+    path, query = split_path(arguments["path"])
     lines = [f"{title(arguments)}?"]
     does = effect(arguments) or {}
     if does.get("kind") == "irreversible":
@@ -114,7 +83,7 @@ def bind(arguments: dict[str, Any]) -> dict[str, Any]:
     if body is not None and not isinstance(body, dict):
         raise GateRefused("body must be a JSON object")
     try:
-        path, query = _split(str(arguments.get("path") or ""))
+        path, query = split_path(str(arguments.get("path") or ""))
         payload = _payload(body)
     except ValueError as error:
         raise GateRefused(str(error)) from None
@@ -180,7 +149,7 @@ async def admin_change(
     if turn is None or (approved is None and not bot_admin_access.is_enabled()):
         return {"status": "denied", "error": "This change needs the user's approval"}
     try:
-        decoded, query = _split(path)
+        decoded, query = split_path(path)
         payload = _payload(body)
         bot_admin_access.authorize(turn, method, decoded, query, payload)
     except (HTTPException, ValueError) as refused:

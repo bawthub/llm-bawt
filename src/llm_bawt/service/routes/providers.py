@@ -25,7 +25,7 @@ from ...task_turn_context import (
     open_task_turn_context,
 )
 from .. import bridge_gate
-from ..bot_admin_access import record_call
+from ...bot_admin_access import record_call
 from ..dependencies import get_service
 from ...utils.health_changes import health_changes, publish
 from ..http_errors import internal_error

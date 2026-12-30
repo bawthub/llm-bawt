@@ -13,7 +13,7 @@ from llm_bawt.ops import OpsDispatchError, OpsService, away_network
 from llm_bawt.ops.control_client import OpsControlClient
 from llm_bawt.ops.control_http import OpsControlServer
 from llm_bawt.ops.executor import DockerExecutor
-from llm_bawt.service import bot_admin_access
+from llm_bawt import bot_admin_access
 from llm_bawt.service.routes import away_network as route
 from llm_bawt.service.routes import service_auth
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER

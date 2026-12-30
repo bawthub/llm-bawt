@@ -11,7 +11,7 @@ task writes go through the MCP tools. Two writes are open too: PATCH
 ``/api/feedback/<id>`` (TASK-3646), where a bot marks a feedback item fixed, and
 POST ``/api/tasks/releases/<name>/pick`` (TASK-4253), sent by ``release-pick``.
 
-Any other route must be listed in ``service/bot_admin_access.py``, and only
+Any other route must be listed in ``llm_bawt/bot_admin_access``, and only
 while that setting is on (TASK-3840). For those the relay also sends the turn's
 user (``X-Agent-Turn-User``), whom BawtHub then acts for as an admin.
 
@@ -43,7 +43,7 @@ from ...task_turn_context import (
     open_task_turn_context,
 )
 from ...service_urls import internal_url, web_url
-from .. import bot_admin_access
+from ... import bot_admin_access
 from ..request_body import capped_route
 from .service_auth import NO_STORE
 

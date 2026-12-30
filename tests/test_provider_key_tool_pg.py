@@ -29,7 +29,7 @@ from llm_bawt.memory.postgresql import ensure_bot_partitions
 from llm_bawt.providers import key_accounts, key_changes, key_consent
 from llm_bawt.providers.api_key import ApiKeyAdapter
 from llm_bawt.providers.registry import get_adapter
-from llm_bawt.service import bot_admin_access
+from llm_bawt import bot_admin_access
 from llm_bawt.service.routes import chat, provider_keys
 from llm_bawt.utils import config as config_module
 from llm_bawt.utils import db

@@ -58,7 +58,7 @@ Do not hide a delete operation behind a generic read-like name. A bounded typed
 action enum can cover related mutations, but never use an arbitrary API path,
 SQL string or unvalidated JSON blob as a universal escape hatch.
 `admin_change` takes a path only because it repeats a call BawtHub just refused:
-it is confined to the routes in `service/bot_admin_access.RULES`, checks the body
+it is confined to the routes in `bot_admin_access.RULES`, checks the body
 there, and waits for the person's Approve. Don't use it as a pattern for new tools.
 
 ## Measurement and budgets

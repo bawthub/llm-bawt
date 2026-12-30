@@ -15,8 +15,8 @@ that isn't in it stays closed. Deliberately absent, and to be kept so:
 * access paths: they decide which host a provider's saved key is sent to;
 * the setting itself.
 
-``/v1`` rules are applied by ``routes/service_auth.py``; ``/api`` rules by the
-BawtHub relay (``routes/bawthub_relay.py``), which then vouches for the turn's
+``/v1`` rules are applied by ``service/routes/service_auth.py``; ``/api`` rules by the
+BawtHub relay (``service/routes/bawthub_relay.py``), which then vouches for the turn's
 user. The setting is off by default. Off, a listed route tells the bot to ask for
 this one change with the ``admin_change`` tool (TASK-4792), which puts it to the
 person as an approval card and applies the same checks; any other route answers
@@ -269,9 +269,10 @@ class BotAdminCall(SQLModel, table=True):
 
 
 def _store():
-    from .dependencies import get_runtime_settings_store, get_service
+    from ..runtime_settings import RuntimeSettingsStore
+    from ..utils.config import Config
 
-    return get_runtime_settings_store(get_service().config)
+    return RuntimeSettingsStore(Config())
 
 
 def is_enabled() -> bool:

@@ -16,7 +16,7 @@ from llm_bawt.approvals.gated_titles import gated_effect
 from llm_bawt.mcp_server import admin_change_tools as tools
 from llm_bawt.mcp_server import task_association
 from llm_bawt.mcp_server.approval_interceptor import ApprovalAwareFastMCP, ApprovedCallerContext
-from llm_bawt.service import bot_admin_access as access
+from llm_bawt import bot_admin_access as access
 from tests.test_bot_admin_access import env  # noqa: F401
 from tests.test_mcp_approval_interceptor import FakeStore
 
