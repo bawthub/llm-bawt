@@ -136,7 +136,12 @@ def run_dreams(service: Any, bot_id: str) -> dict[str, Any]:
             content, gist, recipe = make_dream(
                 own_model(service, bot, job="dreams", max_tokens=MAX_TOKENS),
                 bot_id=bot_id, conversation=_conversation(service, bot, held.user_id), recent=recent)
+            seen = [past["id"] for past in recent]
             with engine.begin() as conn:
+                made_of = dreams.sources(conn, bot_id, recipe["source_message_ids"], seen)
+                if made_of is None:
+                    raise DreamFailed("something it was dreamed with is gone")
+                recipe |= {"source_message_ids": made_of, "recent_dream_ids": seen}
                 saved = dreams.publish(conn, held, content=content, gist=gist, recipe=recipe, now=time.time())
             result["dreamed" if saved else "superseded"] += 1
             if saved:

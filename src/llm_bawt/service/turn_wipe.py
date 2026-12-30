@@ -187,7 +187,7 @@ def _wipe_derived(conn: Any, bot_id: str, partition: str, ids: list[str]) -> dic
             "SELECT 1 FROM jsonb_array_elements((held->'revise') || (held->'drop') || (held->'add')) c"
             " WHERE c->'sources' ?| CAST(:ids AS text[]) OR c->>'id' = ANY(:moments))"),
             {"bots": bots, "ids": ids, "moments": [str(r.id) for r in moments]})
-    dreams = wipe_for_messages(conn, bots, [*ids, *summary_ids]) if _has(conn, "bot_dreams") else 0
+    dreams = wipe_for_messages(conn, bots, ids) if _has(conn, "bot_dreams") else 0
     digests = 0
     # companion_digests exists only if v0.1.222 or older ran again after 0023.
     tables = [t for t in ("companion_person_digests", "companion_digests") if summaries and _has(conn, t)]

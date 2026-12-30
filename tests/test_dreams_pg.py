@@ -207,6 +207,22 @@ def test_wiping_a_source_message_wipes_the_dream(chat):
         assert dreams.wipe_for_messages(conn, [chat.bot], ["told-1"]) == 1
 
 
+def test_wiping_takes_the_dreams_that_had_the_wiped_one_in_view(chat):
+    def night(after, **recipe):
+        chat.say(sid, -after)
+        held = chat.claim(chat.due(chat.now + after + QUIET)[0], chat.now + after + QUIET)
+        assert chat.publish(held, chat.now + after + QUIET, recipe=recipe)
+        return held.id
+
+    sid = chat.session()
+    first = night(0, source_message_ids=["told-1"])
+    night(DAY, source_message_ids=["told-2"], recent_dream_ids=[first])
+    kept = night(2 * DAY, source_message_ids=["told-3"], recent_dream_ids=[])
+    with chat.engine.begin() as conn:
+        assert dreams.wipe_for_messages(conn, [chat.bot], ["told-1"]) == 2
+    assert [d.id for d in chat.read()] == [kept]
+
+
 def _service(chat, reply):
     calls = []
 
@@ -259,6 +275,32 @@ def test_the_job_dreams_once_on_the_bots_own_model(quiet_chat):
                for c in calls if isinstance(c, dict))
     assert chat.read()[0].content == "I hold a gate."
     assert job.run_dreams(service, chat.bot)["dreamed"] == 0
+    with chat.engine.begin() as conn:  # the message behind the summary, whatever became of the summary
+        assert dreams.wipe_for_messages(conn, [chat.bot], [old]) == 1
+
+
+@pytest.mark.parametrize("wiped", ["message", "summary", "dream"])
+def test_a_dream_is_not_saved_once_something_it_was_made_with_is_wiped(quiet_chat, wiped):
+    chat = quiet_chat
+    before = chat.claim({"id": "long-ago", "user_id": "sam", "session_id": chat.session(), "at": chat.now - 3 * DAY},
+                        chat.now - 3 * DAY)
+    assert before is not None
+    with chat.engine.begin() as conn:
+        conn.execute(text("UPDATE bot_dreams SET status = 'done', content = 'x', gist = 'x', recipe = '{}'"
+                          " WHERE id = :i"), {"i": before.id})
+    older = chat.say(chat.session(), 9 * 3600, "the kettle whistles twice")
+    summary = chat.summarize(chat.session(), 50 * DAY, chat.say(chat.session(), 60 * DAY, "the accordion"))
+    table, gone = {"message": ("messages", older), "summary": ("messages", summary),
+                   "dream": ("bot_dreams", before.id)}[wiped]
+
+    def wipe_meanwhile(_prompt):
+        with chat.engine.begin() as conn:
+            conn.execute(text(f"DELETE FROM {table} WHERE id = :i"), {"i": gone})
+        return "I hold a gate."
+
+    result = job.run_dreams(_service(chat, wipe_meanwhile)[0], chat.bot)
+    assert result["dreamed"] == 0 and result["failed"] == ["something it was dreamed with is gone"]
+    assert chat.read() == []
 
 
 class Nights:

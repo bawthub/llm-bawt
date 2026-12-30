@@ -171,6 +171,26 @@ def claim(conn, bot_id: str, last: dict[str, Any], *, now: float) -> Claim | Non
     return Claim(row.id, token, bot_id, last["user_id"], last["id"], float(last["at"]), now, row.attempts)
 
 
+def sources(conn, bot_id: str, message_ids: Iterable[str], dream_ids: list[str]) -> list[str] | None:
+    """Every message behind a new dream, or None if anything it was made with is gone.
+
+    A summary counts as the messages it covers too, since it can be rewritten
+    under another id. The rows stay locked until the dream is saved, so a wipe
+    either comes first and is seen here, or waits and then finds the dream.
+    They are locked in the order a wipe deletes them.
+    """
+    wanted = set(message_ids)
+    rows = conn.execute(text(
+        "SELECT id, role, CAST(summary_metadata AS jsonb)->'message_ids' AS covers FROM messages "
+        "WHERE bot_id = :partition AND id = ANY(:ids) ORDER BY role = 'summary', id FOR KEY SHARE"),
+        {"partition": sanitize_table_name(bot_id), "ids": list(wanted)}).all()
+    seen = conn.execute(text(f"SELECT id FROM {TABLE} WHERE id = ANY(:ids) ORDER BY id FOR KEY SHARE"),
+                        {"ids": dream_ids}).all()
+    if len(rows) != len(wanted) or len(seen) != len(set(dream_ids)):
+        return None
+    return sorted(wanted.union(*(r.covers or [] for r in rows if r.role == "summary")))
+
+
 def publish(conn, held: Claim, *, content: str, gist: str, recipe: dict[str, Any], now: float) -> bool:
     """Save the dream and complete its claim, unless the stretch ended meanwhile.
 
@@ -306,17 +326,27 @@ def any_dream(conn, bot_id: str, user_id: str) -> bool:
 
 def recent(conn, bot_id: str, user_id: str, limit: int) -> list[dict[str, Any]]:
     """The newest dreams' recipes and one-line versions, so the next one is different."""
-    return [{"recipe": r.recipe or {}, "gist": r.gist} for r in conn.execute(text(
-        f"SELECT recipe, gist FROM {TABLE} WHERE bot_id = :b AND user_id = :u AND status = 'done' "
+    return [{"id": r.id, "recipe": r.recipe or {}, "gist": r.gist} for r in conn.execute(text(
+        f"SELECT id, recipe, gist FROM {TABLE} WHERE bot_id = :b AND user_id = :u AND status = 'done' "
         "ORDER BY dreamed_at DESC LIMIT :n"), {"b": bot_id, "u": user_id, "n": limit})]
 
 
 # ---------------------------------------------------------------------- delete
 
 def wipe_for_messages(conn, bot_ids: Iterable[str], message_ids: list[str]) -> int:
-    """Delete the dreams that followed, or were dreamed with, permanently wiped messages or summaries."""
-    return conn.execute(text(
+    """Delete the dreams that followed, or were dreamed with, permanently wiped messages.
+
+    A dream written with a deleted dream's one-line version in view goes too.
+    That is a second statement so it sees a dream saved while the first waited.
+    """
+    bots = list(bot_ids)
+    gone = [r.id for r in conn.execute(text(
         f"DELETE FROM {TABLE} WHERE bot_id = ANY(:bots) AND (anchor_message_id = ANY(:ids)"
         " OR (jsonb_typeof(recipe->'source_message_ids') = 'array'"
-        "     AND recipe->'source_message_ids' ?| CAST(:ids AS text[])))"),
-        {"bots": list(bot_ids), "ids": message_ids}).rowcount
+        "     AND recipe->'source_message_ids' ?| CAST(:ids AS text[]))) RETURNING id"),
+        {"bots": bots, "ids": message_ids})]
+    if not gone:
+        return 0
+    return len(gone) + conn.execute(text(
+        f"DELETE FROM {TABLE} WHERE bot_id = ANY(:bots) AND jsonb_typeof(recipe->'recent_dream_ids') = 'array'"
+        " AND recipe->'recent_dream_ids' ?| CAST(:gone AS text[])"), {"bots": bots, "gone": gone}).rowcount
