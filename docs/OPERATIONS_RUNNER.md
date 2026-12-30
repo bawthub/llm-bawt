@@ -185,7 +185,10 @@ and gets no checkout or credentials. Create the directory first, and let the soc
 be connectable by everyone who may reach it. If the machine does not answer, is
 busy or is lost partway, the run happens here and `test_host_skipped` says so. A run
 that then has to wait for room here moves to that machine once it can take one, until
-one of its tests has finished; `test_host_moved` says so. A
+one of its tests has finished; `test_host_moved` says so. A run waiting for room on
+that machine, with none of its tests started, comes back once this host has room for
+it, and `test_host_skipped` says so. A run moves once at most. The tests admitted
+there never have limits above that machine's memory less 1 GB. A
 test that fails there is a failure and is not run again.
 
 A job with `"warn_only": true` runs beside the suite's other jobs and never decides

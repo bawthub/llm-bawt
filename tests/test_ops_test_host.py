@@ -148,6 +148,106 @@ def test_a_run_with_a_finished_test_stays_here(short_here, exits):
     assert receipt["test_run"]["verdict"] == ("FAILED" if exits else "PASSED")
 
 
+@pytest.fixture
+def full_there(hosts, monkeypatch):
+    """The spare host has ``left`` MB of its test budget; this one's memory is ``state["free"]()``."""
+    def fill(left):
+        ledger = test_host.TestHost("spare", None, hosts["lock_root"]).ledger
+        ledger.reserve("busy", "busy", memory_mb=20480 - test_host.HEADROOM_MB - left, cpus=1, host_cpus=16)
+        hosts["there"] = ledger
+    hosts["fill"] = fill
+    hosts["here"] = test_run.AdmissionLedger(hosts["lock_root"], jobs_root=hosts["lock_root"].parent)
+    monkeypatch.setattr(test_run, "host_memory_available_mb", lambda: hosts["free"]())
+    monkeypatch.setattr(test_run, "MOVE_ASK_SECONDS", 0)
+    real = test_run.FencedApi.fenced_sleep
+    monkeypatch.setattr(test_run.FencedApi, "fenced_sleep", lambda self, _s: real(self, 0.01))
+    return hosts
+
+
+def _roles(api):
+    return {b["Labels"][test_run.RUN_LABEL] for b in api.created.values()}
+
+
+@pytest.mark.parametrize("left", [0, 2000])  # No room for its export, or only for that.
+def test_a_run_waiting_there_comes_back_once_this_host_has_room_for_it(full_there, left):
+    local, remote, asked = _ok(), _ok(), []
+    begin = 1024 + 7168 + test_run.MEMORY_HEADROOM_MB  # The export and the largest test.
+
+    def free():
+        asked.append(1)
+        return begin - 1 if len(asked) < 6 else begin
+    full_there["free"] = free
+    full_there["fill"](left)
+    summary, receipt = full_there["go"](local, remote)
+    assert receipt["test_run"]["verdict"] == "PASSED" and len(asked) >= 6
+    assert summary.endswith("ran on this host: spare was full while this host had room")
+    assert receipt["test_host_skipped"]["reason"] == "full while this host had room"
+    assert not any(role.startswith("job-") for role in _roles(remote)) and set(remote.created) <= remote.removed
+    assert ("DELETE", "/volumes/llm-bawt-ops-test-" + test_run.names("job1")["tag"] + "-repo") in remote.calls
+    assert set(full_there["there"].units()) == {"busy"} and full_there["here"].units() == {}
+
+
+def test_a_run_that_came_back_never_leaves_again(full_there, monkeypatch):
+    local, remote, moves = _ok(), _ok(), []
+    worker = test_run.run_worker
+
+    def spy(api, *a, **kw):
+        moves.append((api is remote, kw.get("room_elsewhere") is not None))
+        return worker(api, *a, **kw)
+    monkeypatch.setattr(test_run, "run_worker", spy)
+    full_there["free"] = lambda: 1 << 20
+    full_there["fill"](0)
+    full_there["go"](local, remote)
+    assert moves == [(True, True), (False, False)]
+
+
+def test_a_run_that_moved_there_never_comes_back(short_here, monkeypatch):
+    local, remote, moves = _ok(), _ok(), []
+    worker = test_run.run_worker
+
+    def spy(api, *a, **kw):
+        moves.append((api is remote, kw.get("room_elsewhere") is not None))
+        return worker(api, *a, **kw)
+    monkeypatch.setattr(test_run, "run_worker", spy)
+    short_here["free"] = lambda: short_here["free_spare"]() or 0
+    short_here["go"](local, remote)
+    assert moves == [(False, True), (True, False)]
+
+
+@pytest.mark.parametrize("when", ["before", "while asking"])
+def test_a_run_with_a_test_started_there_stays_there(full_there, monkeypatch, when):
+    local, remote, claimed = _ok(), _ok(), []
+    full_there["free"] = lambda: 1 << 20
+    full_there["fill"](7168)  # One test at a time.
+    real = test_host.claim
+
+    def claim(ledger, *a):
+        claimed.append(real(ledger, *a))
+        full_there["there"].release_job("busy")
+        for _ in range(500):  # Its tests start there before the answer is used.
+            if any(role.startswith("job-") for role in _roles(remote)):
+                break
+            threading.Event().wait(0.01)
+        return claimed[-1]
+    if when == "while asking":
+        full_there["there"].release_job("busy")
+        full_there["fill"](2000)
+        monkeypatch.setattr(test_host, "claim", claim)
+    summary, receipt = full_there["go"](local, remote)
+    assert summary.endswith("ran on spare") and not local.created and "test_host_skipped" not in receipt
+    assert receipt["test_run"]["verdict"] == "PASSED" and full_there["here"].units() == {}
+    assert claimed == ([True] if when == "while asking" else [])
+
+
+def test_two_runs_never_come_back_for_the_same_room(hosts, monkeypatch):
+    begin = 1024 + 7168 + test_run.MEMORY_HEADROOM_MB
+    monkeypatch.setattr(test_run, "host_memory_available_mb", lambda: begin)
+    ledger = test_run.AdmissionLedger(hosts["lock_root"])
+    assert test_host.claim(ledger, _ok(), _spec(), "gate", "one")
+    held = ledger.units()
+    assert not test_host.claim(ledger, _ok(), _spec(), "gate", "two") and ledger.units() == held
+
+
 def test_a_real_test_failure_there_is_the_answer(hosts):
     local = _ok()
     error, receipt = hosts["go"](local, FakeAPI({"job-unit": 2}, outputs={"job-unit": b"assert 1 == 2\n"}))
