@@ -10,6 +10,7 @@ Choosing changes nothing, so a choice the caller talks over is simply dropped.
 """
 from __future__ import annotations
 
+import difflib
 import logging
 import re
 import time
@@ -20,7 +21,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from .. import ui_navigation as nav
-from ..memory.speaker_attribution import ASSISTANT, BOT, USER, is_screen_line, live_voice_speaker, speaker_of
+from ..memory.speaker_attribution import ASSISTANT, BOT, is_screen_line, live_voice_speaker, speaker_of
 from ..message_authorship import SYSTEM_AUTHORS
 from ..prompts.text import prompt_text
 from ..task_refs import task_ref
@@ -31,7 +32,7 @@ log = logging.getLogger(__name__)
 PROMPT_KEY = "calls.screen"
 MAX_SAID = 200  # longer is more than "show me that"
 MAX_LABEL = 80
-RECENT_LINES = 8
+RECENT_LINES = 2
 RECENT_CHARS = 400
 MAX_FROM_CHAT = 20
 MAX_ARTIFACTS = 15
@@ -48,6 +49,9 @@ _LINK = re.compile(r"\[([^\]\n]{1,200})\]\((/[^)\s]+)\)")
 _ARTIFACT = re.compile(r"\bpg_[0-9A-Z]{26}\b")
 _TASK = re.compile(r"\bTASK-[1-9][0-9]{0,9}\b", re.IGNORECASE)
 _CARD = re.compile(r"^```html-card\b[^\n]*?\btitle=\"([^\"\n]+)\"", re.MULTILINE)
+_NAMES_NOTHING = frozenset(
+    "a an the that this it and or of for in on to from with me my you your we our i is was one page chat bot app show open"
+    " go back take bring pull put up let see close please can could now again just".split())
 _ANSWER = re.compile(r"(open|ask) (\d{1,3})(?: (\d{1,3}))?|back|close", re.IGNORECASE)
 
 
@@ -59,6 +63,8 @@ class Item:
     about: str
     path: str = ""
     task: str = ""
+    kind: str = ""  # what else it can be called
+    by_name: bool = False  # meant only when the words name it
 
 
 class Choice(BaseModel):
@@ -116,11 +122,11 @@ def _from_chat(rows: Iterable[Any], bot_id: str, titles: dict[str, str]) -> list
         for m in _TASK.finditer(content):
             # Told only the number, the model doesn't take it for "that task card".
             about = _plain(f"a task card. {_around(content, *m.span())}", 200)
-            found.append((m.start(), Item(m[0].upper(), about, task=m[0].upper())))
+            found.append((m.start(), Item(m[0].upper(), about, task=m[0].upper(), kind="task card")))
         message = _field(row, "id") or _field(row, "db_id")
         for m in _CARD.finditer(content):
             found.append((m.start(), Item(_plain(m[1]), "a card drawn in this chat",
-                                          f"/chat/{bot_id}?message={message}")))
+                                          f"/chat/{bot_id}?message={message}", kind="card")))
         out.extend(item for _, item in sorted(found, key=lambda at: at[0]))
     return out
 
@@ -140,14 +146,36 @@ def listed(rows: list[Any], *, bot_id: str, artifacts: list[dict[str, Any]], pag
         # Bare, these mean the page of the bot they are talking to, as for ui_navigate.
         path = f"{page['path']}/{bot_id}" if page["path"] in ("/chat", "/avatar") else page["path"]
         label = _plain(page["label"])
-        items.append(Item(label, _plain(f"the {label} page of the app. {page.get('description') or ''}", 200), path))
-    items += [Item(f"{_plain(name or slug)}'s chat", "the chat with that bot", f"/chat/{slug}")
+        items.append(Item(label, _plain(f"the {label} page of the app. {page.get('description') or ''}", 200), path,
+                          by_name=page["path"] != "/chat"))
+    items += [Item(f"{_plain(name or slug)}'s chat", "the chat with that bot", f"/chat/{slug}", by_name=slug != bot_id)
               for slug, name in sorted(bots.items())]
     first: dict[tuple[str, str], Item] = {}
     for item in items:
         if item.label:
             first.setdefault((item.path, item.task), item)
     return list(first.values())
+
+
+def _words(text: str) -> set[str]:
+    """The words of ``text`` that can name something, without plurals."""
+    text = text.lower().replace("-", "").replace("'s", "")
+    return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"\w+", text)} - _NAMES_NOTHING
+
+
+def meant(said: str, rows: list[Any], items: list[Item]) -> list[Item]:
+    """The items ``said`` can be about. The model picks badly from a list of every page there is."""
+    # "The first one" names nothing: what we asked does.
+    spoken = _words(f"{said} {_content(rows[-1])}" if _asked_which(rows, time.time()) else said)
+
+    def named(item: Item) -> bool:
+        # Heard by machine, so a name need only be close.
+        name = _words(item.label)
+        return bool(name) and all(difflib.get_close_matches(word, spoken, 1, 0.8) for word in name)
+
+    sent = [item for item in items if not item.by_name]
+    fits = [item for item in sent if spoken & _words(f"{item.label} {item.kind}")]
+    return [item for item in items if (named(item) if item.by_name else item in (fits or sent))]
 
 
 def _who(row: Any, otherwise: str) -> str:
@@ -157,7 +185,8 @@ def _who(row: Any, otherwise: str) -> str:
 
 def question(said: str, rows: list[Any], items: list[Item]) -> str:
     """The message the small model answers."""
-    who = {**SYSTEM_AUTHORS, USER: "User", ASSISTANT: "Bot", BOT: "Another bot"}
+    # Without what the user said before: it is taken for part of what they ask now.
+    who = {**SYSTEM_AUTHORS, ASSISTANT: "Bot", BOT: "Another bot"}
     talk = "\n".join(f"{_who(row, who[kind])}: {_plain(_content(row), RECENT_CHARS)}"
                      for row in rows[-RECENT_LINES:] if (kind := speaker_of(row).kind) in who)
     numbered = "\n".join(f"{n}. {item.label} ({item.about})" for n, item in enumerate(items, 1))

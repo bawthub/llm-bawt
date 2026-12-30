@@ -195,7 +195,7 @@ async def _to_show(scope: dict, rows: list, said: str) -> screen.Choice | None:
     rows = [row for row in rows if screen.from_the_bot(row)]
     if not screen.may_ask(said, rows):
         return None
-    items = await run_in_threadpool(_listed, scope, rows, await screen.app_pages())
+    items = screen.meant(said, rows, await run_in_threadpool(_listed, scope, rows, await screen.app_pages()))
     answer = await answer_once(get_service(), scope["bot_id"], screen.PROMPT_KEY,
                                screen.question(said, rows, items), seconds=DECIDE_SECONDS)
     return screen.parse(answer, items)

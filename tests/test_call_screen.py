@@ -45,6 +45,42 @@ def test_a_card_and_a_page_say_what_they_are():
     assert models.about == "the Models page of the app. Defaults"
 
 
+@pytest.mark.parametrize(("said", "left"), [
+    # A page or another bot's chat is there only when it is named, also misheard.
+    ("Open that task card.", ["TASK-12"]),
+    ("Take me to the models page", ["TASK-12", "May chart", "June chart", "Chat", "Models"]),
+    ("Take me to Snarc's chat", ["TASK-12", "May chart", "June chart", "Chat", "Snark's chat"]),
+    # Of what the chat has, what the words fit; all of it when they fit nothing.
+    ("Show me the charts", ["May chart", "June chart"]),
+    ("Show me the June one", ["June chart"]),
+    ("Show me that", ["TASK-12", "May chart", "June chart", "Chat"]),
+])
+def test_the_model_picks_only_from_what_the_words_can_mean(said, left):
+    chat = [row("assistant", "The work is on TASK-12.")]
+    everything = items(chat, artifacts=[{"id": PALETTE, "title": "May chart"}, {"id": HEADER, "title": "June chart"}],
+                       pages=PAGES, bots={"rowan": "Rowan", "snark": "Snark"})
+    assert [i.label for i in screen.meant(said, chat, everything)] == left
+
+
+def test_the_answer_to_our_own_question_can_mean_either_one():
+    asked = [row("assistant", "Which one, Models, or Snark's chat?", "lv-app-" + "0" * 28, time.time())]
+    left = screen.meant("the first one", asked, items(pages=PAGES, bots={"snark": "Snark", "sam": "Sam"}))
+    assert [i.label for i in left] == ["Chat", "Models", "Snark's chat"]
+
+
+def test_words_near_a_card_do_not_make_it_what_they_mean():
+    """"Show me what you just made" opened the card, whose line said "I made it"."""
+    chat = [row("assistant", "I made it for TASK-12.")]
+    both = items(chat, artifacts=[{"id": PALETTE, "title": "Palette"}])
+    assert screen.meant("Show me what you just made", chat, both) == both
+
+
+def test_what_the_user_asked_before_is_kept_from_the_model():
+    """An earlier request still waiting for the bot was taken for part of the new one."""
+    asked = screen.question("Open that card", [row("user", "Make the heading blue"), row("assistant", "Checking.", "m2")], [])
+    assert "Checking." in asked and "heading" not in asked
+
+
 def test_a_link_out_of_the_app_is_never_listed():
     assert items([row("assistant", "[a](//evil.example) [b](/api/x) [c](https://evil.example/tasks) [d](/tasks/../api)")]) == []
 
