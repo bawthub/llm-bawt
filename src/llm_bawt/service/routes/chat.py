@@ -63,7 +63,7 @@ async def _note_key_request(http_request: Request, service, *, message_id: str |
 async def _turn_events(http_request: Request, service, request: ChatCompletionRequest):
     """The bot's live events for a caller that asked for them, read from before its message is admitted."""
     from ..dependencies import get_effective_bot_id
-    from ..turn_events_stream import TURN_EVENTS_HEADER, TurnEvents
+    from ..reply_stream.turn_events_stream import TURN_EVENTS_HEADER, TurnEvents
 
     if http_request.headers.get(TURN_EVENTS_HEADER) != "comment" or service._redis_subscriber is None:
         return None

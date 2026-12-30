@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from llm_bawt.service import turn_events_stream as stream
+from llm_bawt.service.reply_stream import turn_events_stream as stream
 from tests.test_chat_response_adapter import BODY, _client
 
 BASE = {"turn_id": "t1", "trigger_message_id": "m1", "bot_id": "test-bot", "user_id": "operator", "ts": 5.0}

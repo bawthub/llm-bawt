@@ -17,8 +17,8 @@ from typing import Any, AsyncIterator
 
 from agent_bridge.subscriber import RedisSubscriber
 
-from .chat_response_adapter import EXTENSION_COMMENT
-from .logging import get_service_logger
+from ..chat_response_adapter import EXTENSION_COMMENT
+from ..logging import get_service_logger
 
 log = get_service_logger(__name__)
 
