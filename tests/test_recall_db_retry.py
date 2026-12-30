@@ -11,7 +11,7 @@ from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from llm_bawt.recall.db_errors import db_sqlstate, is_transient_db_error
-from llm_bawt.recall.postgres import RecallDatabase
+from llm_bawt.recall.postgres import SLOW_SEARCH_MS, RecallDatabase
 
 
 class _Orig(Exception):
@@ -117,3 +117,11 @@ def test_real_statement_timeout_is_retried_on_postgres():
             assert connection.execute(text("SELECT 1")).scalar() == 1
     finally:
         engine.dispose()
+
+
+def test_a_search_that_used_its_long_allowance_is_not_repeated_for_running_out():
+    database = _Scripted(_operational("57014"), [{"id": 1}])
+    with pytest.raises(OperationalError):
+        database.read("SELECT 1", {}, SLOW_SEARCH_MS)
+    # Any other passing failure still gets its second attempt.
+    assert _Scripted(_operational("40001"), [{"id": 1}]).read("SELECT 1", {}, SLOW_SEARCH_MS) == [{"id": 1}]

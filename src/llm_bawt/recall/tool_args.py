@@ -30,7 +30,7 @@ from .budgets import DATABASE_WORKER
 from .contracts import MAX_SOURCE_RECORDS, Evidence, EvidenceBatch, RecallError, RecallScope, SourceProvider
 from .excerpts import WINDOW_LEAD_CHARS, word_start
 from .postgres import (
-    UNBOUNDED_WINDOW, RecallDatabase, delivery_authors, partition_id, utc_iso,
+    SLOW_SEARCH_MS, UNBOUNDED_WINDOW, RecallDatabase, delivery_authors, partition_id, utc_iso,
 )
 
 # Longer arguments (whole files written through a heredoc) are skipped: cut
@@ -66,7 +66,6 @@ MATCHED_CALLS = 1500
 RARE_SHARE = 0.25
 CHECKED_CALLS = 400
 READ_CALLS = 60
-SEARCH_TIMEOUT_MS = 4000
 # A question that names a bot is usually about what that bot ran.
 NAMED_BOT_WEIGHT = 3.0
 
@@ -232,7 +231,7 @@ class ToolArgSource(SourceProvider):
 
     async def _read(self, statement: str, params: dict) -> list[dict]:
         try:
-            return await DATABASE_WORKER.run(self.database.read, statement, params, SEARCH_TIMEOUT_MS)
+            return await DATABASE_WORKER.run(self.database.read, statement, params, SLOW_SEARCH_MS)
         except RecallError:
             raise
         except Exception as error:

@@ -256,6 +256,10 @@ class AnswerSet:
         return bool(self.answers) and self.answers[0].clip()
 
 
+def _ms_since(start: float) -> int:
+    return round((time.monotonic() - start) * 1000)
+
+
 def failure(code: str) -> dict:
     return {"status": "error", "note": COULD_NOT_CHECK,
             "error_code": code if code in ERROR_CODES else "source_unavailable",
@@ -313,13 +317,16 @@ class RecallService:
             return failure("busy")
         coverage = {}
         read: list[dict] = []
+        timings: dict[str, int] = {}
+        status = "error"
         try:
             if not all(scope.owner) or scope.bot_id in scope.excluded_bot_ids:
                 raise RecallError("unauthorized")
             if tokens(request.query) > MAX_QUERY_TOKENS:
                 raise RecallError("query_budget")
             async with asyncio.timeout(max(0, deadline - time.monotonic())):
-                packet = await self._research(request, scope, start, coverage, read, deadline=deadline)
+                packet = await self._research(request, scope, start, coverage, read, timings, deadline=deadline)
+            status = packet["status"]
             self._record(packet, scope, read)
             return packet
         except RecallError as error:
@@ -332,6 +339,9 @@ class RecallService:
             result = failure("source_unavailable")
         finally:
             self._slots.release()
+            # Where the time went; "search" is the wall time of all sources together.
+            logger.info("recall finished status=%s total_ms=%d %s", status, _ms_since(start),
+                        " ".join(f"{name}_ms={spent}" for name, spent in timings.items()))
         if coverage:
             for item in coverage.values():
                 if item["status"] == "searching":
@@ -396,8 +406,7 @@ class RecallService:
         return key
 
     async def _research(self, request: RecallRequest, scope: RecallScope, start: float,
-                        coverage: dict, read: list[dict] | None = None, *, deadline: float) -> dict:
-        read = read if read is not None else []
+                        coverage: dict, read: list[dict], timings: dict[str, int], *, deadline: float) -> dict:
         queries = self._questions(request, scope)
         # Explicitly retain the initial intent AND subsequent questions. Never
         # concatenate previous answers/source bodies into the new parent turn.
@@ -422,26 +431,38 @@ class RecallService:
                 return
             evidence.append(candidate)
 
-        for source in sorted(request.sources, key=lambda name: not getattr(
-                self.providers.get(name), "compact", False)):
-            coverage[source] = {"status": "searching", "records": 0}
+        async def search(source: Source) -> list[Evidence]:
             provider = self.providers.get(source)
+            if provider is None:
+                raise RecallError("source_unavailable")
             source_start = time.monotonic()
             try:
-                if provider is None:
-                    raise RecallError("source_unavailable")
                 # The recall's own deadline still cancels; only the provider's
                 # expiring here becomes TimeoutError.
                 async with asyncio.timeout(getattr(provider, "max_seconds", None)):
-                    rows = await provider.search(question, scope, request.task_ids)
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
+                    return await provider.search(question, scope, request.task_ids)
+            finally:
+                timings[source] = _ms_since(source_start)
+
+        # All sources search at once (TASK-4935); what they found is still
+        # admitted one source at a time, compact ones first.
+        order = sorted(request.sources, key=lambda name: not getattr(
+            self.providers.get(name), "compact", False))
+        coverage.update({source: {"status": "searching", "records": 0} for source in order})
+        search_start = time.monotonic()
+        found = await asyncio.gather(*map(search, order), return_exceptions=True)
+        timings["search"] = _ms_since(search_start)
+        for source, rows in zip(order, found):
+            provider = self.providers.get(source)
+            if isinstance(rows, BaseException):
+                error = rows
+                if not isinstance(error, Exception):
+                    raise error
                 # Only retrieval failures degrade. Policy/authority/contract
                 # violations remain fatal even if another source has evidence.
                 if isinstance(error, RecallError) and error.code not in {
                     "source_unavailable", "timeout", "busy"}:
-                    raise
+                    raise error
                 if isinstance(error, TimeoutError):
                     code = "timeout"
                 else:
@@ -449,8 +470,7 @@ class RecallService:
                         "timeout", "busy"} else "source_unavailable"
                 root = error.__cause__ or error
                 logger.warning("recall source failed source=%s class=%s sqlstate=%s elapsed_ms=%d",
-                               source, type(root).__name__, db_sqlstate(root),
-                               round((time.monotonic() - source_start) * 1000))
+                               source, type(root).__name__, db_sqlstate(root), timings.get(source, 0))
                 coverage[source] = {"status": "unavailable", "records": 0, "error_code": code}
                 continue
             if not isinstance(rows, list):
@@ -532,6 +552,7 @@ class RecallService:
         missing: list = []
         if evidence:
             model_calls = 1
+            model_start = time.monotonic()
             try:
                 try:
                     raw, parsed = await self._synthesize_once(
@@ -566,6 +587,8 @@ class RecallService:
                 proposed_findings = parsed.findings
                 answered = parsed.answers_question
                 missing = parsed.missing
+            finally:
+                timings["model"] = _ms_since(model_start)
             index = {(item.source, item.id): item for item in evidence}
             for proposed in proposed_findings:
                 try:
@@ -638,7 +661,7 @@ class RecallService:
                 "utility_input_tokens": input_tokens(system, question, evidence) if model_calls else 0,
                 "utility_output_tokens": model_output_tokens,
                 "parent_tokens": 0,
-                "elapsed_ms": round((time.monotonic() - start) * 1000),
+                "elapsed_ms": _ms_since(start),
             },
         }
         if answers.degraded:
