@@ -21,7 +21,7 @@ from ...topic_reports.sources import resolve
 from ...user_time_zone import user_time_zone
 from ...utils.db import get_shared_engine
 from ..dependencies import get_service
-from ..jobs.topic_reports import find_stories, publish, run_soon
+from ..jobs.topic_reports import find_stories, publish, run_soon, view
 
 router = APIRouter(prefix="/v1/topic-reports", tags=["Topic reports"])
 Bot = Annotated[str, Path(min_length=1, max_length=64)]
@@ -92,7 +92,7 @@ def recent(user_id: User, reader: Annotated[str | None, Query(max_length=64)] = 
 @router.get("/{bot_id}")
 def read(bot_id: Bot, user_id: User) -> dict:
     with get_shared_engine(get_service().config).connect() as conn:
-        return {"report": store.view(conn, bot_id, user_id)}
+        return {"report": view(conn, bot_id, user_id)}
 
 
 @router.post("/{bot_id}/find-stories")
@@ -143,7 +143,7 @@ def retry(bot_id: Bot, user_id: User) -> dict:
     engine = get_shared_engine(service.config)
     with engine.begin() as conn:
         store.make_due(conn, bot_id, user_id, now=datetime.now(UTC), only_unanswered=True)
-        shown = store.view(conn, bot_id, user_id)
+        shown = view(conn, bot_id, user_id)
     run_soon(service, bot_id, user_id)
     return {"report": shown}
 

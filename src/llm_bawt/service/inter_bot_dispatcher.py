@@ -35,6 +35,7 @@ from ..delivery.dispatcher_steer import (
     SteerGeneration,
 )
 from .session_lifecycle.left_questions import drop_questions_for_new_chat
+from .jobs import topic_reports
 from .model_failure import failure_in, shown_error
 from .owned_thread import run_in_thread
 from .run_stream_retention import shorten_settled_runs
@@ -1207,6 +1208,12 @@ class InterBotDeliveryDispatcher:
             await subscriber.publish_tool_event(event["bot_id"], event["user_id"], event)
         except Exception:
             logger.warning("could not publish inter-bot lifecycle event", exc_info=True)
+        if record.message_kind == topic_reports.KIND:
+            # The report's page says whether its request waits, runs or was cancelled (TASK-4786).
+            try:
+                await self._db(topic_reports.request_moved, self.service, record.id)
+            except Exception:
+                logger.warning("could not show where report request %s stands", record.id, exc_info=True)
         if record.author_entity_type == "user" and record.metadata.get("batch_id"):
             # TASK-2109: the dashboard's fan-out dialog waits on this instead of
             # polling each row; the frame above goes to a stream it can't read.

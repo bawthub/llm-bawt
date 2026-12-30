@@ -28,6 +28,7 @@ from ...topic_reports.packet import link_key, same_story
 from ...topic_reports.titles import is_cut
 from ...utils.usage_call import collected
 from .. import coming_up
+from ..delivery_wait_reason import GATE_USER_STOP, reason_for, waiting_gate
 
 log = logging.getLogger(__name__)
 
@@ -43,12 +44,46 @@ STALLED = timedelta(minutes=10)
 NAMES_TOKENS = 1200
 
 
+def view(conn, bot_id: str, user_id: str) -> dict[str, Any] | None:
+    """The watch as the page shows it, with why its request hasn't started yet, if it hasn't."""
+    shown = store.view(conn, bot_id, user_id)
+    if shown and shown["report"]:
+        shown["report"]["waiting"] = _waiting(conn, shown["report"], bot_id)
+    return shown
+
+
+def _waiting(conn, report: dict[str, Any], bot_id: str) -> dict[str, Any] | None:
+    """What a report's request waits for in the bot's queue; None once it is being worked on.
+
+    ``until`` is when a Stop's hold ends. Other holds end when their work is done, so they give no time.
+    """
+    if report["status"] not in store.OPEN or store.request_status(conn, report["id"]) != "QUEUED":
+        return None
+    gate = waiting_gate(conn, bot_id, own_chat=False)
+    # Queued with nothing in its way, it starts at once.
+    if gate is None and not store.is_working(conn, bot_id):
+        return None
+    reason = reason_for(gate)
+    return {**reason, "until": gate.expires_at.astimezone(UTC).isoformat() if reason["gate"] == GATE_USER_STOP else None}
+
+
+def request_moved(service: Any, delivery_id: str) -> None:
+    """A report's request was queued, held, started or cancelled: finish the report or show where it stands."""
+    from ...utils.db import get_shared_engine
+
+    engine = get_shared_engine(service.config)
+    with engine.connect() as conn:
+        row = next((row for row in store.open_reports(conn) if delivery_id in (row["delivery_id"], row["sent_id"])), None)
+    if row is not None and not _settle(engine, row):
+        publish(engine, row["bot_id"], row["user_id"])
+
+
 def publish(engine, bot_id: str, user_id: str):
     """Send every open window the report as it now is."""
     from ...sessions.session_events import publish_topic_report
 
     with engine.connect() as conn:
-        shown = store.view(conn, bot_id, user_id)
+        shown = view(conn, bot_id, user_id)
     if shown is not None:
         publish_topic_report(bot_id, user_id, shown)
     coming_up.publish(engine, user_id.lower())
@@ -301,22 +336,26 @@ def _ending(row: dict[str, Any], now: datetime) -> dict[str, Any] | None:
             "seen": list({key: (key, title, item) for key, title, item in seen}.values())}
 
 
+def _settle(engine, row: dict[str, Any]) -> bool:
+    """Finish one report if its turn has ended. False if it hadn't, or was finished already."""
+    now = datetime.now(UTC)
+    if (outcome := _outcome(row, now)) is None:
+        return False
+    with engine.begin() as conn:
+        done = store.finish(conn, row["id"], now=now, **outcome)
+    if done:
+        publish(engine, row["bot_id"], row["user_id"])
+    return done
+
+
 def settle(service: Any) -> int:
     """Finish every report whose turn has ended. Returns how many."""
     from ...utils.db import get_shared_engine
 
-    engine, now, settled = get_shared_engine(service.config), datetime.now(UTC), 0
+    engine = get_shared_engine(service.config)
     with engine.connect() as conn:
         rows = store.open_reports(conn)
-    for row in rows:
-        if (outcome := _outcome(row, now)) is None:
-            continue
-        with engine.begin() as conn:
-            done = store.finish(conn, row["id"], now=now, **outcome)
-        if done:
-            settled += 1
-            publish(engine, row["bot_id"], row["user_id"])
-    return settled
+    return sum(_settle(engine, row) for row in rows)
 
 
 # ---- when ----------------------------------------------------------------------

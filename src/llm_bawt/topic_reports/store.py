@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import text
 
+from ..statuses import TURN_RUNNING
 from ..utils.prompt_timing import PromptTiming
 from .sources import MAX_TOPIC, resolve, typed
 
@@ -231,7 +232,7 @@ def set_gathered(conn, report_id: str, *, gathered: dict, sources: list[dict]) -
 
 #: A resend after a restart answers for the request it repeats.
 _ANSWER = """
-    SELECT r.id, r.delivery_id, w.bot_id, w.user_id, r.gathered, r.updated_at,
+    SELECT r.id, r.delivery_id, d.id AS sent_id, w.bot_id, w.user_id, r.gathered, r.updated_at,
            d.status AS delivery_status, coalesce(d.metadata_json ->> 'restart_retry_pending' = 'true', false) AS resend,
            t.id AS turn_id, t.status AS turn_status, t.error_text, t.ended_at, t.response_text, t.assistant_message_id
     FROM topic_reports r JOIN topic_watches w ON w.id = r.watch_id
@@ -245,6 +246,18 @@ _ANSWER = """
 def open_reports(conn) -> list[dict[str, Any]]:
     """Every report being made, with the turn that is making it."""
     return [dict(row) for row in conn.execute(text(_ANSWER)).mappings()]
+
+
+def request_status(conn, report_id: str) -> str | None:
+    """The delivery status of the request a report being made was asked with."""
+    return next((row["delivery_status"] for row in open_reports(conn) if row["id"] == report_id), None)
+
+
+def is_working(conn, bot_id: str) -> bool:
+    """Whether the bot has a turn running."""
+    return conn.execute(text("SELECT EXISTS (SELECT 1 FROM turn_logs WHERE bot_id = :bot AND ended_at IS NULL"
+                             " AND status = ANY(:running))"),
+                        {"bot": bot_id, "running": list(TURN_RUNNING)}).scalar_one()
 
 
 def being_made(conn, bot_id: str, user_id: str, turn_id: str) -> tuple[dict, dict] | None:
