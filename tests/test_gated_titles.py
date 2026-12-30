@@ -25,6 +25,12 @@ KEY = {"provider": "Sample API", "key_name": "Account 1"}
      "Send email to a@example.org and 1 more: Run git push now"),
     ("email_send", {"to": "a@example.org"}, "Send email to a@example.org"),
     ("youtube_delete_video", {"video_id": "v", "approved_title": "Old demo"}, 'Delete YouTube video "Old demo"'),
+    ("admin_change", {"method": "POST", "path": "/v1/integrations/mcp-servers",
+                      "body": {"name": "Sample docs", "url": "https://mcp.example.org"}},
+     'Add the MCP server "Sample docs" at https://mcp.example.org'),
+    ("admin_change", {"method": "DELETE", "path": "/v1/models/catalog/models/sample%20model"},
+     'Remove the model "sample model"'),
+    ("admin_change", {"method": "PUT", "path": "/v1/not-open"}, "Change a BawtHub setting"),
     ("ops_run", {"operation": "x"}, ""),
 ])
 def test_titles(tool, arguments, title):

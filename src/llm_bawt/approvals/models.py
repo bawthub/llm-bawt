@@ -437,7 +437,7 @@ class ToolApprovalRequest(SQLModel, table=True):
         return self.resolved_by.removeprefix(BOT_RESOLVER_PREFIX) or None
 
     def to_api(self) -> dict[str, Any]:
-        from .gated_titles import gated_title  # the ops service loads this module, not the titles
+        from .gated_titles import gated_effect, gated_title  # the ops service loads this module, not the titles
 
         try:
             args = json.loads(self.tool_arguments_json) if self.tool_arguments_json else {}
@@ -456,6 +456,7 @@ class ToolApprovalRequest(SQLModel, table=True):
             "tool_arguments": args,
             "subject": self.subject,
             "label": gated_title(self.tool_name, args) or humanize_subject(self.subject or ""),
+            "effect": gated_effect(self.tool_name, args),
             "grant_key": self.grant_key,
             "policy_id": self.policy_id,
             "severity": self.severity,

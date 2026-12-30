@@ -11,7 +11,7 @@ task writes go through the MCP tools. Two writes are open too: PATCH
 ``/api/feedback/<id>`` (TASK-3646), where a bot marks a feedback item fixed, and
 POST ``/api/tasks/releases/<name>/pick`` (TASK-4253), sent by ``release-pick``.
 
-Any other route must be listed in ``service/bot_admin_access.py``, and only
+Any other route must be listed in ``llm_bawt/bot_admin_access``, and only
 while that setting is on (TASK-3840). For those the relay also sends the turn's
 user (``X-Agent-Turn-User``), whom BawtHub then acts for as an admin.
 
@@ -43,7 +43,7 @@ from ...task_turn_context import (
     open_task_turn_context,
 )
 from ...service_urls import internal_url, web_url
-from .. import bot_admin_access
+from ... import bot_admin_access
 from ..request_body import capped_route
 from .service_auth import NO_STORE
 
@@ -106,7 +106,7 @@ async def _admit(turn: TaskTurnContext, target: str, request: Request, body: byt
     """Allow a route outside ``RELAY_SCOPE``, or refuse it."""
     # With the setting off, ``relay`` has already refused every write.
     if request.method == "GET" and not await run_in_threadpool(bot_admin_access.is_enabled):
-        raise HTTPException(403, f"the BawtHub relay serves only {', '.join(RELAY_SCOPE)}; "
+        raise bot_admin_access.ask_first("GET", target) or HTTPException(403, f"the BawtHub relay serves only {', '.join(RELAY_SCOPE)}; "
                             "use the MCP tool or an llm-bawt endpoint", headers=NO_STORE)
     await run_in_threadpool(bot_admin_access.authorize, turn, request.method, target,
                             request.query_params.multi_items(), body)
@@ -117,7 +117,7 @@ async def relay(path: str, request: Request) -> Response:
     raw = "/api/" + path.lstrip("/")
     if request.method != "GET" and not _is_open_write(raw, request.method) and (
             relay_allowed(raw) or not await run_in_threadpool(bot_admin_access.is_enabled)):
-        raise HTTPException(405, "this relay path is read-only; task and feedback writes go "
+        raise bot_admin_access.ask_first(request.method, raw) or HTTPException(405, "this relay path is read-only; task and feedback writes go "
                             "through the MCP tools", headers={**NO_STORE, "Allow": "GET"})
     turn = relay_turn(request.headers.get(TASK_TURN_CONTEXT_HEADER))
     target = relay_path(path)

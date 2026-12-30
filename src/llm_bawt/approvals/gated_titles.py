@@ -44,10 +44,17 @@ def _provider_key(arguments: dict[str, Any]) -> str:
     return f"{title} ({'new key ' if action == 'replace' else ''}ends {last4})"
 
 
+def _admin_change(arguments: dict[str, Any]) -> str:
+    from ..bot_admin_access.describe import title
+
+    return title(arguments) or "Change a BawtHub setting"
+
+
 _TITLES: dict[str, Callable[[dict[str, Any]], str]] = {
     "email_send": _email,
     "youtube_delete_video": _youtube_delete,
     "provider_key": _provider_key,
+    "admin_change": _admin_change,
 }
 
 
@@ -60,4 +67,16 @@ def gated_title(tool_name: str, arguments: Any) -> str:
     return title if len(title) <= _MAX else title[:_MAX - 1] + "…"
 
 
-__all__ = ["gated_title"]
+def gated_effect(tool_name: str, arguments: Any) -> dict[str, str] | None:
+    """Whether an ``admin_change`` call reads, changes or can't be undone (``effect_for``).
+
+    None for any other tool, and for a call that can't be described: not known, never "safe".
+    """
+    if tool_name != "admin_change" or not isinstance(arguments, dict):
+        return None
+    from ..bot_admin_access.describe import effect
+
+    return effect(arguments)
+
+
+__all__ = ["gated_effect", "gated_title"]

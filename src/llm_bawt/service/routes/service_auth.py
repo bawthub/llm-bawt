@@ -2,7 +2,7 @@
 
 Routes BawtHub's server calls with the exported service token. The bridges don't
 mount the token, so a bot can't present it; a bot reaches only the routes listed
-in ``service/bot_admin_access.py``, by its signed turn (TASK-3840). Use as a router
+in ``llm_bawt/bot_admin_access``, by its signed turn (TASK-3840). Use as a router
 dependency so the bearer is checked before anything else, including body
 parsing (parse bodies in the handler, not as declared parameters).
 """
@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from llm_bawt.api_auth.middleware import WEB_SERVER
 from llm_bawt.bawthub_auth import TokenCheck, service_token_source
-from llm_bawt.service import bot_admin_access
+from llm_bawt import bot_admin_access
 from llm_bawt.task_turn_context import (
     TASK_TURN_CONTEXT_HEADER,
     TaskTurnContextError,
@@ -89,7 +89,8 @@ async def require_service_token(request: Request, authorization: str | None = He
     """BawtHub's service bearer, or a bot's signed turn on a route opened to bots.
 
     The second caller exists only while the ``bot_admin_access`` setting is on
-    (TASK-3840); ``service/bot_admin_access.py`` lists its routes.
+    (TASK-3840); ``llm_bawt/bot_admin_access`` lists its routes. With the
+    setting off, those routes tell the bot how to ask for the one change.
     """
     capability = request.headers.get(TASK_TURN_CONTEXT_HEADER)
     if authorization is None and capability and await _bot_admitted(request, capability):
@@ -103,6 +104,8 @@ async def _bot_admitted(request: Request, capability: str) -> bool:
     except TaskTurnContextError:
         return False
     if not await run_in_threadpool(bot_admin_access.is_enabled):
+        if ask := bot_admin_access.ask_first(request.method, request.scope["path"]):
+            raise ask
         return False
     await run_in_threadpool(bot_admin_access.authorize, turn, request.method, request.scope["path"],
                             request.query_params.multi_items(), await request.body())

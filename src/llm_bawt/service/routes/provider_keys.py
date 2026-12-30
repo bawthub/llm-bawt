@@ -25,7 +25,7 @@ from ...providers.account_numbers import access_paths, api_key_provider
 from ...providers.api_key import ApiKeyAdapter, numbered_key_adapter
 from ...providers.base import STATUS_CONNECTED, ConnectionRecord
 from ...utils.health_changes import publish
-from ..bot_admin_access import record_call
+from ...bot_admin_access import record_call
 from ..dependencies import get_model_catalog_engine, get_service
 from .model_catalog import _clear_quota_fallback, _setting_using
 from .providers import (

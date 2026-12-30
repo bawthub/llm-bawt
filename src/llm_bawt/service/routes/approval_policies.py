@@ -39,6 +39,9 @@ from ..approval_resolution import _stored_mcp_resolution, approval_subscriber, r
 
 log = logging.getLogger(__name__)
 
+#: Tools whose card only an admin may approve, and what the refusal says they do.
+ADMIN_ONLY_TOOLS = {"provider_key": "change API keys", "admin_change": "approve this change"}
+
 router = APIRouter()
 # Writes, the live request list and resolution are BawtHub-server only (TASK-2370).
 _SERVICE = [Depends(require_service_token)]
@@ -363,10 +366,11 @@ async def resolve_approval(request_id: str, body: ResolveRequest, request: Reque
             detail="decision must be 'approve', 'deny', 'cancel', or 'respond'",
         )
     approved = outcome == "approve"
-    if approved and row.tool_name == "provider_key" and change_limited_to(request) is not None:
-        # TASK-4695: the whole install shares these keys, so who may add one in Settings decides here too.
+    if approved and row.tool_name in ADMIN_ONLY_TOOLS and change_limited_to(request) is not None:
+        # TASK-4695, TASK-4792: these change the whole install, so who may do it in Settings decides here too.
         raise HTTPException(status_code=403, detail={
-            "code": "admin_required", "message": "Only an admin can change API keys. Ask one to do it."})
+            "code": "admin_required",
+            "message": f"Only an admin can {ADMIN_ONLY_TOOLS[row.tool_name]}. Ask one to do it."})
 
     bot_id = row.bot_id
     user_id = row.user_id

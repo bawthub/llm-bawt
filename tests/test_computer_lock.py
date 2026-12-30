@@ -26,7 +26,7 @@ from llm_bawt.bawthub_auth import TokenCheck
 from llm_bawt.mcp_server import computer_tools, server  # noqa: F401  (registers every tool)
 from llm_bawt.mcp_server.registry import mcp
 from llm_bawt.prompts.text import prompt_text
-from llm_bawt.service import bot_admin_access
+from llm_bawt import bot_admin_access
 from llm_bawt.service.routes import computer_access as route
 from llm_bawt.service.routes import service_auth
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER

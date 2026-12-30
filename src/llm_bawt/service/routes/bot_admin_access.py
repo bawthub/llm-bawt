@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
-from .. import bot_admin_access as access
+from ... import bot_admin_access as access
 from .service_auth import NO_STORE, read_body, require_service_token
 
 router = APIRouter(prefix="/v1/admin/bot-admin-access", tags=["Admin"],

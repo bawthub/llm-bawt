@@ -14,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
 from llm_bawt.bawthub_auth import TokenCheck
-from llm_bawt.service import bot_admin_access as access
+from llm_bawt import bot_admin_access as access
 from llm_bawt.service.routes import all_routers, bawthub_relay, service_auth
 from llm_bawt.service.routes import bot_admin_access as access_routes
 from llm_bawt.service.routes.settings import is_protected_setting_key
@@ -169,9 +169,14 @@ def test_closed_route_refuses_the_bot(guarded, method, path, body):
 
 
 @pytest.mark.parametrize(("method", "path", "body"), OPEN + CLOSED)
-def test_switched_off_everything_answers_as_before(env, guarded, method, path, body):
+def test_switched_off_a_bot_is_told_how_to_ask_only_for_listed_routes(env, guarded, method, path, body):
     env[access.SETTING_KEY] = False
-    assert guarded.request(method, path, json=body, headers=TURN).status_code == 401
+    res = guarded.request(method, path, json=body, headers=TURN)
+    if (method, path, body) in OPEN:
+        assert res.status_code == 403 and "needs_approval: call the admin_change tool" in res.json()["detail"]
+    else:
+        assert res.status_code == 401
+    assert access.recent_calls() == []
 
 
 def test_only_a_valid_turn_or_the_bearer_is_a_caller(guarded):
@@ -189,9 +194,9 @@ def test_every_v1_rule_matches_a_bearer_route():
     for router in all_routers:
         app.include_router(router)
     guards = {service_auth.require_service_token, service_auth.require_mutation_service_token}
-    routes = [(method, re.sub(r"\{[^}]+\}", "x", route.path)) for route in app.routes
+    routes = [(method, re.sub(r"\{[^}]+\}", "x", route.path.replace("{decision}", decision))) for route in app.routes
               if isinstance(route, APIRoute) and any(d.call in guards for d in route.dependant.dependencies)
-              for method in route.methods]
+              for method in route.methods for decision in ("apply", "discard")]
     for rule in access.RULES:
         if rule.pattern.pattern.startswith("/v1/"):
             for method in rule.methods:
@@ -233,7 +238,12 @@ def test_relay_switched_off_and_wrong_user(env, relay):
     url = "/v1/bawthub/api/preferences"
     assert relay.get(f"{url}?user=other", headers=TURN).status_code == 403
     env[access.SETTING_KEY] = False
-    assert relay.get(url, headers=TURN).status_code == 403
+    for method in ("GET", "PUT"):
+        res = relay.request(method, url, headers=TURN)
+        assert res.status_code == 403 and "admin_change" in res.json()["detail"]
+    upload = relay.post("/v1/bawthub/api/v1/tts/admin/pocket/voices", headers=TURN)
+    assert upload.status_code == 403 and "admin_change" not in upload.json()["detail"]
+    assert "admin_change" not in relay.put("/v1/bawthub/api/auth/accounts", headers=TURN).text
     assert not SENT
 
 

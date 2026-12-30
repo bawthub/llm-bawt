@@ -105,8 +105,10 @@ def test_refuses_writes(client, method):
     res = client.request(method, "/v1/bawthub/api/tasks/tasks/reorder", json={},
                          headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
     assert res.status_code == 405
-    # Any other write is refused the same way while bot admin access is off.
-    assert client.request(method, "/v1/bawthub/api/preferences/entry").status_code == 405
+    # Any other write is refused the same way while bot admin access is off,
+    # and one a person may approve says how to ask (TASK-4792).
+    expected = 403 if method == "PATCH" else 405
+    assert client.request(method, "/v1/bawthub/api/preferences/entry").status_code == expected
     assert not SEEN
 
 

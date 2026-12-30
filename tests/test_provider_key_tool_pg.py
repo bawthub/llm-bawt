@@ -29,7 +29,7 @@ from llm_bawt.memory.postgresql import ensure_bot_partitions
 from llm_bawt.providers import key_accounts, key_changes, key_consent
 from llm_bawt.providers.api_key import ApiKeyAdapter
 from llm_bawt.providers.registry import get_adapter
-from llm_bawt.service import bot_admin_access
+from llm_bawt import bot_admin_access
 from llm_bawt.service.routes import chat, provider_keys
 from llm_bawt.utils import config as config_module
 from llm_bawt.utils import db
@@ -364,10 +364,11 @@ def test_only_a_message_bawthub_vouches_for_is_kept(desk, monkeypatch, request_,
         assert conn.execute(text("SELECT count(*) FROM key_add_requests")).scalar() == kept
 
 
-def test_only_an_admin_may_approve(monkeypatch):
+@pytest.mark.parametrize("tool", ["provider_key", "admin_change"])
+def test_only_an_admin_may_approve(monkeypatch, tool):
     from llm_bawt.service.routes import approval_policies as routes
 
-    row = SimpleNamespace(id="r", tool_name="provider_key", bot_id=BOT, user_id=ADMIN, status="pending")
+    row = SimpleNamespace(id="r", tool_name=tool, bot_id=BOT, user_id=ADMIN, status="pending")
     monkeypatch.setattr(routes, "_store", lambda: SimpleNamespace(
         requests=SimpleNamespace(get_request=lambda _id: row)))
     with pytest.raises(HTTPException) as refused:
