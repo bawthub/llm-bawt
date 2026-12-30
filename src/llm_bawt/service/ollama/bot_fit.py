@@ -95,6 +95,17 @@ def _memory_here() -> int | None:
         return None
 
 
+def room_on(root: str, facts: Mapping[str, Any]) -> float | None:
+    """:func:`processor_room` of the computer the Ollama server at ``root`` runs on, or None when unknown.
+
+    A model on that computer's graphics card isn't held to it; :func:`card_runs_a_model` answers for the card.
+    """
+    from ..model_failure import on_this_computer
+
+    memory_gb = (facts.get("memory_gb") or _memory_here()) if on_this_computer(root) else None
+    return processor_room(memory_gb) if memory_gb else None
+
+
 def card_runs_a_model(facts: Mapping[str, Any]) -> bool:
     """Whether a model big enough to be useful fits the graphics card, the only place a bot on it is quick.
 
@@ -130,7 +141,7 @@ def without_sized_bases(rows: Mapping[str, dict]) -> dict[str, dict]:
             if model in sizes_of(model) or sizes_of(model).isdisjoint(rows)}
 
 
-def _fit_ollama(root: str, headers: dict[str, str], row: dict, memory_gb: float | None,
+def _fit_ollama(root: str, headers: dict[str, str], row: dict, room: float | None,
                 accepted: bool = False) -> dict:
     model = row["id"]
     # The model's own setting only: a window reported by a loaded model ends when it unloads.
@@ -144,7 +155,7 @@ def _fit_ollama(root: str, headers: dict[str, str], row: dict, memory_gb: float 
     for size in sizes:
         got = try_size(root, headers, model, size, prompt=_probe())
         too_big = not got["loaded"] or bool(
-            got["cpu"] and memory_gb and got["bytes"] and got["bytes"] > processor_room(memory_gb))
+            got["cpu"] and room is not None and got["bytes"] and got["bytes"] > room)
         # Spilling out of the graphics card is only worth it for the smallest size, which was fast enough.
         if too_big or (best is not None and got["spilled"] and not got["cpu"]):
             break
@@ -187,8 +198,6 @@ def fit(config: Any, connection: Connection, row: dict, facts: Mapping[str, Any]
         root = LlamaServerAdapter(config).server_root()
         return _fit_llama_server(root, row, accepted) if root else row
     from ...providers.ollama import access_server
-    from ..model_failure import on_this_computer
 
     root, headers = access_server(config, connection.access_key)
-    memory_gb = (facts.get("memory_gb") or _memory_here()) if on_this_computer(root) else None
-    return _fit_ollama(root, headers, row, memory_gb, accepted)
+    return _fit_ollama(root, headers, row, room_on(root, facts), accepted)

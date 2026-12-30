@@ -37,7 +37,7 @@ def ollama(monkeypatch):
 
 
 def fit(row=ROW, memory_gb=64, **choice):
-    got = sf._fit_ollama("http://host", {}, row, memory_gb, **choice)
+    got = sf._fit_ollama("http://host", {}, row, memory_gb and sf.processor_room(memory_gb), **choice)
     return got["id"], got["context_length"]
 
 
@@ -107,10 +107,10 @@ def test_an_unrecorded_memory_is_read_from_this_computer(monkeypatch, facts, roo
     monkeypatch.setattr("llm_bawt.providers.ollama.access_server", lambda *_a: (root, {}))
     monkeypatch.setattr(sf.os, "uname", lambda: SimpleNamespace(release=kernel))
     monkeypatch.setattr(sf.os, "sysconf", lambda name: {"SC_PHYS_PAGES": 12 * GB // 4096, "SC_PAGE_SIZE": 4096}[name])
-    monkeypatch.setattr(sf, "_fit_ollama", lambda _r, _h, _row, memory_gb, _a: seen.append(memory_gb))
+    monkeypatch.setattr(sf, "_fit_ollama", lambda _r, _h, _row, room, _a: seen.append(room))
     connection = SimpleNamespace(billing="local", provider_id="ollama", access_key="ollama")
     sf.fit(None, connection, ROW, facts)
-    assert seen == [known]
+    assert seen == [known and sf.processor_room(known)]
 
 
 @pytest.mark.parametrize(("facts", "runs"), [
