@@ -7,6 +7,7 @@ before it. What the turn can't take is refused at the click and stays queued.
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text as sa_text
@@ -15,6 +16,8 @@ from llm_bawt.delivery import live_call_hold
 from llm_bawt.delivery.gate_steer_escalation import SENT_INTO_TURN_KEY, SendNowRefused, stamp_send_now
 from llm_bawt.delivery.turn_gates import GateScope, release_gates
 from llm_bawt.delivery.user_stop_hold import hold_owner
+from llm_bawt.service.delivery_wait_reason import annotate_rows, record_wait_reason
+from llm_bawt.service.gate_change_republisher import republish_waiting
 from tests.support.gates import _activate, _spec
 from tests.test_turn_admission_pg import _voice_queue, _voice_send
 
@@ -197,6 +200,29 @@ def test_on_a_call_the_chosen_message_starts_an_idle_bot_alone(chat, on_call, mo
 
     assert (claimed.id, claimed.status) == (chosen, "DISPATCHING")
     assert {chat.deliveries.get(row).status for row in (first, last)} == {"QUEUED"}
+
+
+@pytest.mark.integration
+def test_on_a_call_a_held_message_says_so_until_it_is_chosen(chat, on_call):
+    """The page shows a message as queued, with Send now, only when told it waits."""
+    own, held, chosen = _own(chat, "mine"), _from_bot(chat, "held"), _from_bot(chat, "chosen")
+    _send_now(chat, chosen)
+    rows = [chat.deliveries.get(row) for row in (own, held, chosen)]
+    turn, call = {"kind": "turn_running", "gate": None}, {"kind": "live_call", "gate": None}
+
+    assert [record_wait_reason(chat.engine, row) for row in rows] == [turn, call, turn]
+    views = annotate_rows(chat.engine, rows, [{} for _ in rows], held=True)
+    assert [view["wait_reason"] for view in views] == [turn, call, turn]
+
+    _activate(chat.deliveries, _spec("job:test-live-call", GateScope.for_bots(chat.bot)))  # a gate outranks the call
+    assert record_wait_reason(chat.engine, rows[1]) == {"kind": "system_hold", "gate": "quiesce"}
+    with chat.engine.begin() as conn:
+        release_gates(conn, owner_id="job:test-live-call")
+
+    announced = []
+    dispatcher = SimpleNamespace(store=chat.deliveries, announce_lifecycle=announced.append, wake=lambda: None)
+    assert republish_waiting(dispatcher, chat.bot) == len(announced) == 3
+    assert republish_waiting(dispatcher, "someone-else") == 0
 
 
 @pytest.mark.integration
