@@ -3,7 +3,8 @@
 The Claude bridge (TASK-483/668) and the Codex bridge (TASK-1324) both upload
 MCP image results — Playwright screenshots, generated images — through the
 app's ``/v1/uploads`` endpoint and attach the resulting ``{asset_id, kind}``
-refs to the tool card and the turn's reply.
+refs to the tool card and the turn's reply. A picture file the agent opened
+itself goes on the tool card only (TASK-4878).
 """
 
 from __future__ import annotations
@@ -37,6 +38,21 @@ class ToolImageMixin:
         if not tool_name:
             return False
         return tool_name.split("__")[-1] in cls._IMAGE_RESULT_TOOL_TAILS
+
+    #: Picture files an agent can open to look at. PDFs and notebooks also return
+    #: image blocks, but their step stays text.
+    _PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+    @classmethod
+    def _is_picture_path(cls, path: object) -> bool:
+        return isinstance(path, str) and path.lower().endswith(cls._PICTURE_SUFFIXES)
+
+    @classmethod
+    def _opens_picture(cls, tool_name: str | None, arguments: object) -> bool:
+        """True for a Read of a picture file: its image goes on the step's card
+        only, never on the reply (TASK-4878)."""
+        return (tool_name == "Read" and isinstance(arguments, dict)
+                and cls._is_picture_path(arguments.get("file_path")))
 
     @staticmethod
     def _extract_image_block(block: object) -> tuple[str, str] | None:

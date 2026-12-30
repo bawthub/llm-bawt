@@ -380,3 +380,30 @@ def test_agent_options_registers_playwright_post_tool_hook() -> None:
     assert matcher.matcher is None
     assert matcher.hooks == [noop]
     assert options.hooks["PostToolUseFailure"][0].matcher is None
+
+
+@pytest.mark.parametrize(("path", "shown"), [
+    ("/tmp/camera.jpg", True), ("/tmp/Shot.PNG", True), ("/tmp/paper.pdf", False), ("/tmp/book.ipynb", False)])
+def test_an_opened_picture_is_on_its_step_and_not_the_reply(path: str, shown: bool) -> None:
+    bridge = _bridge()
+    published: list[dict] = []
+    sessions: list[str | None] = []
+
+    async def persist(content, session_key, tool_use_id, private_session=None):
+        sessions.append(private_session)
+        return [_artifact()]
+
+    bridge._persist_screenshot_artifacts = persist  # type: ignore[method-assign]
+    bridge._publish_event = lambda *args, **kwargs: published.append(kwargs)  # type: ignore[method-assign]
+    reply: list[dict] = []
+    asyncio.run(bridge._on_user_message_tool_results(
+        UserMessage(content=[ToolResultBlock(tool_use_id="toolu_read", content=[
+            {"type": "image", "source": {"type": "base64", "data": "aW1hZ2U=", "media_type": "image/jpeg"}}])]),
+        request_id="req", session_key="loopy:operator", seq=0,
+        tool_names_by_id={"toolu_read": "Read"},
+        tool_arguments_by_id={"toolu_read": {"file_path": path}},
+        turn_screenshot_assets=reply, screenshot_artifacts_by_tool_use_id={}, private_session="private-1"))
+
+    assert published[-1]["attachments"] == ([{"asset_id": "ma_test", "kind": "image"}] if shown else None)
+    assert sessions == (["private-1"] if shown else [])
+    assert reply == []

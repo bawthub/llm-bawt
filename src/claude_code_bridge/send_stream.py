@@ -817,8 +817,12 @@ class ClaudeStreamMixin:
                 # it exists (TASK-483), instead of only in the
                 # end-of-turn grid.
                 tool_end_attachments: list[dict] | None = None
-                if isinstance(result_content, list) and self._is_image_result_tool(
-                    tool_names_by_id.get(block.tool_use_id or "")
+                image_tool = tool_names_by_id.get(block.tool_use_id or "")
+                card_only = self._opens_picture(
+                    image_tool, (tool_arguments_by_id or {}).get(block.tool_use_id or ""),
+                )
+                if isinstance(result_content, list) and (
+                    card_only or self._is_image_result_tool(image_tool)
                 ):
                     try:
                         tuid = block.tool_use_id or ""
@@ -834,13 +838,14 @@ class ClaudeStreamMixin:
                             if tuid:
                                 screenshot_artifacts_by_tool_use_id[tuid] = cached_artifacts
                         refs = self._artifact_refs(cached_artifacts)
-                        known_ids = {
-                            ref.get("asset_id") for ref in turn_screenshot_assets
-                            if isinstance(ref, dict)
-                        }
-                        turn_screenshot_assets.extend(
-                            ref for ref in refs if ref.get("asset_id") not in known_ids
-                        )
+                        if not card_only:
+                            known_ids = {
+                                ref.get("asset_id") for ref in turn_screenshot_assets
+                                if isinstance(ref, dict)
+                            }
+                            turn_screenshot_assets.extend(
+                                ref for ref in refs if ref.get("asset_id") not in known_ids
+                            )
                         tool_end_attachments = refs or None
                     except Exception:
                         logger.warning(

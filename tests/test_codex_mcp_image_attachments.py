@@ -126,3 +126,31 @@ def test_sdk_model_result_is_dumped_before_extraction():
     item = {"type": "mcpToolCall", "id": "x", "tool": "browser_take_screenshot", "result": Result()}
     _complete(bridge, item, buffers)
     assert _tool_ends(bridge)[0].attachments == [{"asset_id": "ma_9", "kind": "image"}]
+
+
+def _view(bridge: CodexBridge, item: dict, buffers: dict) -> None:
+    asyncio.run(bridge._persist_item_images(item, "bot:user", buffers))
+    bridge._emit_tool_end(item, "req", "bot:user", 0, buffers, [])
+
+
+def test_a_viewed_picture_is_on_its_card_and_not_the_reply(tmp_path):
+    photo = tmp_path / "photo.JPG"
+    photo.write_bytes(b"jpeg")
+    bridge = _bridge(["ma_1"])
+    buffers: dict = {}
+    _view(bridge, {"type": "imageView", "id": "v", "path": str(photo)}, buffers)
+
+    assert bridge.uploads == [("data:image/jpeg;base64", "user", "v")]
+    assert _tool_ends(bridge)[0].attachments == [{"asset_id": "ma_1", "kind": "image"}]
+    assert TURN_IMAGES_KEY not in buffers
+
+
+def test_a_viewed_file_that_is_missing_or_no_picture_still_ends_its_call(tmp_path):
+    notes = tmp_path / "notes.txt"
+    notes.write_text("private")
+    bridge = _bridge([])
+    for path in (str(notes), str(tmp_path / "gone.png"), "relative.png", None):
+        _view(bridge, {"type": "imageView", "id": "v", "path": path}, {})
+
+    assert bridge.uploads == []
+    assert [e.attachments for e in _tool_ends(bridge)] == [None] * 4

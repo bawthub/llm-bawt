@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
 import logging
+import mimetypes
 import shlex
 import tempfile
 from pathlib import Path
@@ -24,6 +26,8 @@ logger = logging.getLogger("codex_bridge.bridge")
 TURN_IMAGES_KEY = "__turn_images__"
 #: item_buffers key naming the turn's private session, when it has one.
 PRIVATE_SESSION_KEY = "__private_session__"
+#: The app's image upload cap; a bigger file isn't worth reading.
+MAX_VIEWED_IMAGE_BYTES = 15 * 1024 * 1024
 
 
 class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
@@ -346,7 +350,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                         )
                 return seq, False
 
-            await self._persist_mcp_images(item, session_key, item_buffers)
+            await self._persist_item_images(item, session_key, item_buffers)
             seq = self._emit_tool_end(
                 item, request_id, session_key, seq, item_buffers, text_parts,
             )
@@ -578,6 +582,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                 kind=AgentEventKind.TOOL_END,
                 tool_name="image_view",
                 tool_result="[image]",
+                attachments=buf.get("attachments"),
                 **call,
             )
             return seq
@@ -651,6 +656,38 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             if isinstance(inner, list) and any(cls._extract_image_block(b) for b in inner):
                 return inner
         return None
+
+    async def _persist_viewed_image(
+        self, item: Any, session_key: str, item_buffers: dict,
+    ) -> None:
+        """Upload the picture file an ``image_view`` opened, for its card only
+        (TASK-4878). Codex reports just the path, so the file is read here."""
+        path = self._dig(item, "path")
+        if not self._is_picture_path(path) or not Path(path).is_absolute():
+            return
+        item_id = self._dig(item, "id") or ""
+        try:
+            if Path(path).stat().st_size > MAX_VIEWED_IMAGE_BYTES:
+                return
+            raw = await asyncio.to_thread(Path(path).read_bytes)
+            block = {"type": "image", "data": base64.b64encode(raw).decode("ascii"),
+                     "mimeType": mimetypes.guess_type(path)[0]}
+            refs = self._artifact_refs(await self._persist_screenshot_artifacts(
+                [block], session_key, item_id or None, item_buffers.get(PRIVATE_SESSION_KEY)))
+        except Exception:
+            logger.warning("Viewed image persist failed (item_id=%s)", item_id, exc_info=True)
+            return
+        if refs:
+            item_buffers.setdefault(item_id, {})["attachments"] = refs
+
+    async def _persist_item_images(
+        self, item: Any, session_key: str, item_buffers: dict,
+    ) -> None:
+        """Upload whatever picture a completed item carries."""
+        if (self._dig(item, "type") or self._dig(item, "kind")) in ("imageView", "image_view"):
+            await self._persist_viewed_image(item, session_key, item_buffers)
+        else:
+            await self._persist_mcp_images(item, session_key, item_buffers)
 
     async def _persist_mcp_images(
         self, item: Any, session_key: str, item_buffers: dict,

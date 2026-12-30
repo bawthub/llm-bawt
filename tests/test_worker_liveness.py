@@ -216,6 +216,7 @@ def _stop():
 class _Emitter(SimpleNamespace):
     _host_parent = staticmethod(ClaudeStreamMixin._host_parent)
     _is_image_result_tool = staticmethod(lambda name: False)
+    _opens_picture = staticmethod(lambda name, arguments: False)
 
 
 def _events(emitter, kind):

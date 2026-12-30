@@ -50,7 +50,7 @@ def test_bridge_stamps_successful_skill_result_only(tmp_path, monkeypatch):
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("Loaded skill text " * 150)
     monkeypatch.setenv("CLAUDE_CODE_SKILLS_PATH", str(skill.parent))
-    emitter = SimpleNamespace(_publish_event=Mock(), _is_image_result_tool=lambda _name: False,
+    emitter = SimpleNamespace(_publish_event=Mock(), _is_image_result_tool=lambda _name: False, _opens_picture=lambda _name, _args: False,
                               _host_parent=lambda _msg, _ledger: None)
     for tool_name, failed in [("Skill", False), ("Skill", True), ("Bash", False)]:
         message = UserMessage(content=[ToolResultBlock(
