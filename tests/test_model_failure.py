@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -133,8 +134,19 @@ def test_bridge_detail_never_reaches_chat():
     assert "some tool broke\n" in suffix and "bridge abort" not in suffix
 
 
-def test_explaining_never_raises():
+def test_explaining_never_raises(monkeypatch):
     assert mf.explain(SimpleNamespace(), GATEWAY) is None
+    monkeypatch.setattr("llm_bawt.bots.BotManager", Mock(side_effect=RuntimeError("no database")))
+    assert mf.explain_recovered(None, "sample", None, GATEWAY) is None
+
+
+def test_a_recovered_turn_is_explained_from_its_bot_and_model(server, monkeypatch):
+    """TASK-4877: no worker is left, only the turn's row."""
+    server["up"] = False
+    bot = SimpleNamespace(name="Rook", harness="claude-code", endpoint_id=None)
+    monkeypatch.setattr("llm_bawt.bots.BotManager", lambda _config: SimpleNamespace(get_bot=lambda _slug: bot))
+    config = SimpleNamespace(resolve_model=lambda ref, **_kw: OLLAMA if ref == "sample@ollama" else {})
+    assert mf.explain_recovered(config, "rook", "sample@ollama", GATEWAY) == mf.classify(None, OLLAMA, "Rook", GATEWAY)
 
 
 @pytest.mark.parametrize("error", [

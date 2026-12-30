@@ -107,6 +107,13 @@ def stopped_mid_reply(events) -> bool:
     return unfinished
 
 
+def reply_finished(events) -> bool:
+    """Whether an ended run's events prove its whole reply was out before it ended."""
+    responded = any(event.kind is Kind.LLM_RESPONSE and not event.parent_tool_use_id for event in events)
+    done = any(event.kind is Kind.ASSISTANT_DONE for event in events)
+    return done or (responded and not stopped_mid_reply(events))
+
+
 def fold_retained_run(replay: RetainedRun) -> ReplayContent:
     """Rebuild from the aggregate, without model, tool, DB or UI calls.
 

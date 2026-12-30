@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -197,5 +198,21 @@ def explain(llm_bawt: Any, error_text: str, *, tool_running: bool = False,
         return None
 
 
+def explain_recovered(config: Any, bot_id: str, model: str | None, error_text: str, *,
+                      tool_running: bool = False, compacting: bool = False) -> ModelFailure | None:
+    """:func:`explain` for a turn whose worker is gone, from what its row recorded."""
+    try:
+        from ..bots import BotManager
+
+        turn = SimpleNamespace(
+            config=config, bot=BotManager(config).get_bot(bot_id),
+            client=SimpleNamespace(model_definition={"endpoint_id": model}),
+        )
+    except Exception:  # noqa: BLE001 - the raw error is still shown
+        log.warning("Could not look up the bot of a failed turn", exc_info=True)
+        return None
+    return explain(turn, error_text, tool_running=tool_running, compacting=compacting)
+
+
 __all__ = ["ModelFailure", "NO_ROOM", "OFFLINE", "TITLES", "TOO_SLOW", "UNAVAILABLE", "classify", "explain",
-           "failure_in", "is_self_hosted", "on_this_computer", "shown_error", "turn_route"]
+           "explain_recovered", "failure_in", "is_self_hosted", "on_this_computer", "shown_error", "turn_route"]

@@ -47,6 +47,12 @@ class AgentTurnError(RuntimeError):
         self.error_code = error_code if isinstance(error_code, str) and error_code else None
         self.provider = provider if isinstance(provider, str) and provider else None
 
+    @classmethod
+    def from_event(cls, backend: str, event) -> AgentTurnError:
+        meta = event_meta(event)
+        return cls(f"{backend} error: {event.text}",
+                   error_code=meta.get("error_code"), provider=meta.get("provider"))
+
 
 def _friendly_tool_name(name: str, arguments: dict[str, Any]) -> str:
     if name == "exec":
@@ -204,12 +210,7 @@ class RunEventTranslator:
         return []
 
     def _error(self, event) -> list[StreamItem]:
-        meta = event_meta(event)
-        self.error = AgentTurnError(
-            f"{self.backend} error: {event.text}",
-            error_code=meta.get("error_code"),
-            provider=meta.get("provider"),
-        )
+        self.error = AgentTurnError.from_event(self.backend, event)
         # Terminal failures can still carry a provider-reported last-iteration
         # usage snapshot (TASK-304), so the app can persist usage-so-far.
         if not event.token_usage:

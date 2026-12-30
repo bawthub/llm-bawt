@@ -16,6 +16,7 @@ from agent_bridge.terminal_replay import read_retained_run
 from .recovery.run_probe import BridgeRunProbe
 from .turn_execution import TurnExecution, turn_executions
 from .turn_terminal_evidence import load_recovery_evidence, recovery_candidate
+from .turn_terminal_failure import read_run_failure
 from .turn_terminal_fold import IncompleteReplay, fold_retained_run, stopped_mid_reply
 from .turn_terminal_follower import TerminalFollower
 from .turn_terminal_observe import observe_bound_run
@@ -115,6 +116,7 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
         row = evidence.row
         content = None
         terminal = None
+        run_events = ()
         incomplete = "recovery_no_resumable_run"
         bound = bool(row.agent_request_id and row.agent_session_key and row.agent_backend)
 
@@ -141,6 +143,7 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
             if observation.replay is not None:
                 terminal = observation.replay.terminal
                 if incomplete is None:
+                    run_events = observation.replay.events
                     try:
                         content = fold_retained_run(observation.replay)
                     except IncompleteReplay:
@@ -186,11 +189,22 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
         # Re-read canonical partial/interaction/tool state after the bounded
         # waits. A competing Stop/commit causes fence loss instead of overwrite.
         evidence = await asyncio.to_thread(load_recovery_evidence, protocol, follower.lease)
+        failed = None
+        if may_defer and run_events:
+            failed = await asyncio.to_thread(
+                read_run_failure, getattr(protocol.turn_store, "config", None), evidence.row, run_events)
+            follower.check()
+        if failed is not None and failed.error_code:
+            try:
+                await asyncio.to_thread(protocol.turn_store.set_error_code, turn_id, failed.error_code)
+            except Exception:
+                log.warning("error_code record failed for %s", turn_id)
         # Only these two reasons leave a run whose events can be read.
-        cut_off = may_defer and incomplete in {
+        cut_off = failed is None and may_defer and incomplete in {
             "recovery_run_not_terminal", "recovery_aggregate_unavailable",
         } and await reply_cut_off(redis, evidence.row, evidence.boot_id, stop_state=stop_state)
-        candidate = recovery_candidate(evidence, content, incomplete_reason=incomplete, cut_off=cut_off)
+        candidate = recovery_candidate(evidence, content, incomplete_reason=incomplete, cut_off=cut_off,
+                                       failed=failed)
         candidate["audit"].update(
             bridge_stop=stop_state,
             execution_exit_confirmed=bool(terminal and terminal.proves_exit),

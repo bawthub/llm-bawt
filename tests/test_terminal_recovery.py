@@ -21,6 +21,9 @@ from llm_bawt.memory.cut_off_text import STOPPED_NOTE
 from llm_bawt.sessions.chat_pending_questions import PendingQuestion
 from llm_bawt.sessions.tool_call_store import ToolCallRecord
 from llm_bawt.sessions.turn_log_schema import TurnLog
+from llm_bawt.service import turn_terminal_failure as failure_mod
+from llm_bawt.service.model_failure import OFFLINE, ModelFailure
+from llm_bawt.service.turn_stream_finalize import turn_failure_suffix
 from llm_bawt.service.turn_terminal_evidence import load_recovery_evidence, recovery_candidate
 from llm_bawt.service.turn_terminal_observe import RunObservation
 from llm_bawt.service.turn_terminal_protocol import FollowerFenceLost, TurnTerminalProtocol
@@ -329,6 +332,88 @@ def test_a_finished_reply_that_said_nothing_gets_no_note(harness, lost):
     with harness.engine.begin() as conn:
         conn.execute(TurnLog.__table__.update().values(response_text=""))
     assert lost([response("initial"), response("final")]) == ""
+
+
+RUN_ERROR = "HTTP 500: API Error: 500 Proxy retry budget exhausted."
+FAILURE = ModelFailure(OFFLINE, "Rook's model isn't answering. Start it.")
+
+
+@pytest.fixture
+def failed(harness, lost, monkeypatch):
+    """``failed(events, saved)``: what is left of a turn whose run then reported an error."""
+    explain = Mock(return_value=FAILURE)
+    monkeypatch.setattr(failure_mod, "explain_recovered", explain)
+
+    def go(events=(), saved="durable partial", raw=None):
+        with harness.engine.begin() as conn:
+            conn.execute(TurnLog.__table__.update().values(response_text=saved, reasoning=None))
+        error = AgentEvent("e", "fixture:user", "run", AgentEventKind.ERROR, "system", text=RUN_ERROR, raw=raw or {})
+        return lost([*events, error], terminal=harness.terminal)
+    go.explain = explain
+    return go
+
+
+def author(h):
+    completion = json.loads(read(h.engine, h.turn).terminal_snapshot_json)["completion"]
+    return (completion.get("assistant_author") or {}).get("entity_id")
+
+
+@pytest.mark.parametrize("saved, by", [("", "bawthub"), ("durable partial", None)])
+@pytest.mark.parametrize("events", [(), (response("initial"),)])
+def test_a_run_that_failed_shows_the_message_the_live_turn_would_have(harness, failed, events, saved, by):
+    """TASK-4877."""
+    assert failed(events, saved) == saved + turn_failure_suffix(saved, None, FAILURE)
+    row = read(harness.engine, harness.turn)
+    assert (row.error_text, row.end_reason) == (f"claude-code error: {RUN_ERROR}", "upstream_error")
+    assert author(harness) == by
+
+
+def test_a_failed_run_with_no_known_cause_shows_its_error(failed):
+    failed.explain.return_value = None
+    assert failed(saved="") == turn_failure_suffix("", f"claude-code error: {RUN_ERROR}")
+
+
+def test_a_reply_that_finished_before_its_run_reported_an_error_gets_no_note(failed):
+    whole = [response("initial"), response("final")]
+    assert failed(whole) == "durable partial"
+    assert failed.explain.called
+
+
+def test_an_empty_answer_with_an_error_still_says_so(harness, failed):
+    done = replace(harness.done, text="")
+    assert failed([done], saved="") == turn_failure_suffix("", None, FAILURE)
+
+
+def test_a_failed_turn_knows_its_tool_was_running_and_keeps_its_code(harness, failed):
+    record = harness.protocol.turn_store.set_error_code = Mock()
+    tool = AgentEvent("t", "fixture:user", "run", AgentEventKind.TOOL_START, "system", tool_name="Bash", tool_use_id="u")
+    failed([tool], raw={"error_code": "sample_code"})
+    assert failed.explain.call_args.kwargs == {"tool_running": True, "compacting": False}
+    record.assert_called_once_with(harness.turn, "sample_code")
+
+
+def test_a_stopped_turn_gets_no_failure_message(harness, monkeypatch):
+    explain = Mock(return_value=FAILURE)
+    monkeypatch.setattr(failure_mod, "explain_recovered", explain)
+    with harness.engine.begin() as conn:
+        conn.execute(TurnLog.__table__.update().values(status="cancelling"))
+    error = AgentEvent("e", "fixture:user", "run", AgentEventKind.ERROR, "system", text=RUN_ERROR)
+    harness.observer.return_value = RunObservation(
+        RetainedRun(ReplayDisposition.COMPLETE, "fixture", (error,), harness.terminal), None)
+    monkeypatch.setattr(mod, "read_retained_run", AsyncMock(
+        return_value=harness.observer.return_value.replay))
+    result = run(harness)
+    assert result.snapshot["response_text"] == "durable partial"
+    assert result.snapshot["completion"]["status"] == "cancelled"
+    explain.assert_not_called()
+
+
+@pytest.mark.parametrize("waiting", ["question", "approval"])
+def test_a_failed_turn_waiting_on_the_person_gets_no_message(harness, waiting):
+    evidence = replace(load_recovery_evidence(harness.protocol, harness.protocol.claim(harness.turn)),
+                       **{f"{waiting}s": (Mock(),)})
+    failure = failure_mod.RunFailure("claude-code error: x", None, FAILURE, False)
+    assert recovery_candidate(evidence, None, incomplete_reason="x", failed=failure)["response_text"] == "durable partial"
 
 
 @pytest.mark.parametrize("waiting", ["question", "approval"])

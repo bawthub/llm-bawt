@@ -15,6 +15,7 @@ from ..sessions.chat_pending_questions import PendingQuestion
 from ..sessions.tool_call_store import ToolCallRecord
 from ..sessions.turn_log_schema import TurnLog
 from ..tools.cut_off_note import cut_off_ending
+from .turn_terminal_failure import RunFailure
 from .turn_terminal_fold import ReplayContent
 from .turn_terminal_protocol import FollowerFenceLost, OBSERVATION_STATES, _db_now
 
@@ -70,11 +71,13 @@ def recorded_compactions(row: TurnLog) -> list[dict] | None:
 
 
 def recovery_candidate(evidence: RecoveryEvidence, content: ReplayContent | None, *,
-                       incomplete_reason: str | None = None, cut_off: bool = False) -> dict:
+                       incomplete_reason: str | None = None, cut_off: bool = False,
+                       failed: RunFailure | None = None) -> dict:
     """Use durable partials on incomplete replay, never append a replay suffix.
 
     ``cut_off`` is proof that the partial stops short, which the person is told
     under it. A turn waiting on a question or approval already shows that instead.
+    ``failed`` is the error the run reported, which is shown in place of that note.
 
     Interaction rows are read, not reconstructed: replay must never recreate an
     approval/question side effect. Missing required receipts force error.
@@ -117,14 +120,22 @@ def recovery_candidate(evidence: RecoveryEvidence, content: ReplayContent | None
     question = next((item.tool_use_id for item in reversed(evidence.questions)
                      if not (item.live_deadline and item.status in ("answered", "skipped"))), None)
     approval = next((item.id for item in reversed(evidence.approvals)), None)
+    if question or approval:
+        failed = None
+    note_only = False
     if content is None or incomplete_reason is not None:
         status, reason = "error", "error"
         response, reasoning = row.response_text or "", row.reasoning
-        if cut_off and not question and not approval:
+        if failed is not None:
+            note_only = not response.strip()
+            response = failed.ending(response)
+        elif cut_off and not question and not approval:
             # With nothing said, the note is the whole reply, like a failure note.
             response = response + cut_off_ending(response, STOPPED_NOTE) if response.strip() else STOPPED_NOTE
         usage = json.loads(row.token_usage_json) if row.token_usage_json else None
         error = f"Incomplete turn recovery: {incomplete_reason or 'recovery_content_unavailable'}."
+        if failed is not None:
+            reason, error = "upstream_error", failed.error_text
         attachments = None
     else:
         status, reason = ("aborted", "aborted") if content.cancelled else (
@@ -133,6 +144,9 @@ def recovery_candidate(evidence: RecoveryEvidence, content: ReplayContent | None
         )
         response, reasoning = content.response_text, content.reasoning or row.reasoning
         usage, error = content.token_usage, content.error_text
+        if failed is not None and status == "error" and not response.strip():
+            note_only = True
+            response, error = failed.ending(response), failed.error_text
         # The bridge's own final usage does not know where the turn compacted.
         if isinstance(usage, dict) and (compactions := recorded_compactions(row)):
             usage = {**usage, "compactions": compactions}
@@ -142,7 +156,8 @@ def recovery_candidate(evidence: RecoveryEvidence, content: ReplayContent | None
         status, reason = "error", "error"
         error = "Incomplete turn recovery: owner lost before history binding."
         question = approval = None
-    app_wrote = (response == STOPPED_NOTE or is_compact_receipt(usage)
+        note_only = False
+    app_wrote = (note_only or response == STOPPED_NOTE or is_compact_receipt(usage)
                  or (content is not None and incomplete_reason is None and content.app_wrote))
     return dict(status=status, end_reason=reason, response_text=response, app_wrote=app_wrote,
                 reasoning=reasoning, token_usage=usage, attachments=attachments,
