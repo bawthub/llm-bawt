@@ -521,7 +521,7 @@ def test_api_key_tripwire_reaches_the_user_as_the_turn_error(monkeypatch, parent
     assert CLAUDE_CREDENTIAL_ERROR_MARKER not in error.text
 
 
-def test_bot_shells_never_inherit_the_bridges_secrets(monkeypatch):
+def test_bot_shells_never_inherit_the_bridges_secrets(monkeypatch, parent_env):
     """TASK-3999: a bot running `env` sees none of the bridge's own secrets."""
     from codex_bridge.transport import codex_process_env
     from llm_bawt import secret_files
