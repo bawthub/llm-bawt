@@ -116,9 +116,11 @@ def env(private_app_pg, monkeypatch):  # noqa: F811
         get_bot=lambda slug: SimpleNamespace(slug=slug, name="Rowan", agent_backend="claude-code")))
     monkeypatch.setattr("llm_bawt.sessions.session_events.publish_topic_report",
                         lambda bot, user, report: env.events.append(report))
+    now = datetime.now(UTC)
+    # Half a day from now, so the next report's time is never near a retry or passed during a test.
     with env.engine.begin() as conn:
-        store.start(conn, bot_id=BOT, user_id=USER, topic="space", local_time="07:00", timezone="UTC",
-                    now=datetime.now(UTC))
+        store.start(conn, bot_id=BOT, user_id=USER, topic="space", local_time=f"{now + timedelta(hours=12):%H:%M}",
+                    timezone="UTC", now=now)
     return env
 
 
@@ -163,7 +165,8 @@ def test_a_failed_turn_is_a_failed_report_and_is_asked_for_again(env, ending):
 def test_a_turn_the_person_stopped_is_not_asked_for_again(env):
     env.make(reply="Half a", status="cancelled")
     assert env.report["status"] == "failed"
-    assert datetime.fromisoformat(env.view()["next_at"]).hour == 7
+    shown = env.view()
+    assert f"{datetime.fromisoformat(shown['next_at']):%H:%M}" == shown["local_time"]
 
 
 @pytest.mark.parametrize("delivery, again", [("FAILED", True), ("CANCELLED", False)])
@@ -348,7 +351,7 @@ def test_a_late_retry_opens_one_report_for_the_time_it_crossed(env, cadence, day
 def test_a_failing_report_is_tried_three_times_and_then_waits_for_the_next(env):
     """Every try can cost a paid search and a turn."""
     now = seven = datetime(2026, 1, 5, 7, tzinfo=UTC)
-    env.sql("UPDATE topic_watches SET due_at = :at", at=seven)
+    env.sql("UPDATE topic_watches SET local_time = '07:00', due_at = :at", at=seven)
     for day in (1, 2):
         waits = []
         while now < seven + timedelta(days=day):
