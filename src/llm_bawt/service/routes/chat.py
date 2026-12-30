@@ -60,6 +60,18 @@ async def _note_key_request(http_request: Request, service, *, message_id: str |
                                 bot_id=get_effective_bot_id(bot_id), user_id=owner, said=said)
 
 
+async def _turn_events(http_request: Request, service, request: ChatCompletionRequest):
+    """The bot's live events for a caller that asked for them, read from before its message is admitted."""
+    from ..dependencies import get_effective_bot_id
+    from ..turn_events_stream import TURN_EVENTS_HEADER, TurnEvents
+
+    if http_request.headers.get(TURN_EVENTS_HEADER) != "comment" or service._redis_subscriber is None:
+        return None
+    subscriber = service._redis_subscriber
+    return await TurnEvents.open(subscriber._redis_url, get_effective_bot_id(request.bot_id),
+                                 await request_user_id(service.config, request.user))
+
+
 def _typed_words(request: ChatCompletionRequest) -> str:
     """The text of the message this request sends."""
     last = request.messages[-1] if request.messages else None
@@ -882,13 +894,21 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
             extensions = "data" if admission_comment else "none"
         # Streaming response. TASK-1418: headers wait (bounded) for the first
         # real frame, so a failure before any output keeps its real status.
+        turn_events = await _turn_events(http_request, service, request)
         try:
             frames = completion_stream(
                 service, request, admission_comment=admission_comment, extensions=extensions,
             )
             if extensions == "none":
                 frames = mark_replaced_reply(frames)
-            frames = await open_stream(frames)
+            try:
+                frames = await open_stream(frames)
+            except BaseException:
+                if turn_events is not None:
+                    await turn_events.close()
+                raise
+            if turn_events is not None:
+                frames = turn_events.beside(frames)
             return StreamingResponse(
                 frames,
                 media_type="text/event-stream",
