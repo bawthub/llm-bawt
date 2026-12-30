@@ -110,7 +110,8 @@ def get_charges(start: AwareDatetime, end: AwareDatetime) -> dict[str, Any]:
     """Who pays for each access path, and background and deleted-chat charges, for the Usage page (TASK-4556)."""
     from ..usage.charges import charges
 
-    if not timedelta(0) < end - start <= timedelta(days=MAX_CHARGES_DAYS):
+    # Local days: a range the clocks go back in is an hour longer.
+    if not timedelta(0) < end - start <= timedelta(days=MAX_CHARGES_DAYS, hours=1):
         raise HTTPException(status_code=400, detail=f"The period must be positive and at most {MAX_CHARGES_DAYS} days")
     engine = get_service()._turn_log_store.engine
     if engine is None or engine.dialect.name != "postgresql":
