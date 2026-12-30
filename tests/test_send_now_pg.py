@@ -202,27 +202,6 @@ def test_steer_check_passes_only_the_stamped_generations(gated):
 
 
 @pytest.mark.integration
-def test_send_now_on_a_turn_end_wait_row_steers_it_into_the_running_turn(gated):
-    """TASK-3718: no system hold, only the bot's own turn: Send now steers it in."""
-    bot = gated.bot()
-    deliveries, _ = _enqueue(gated, bot, "bot callback")
-    with gated.store.engine.begin() as conn:
-        conn.execute(sa_text("UPDATE inter_bot_deliveries SET status='CANCELLED' WHERE target_bot_id=:b"), {"b": bot})
-    user = _user_chat(gated, deliveries, bot)
-    turn = _open(gated.store, bot)
-    with gated.store.engine.begin() as conn:
-        conn.execute(sa_text("UPDATE turn_logs SET agent_backend='claude-code', agent_steer_caps='next'"
-                             " WHERE id=:id"), {"id": turn})
-    assert deliveries.claim_next(bot, claim_owner="worker", steer_capable=frozenset({"next"})) is None
-
-    result = stamp_send_now(gated.store.engine, user.id, "operator", steer_turn_end_wait=True)
-
-    assert result["steer"] is True and result["gate_ids"] == []
-    payload = deliveries.payload(user.id)
-    assert payload["prefer_steer"] is True and payload["user_text_steer"] is True
-
-
-@pytest.mark.integration
 def test_send_now_refuses_stored_images_a_running_run_cannot_take(gated):
     """TASK-3718 review: refuse at the click, never acknowledge a steer the claim won't make."""
     bot = gated.bot()

@@ -12,6 +12,8 @@ from .sources import Filters
 #: X refuses a longer query, and a sentence rarely matches a post word for word.
 _X_WORDS = 6
 _X_PAGE = 10, 100
+#: Seconds a search waits for slow feeds; under a deep search's own limit, so the quick ones count.
+PATIENCE_S = 6.0
 _X_OPERATOR = re.compile(r"(?:^|[\s(-])[a-z_]+:\S|[\"()]|\bOR\b|(?:^|\s)[-#@$]\w")
 
 
@@ -22,12 +24,19 @@ class FeedsClient(SearchClient):
 
     def find(self, query: str, *, max_results: int | None = None, time_range: str | None = None,
              filters: Filters = Filters()) -> list[SearchResult]:
-        from ..topic_reports.news import from_feeds
+        from ..topic_reports import feeds
+        from ..topic_reports.match import in_turn, merge, mostly
 
+        fed = feeds.read(patience=PATIENCE_S)
+        if not fed:
+            raise SearchError(self.PROVIDER, "No news feed answered in time.")
         since = datetime.now(UTC) - WINDOWS[time_range or "w"][1]
+        # A question's words rarely all fit in a headline, so most of them are enough.
+        events = merge([story for stories in fed.values() for story in stories
+                        if story.published and story.published >= since and mostly(story, query)], query)
         found = [SearchResult(title=story.title, url=story.url, snippet=story.summary, author=story.source,
                               source=self.PROVIDER, published=story.published)
-                 for story in from_feeds(query, since)]
+                 for story in in_turn(event.stories for event in events)]
         if filters.within:
             found = on_site(found, site_name(filters.within))
         return found[:max_results or self.max_results]

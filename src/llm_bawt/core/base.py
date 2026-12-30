@@ -29,7 +29,7 @@ from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
 from ..memory.context_selection import TOOL_RESULT_PREFIXES, is_tool_result_system
 from ..memory.dreams import without_told
 from ..memory.history import HistoryManager, Message, scope_flags
-from ..memory.speaker_attribution import live_voice_label
+from ..memory.speaker_attribution import named_label
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
 from .initialization import OrchestratorInitializationMixin
@@ -76,11 +76,11 @@ def _mark_past_messages(messages: list) -> list:
     After each reply that was cut off or failed partway, that it was (TASK-4339):
     after every one, not only the last, so the cached prompt prefix keeps matching.
     A live voice's line on a call names it, as a user-role note: in the bot's own
-    role it would read as something the bot said (TASK-4670).
+    role it would read as something the bot said (TASK-4670). So does a line of BawtHub's.
     """
     out = []
     for message in messages:
-        if label := live_voice_label(getattr(message, "db_id", None), message.role):
+        if label := named_label(message):
             out.append(Message(role="user", content=f"[{label}] {message.content}", timestamp=message.timestamp))
             continue
         out.append(message)

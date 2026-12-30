@@ -114,7 +114,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 llm_bawt._tts_mode = request.tts_mode
             else:
                 llm_bawt._tts_mode = request.tts_mode or llm_bawt.bot.tts_mode
-            llm_bawt._narrated = request.narrated
+            llm_bawt._narrated = request.narrated or request.own_narrator
             llm_bawt._inject_user_prefix = bool(request.inject_user_prefix)
             llm_bawt._assistant_mode = bool(getattr(request, "assistant_mode", False))
             # TASK-251: explicit thread selection — set FRESH every turn so a
@@ -249,11 +249,6 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             )
             messages = scheduled_notices.apply(messages)
             if is_agent_backend:
-                from .topic_report_notice import add_app_messages
-
-                messages = add_app_messages(
-                    messages, svc._turn_log_store.engine, bot_id=bot_id, user_id=user_id,
-                    session_id=(ctx.thread_binding or {}).get("thread_session_id"), user_prompt=user_prompt)
                 from ..calls.live_voice import add_call_lines
 
                 messages = add_call_lines(

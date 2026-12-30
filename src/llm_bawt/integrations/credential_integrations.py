@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
@@ -209,7 +210,7 @@ def _clean(value: object) -> str:
 _HOST_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 
 
-def _valid_url(value: str, schemes: tuple[str, ...] = ("http", "https")) -> bool:
+def valid_url(value: str, schemes: tuple[str, ...] = ("http", "https")) -> bool:
     try:
         parts = urlsplit(value)
     except ValueError:
@@ -288,7 +289,7 @@ class CredentialIntegrations:
             raise IntegrationError("invalid_field")
         cleaned = {name: _clean(raw) for name, raw in values.items()}
         for name, value in cleaned.items():
-            if value and definition.field(name).kind == "url" and not _valid_url(value, definition.field(name).schemes):
+            if value and definition.field(name).kind == "url" and not valid_url(value, definition.field(name).schemes):
                 raise IntegrationError("invalid_url")
             if value and definition.field(name).host_label and not _HOST_LABEL.fullmatch(value):
                 raise IntegrationError("invalid_region")
@@ -330,7 +331,9 @@ class CredentialIntegrations:
             unreadable_secret=previous.unreadable_secret if previous and not readdressed else None,
         )
 
-    def configure(self, integration_id: str, values: dict[str, object]) -> dict:
+    def configure(self, integration_id: str, values: dict[str, object],
+                  check: Callable[[ConnectionRecord], object] | None = None) -> dict:
+        """Save the values. ``check`` tries the connection first; if it raises, nothing is saved."""
         definition = self.definition(integration_id)
         if not self.store.available:
             raise IntegrationError("storage_unavailable")
@@ -341,6 +344,9 @@ class CredentialIntegrations:
         for _ in range(WRITE_ATTEMPTS):
             snapshot = self._owned(integration_id)
             record = self._merged(definition, integration_id, snapshot.record, cleaned)
+            if check is not None:
+                check(record)
+                record.connected_at = None  # connected anew: stamped with the time of this save
             if self.store.replace(integration_id, snapshot, record):
                 return self.descriptor(integration_id)
         raise IntegrationError("conflict")

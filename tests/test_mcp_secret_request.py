@@ -93,3 +93,66 @@ async def test_show_reports_name_and_expiry_never_value(engine, monkeypatch):
     result = await show(turn)
     assert result.status == "shown" and result.expires_at
     assert "fixture-value-xyz" not in result.model_dump_json()
+
+
+# --- a mailbox (TASK-4795) ------------------------------------------------------
+
+@pytest.fixture
+def mailboxes(engine, monkeypatch):
+    from llm_bawt.integrations import connections
+    from tests.support.stores import settings_store
+
+    made = object.__new__(connections.IntegrationStore)
+    made._store = settings_store()
+    monkeypatch.setattr(connections, "IntegrationStore", lambda _config: made)
+    return made
+
+
+async def _email(**arguments):
+    binding = set_current_task_turn_capability(mint_turn())
+    try:
+        return await tool.secret_request(name="email", purpose="Read your mail", **arguments)
+    finally:
+        reset_current_task_turn_capability(binding)
+
+
+@pytest.mark.asyncio
+async def test_a_known_provider_needs_only_the_address(mailboxes):
+    result = await _email(email="someone@gmail.com")
+    assert result.status == "requested"
+    assert result.email.imap_url == "imaps://imap.gmail.com:993" and result.email.replaces is None
+
+
+@pytest.mark.asyncio
+async def test_a_bot_cannot_send_a_known_providers_password_elsewhere(mailboxes):
+    result = await _email(email="someone@Gmail.com", imap_url="imaps://other.example", smtp_url="smtps://other.example")
+    assert "other.example" not in result.model_dump_json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arguments,said", [
+    ({"email": "not-an-address"}, "full email address"),
+    ({"email": "a@mail.example"}, "IMAP and SMTP servers"),
+    ({"email": "a@mail.example", "imap_url": "imap.mail.example", "smtp_url": "smtps://mail.example"}, "imaps://"),
+    ({"email": "a@mail.example", "imap_url": "imaps://mail.example:x", "smtp_url": "smtps://mail.example"}, "invalid_server"),
+    ({"email": "a@mail.example", "imap_url": "http://mail.example", "smtp_url": "smtps://mail.example"}, "imaps://"),
+])
+async def test_what_is_missing_is_said_before_a_form_opens(mailboxes, arguments, said):
+    result = await _email(**arguments)
+    assert result.status == "invalid_email" and result.email is None and said in result.next_step
+
+
+@pytest.mark.asyncio
+async def test_the_form_says_which_mailbox_it_replaces_never_its_password(mailboxes):
+    from llm_bawt.integrations.credential_integrations import CredentialIntegrations
+    from llm_bawt.providers.base import STATUS_CONNECTED, ConnectionRecord
+
+    mailboxes.save(ConnectionRecord(provider="gmail", status=STATUS_CONNECTED, account="google@gmail.com"))
+    result = await _email(email="someone@gmail.com")
+    assert (result.email.replaces, result.email.replaces_since) == ("google@gmail.com", None)
+
+    CredentialIntegrations(None, store=mailboxes).configure(
+        "email", {"address": "old@gmail.com", "password": "fixture-value-xyz"})
+    result = await _email(email="someone@gmail.com")
+    assert result.email.replaces == "old@gmail.com" and result.email.replaces_since
+    assert "fixture-value-xyz" not in result.model_dump_json()

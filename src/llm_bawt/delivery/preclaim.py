@@ -144,7 +144,11 @@ def load_user_bypass(conn, target: str, config, *, send_now: bool = False):
     the same route veto a head gets. ``send_now`` (TASK-1749) applies the same
     rule to a row the user forced past a live system gate.
     """
-    candidate = user_bypass_candidate(conn, target, send_now=send_now)
+    return _lock_queued(conn, user_bypass_candidate(conn, target, send_now=send_now), config)
+
+
+def _lock_queued(conn, candidate, config):
+    """Lock a row chosen out of order, with the same route veto a head gets; None if it moved on."""
     if not candidate:
         return None
     head = _lock_delivery(conn, candidate["id"])
@@ -158,6 +162,47 @@ def load_user_bypass(conn, target: str, config, *, send_now: bool = False):
 
         return check_route_claim(conn, head, config)
     return head
+
+
+# No claimed work is on its way to the target: one steer or start at a time.
+_NOTHING_IN_FLIGHT = f"""NOT EXISTS (
+              SELECT 1 FROM inter_bot_deliveries f
+              WHERE f.target_bot_id=d.target_bot_id AND f.lane='normal'
+                AND f.status IN ('STEERING','DISPATCHING')
+                AND NOT ({_ACCEPTED_OPEN_DISPATCH.replace('d.', 'f.')})
+                AND NOT ({_ACCEPTED_BATCH_FOLLOWER.replace('d.', 'f.')})
+          )"""
+
+
+def load_sent_into_turn(conn, target: str, config):
+    """The row the user's Send now put into the turn still running, locked; else None.
+
+    TASK-4824: the user chose this message, so it passes whatever is queued
+    before it, their own earlier messages included. Only for the turn they
+    chose it for, and not once that run refused it: then it keeps its place.
+    A live call lets only the user's own words through (TASK-4807).
+    """
+    if conn.dialect.name != "postgresql":
+        return None
+    from .live_call_hold import held
+
+    users_only = "AND d.author_entity_type='user'" if held(target) else ""
+    candidate = conn.execute(text(f"""
+        SELECT d.* FROM inter_bot_deliveries d
+        JOIN turn_logs t ON t.id = d.payload_json->>'sent_into_turn' AND t.ended_at IS NULL
+        WHERE d.target_bot_id=:target AND d.lane='normal' AND d.status='QUEUED'
+          AND d.available_at <= CURRENT_TIMESTAMP {users_only}
+          AND COALESCE(d.payload_json->>'prefer_steer', 'true') <> 'false'
+          AND NOT (d.delivery_mode IS NOT DISTINCT FROM 'steer_rejected' AND d.target_turn_id = t.id)
+          AND {_NOTHING_IN_FLIGHT}
+          AND NOT EXISTS (
+              SELECT 1 FROM inter_bot_deliveries h
+              WHERE h.target_bot_id=d.target_bot_id AND h.lane='normal'
+                AND h.id <> d.id AND {_HOLDS_OPEN_TURN.replace('d.', 'h.')}
+          )
+        ORDER BY d.ordinal ASC LIMIT 1
+    """), {"target": target}).mappings().first()
+    return _lock_queued(conn, candidate, config)
 
 
 def load_claim_head(conn, target: str, config):
@@ -310,12 +355,16 @@ def load_steer_jumper(conn, held_head, config):
     fence (review DESIGN r1 B1). That fence still holds for the author's other
     earlier rows (a reset, a scheduled prompt, a delayed steer), and no row
     passes while a steer or an unaccepted dispatch is in flight, so one pass
-    happens at a time.
+    happens at a time. While the user is on a live call only their own rows
+    may pass (TASK-4807).
     """
+    from .live_call_hold import held
+
+    users_only = "AND d.author_entity_type='user'" if held(held_head["target_bot_id"]) else ""
     candidate = conn.execute(text(f"""
         SELECT d.* FROM inter_bot_deliveries d
         WHERE d.target_bot_id=:target AND d.lane='normal' AND d.status='QUEUED'
-          AND d.ordinal > :ordinal AND d.available_at <= CURRENT_TIMESTAMP
+          AND d.ordinal > :ordinal AND d.available_at <= CURRENT_TIMESTAMP {users_only}
           AND COALESCE(d.session_policy, 'continue') = 'continue'
           AND d.metadata_json->'prompt_schedule' IS NULL
           AND COALESCE(d.payload_json->>'prefer_steer', 'true') <> 'false'
@@ -346,39 +395,21 @@ def load_steer_jumper(conn, held_head, config):
                 AND w.author_entity_id IS NOT DISTINCT FROM d.author_entity_id
           )
           -- One pass at a time: no jump while claimed work is in flight.
-          AND NOT EXISTS (
-              SELECT 1 FROM inter_bot_deliveries f
-              WHERE f.target_bot_id=d.target_bot_id AND f.lane='normal'
-                AND f.status IN ('STEERING','DISPATCHING')
-                AND NOT ({_ACCEPTED_OPEN_DISPATCH.replace('d.', 'f.')})
-                AND NOT ({_ACCEPTED_BATCH_FOLLOWER.replace('d.', 'f.')})
-          )
+          AND {_NOTHING_IN_FLIGHT}
         ORDER BY d.ordinal ASC LIMIT 1
     """), {"target": held_head["target_bot_id"], "ordinal": held_head["ordinal"]}).mappings().first()
-    if not candidate:
-        return None
-    head = _lock_delivery(conn, candidate["id"])
-    if not head or head["status"] != "QUEUED":
-        return None
-    meta = head.get("metadata_json") or {}
-    if isinstance(meta, str):
-        meta = json.loads(meta)
-    if meta.get("message_route"):
-        from ..route_dispatch_gate import check_route_claim
-
-        return check_route_claim(conn, head, config)
-    return head
+    return _lock_queued(conn, candidate, config)
 
 
 # Visible on a held head while later steer rows pass it (TASK-1758).
 WAITING_FOR_TURN_END = "Waiting for the target's running turn to end"
 
 
-def mark_waiting_for_turn_end(conn, head_id: str) -> None:
+def mark_waiting(conn, head_id: str, reason: str) -> None:
     conn.execute(text("""
         UPDATE inter_bot_deliveries SET last_error=:reason, updated_at=CURRENT_TIMESTAMP
         WHERE id=:id AND status='QUEUED' AND last_error IS DISTINCT FROM :reason
-    """), {"id": head_id, "reason": WAITING_FOR_TURN_END})
+    """), {"id": head_id, "reason": reason})
 
 
 def _lock_delivery(conn, delivery_id):

@@ -14,6 +14,7 @@ from ..dependencies import get_media_asset_store, get_media_generation_store, ge
 from ..logging import get_service_logger
 from ..http_errors import internal_error
 from ...memory.unsaved_reply import ReplyNotSettled, hide_unsaved_reply
+from ...delivery.sent_times import sent_times
 from ..schemas import HistoryClearResponse, HistoryDream, HistoryMessage, HistoryResponse
 from .bot_visibility import current_view
 from .service_auth import read_body, require_mutation_service_token, web_user
@@ -533,6 +534,8 @@ def _build_history_response(
     resumptions_by_id = hydrate_resumptions_for_page(
         service, effective_bot_id, page_messages, origin_user_id
     )
+    sent_by_id = sent_times(getattr(service._turn_log_store, "engine", None), [
+        str(msg["id"]) for msg in page_messages if msg.get("role") == "user" and msg.get("id")])
     told_by_id = _told_replies_for_page(service, effective_bot_id, page_messages)
     response_audio_by_id = _hydrate_response_audio_for_page(page_messages, origin_user_id)
     from ..side_chat import read_side_ids
@@ -561,6 +564,7 @@ def _build_history_response(
             token_usage=turn_meta.get("token_usage"),
             quota_snapshot=turn_meta.get("quota_snapshot"),
             completed_at=turn_meta.get("completed_at"),
+            sent_at=sent_by_id.get(message_id),
             interrupt_source_message_id=(interrupt_anchor[0] if interrupt_anchor else legacy_sources.get(message_id)),
             interrupt_content_offset=(interrupt_anchor[1] if interrupt_anchor else None),
             tells_message_id=told_by_id.get(message_id),

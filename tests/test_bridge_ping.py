@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from agent_bridge import ping
 from agent_bridge.abort_contract import process_boot_id
 from agent_bridge.ping import (
     _CLEANUP_RESERVE_S,
@@ -176,7 +177,8 @@ def _probe(fake: FakeRedis, backend: str = "claude-code", budget: float = BUDGET
             task.cancel()
         return result, elapsed
 
-    return virtual_clock.run(run())
+    # The bridge reads the clock too, to drop an expired probe: a cold import must not use up the budget.
+    return virtual_clock.run(run(), follow=[ping])
 
 
 # ---------------------------------------------------------------------------
@@ -199,6 +201,13 @@ def test_ready_when_the_live_claude_code_consumer_answers():
     assert fake.deleted == [f"agent:rpc:{command['request_id']}"]
     assert fake.xdeleted == []  # answered: the bridge acked it, nothing to retract
     assert fake.closed
+
+
+def test_a_slow_machine_does_not_expire_the_probe(monkeypatch):
+    issued = ping.time.time()
+    wall = iter([issued])  # the probe is stamped, then a cold import takes longer than the whole budget
+    monkeypatch.setattr(virtual_clock.real_time, "time", lambda: next(wall, issued + 2 * BUDGET))
+    assert _probe(FakeRedis(_claude_bridge()))[0].ready is True
 
 
 def test_not_ready_when_no_bridge_is_reading():

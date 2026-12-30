@@ -21,6 +21,8 @@ MCP_EXTERNAL_TOOLS = frozenset({
     "computer_use",
     # TASK-4657: any page on the web.
     "web_browse",
+    # TASK-4786: reports are made of news sites' text.
+    "topic_report",
 })
 WORKING_MEMORY_MUTATORS = frozenset({"working_memory_create", "working_memory_update"})
 

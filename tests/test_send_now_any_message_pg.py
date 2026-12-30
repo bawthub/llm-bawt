@@ -1,0 +1,169 @@
+"""PostgreSQL tests for TASK-4824: Send now on any message waiting in the user's chat.
+
+The chosen message joins the running turn once, ahead of whatever is queued
+before it. What the turn can't take is refused at the click and stays queued.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from sqlalchemy import text as sa_text
+
+from llm_bawt.delivery import live_call_hold
+from llm_bawt.delivery.gate_steer_escalation import SENT_INTO_TURN_KEY, SendNowRefused, stamp_send_now
+from llm_bawt.delivery.turn_gates import GateScope, release_gates
+from llm_bawt.delivery.user_stop_hold import hold_owner
+from tests.support.gates import _activate, _spec
+from tests.test_turn_admission_pg import _voice_queue, _voice_send
+
+pytest_plugins = ["tests.session_lifecycle_pg_fixtures"]
+pytestmark = pytest.mark.usefixtures("private_app_pg")
+
+
+@pytest.fixture
+def chat(rig, monkeypatch):
+    """The rig's bot mid-reply in its user's conversation, and ways to queue behind it."""
+    _, rig.deliveries, rig.queue = _voice_queue(rig)
+    monkeypatch.setattr(rig.deliveries.config, "DEFAULT_USER", rig.user, raising=False)  # whose a row naming nobody is
+    return rig
+
+
+def _own(chat, message):
+    _, sent = _voice_send(chat, chat.queue, message=message, tts_mode=False, after_turn=True)
+    return sent.delivery_id
+
+
+def _from_bot(chat, message, *, sender=None, named=True, metadata=None, **payload):
+    record, _ = chat.deliveries.enqueue(
+        sender_bot_id=sender or f"sender-{uuid.uuid4().hex}", target_bot_id=chat.bot, message=message,
+        payload={"messages": [{"role": "user", "content": message}], "bot_id": chat.bot, "stream": True,
+                 "prefer_steer": False, **({"user": chat.user} if named else {}), **payload},
+        **({"metadata": metadata} if metadata else {}),
+    )
+    return record.id
+
+
+def _send_now(chat, delivery_id, user=None):
+    return stamp_send_now(chat.engine, delivery_id, user or chat.user, steer_turn_end_wait=True,
+                          default_user=chat.user)
+
+
+def _refused(chat, delivery_id, user=None):
+    before = chat.deliveries.payload(delivery_id)
+    with pytest.raises(SendNowRefused) as refused:
+        _send_now(chat, delivery_id, user)
+    assert chat.deliveries.payload(delivery_id) == before
+    assert chat.deliveries.get(delivery_id).status == "QUEUED"
+    return refused.value.status_code, refused.value.detail
+
+
+def _claim(chat):
+    return chat.deliveries.claim_next(chat.bot, claim_owner="worker", steer_capable=True)
+
+
+def _end_turn(chat):
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status='ok', ended_at=now() WHERE id=:id"), {"id": chat.turn_id})
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("named", [True, False])
+def test_a_bots_message_goes_in_once_and_the_rest_keep_waiting(chat, named):
+    first, chosen, last = _from_bot(chat, "first"), _from_bot(chat, "chosen", named=named), _from_bot(chat, "last")
+    assert _claim(chat) is None  # they all wait for the turn to end
+
+    assert _send_now(chat, chosen)["steer"] is True
+    claimed = _claim(chat)
+
+    assert (claimed.id, claimed.status, claimed.target_turn_id) == (chosen, "STEERING", chat.turn_id)
+    assert _claim(chat) is None  # nothing else starts or steers
+    assert {chat.deliveries.get(row).status for row in (first, last)} == {"QUEUED"}
+
+
+@pytest.mark.integration
+def test_the_users_later_message_passes_their_earlier_one_when_they_choose_it(chat):
+    first, second = _own(chat, "first"), _own(chat, "second")
+    assert _send_now(chat, second)["steer"] is True
+
+    claimed = _claim(chat)
+
+    assert (claimed.id, claimed.status) == (second, "STEERING")
+    payload = chat.deliveries.payload(second)
+    assert payload["user_text_steer"] is True and "after_turn" not in payload
+    assert chat.deliveries.get(first).status == "QUEUED"
+
+
+@pytest.mark.integration
+def test_an_auto_message_held_for_another_card_goes_in(chat):
+    from llm_bawt.delivery.auto import AUTO_KEY
+
+    row = _from_bot(chat, "other card", prefer_steer=True, **{AUTO_KEY: True})
+    assert _claim(chat) is None
+    assert chat.deliveries.payload(row)[AUTO_KEY] == "held"
+    _send_now(chat, row)
+    assert _claim(chat).id == row
+
+
+@pytest.mark.integration
+def test_a_reply_that_ended_first_leaves_the_message_its_place(chat):
+    first, chosen = _own(chat, "first"), _from_bot(chat, "chosen")
+    _send_now(chat, chosen)
+    _end_turn(chat)
+    claimed = _claim(chat)
+    assert (claimed.id, claimed.status) == (first, "DISPATCHING")
+    assert chat.deliveries.get(chosen).status == "QUEUED"
+
+
+@pytest.mark.integration
+def test_a_reply_that_refused_the_message_does_not_get_it_again(chat):
+    first, chosen = _from_bot(chat, "first"), _from_bot(chat, "chosen")
+    _send_now(chat, chosen)
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET delivery_mode='steer_rejected', target_turn_id=:turn"
+                             " WHERE id=:id"), {"id": chosen, "turn": chat.turn_id})
+    assert _claim(chat) is None
+    assert _refused(chat, chosen) == (409, "steer_not_possible")
+    assert _send_now(chat, first)["steer"] is True  # it holds nothing else back
+    assert _claim(chat).id == first
+
+
+@pytest.mark.integration
+def test_what_the_reply_cannot_take_is_refused_and_stays_queued(chat):
+    scheduled = _from_bot(chat, "wake up", metadata={"prompt_schedule": {"owner_user_id": chat.user}})
+    picture = _from_bot(chat, "look")
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET payload_json=jsonb_set(payload_json,"
+                             " '{messages,0,attachment_ids}', '[\"ma_x\"]'::jsonb) WHERE id=:id"), {"id": picture})
+    plain = _from_bot(chat, "plain")
+
+    assert _refused(chat, scheduled) == (409, "steer_not_possible")
+    assert _refused(chat, picture) == (409, "steer_images_unsupported")
+    assert _refused(chat, plain, "someone-else")[0] == 403
+    other_chat = _from_bot(chat, "other user", user="someone-else")
+    assert _refused(chat, other_chat)[0] == 403
+
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET agent_steer_caps='' WHERE id=:id"), {"id": chat.turn_id})
+    assert _refused(chat, plain) == (409, "steer_unsupported_transport")
+    _end_turn(chat)
+    assert _refused(chat, plain) == (409, "not_held")
+
+
+@pytest.mark.integration
+def test_a_bots_message_never_passes_a_hold_a_stop_or_a_live_call(chat):
+    row = _from_bot(chat, "callback")
+    owners = [f"job-{uuid.uuid4().hex}", hold_owner(chat.bot)]
+    for owner in owners:
+        _activate(chat.deliveries, _spec(owner, GateScope.for_bots(chat.bot)))
+        assert _refused(chat, row) == (409, "system_held")
+        with chat.engine.begin() as conn:
+            release_gates(conn, owner_id=owner)
+    live_call_hold.hold(chat.bot, "call", 60)
+    try:
+        assert _refused(chat, row) == (409, "system_held")
+    finally:
+        live_call_hold.hold(chat.bot, "call", 0)
+    assert SENT_INTO_TURN_KEY not in chat.deliveries.payload(row)
+    assert _send_now(chat, row)["steer"] is True

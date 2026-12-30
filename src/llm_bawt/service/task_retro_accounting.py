@@ -5,6 +5,8 @@ import json
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from .usage.route_switch import earlier_part, finishing_part
+
 
 def nonnegative(value: Any) -> Decimal | None:
     if value is None or isinstance(value, bool):
@@ -34,7 +36,9 @@ def usage_facts(raw: str | dict | None) -> dict:
         usage = json.loads(raw) if isinstance(raw, str) else raw
     except (ValueError, TypeError):
         usage = None
-    usage = usage if isinstance(usage, dict) else {}
+    # Of a turn that moved to its fallback account, only what that account used:
+    # the rest is ``earlier_usage_facts``.
+    usage = finishing_part(usage) if isinstance(usage, dict) else {}
     path = usage.get("access_path")
     path = path if isinstance(path, dict) else {}
     totals = usage.get("turn_request_totals")
@@ -61,6 +65,17 @@ def usage_facts(raw: str | dict | None) -> dict:
         "billing_mode": path.get("billing_mode") if isinstance(path.get("billing_mode"), str) else "unknown",
         "vendor": path.get("vendor") if isinstance(path.get("vendor"), str) else None,
     }
+
+
+def earlier_usage_facts(raw: str | dict | None) -> dict | None:
+    """What a turn used on its first account before it moved to the fallback one, with its
+    ``model``; None for every other turn."""
+    try:
+        usage = json.loads(raw) if isinstance(raw, str) else raw
+    except (ValueError, TypeError):
+        return None
+    before = earlier_part(usage)
+    return None if before is None else {"model": before.get("ref"), **usage_facts(before)}
 
 
 def usage_totals(facts: list[dict]) -> dict:

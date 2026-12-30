@@ -6,6 +6,7 @@ cards WAITING on releases. Deliveries are the real outbox rows.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import uuid
 from datetime import datetime, timezone
@@ -16,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg", "one_connection_at_a_time")]
+CARD_NUMBERS = itertools.count(900001)
 
 
 @pytest.fixture
@@ -69,7 +71,8 @@ def chain(private_app_pg):
                            activity=lambda ref, kind, meta: activity.append((ref, kind, meta)),
                            block=lambda ref, reason: blocked.append((ref, reason)),
                            protected=lambda bot: bot in protected)
-    short = f"TASK-{900000 + int(tag[:4], 16)}"
+    # Never reused: the tests share a database, and one leaves notices pending on its card.
+    short = f"TASK-{next(CARD_NUMBERS)}"
 
     def card(**over):
         row = {"id": f"cuid-{tag}", "shortId": short, "title": "Sample card", "status": "IN_PROGRESS",

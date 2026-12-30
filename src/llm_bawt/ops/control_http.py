@@ -34,9 +34,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response
 import uvicorn
 
-from .control_protocol import (BOT_KEY_PATH, CANCEL_PATH, CONTROL_PORT, EXECUTORS_PATH, MAX_BODY_BYTES, PREPARE_PATH,
-                               PROTOCOL_FIELD, PROTOCOL_VERSION, REQUEST_PATH, SERVER_BUDGET_SECONDS, control_token,
-                               refusal_status, token_matches)
+from .control_protocol import (AWAY_NETWORK_PATH, BOT_KEY_PATH, CANCEL_PATH, CONTROL_PORT, EXECUTORS_PATH,
+                               MAX_BODY_BYTES, PREPARE_PATH, PROTOCOL_FIELD, PROTOCOL_VERSION, REQUEST_PATH,
+                               SERVER_BUDGET_SECONDS, control_token, refusal_status, token_matches)
 from .health_http import _HealthProtocol
 from .schema_revision import OpsSchemaStale, require_ops_schema
 from .service import OpsDispatchError
@@ -51,7 +51,7 @@ READ_TIMEOUT_SECONDS = 5.0
 RETRY_AFTER_SECONDS = 2
 CONNECTION_LIMIT = 32
 ROUTES = {PREPARE_PATH: "POST", REQUEST_PATH: "POST", CANCEL_PATH: "POST", EXECUTORS_PATH: "GET",
-          BOT_KEY_PATH: "GET"}
+          BOT_KEY_PATH: "GET", AWAY_NETWORK_PATH: "GET"}
 
 
 def control_concurrency() -> int:
@@ -112,6 +112,10 @@ def create_control_app(control: "OpsControlServer") -> FastAPI:
     @app.get(BOT_KEY_PATH)
     async def bot_key():
         return await control.run_bounded(lambda: {"bot_key": control.service().bot_public_key()})
+
+    @app.get(AWAY_NETWORK_PATH)
+    async def away_network():
+        return await control.run_bounded(lambda: {"away_network": control.service().away_network()})
 
     @app.post(REQUEST_PATH)
     async def request_invocation(request: Request):

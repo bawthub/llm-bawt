@@ -260,8 +260,8 @@ def test_now_line_falls_back_to_utc():
 
 
 class _QueueConn:
-    def __init__(self, row):
-        self.row = row
+    def __init__(self, rows):
+        self.rows = rows
 
     def __enter__(self):
         return self
@@ -270,20 +270,32 @@ class _QueueConn:
         return False
 
     def execute(self, *_args, **_kwargs):
-        return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: self.row))
+        return SimpleNamespace(mappings=lambda: SimpleNamespace(all=lambda: self.rows))
 
 
 def test_user_queue_line_counts_waiting_user_messages():
     """TASK-3257: a bot on a delivery turn sees the user is waiting."""
     from datetime import datetime, timedelta, timezone
 
-    oldest = datetime.now(timezone.utc) - timedelta(seconds=90)
-    engine = SimpleNamespace(connect=lambda: _QueueConn({"n": 2, "oldest": oldest}))
-    line = acn.user_queue_line(engine, "coder-a")
-    assert line.startswith("[User messages queued for you: 2, oldest ")
-    assert "s." in line and line.endswith("]\n")
+    now = datetime.now(timezone.utc)
 
-    empty = SimpleNamespace(connect=lambda: _QueueConn({"n": 0, "oldest": None}))
+    def row(message, seconds, author="operator", private=None):
+        return {"message": message, "created_at": now - timedelta(seconds=seconds),
+                "author_entity_id": author, "private": private, "session_id": None}
+
+    rows = [row("first\n thing", 90), row("a secret", 60, private="yes"), row("not theirs", 50, author="visitor"),
+            row("x" * 900, 40), row("third", 30), row("fourth", 20)]
+    engine = SimpleNamespace(connect=lambda: _QueueConn(rows))
+    line = acn.user_queue_line(engine, "coder-a")
+    assert line.startswith("[User messages queued for you: 6, oldest ")
+    assert "s." in line and line.endswith("]\n") and "first" not in line
+
+    # TASK-4807: the turn's own user is quoted, up to three messages.
+    said = acn.user_queue_line(engine, "coder-a", "operator").splitlines()[1:]
+    assert [item.partition("ago: ")[2][:11] for item in said] == ["first thing", "x" * 11, "third"]
+    assert len(said[1]) < 560
+
+    empty = SimpleNamespace(connect=lambda: _QueueConn([]))
     assert acn.user_queue_line(empty, "coder-a") == ""
 
     def broken():

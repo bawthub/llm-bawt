@@ -35,7 +35,7 @@ from .runtime_source import (bind_runtime_source,
                              MIGRATIONS, dirty_migrations, reconciler_migration_lag, selected_runtime_spec)
 from .validation import canonical_json
 from . import sequence
-from . import host_key
+from . import away_network, host_key
 from .self_target import (SELF_IDENTITY_UNKNOWN, SELF_TARGET_UNVERIFIABLE, ContainerIdentity, SelfTargetError,
                           is_full_container_id, self_target as classify_self_target)
 from .worker_launch import ABANDONED, ContainerLauncher, Liveness, RecoveryRefused, container_worker_name
@@ -140,6 +140,10 @@ class Executor(ABC):
         the spec names. The GPU voice guard fails closed unless an executor
         can read them (TASK-1171)."""
         raise ExecutorError(f"{self.kind()} executor cannot inspect a target's Compose identity")
+
+    def away_network(self) -> dict:
+        """The remote-access container (:mod:`.away_network`); read-only."""
+        raise ExecutorError(f"{self.kind()} executor cannot read remote access")
 
     def live_calls(self, services) -> int:
         """Calls live now through these web app services (:mod:`.call_guard`).
@@ -507,6 +511,12 @@ class DockerExecutor(Executor):
         except Exception as exc:
             raise ExecutorError(f"cannot inspect target container {name!r}: {exc}") from exc
         return labels.get("com.docker.compose.project"), labels.get("com.docker.compose.service")
+
+    def away_network(self):
+        try:
+            return away_network.read(self.client, self._own_identity().project)
+        except Exception as exc:
+            raise ExecutorError(f"cannot read remote access: {type(exc).__name__}") from exc
 
     def available(self):
         return self.readiness() is None

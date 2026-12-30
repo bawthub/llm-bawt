@@ -27,7 +27,7 @@ def _dispatcher(subscriber):
 
 
 def _record(status):
-    return SimpleNamespace(id="delivery-abc", status=status,
+    return SimpleNamespace(id="delivery-abc", status=status, message_kind="MESSAGE",
                            author_entity_type="bot", metadata={})
 
 

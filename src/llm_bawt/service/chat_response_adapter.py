@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 import uuid
 from contextlib import aclosing
@@ -23,13 +24,20 @@ from .schemas import (
     ChatCompletionChoice, ChatCompletionRequest, ChatCompletionResponse,
     ChatMessage,
 )
+from ..narrator.events import Event, TextDelta, TurnEnded
+from ..narrator.steps import Step, current, follow
+from ..narrator.steps import lines as step_lines
 from ..statuses import DELIVERY_REPLY_PENDING
+from .calls.narration import start_narration
 
 REPLY_TIMEOUT_SECONDS = 300.0
 # TASK-1418: how long a public stream may hold its headers waiting for the
 # first real frame, so a failure before it can still set the HTTP status.
 # Bounded well under gateway timeouts; after it, headers go out as before.
 PRE_HEADER_SECONDS = 5.0
+
+NARRATION = {"object": "service.narration"}
+log = logging.getLogger(__name__)
 
 
 def _model(request: ChatCompletionRequest) -> str:
@@ -338,23 +346,60 @@ async def completion_stream(
                         # TASK-2612: a fresh turn's text is released live so the
                         # call speaks each block instead of the whole reply at end.
                         live: list[str] = []
-                        steps: list[str] = []
+                        steps: dict[str, Step] = {}
+                        doing: dict | None = None  # what of them is not sent yet
                         arrived = asyncio.Event()
+                        over = False  # Narrator knows the reply is complete
+
+                        told: list[dict] = []  # from Narrator, not yet sent
+
+                        def _tell(line: str, chars: int) -> None:
+                            # `told`: how much of the reply needs no more telling.
+                            told.append({"told": chars} | ({"say": line} if line else {}))
+                            arrived.set()
+
+                        def _told_frames() -> list[str]:
+                            facts, told[:] = list(told), []
+                            return [frame for fact in facts for frame in _openai_frames(
+                                _data(fact | NARRATION), fact | NARRATION, extensions)]
+
+                        async def _narrate() -> None:
+                            try:
+                                await narration.run()
+                            except Exception:  # the caller speaks the reply from here
+                                log.exception("Narrator stopped")
+                                told.append({"on": False})
+                                arrived.set()
+
+                        narration = (await start_narration(service, request, _tell)
+                                     if request.own_narrator else None)
 
                         def _on_text(text: str) -> None:
                             live.append(text)
+                            if narration is not None:
+                                narration.feed(TextDelta(text))
                             arrived.set()
 
-                        def _on_step(doing: str) -> None:
-                            steps[:] = [doing]  # only what it does now
-                            arrived.set()
+                        def _on_step(event: Event) -> None:
+                            nonlocal doing
+                            if narration is not None:
+                                narration.feed(event)
+                            if request.narrated and follow(steps, event, time.time()):
+                                doing = {"object": "service.step", "doing": current(steps.values()),
+                                         "steps": step_lines(steps.values(), time.time())}
+                                arrived.set()
 
                         observer = asyncio.create_task(observe_voice_step(
                             service, request, payload, reader, deadline=deadline,
-                            on_text=_on_text, on_step=_on_step if request.narrated else None,
+                            on_text=_on_text, on_step=_on_step if request.narrated or narration is not None else None,
                         ))
+                        telling = asyncio.create_task(_narrate()) if narration is not None else None
                         try:
+                            if telling is not None:
+                                told.insert(0, {"on": True})
                             while True:
+                                for frame in _told_frames():
+                                    yield frame
                                 if live:
                                     text, live[:] = "".join(live), []
                                     first = live_id is None
@@ -363,17 +408,28 @@ async def completion_stream(
                                         live_created = int(time.time())
                                     yield _live_frame(request, live_id, live_created, text,
                                                       first=first)
-                                if steps:
-                                    doing = {"object": "service.step", "doing": steps.pop()}
-                                    for frame in _openai_frames(_data(doing), doing, extensions):
+                                if doing:
+                                    now, doing = doing, None
+                                    for frame in _openai_frames(_data(now), now, extensions):
                                         yield frame
                                 if observer.done():
-                                    break
+                                    if telling is None or (telling.done() and not told):
+                                        break
+                                    if not over and not telling.done():
+                                        over = True
+                                        reply = observer.result()
+                                        if reply is STEER_QUIET or (reply is None and not live_id):
+                                            break  # another message speaks from here, or nothing came
+                                        if reply is not None and reply.text:
+                                            narration.feed(TextDelta(reply.text))
+                                        narration.feed(TurnEnded())
+                                if told:
+                                    continue
                                 arrived.clear()
                                 waiter = asyncio.ensure_future(arrived.wait())
                                 try:
                                     done, _ = await asyncio.wait(
-                                        {observer, waiter}, timeout=15.0,
+                                        {waiter, telling if observer.done() else observer}, timeout=15.0,
                                         return_when=asyncio.FIRST_COMPLETED,
                                     )
                                 finally:
@@ -384,9 +440,10 @@ async def completion_stream(
                                     yield ": waiting for voice reply\n\n"
                             reply = await observer
                         finally:
-                            if not observer.done():
-                                observer.cancel()
-                                await asyncio.gather(observer, return_exceptions=True)
+                            left = [task for task in (observer, telling) if task is not None and not task.done()]
+                            for task in left:
+                                task.cancel()
+                            await asyncio.gather(*left, return_exceptions=True)
                     if reply is STEER_QUIET and not live_id:
                         # Steered into a running turn and superseded or still
                         # running: not a failure, so the call stays quiet.

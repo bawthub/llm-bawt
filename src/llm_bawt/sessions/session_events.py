@@ -104,12 +104,11 @@ def publish_dream(bot_id: str, user_id: str, dream: dict[str, Any]) -> None:
     })
 
 
-def publish_topic_report(bot_id: str, user_id: str, report: dict[str, Any],
-                         message: dict[str, Any] | None = None) -> None:
-    """A topic report changed (TASK-4073). Carries the whole view, and its chat message when it has one."""
+def publish_topic_report(bot_id: str, user_id: str, report: dict[str, Any]) -> None:
+    """A topic report changed (TASK-4073). Carries the whole view; its message comes with the bot's turn."""
     publish_ui_event(bot_id, user_id, {
         "_type": "topic_report", "bot_id": bot_id, "user_id": user_id, "report": report,
-        "message": message, "ts": time.time(),
+        "ts": time.time(),
     })
 
 

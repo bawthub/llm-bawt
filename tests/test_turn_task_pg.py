@@ -302,10 +302,14 @@ def test_quota_fleet_totals_match_whether_or_not_the_window_was_already_read(rig
             (5, {"total_cost_usd": 4, "access_path": path}),
             (6, {"total_cost_usd": 1000, "access_path": path})]
     # A second subscription's work has its own weekly limit; an unnamed account can't be told.
-    others = [("m@anthropic-oauth-2", 300), (None, 200)]
+    others = [("m@anthropic-oauth-2", {"total_cost_usd": 300, "access_path": path}),
+              (None, {"total_cost_usd": 200, "access_path": path}),
+              # Ran out here and finished on the second one: only the first part counts.
+              ("m@anthropic-oauth-2", {"total_cost_usd": 100, "access_path": path, "route_switch": {
+                  "from": {"ref": "m@anthropic-oauth", "access_path": path, "total_cost_usd": 0.5,
+                           "turn_request_totals": {"requests": 1}}, "to": {"ref": "m@anthropic-oauth-2"}}})]
     for day, usage, model in [*((day, usage, "m@anthropic-oauth") for day, usage in rows),
-                              *((2, {"total_cost_usd": cost, "access_path": path}, model)
-                                for model, cost in others)]:
+                              *((2, usage, model) for model, usage in others)]:
         turn = _turn(rig.engine, bot, ended=True)
         with rig.engine.begin() as conn:
             conn.execute(sa_text("UPDATE turn_logs SET created_at=:at, model=:model, token_usage_json=:usage "
@@ -313,7 +317,7 @@ def test_quota_fleet_totals_match_whether_or_not_the_window_was_already_read(rig
                          {"at": week + timedelta(days=day), "id": turn, "model": model,
                           "usage": json.dumps(usage) if usage else "not json"})
     quota = {"start": week, "end": week + timedelta(days=6), "access_path": "anthropic-oauth"}
-    expected = {"fleet": {"turns": 4, "priced_turns": 3, "cost_usd": "7.5"}, "truncated": False}
+    expected = {"fleet": {"turns": 5, "priced_turns": 4, "cost_usd": "8.0"}, "truncated": False}
     with rig.engine.connect() as conn:
         assert read_quota_fleet(conn, **quota) == expected
         # Overlapping the start, inside, overlapping the end, and not at all.
@@ -330,7 +334,8 @@ def test_a_turns_usage_summary_follows_its_record_and_an_unfilled_turn_reads_the
     at = datetime(2031, 3, 5, tzinfo=timezone.utc)
     fields = {"access_path": {"billing_mode": "api", "vendor": "acme"}, "total_cost_usd": 0.1, "output_tokens": 7,
               "turn_request_totals": {"input_tokens": 9, "cache_read_tokens": 4, "cache_creation_tokens": 2},
-              "cost_source": "catalog_pricing", "usage_status": "final"}
+              "cost_source": "catalog_pricing", "usage_status": "final",
+              "route_switch": {"from": {"ref": "m@acme", "turn_request_totals": {"requests": 2}}, "to": {}}}
     summary = sa_text("SELECT usage_summary FROM turn_logs WHERE id=:id")
     window = {"links": [], "start": at, "end": at + timedelta(days=1)}
     with rig.engine.begin() as conn:
@@ -344,6 +349,7 @@ def test_a_turns_usage_summary_follows_its_record_and_an_unfilled_turn_reads_the
             filled = read_retro_turns(conn, **window)["turns"]
             conn.execute(sa_text("UPDATE turn_logs SET usage_summary=NULL WHERE id=:id"), {"id": turn})
             assert [t["id"] for t in filled] == [turn]
+            assert (filled[0]["earlier"] or {}).get("model_requests") == (2 if kept is fields else None)
             assert read_retro_turns(conn, **window)["turns"] == filled
 
 

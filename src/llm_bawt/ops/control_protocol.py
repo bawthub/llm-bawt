@@ -23,6 +23,8 @@ REQUEST_PATH = "/v1/ops/request"
 EXECUTORS_PATH = "/v1/ops/executors"
 #: TASK-2430: the bot public key for Settings > Host access (read-only).
 BOT_KEY_PATH = "/v1/ops/bot-key"
+#: TASK-4777: the remote-access container for Settings > Phone app (read-only).
+AWAY_NETWORK_PATH = "/v1/ops/away-network"
 #: The submitting bot stops its own running job.
 CANCEL_PATH = "/v1/ops/cancel"
 #: How long the server lets one request's work run before answering 504.

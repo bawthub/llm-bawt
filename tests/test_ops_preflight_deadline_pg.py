@@ -220,6 +220,24 @@ def test_a_cancel_that_commits_first_makes_the_claim_lose(rig):
     assert rig.store.get_job(claimed).state == JOB_DISPATCHING
 
 
+def test_a_cancel_drops_the_result_callback_unless_it_was_sent(rig):
+    """TASK-4820: the canceller isn't woken for its own cancel; every other job reports."""
+    queued, claimed, delivered = (rig.job(rig.operation()) for _ in range(3))
+    with rig.store.engine.begin() as conn:
+        conn.execute(text("UPDATE ops_jobs SET receipt_callback_json = '{}' WHERE id = ANY(:ids)"),
+                     {"ids": [queued, claimed, delivered]})
+        conn.execute(text("UPDATE ops_jobs SET state = :s WHERE id = :id"), {"s": JOB_DISPATCHING, "id": claimed})
+        conn.execute(text("UPDATE ops_jobs SET receipt_callback_delivery_id = 'd1' WHERE id = :id"),
+                     {"id": delivered})
+    callback = lambda job_id: rig.store.get_job(job_id).receipt_callback_json  # noqa: E731
+
+    assert rig.store.cancel_undispatched(queued, error_text="x") and callback(queued) is None
+    assert not rig.store.cancel_undispatched(claimed, error_text="x") and callback(claimed) == "{}"
+    rig.store.drop_receipt_callback(claimed)
+    rig.store.drop_receipt_callback(delivered)
+    assert callback(claimed) is None and callback(delivered) == "{}"
+
+
 def test_failed_job_completes_the_approval_continuation(rig):
     job_id = rig.job(rig.operation())
     row = SimpleNamespace(request_kind=KIND_MCP, tool_name=OPS_RUN_TOOL,

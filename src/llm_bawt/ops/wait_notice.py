@@ -26,8 +26,9 @@ from ..prompts.text import prompt_text
 
 logger = logging.getLogger(__name__)
 
-NOTICE_AFTER_SECONDS = 300
-
+#: Ordinary waits clear by themselves well inside this; a shorter threshold
+#: woke two bots per wait with nothing to do (TASK-4820).
+NOTICE_AFTER_SECONDS = 1800
 
 
 class WaitNoticeSender:

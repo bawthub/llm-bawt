@@ -33,7 +33,8 @@ def delivery_row(delivery_id, metadata):
     return dict(id=delivery_id, sender_bot_id="scheduler:owner-hash", target_bot_id="test",
                 author_entity_type="user", author_entity_id="owner", message="Private prompt",
                 user_message_id="message-" + delivery_id, turn_id="turn-" + delivery_id,
-                metadata_json=metadata, status="QUEUED", attempt_count=0, max_attempts=5,
+                metadata_json=metadata, status="QUEUED",
+                payload_json={"messages": [{"role": "user", "content": "Private prompt"}]}, attempt_count=0, max_attempts=5,
                 created_at=now, updated_at=now, available_at=now)
 
 
@@ -42,7 +43,7 @@ def delivery_api(engine, monkeypatch):
     metadata = MetaData()
     table = Table("inter_bot_deliveries", metadata,
                   Column("ordinal", String, primary_key=True),
-                  *(Column(key, JSON if key == "metadata_json" else
+                  *(Column(key, JSON if key.endswith("_json") else
                            DateTime if key.endswith("_at") else String)
                     for key in delivery_row("", {})))
     metadata.create_all(engine)
@@ -53,6 +54,11 @@ def delivery_api(engine, monkeypatch):
                 "schedule_id": "private-job", "occurrence_id": "private-run",
                 "scheduled_for": "2026-09-15T00:00:00Z"}}), ordinal="2"),
             dict(delivery_row("malformed-private", {"prompt_schedule": {}}), ordinal="3"),
+            dict(delivery_row("wake-up", {"prompt_schedule": {
+                "schedule_id": "job", "occurrence_id": "run", "owner_user_id": "owner"}}), ordinal="4"),
+            dict(delivery_row("reminder", {"prompt_schedule": {
+                "schedule_id": "job", "occurrence_id": "run", "owner_user_id": "owner",
+                "for_user": True}}), ordinal="5"),
         ])
     store = InterBotDeliveryStore.__new__(InterBotDeliveryStore)
     store.engine = engine
@@ -92,7 +98,7 @@ def test_generic_delivery_list_filters_before_limit(delivery_api):
     assert response.status_code == 200
     assert response.json()["total"] == 1
     assert [row["delivery_id"] for row in response.json()["deliveries"]] == ["ordinary"]
-    assert len(store.list(limit=10)) == 3
+    assert len(store.list(limit=10)) == 5
     assert client.get("/v1/inter-bot-deliveries/ordinary").status_code == 200
 
 
@@ -103,6 +109,18 @@ def test_ordinary_delivery_cancel_remains_available(delivery_api):
     assert client.post("/v1/inter-bot-deliveries/ordinary/cancel").status_code == 200
     store.cancel.assert_called_once_with("ordinary")
     dispatcher._emit.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("delivery_id", "user", "cancels"), [
+    ("wake-up", "owner", True), ("wake-up", "someone-else", False), ("reminder", "owner", False)])
+def test_the_owner_cancels_a_wake_up_shown_waiting_in_the_chat(delivery_api, delivery_id, user, cancels):
+    """TASK-4824: every message drawn in the queue has a working Cancel."""
+    from dataclasses import replace
+    client, store, _ = delivery_api
+    store.cancel.return_value = replace(store.get(delivery_id), status="CANCELLED")
+    response = client.post(f"/v1/inter-bot-deliveries/{delivery_id}/cancel?user_id={user}")
+    assert response.status_code == (200 if cancels else 404)
+    assert store.cancel.called is cancels
 
 
 def test_mcp_cancel_cannot_bypass_generic_route(delivery_api, monkeypatch):

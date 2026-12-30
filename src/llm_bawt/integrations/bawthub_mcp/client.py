@@ -63,6 +63,7 @@ TOOL_TIMEOUT_SECONDS = {
     "web_browse": 130.0,  # 110 s: the user's own browser may wait for its screen
     "computer_use": 60.0,  # 4 s for a computer to take it, 45 s to finish
     "context_recall": 40.0,  # 30 s
+    "topic_report": 150.0,  # 120 s: every source is searched more than once
     "dreams": 165.0,  # 150 s: several calls to the bot's own model
     "monitors_test": 45.0,  # 35 s
     "provider_key": 60.0,  # 50 s: the provider checks the key

@@ -201,6 +201,26 @@ def test_xai_manual_anchor_recounts_charges_from_provider_mode(rig, monkeypatch)
         assert adapter.balance_mode == "anchor"
 
 
+def test_a_turn_that_moved_to_its_fallback_charges_each_account_once(rig):
+    path = {**API_PATH, "key": "openrouter-chat", "vendor": "openrouter"}
+    usage = _usage(0.2) | {"route_switch": {
+        "at_ms": 1,
+        "from": {"ref": "m1@openrouter-chat", "access_path": path, "total_cost_usd": 0.4,
+                 "turn_request_totals": {"requests": 1}},
+        "to": {"ref": "m2@anthropic-api", "access_path": API_PATH, "turn_request_totals": {"requests": 1}}}}
+    rig[1].set_anchor(PROVIDER, Decimal("5"))
+
+    turn = _turn(rig, usage)
+    _finish(rig, turn, usage)
+
+    assert tuple(_ledger(rig, turn)) == (PROVIDER, "anthropic-api", Decimal("0.2"))
+    assert tuple(_ledger(rig, f"{turn}#earlier")) == ("openrouter", "openrouter-chat", Decimal("0.4"))
+    assert _counter(rig) == (Decimal("0.2"), 0)
+    with rig[0].engine.connect() as conn:
+        assert conn.execute(text("SELECT model FROM turn_logs WHERE id=:t"),
+                            {"t": turn}).scalar_one() == "m2@anthropic-api"
+
+
 def test_open_turn_usage_is_not_charged_until_the_turn_ends(rig):
     rig[1].set_anchor(PROVIDER, Decimal("100"))
     turn = _open_turn(rig)

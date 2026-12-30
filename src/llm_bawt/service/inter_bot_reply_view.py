@@ -6,6 +6,7 @@ sender history or treat an accepted steer as an attributable answer.
 from __future__ import annotations
 
 from typing import Any
+from ..message_authorship import BAWTHUB_AUTHOR_ID
 from ..statuses import TURN_SUCCEEDED
 
 
@@ -91,8 +92,8 @@ def inter_bot_reply_view(record: Any, *, sender_bot_id: str, user_id: str,
     incoming = memory_client.get_message_by_id(record.user_message_id)
     if (not message or message.get("id") != message_id
             or message.get("role") != "assistant"
-            or message.get("author_entity_type") != "bot"
-            or message.get("author_entity_id") != record.target_bot_id
+            or (message.get("author_entity_type"), message.get("author_entity_id"))
+            not in (("bot", record.target_bot_id), ("system", BAWTHUB_AUTHOR_ID))
             or not isinstance(message.get("content"), str)
             or not message.get("session_id")
             or not incoming or incoming.get("id") != record.user_message_id

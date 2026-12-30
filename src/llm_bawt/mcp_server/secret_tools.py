@@ -15,7 +15,8 @@ only the name and reads the value in a script with ``bawt-secret <name>``.
 
 With ``provider`` (TASK-4695) the form is for a provider's API key instead: an
 admin's Save there connects it, as in Settings > Models, and nothing is stored
-for the bot.
+for the bot. With ``email`` (TASK-4795) it is for a mailbox's password: the bot
+gives the address and servers, and Save signs in with them before connecting it.
 """
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..bawthub_auth.secret_store import BOT_PREFIX, BawtHubAuthSecretStore, valid_bot_secret_name
 from ..bot_access import BotAccessError
+from ..providers.base import STATUS_CONNECTED
 from ..utils.config import Config
 from ..utils.db import get_shared_engine
 from .bot_access_identity import trusted_caller
@@ -38,8 +40,19 @@ from .tool_access import Access
 ExpiryChoice = Literal["1h", "1d", "7d", "30d", "never"]
 
 
+class EmailForm(BaseModel):
+    """The mailbox the form connects; shown to the person, who adds only the password."""
+    address: str
+    imap_url: str
+    smtp_url: str
+    username: str = ""
+    # The mailbox bots use now, and when its password was connected (unset for a Google sign-in).
+    replaces: str | None = None
+    replaces_since: str | None = None
+
+
 class SecretRequestResult(BaseModel):
-    status: Literal["requested", "invalid_name", "invalid_provider", "unauthorized", "unavailable"]
+    status: Literal["requested", "invalid_name", "invalid_provider", "invalid_email", "unauthorized", "unavailable"]
     name: str
     already_stored: bool = False
     expires_at: str | None = None
@@ -52,6 +65,30 @@ class SecretRequestResult(BaseModel):
     # The key the form replaces, so it can say which and notice when that one is gone.
     replaces_last4: str | None = None
     replaces_since: str | None = None
+    email: EmailForm | None = None
+
+
+def _email_form(address: str, imap_url: str, smtp_url: str, username: str) -> EmailForm:
+    """What the form connects and what it replaces, or ``EmailError``."""
+    from ..integrations import email_account
+    from ..integrations.connections import IntegrationStore
+    from ..integrations.credential_integrations import CredentialIntegrations
+
+    form = EmailForm(**email_account.requested_settings(address, imap_url, smtp_url, username))
+    store = IntegrationStore(Config())
+    if not store.available:
+        raise email_account.EmailError("unavailable", "the settings database can't be reached")
+    saved = CredentialIntegrations(None, store=store).descriptor(email_account.INTEGRATION_ID)
+    if saved["managed_elsewhere"]:
+        raise email_account.EmailError("managed_elsewhere", "the saved mailbox was set up another way")
+    if saved["configured"]:
+        form.replaces = saved["connection"]["meta"].get("address")
+        form.replaces_since = saved["connection"]["connected_at"]
+    else:
+        google = store.load(email_account.GMAIL_INTEGRATION_ID)
+        if google is not None and google.status == STATUS_CONNECTED:
+            form.replaces = google.account
+    return form
 
 
 def _provider_form(provider: str, key_name: str) -> dict[str, str | None]:
@@ -95,13 +132,14 @@ def _stored(name: str) -> tuple[bool, str | None] | None:
         "Ask the user for a password/API key via a form in their chat; the value goes to the "
         "encrypted store, never to you or the chat. End your turn and wait for their saved "
         "message, then read it in a command: X=$(bawt-secret NAME). Never print it or ask "
-        "for it in chat. expires preselects the expiry. provider + key_name: saving "
-        "connects it in Settings > Models instead."
+        "for it in chat. provider + key_name: saving connects a model or search key "
+        "instead. email: connects that mailbox."
     ),
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
 )
 async def secret_request(name: str, purpose: str, expires: ExpiryChoice = "never", provider: str = "",
-                         key_name: str = "") -> SecretRequestResult:
+                         key_name: str = "", email: str = "", imap_url: str = "", smtp_url: str = "",
+                         username: str = "") -> SecretRequestResult:
     """Ask the user for a password/API key via a form in chat.
 
     The value goes to the encrypted store, never to you or the chat. End your
@@ -111,6 +149,9 @@ async def secret_request(name: str, purpose: str, expires: ExpiryChoice = "never
     lets the user replace it. purpose: one line shown on the form.
     provider: e.g. anthropic. key_name: the key's name there, e.g. Account 1;
     a name in use replaces that key, and the form says so.
+    email: the address to connect. imap_url (imaps://host:993) and smtp_url
+    (smtps://host:465 or smtp://host:587): only for a provider BawtHub doesn't
+    know. username: only when it isn't the address.
     """
     try:
         caller = trusted_caller()
@@ -122,6 +163,17 @@ async def secret_request(name: str, purpose: str, expires: ExpiryChoice = "never
         return SecretRequestResult(
             status="invalid_name", name=name,
             next_step="Use 1-63 lowercase letters, digits, '_', '.' or '-', starting with a letter or digit.")
+    if email:
+        from ..integrations.email_account import EmailError
+
+        try:
+            mailbox = await asyncio.to_thread(_email_form, email, imap_url, smtp_url, username)
+        except EmailError as error:
+            return SecretRequestResult(status="invalid_email", name=name, next_step=str(error))
+        return SecretRequestResult(
+            status="requested", name=name, email=mailbox,
+            next_step="The form is in chat. Only an admin can enter the password. End your turn and wait; "
+                      "once it's connected, check it with email_search(limit=1).")
     if provider:
         from ..providers.key_changes import KeyChangeError
 

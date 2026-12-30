@@ -285,13 +285,14 @@ async def ops_job_status(
     access=Access.NOT_HISTORY,
     description=(
         "Cancel a test-run job you submitted: queued ends now; running stops and frees its "
-        "capacity; its receipt still arrives."
+        "capacity. No receipt follows."
     ),
 )
 async def ops_job_cancel(job_id: str, reason: str | None = None) -> dict:
     """Cancel your own test-run job (TASK-2905): a queued one ends at once; a
-    running one stops, its containers and test capacity are freed, and its
-    receipt arrives as usual. Only the bot that submitted it may cancel.
+    running one stops and its containers and test capacity are freed. No
+    receipt message follows; ops_job_status shows the end state. Only the bot
+    that submitted it may cancel.
     ``job_id`` may be a unique prefix of at least 6 characters."""
     job_id = (job_id or "").strip()
     if not job_id:

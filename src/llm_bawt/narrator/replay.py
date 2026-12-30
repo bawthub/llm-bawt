@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from .core import HEARD, HEARD_WAIT_SEC, PROGRESS, QUIET, SPEECH_CPS, Ask, Narrator
+from .core import PROGRESS, QUIET, SPEECH_CPS, Ask, Narrator
 from .events import Event
 
 TICK_SEC = 0.1
@@ -60,8 +60,6 @@ def _timed(stream: Stream, ask: Ask) -> tuple[float, str]:
     if ask.kind == PROGRESS:  # said only once it is known to be new, so whole
         first = None
     first = first if first is not None else time.perf_counter() - began
-    if ask.kind == HEARD and first > HEARD_WAIT_SEC:  # a live call stops waiting too
-        return HEARD_WAIT_SEC, ""
     return first, text.strip()
 
 
@@ -88,13 +86,14 @@ def replay(events: list[tuple[float, Event]], stream: Stream, narrator: Narrator
         prompt = ask.messages[-1]["content"]
         try:
             latency, answer = _timed(stream, ask)
+            if (text := narrator.words(answer)) is None:
+                raise ValueError("no words for a part of the reply")
         except Exception as error:  # noqa: BLE001 - one failed line never ends a replay
             narrator.failed(now)
             out.lines.append(Line(ask.kind, now, now, now, now, str(error)[:200], "failed", prompt))
             now += TICK_SEC
             continue
         first = now + latency
-        text = narrator.words(answer)
         catch_up(first)
         starts = max(first, narrator.free_at)
         if text == QUIET:
