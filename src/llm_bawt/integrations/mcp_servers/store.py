@@ -87,6 +87,14 @@ def _row(r) -> McpServer:
                      getattr(r, "updated_by", None))
 
 
+def _add_grants(conn, slug: str, grants: Iterable[Grant], actor: str | None) -> None:
+    for g in grants:
+        conn.execute(text("""
+            INSERT INTO mcp_server_grants (server_slug, scope_type, scope_id, updated_by)
+            VALUES (:s, :t, :i, :a) ON CONFLICT DO NOTHING"""),
+            {"s": slug, "t": g.scope_type, "i": g.scope_id, "a": actor})
+
+
 class McpServerStore:
     def __init__(self, engine) -> None:
         self.engine = engine
@@ -106,7 +114,8 @@ class McpServerStore:
             r = conn.execute(text("SELECT * FROM mcp_servers WHERE slug = :s"), {"s": slug}).first()
         return _row(r) if r else None
 
-    def create(self, server: McpServer, actor: str | None) -> None:
+    def create(self, server: McpServer, actor: str | None, grants: Iterable[Grant] = ()) -> None:
+        """Add a server and who may use it, or neither."""
         with self._conn() as conn:
             inserted = conn.execute(text("""
                 INSERT INTO mcp_servers (slug, name, url, transport, auth_kind, enabled, generation, updated_by)
@@ -115,8 +124,9 @@ class McpServerStore:
                 {"slug": server.slug, "name": server.name, "url": server.url, "transport": server.transport,
                  "auth_kind": server.auth_kind, "enabled": server.enabled, "generation": server.generation,
                  "actor": actor}).rowcount
-        if inserted != 1:
-            raise McpServerError("slug_taken")
+            if inserted != 1:
+                raise McpServerError("slug_taken")
+            _add_grants(conn, server.slug, grants, actor)
 
     def update(self, slug: str, *, name: str | None, enabled: bool | None, actor: str | None) -> bool:
         with self._conn() as conn:
@@ -142,11 +152,7 @@ class McpServerStore:
             if conn.execute(text("SELECT 1 FROM mcp_servers WHERE slug = :s FOR UPDATE"), {"s": slug}).first() is None:
                 raise McpServerError("not_found")
             conn.execute(text("DELETE FROM mcp_server_grants WHERE server_slug = :s"), {"s": slug})
-            for g in grants:
-                conn.execute(text("""
-                    INSERT INTO mcp_server_grants (server_slug, scope_type, scope_id, updated_by)
-                    VALUES (:s, :t, :i, :a) ON CONFLICT DO NOTHING"""),
-                    {"s": slug, "t": g.scope_type, "i": g.scope_id, "a": actor})
+            _add_grants(conn, slug, grants, actor)
 
     def servers_for(self, bot_slug: str, tags: Iterable[str]) -> list[McpServer]:
         """Enabled servers granted to this bot directly or through one of its tags."""

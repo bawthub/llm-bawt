@@ -95,7 +95,8 @@ def _grants(grants: list[dict]) -> list[Grant]:
         if not isinstance(g, dict):
             raise McpServerError("invalid_field")
         scope_type, scope_id = g.get("scope_type"), g.get("scope_id")
-        if scope_type not in GRANT_SCOPES or not isinstance(scope_id, str) or not 0 < len(scope_id) <= 100:
+        if scope_type not in GRANT_SCOPES or not isinstance(scope_id, str) or not 0 < len(scope_id) <= 100 \
+                or not scope_id.isprintable():
             raise McpServerError("invalid_field")
         parsed.append(Grant(scope_type, scope_id))
     return parsed
@@ -150,9 +151,7 @@ class McpServers:
                 raise McpServerError("slug_taken")
             # Stale secrets from an earlier server with this slug must never attach to the new one.
             self.oauth.disconnect(slug)
-            self.store.create(server, actor)
-            if parsed:
-                self.store.set_grants(slug, parsed, actor)
+            self.store.create(server, actor, parsed)
             if token:
                 self._write_bearer(server, token)
         return self.describe(server)
