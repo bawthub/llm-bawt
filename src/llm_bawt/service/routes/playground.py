@@ -269,11 +269,14 @@ def set_state(
 def approve(
     artifact_id: str,
     revision: int = Body(..., embed=True, ge=1),
+    approved_by: str | None = Body(None, embed=True, min_length=1, max_length=64),
+    correct: bool = Body(False, embed=True),
     user: str | None = Query(None),
 ):
-    """Record the user's approval of one revision; approving it again is a no-op."""
+    """Record the approval of one revision, by ``user`` or a bot's slug; approving it again is a no-op."""
     try:
-        row = _playground().store.approve(artifact_id, _resolve_user(user), revision)
+        row = _playground().store.approve(artifact_id, _resolve_user(user), revision,
+                                          by=approved_by, correct=correct)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if row is None:

@@ -21,7 +21,7 @@ from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 from llm_bawt.mcp_server.server import mcp
 from llm_bawt.mcp_server.tool_access import Access
 
-PRELOAD_TOKEN_CEILING = 4870  # TASK-4657/4660: web_browse and call_action
+PRELOAD_TOKEN_CEILING = 4910  # TASK-4657/4660: web_browse and call_action; TASK-4946: approved_by
 
 
 def _description(name):

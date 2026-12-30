@@ -333,6 +333,32 @@ def test_approving_a_revision_sticks_and_a_new_one_starts_unapproved(client, pg)
     assert pg.store.approve(row["id"], "intruder", 1) is None
 
 
+def test_an_approval_keeps_who_gave_it_until_it_is_corrected(client, pg):
+    """TASK-4946."""
+    row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>one</p>"))
+    path = f"/v1/playground/{row['id']}"
+
+    def approve(**body):
+        seen = client.post(f"{path}/approve", json={"revision": 1, **body}).json()
+        assert seen["approved_revisions"] == [1]
+        return [entry["by"] for entry in seen["approvals"]]
+
+    assert approve(approved_by="scout") == ["scout"]
+    assert approve(approved_by="user") == ["scout"], "approving again changes nothing"
+    client.post(f"{path}/state", json={"action": "unarchive"})
+    assert approve(approved_by="user", correct=True) == ["user"]
+    seen = client.get(path).json()
+    assert seen["folder"] == "inbox", "a corrected name doesn't archive it again"
+    assert seen["approvals"][0]["revision"] == 1 and seen["approvals"][0]["at"]
+
+
+def test_an_approval_without_a_name_stays_unnamed(client, pg):
+    row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>one</p>"))
+    path = f"/v1/playground/{row['id']}/approve"
+    assert client.post(path, json={"revision": 1}).json()["approvals"] == []
+    assert client.post(path, json={"revision": 1, "approved_by": "scout"}).json()["approvals"] == []
+
+
 def test_approving_the_latest_revision_archives_it_until_a_new_one_arrives(client, pg):
     """TASK-4547."""
     row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>one</p>"))

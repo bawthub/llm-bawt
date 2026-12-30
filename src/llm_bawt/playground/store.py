@@ -101,6 +101,9 @@ artifacts = Table(
     Column("task_id", String(32)),
     #: Revisions the user approved (TASK-3801), a JSON list; null when none.
     Column("approved_revisions", Text),
+    #: Who approved each and when (TASK-4946): JSON ``{"1": {"by", "at"}}``, ``by``
+    #: being ``user`` or a bot's slug. Older approvals are not in it.
+    Column("approval_log", Text),
     Index(f"idx_{TABLE_NAME}_user_created", "user_id", "created_at"),
     Index(f"idx_{TABLE_NAME}_opened_live", "opened_at"),
 )
@@ -144,7 +147,7 @@ PUBLIC_COLUMNS = (
     "id", "user_id", "sender_bot_id", "title", "note", "kind", "mime", "filename",
     "size_bytes", "created_at", "opened_at", "expired_at", "archived_at", "trashed_at",
     "revision", "updated_at", "revised_by_bot_id", "task_id",
-    "approved_revisions",
+    "approved_revisions", "approval_log",
 )
 VERSION_COLUMNS = ("revision", "author_bot_id", "title", "note", "kind", "mime", "filename",
                    "size_bytes", "created_at")
@@ -192,6 +195,8 @@ def public_view(row: dict[str, Any]) -> dict[str, Any]:
             out[name] = value.isoformat()
     out["revision"] = out["revision"] or 1
     out["approved_revisions"] = json.loads(out["approved_revisions"] or "[]")
+    log = json.loads(out.pop("approval_log") or "{}")
+    out["approvals"] = [{"revision": n, **log[str(n)]} for n in out["approved_revisions"] if str(n) in log]
     out["status"] = status_of(row)
     out["folder"] = folder_of(row)
     return out
@@ -423,8 +428,13 @@ class PlaygroundStore:
             row = conn.execute(select(*artifacts.c).where(*mine)).mappings().first()
         return dict(row) if row is not None else None
 
-    def approve(self, artifact_id: str, user_id: str, revision: int) -> dict[str, Any] | None:
-        """Record that the user approved ``revision``; None when not found.
+    def approve(self, artifact_id: str, user_id: str, revision: int, *, by: str | None = None,
+                correct: bool = False) -> dict[str, Any] | None:
+        """Record that ``revision`` is approved; None when not found.
+
+        ``by`` is who approved it, ``user`` or a bot's slug; None when unknown.
+        The first approval keeps its name, unless ``correct`` says it was really
+        someone else's (TASK-4946: the user's yes, first recorded as a bot's).
 
         Approving the latest revision also archives the artifact (TASK-4547);
         an earlier one's approval leaves the newer one waiting in the Inbox.
@@ -441,10 +451,14 @@ class PlaygroundStore:
             if not 1 <= revision <= (row["revision"] or 1):
                 raise ValueError("unknown_revision")
             approved = set(json.loads(row["approved_revisions"] or "[]"))
-            if revision in approved:
+            log = json.loads(row["approval_log"] or "{}")
+            new = revision not in approved
+            if not new and not (correct and by and log.get(str(revision), {}).get("by") != by):
                 return dict(row)
             values = {"approved_revisions": json.dumps(sorted(approved | {revision}))}
-            if revision == (row["revision"] or 1):
+            if by:
+                values["approval_log"] = json.dumps({**log, str(revision): {"by": by, "at": _now().isoformat()}})
+            if new and revision == (row["revision"] or 1):
                 values["archived_at"] = row["archived_at"] or _now()
             notify_in_transaction(conn)
             conn.execute(update(artifacts).where(*mine).values(**values))
