@@ -22,6 +22,7 @@ from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture
 
 pytestmark = pytest.mark.integration
 
+DAY = 86400
 QUIET = 6 * 3600
 
 
@@ -242,10 +243,10 @@ def _setting(chat, value, scope="bot"):
 
 def test_the_job_dreams_once_on_the_bots_own_model(quiet_chat):
     chat = quiet_chat
-    old = chat.say(chat.session(), 60 * 86400, "we repaired the old accordion in May")
+    old = chat.say(chat.session(), 60 * DAY, "we repaired the old accordion in May")
     chat.say(chat.session(private=True), 9 * 3600, "nobody may ever hear about this one")
-    chat.say(chat.session("kim"), 9 * 3600, "kim talks about a different garden")
-    chat.summarize(chat.session(), 50 * 86400, old)
+    chat.say(chat.session("kim"), 2 * DAY, "kim talks about a different garden")  # too long ago for a dream
+    chat.summarize(chat.session(), 50 * DAY, old)
     service, calls = _service(chat, lambda _: "I hold a gate.")
     assert job.run_dreams(service, chat.bot)["dreamed"] == 1
     assert {c for c in calls if isinstance(c, str)} == {"own-model"}
