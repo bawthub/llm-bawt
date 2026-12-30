@@ -32,6 +32,7 @@ escalation, restore and event wake is also written to the card's activity.
 from __future__ import annotations
 
 import fnmatch
+import json
 import logging
 from collections import Counter
 from collections.abc import Callable
@@ -108,7 +109,7 @@ _LAST_TURN = text("""
 """)
 
 _SUCCEEDED_JOBS = text("""
-    SELECT j.id, j.operation_slug, j.finished_at FROM ops_jobs j
+    SELECT j.id, j.operation_slug, j.sequence_json, j.finished_at FROM ops_jobs j
     WHERE j.state = 'succeeded'
       AND j.finished_at > now() - make_interval(hours => :hours)
       AND j.finished_at > (SELECT e.created_at FROM task_chain_events e WHERE e.id = :epoch)
@@ -448,8 +449,10 @@ class ChainChecker:
             for job in conn.execute(_SUCCEEDED_JOBS, {"hours": EVENT_WINDOW_HOURS,
                                                       "epoch": EPOCH_EVENT}).mappings().all():
                 slug = job["operation_slug"] or ""
-                kind = ("release" if any(fnmatch.fnmatchcase(slug, p) for p in release)
-                        else "restart" if any(fnmatch.fnmatchcase(slug, p) for p in restart) else None)
+                # A sequence is one job: it counts once, by the operations it ran.
+                ran = [step["op"] for step in json.loads(job["sequence_json"] or "{}").get("steps", ())] or [slug]
+                kind = ("release" if any(fnmatch.fnmatchcase(op, p) for op in ran for p in release)
+                        else "restart" if any(fnmatch.fnmatchcase(op, p) for op in ran for p in restart) else None)
                 if kind:
                     conn.execute(text(
                         "INSERT INTO task_chain_events (id, kind, note) VALUES (:id, :kind, :note)"
