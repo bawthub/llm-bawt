@@ -259,7 +259,10 @@ async def add_task_review(
         findings, rechecks_review_id, resolutions, deferrals,
     )
     if isinstance(result, dict) and not result.get("error"):
-        await notify_review_owner(task_id, bot_id, result)
+        if await notify_review_owner(task_id, bot_id, result):
+            result = {**result, "ownerNotified": (
+                "The task's owner was sent this verdict and text. Don't message them about it too."
+            )}
         if (stage == "IMPLEMENTATION" and verdict in ("APPROVE", "APPROVE_WITH_CHANGES")
                 and target_revision is not None and not _review_target_is_verifiable(target_revision)):
             return {**result, "targetRevisionWarning": (
@@ -269,20 +272,33 @@ async def add_task_review(
     return result
 
 
+#: Longest review text carried in the owner notice; the rest is one read away.
+_CALLBACK_BODY_CHARS = 1500
+
+
 def review_callback_message(task: dict, reviewer: str, review: dict) -> str:
-    """The compact owner notice: verdict, finding counts, reviewer, review id."""
+    """The owner notice: verdict, target, finding counts, reviewer, review id and
+    the review's text, so the reviewer needn't send a second message (TASK-4820)."""
     counts: dict[str, int] = {}
-    for finding in review.get("findings") or []:
+    findings = review.get("findings") or []
+    for finding in findings:
         if isinstance(finding, dict):
             severity = str(finding.get("severity") or "finding").upper()
             counts[severity] = counts.get(severity, 0) + 1
     tally = ", ".join(f"{count} {name}" for name, count in sorted(counts.items())) or "no findings"
     ref = task.get("shortId") or task.get("id")
     stage = review.get("stage")
+    target = review.get("targetRevision")
+    body = str(review.get("body") or "").strip()
+    cut = len(body) > _CALLBACK_BODY_CHARS
+    if cut:
+        body = body[:_CALLBACK_BODY_CHARS].rstrip() + "…"
     return (f"Review recorded on {ref}: {review.get('verdict')}"
             + (f" ({stage})" if stage else "")
+            + (f" of {target}" if target else "")
             + f" by {reviewer}; {tally}. Review id {review.get('id')}."
-            + " Open it with tasks_reviews_list.")
+            + (" Open it with tasks_reviews_list." if findings or cut or not body else "")
+            + (f"\n\n{body}" if body else ""))
 
 
 async def notify_review_owner(task_id: str, reviewer: str, review: dict) -> dict | None:

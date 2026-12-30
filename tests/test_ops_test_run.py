@@ -1127,6 +1127,10 @@ def test_a_cancel_mid_run_removes_every_container(tmp_path, monkeypatch):
 class _CancelStore:
     def __init__(self, job, *, undispatched=False):
         self.job, self.undispatched, self.cas = job, undispatched, []
+        self.dropped = []
+
+    def drop_receipt_callback(self, job_id):
+        self.dropped.append(job_id)
 
     def get_job(self, job_id):
         return self.job if self.job and job_id == self.job.id else None
@@ -1162,6 +1166,7 @@ def test_service_cancel_routes_by_state_and_submitter(tmp_path):
     assert (outcome, job["state"]) == ("stopping", "running")
     marker = json.loads((tmp_path / "job-9" / test_run.CANCEL_MARKER).read_text())
     assert marker["by"] == "integrator" and marker["reason"] == "superseded"
+    assert running.store.dropped == ["job-9"]  # its own cancel doesn't wake it (TASK-4820)
 
     queued = _CancelStore(_cancel_job(tmp_path / "q", state="queued"), undispatched=True)
     assert _service(queued).cancel_own_job("job-9", bot_id="integrator")[0] == "cancelled"
@@ -1173,7 +1178,9 @@ def test_service_cancel_routes_by_state_and_submitter(tmp_path):
                                (_cancel_job(tmp_path, action="image_deploy"), "integrator", "not_cancellable"),
                                (_cancel_job(tmp_path, state="failed"), "integrator", "already"),
                                (None, "integrator", "missing")):
-        assert _service(_CancelStore(job)).cancel_own_job("job-9", bot_id=bot)[0] == expected
+        store = _CancelStore(job)
+        assert _service(store).cancel_own_job("job-9", bot_id=bot)[0] == expected
+        assert store.dropped == []  # a finished or refused job still reports
 
 
 def _park(ledger, unit, job, mb, *, free, now=None):
@@ -1390,10 +1397,11 @@ def test_wait_notice_retries_a_failed_recipient_and_skips_cpu_waits():
 
     from llm_bawt.ops import wait_notice
 
-    waits = {"waits": [{"reason": "memory", "waited_s": 400, "need_mb": 1, "headroom_mb": 1,
+    waits = {"waits": [{"reason": "memory", "waited_s": 1900, "need_mb": 1, "headroom_mb": 1,
                         "available_mb": 1, "held_mb": 0}]}
     rows = [("job-m", "caller", json.dumps(waits)),
-            ("job-c", "caller", json.dumps({"waits": [{"reason": "cpu", "waited_s": 900}]}))]
+            ("job-s", "caller", json.dumps(waits).replace("1900", "1200")),  # clears by itself
+            ("job-c", "caller", json.dumps({"waits": [{"reason": "cpu", "waited_s": 9000}]}))]
 
     class Conn:
         def __enter__(self):

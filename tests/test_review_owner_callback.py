@@ -43,6 +43,30 @@ def test_owner_gets_one_compact_keyed_delivery(monkeypatch):
     message = send["message"]
     assert "TASK-7" in message and "REQUEST_CHANGES" in message and "byte" in message
     assert "1 BLOCKER, 2 NIT" in message and "rev-1" in message
+    assert "tasks_reviews_list" in message  # the findings are still one read away
+
+
+def test_owner_notice_carries_the_review_text():
+    """TASK-4820: the reviewer needn't send the same verdict a second time."""
+    task = {"shortId": "TASK-7"}
+    approval = {"id": "rev-2", "verdict": "APPROVE", "targetRevision": "abc1234", "body": "Traced the fix.", "findings": []}
+    message = task_review_tools.review_callback_message(task, "byte", approval)
+    assert "abc1234" in message and message.endswith("Traced the fix.")
+    assert "tasks_reviews_list" not in message
+    long = task_review_tools.review_callback_message(task, "byte", {**approval, "body": "x" * 9000})
+    assert len(long) < 2000 and long.endswith("…") and "tasks_reviews_list" in long
+
+
+def test_reviewer_is_told_when_the_owner_was_notified(monkeypatch):
+    async def fake_record(*args):
+        return {"id": "rev-2", "verdict": "APPROVE", "body": "ok"}
+
+    monkeypatch.setattr(task_review_tools, "_record_review", fake_record)
+    add = lambda: run(task_review_tools.add_task_review("TASK-7", "IMPLEMENTATION", "APPROVE", "ok", "byte"))  # noqa: E731
+    _wire(monkeypatch, {"shortId": "TASK-7", "agentBotId": "caid"})
+    assert "ownerNotified" in add()
+    _wire(monkeypatch, {"shortId": "TASK-7", "agentBotId": None})
+    assert "ownerNotified" not in add()
 
 
 def test_replayed_review_reuses_the_same_key(monkeypatch):

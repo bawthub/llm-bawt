@@ -681,7 +681,11 @@ class OpsService:
         dispatched; terminal now), ``stopping`` (its worker stops at its next
         check, removes every container and unit it holds, and its receipt ends
         the job), ``already`` (terminal), ``missing``, ``not_cancellable`` and
-        ``not_yours`` (another caller submitted it)."""
+        ``not_yours`` (another caller submitted it).
+
+        The canceller gives up its result callback: it already knows the
+        outcome, so waking it would start a turn with nothing to do
+        (TASK-4820). A job that was ``already`` finished still reports."""
         job = self.store.get_job(job_id)
         if job is None:
             return "missing", None
@@ -702,6 +706,8 @@ class OpsService:
         else:
             action.stop(job, snapshot, bot_id=bot_id, reason=reason)
             outcome = "stopping"
+        if outcome == "stopping":
+            self.store.drop_receipt_callback(job_id)
         return outcome, self.store.get_job(job_id).to_api(include_output=False)
 
     WORKER_REAP_INTERVAL = 60.0

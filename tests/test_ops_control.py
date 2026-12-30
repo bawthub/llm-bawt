@@ -163,6 +163,7 @@ def test_the_app_stops_a_running_job_through_the_ops_service(rig, tmp_path, monk
     job.to_api = lambda include_output=False: {"id": job.id, "state": job.state}
     monkeypatch.setattr(rig.store, "get_job", lambda job_id: job, raising=False)
     monkeypatch.setattr(rig.store, "cancel_undispatched", lambda job_id, *, error_text: False, raising=False)
+    monkeypatch.setattr(rig.store, "drop_receipt_callback", lambda job_id: None, raising=False)
     calls = []
     real = rig.full.cancel_own_job
     monkeypatch.setattr(rig.full, "cancel_own_job", lambda *a, **kw: calls.append(kw) or real(*a, **kw))
