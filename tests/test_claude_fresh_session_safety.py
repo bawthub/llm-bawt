@@ -21,7 +21,7 @@ HANG_GUARD_S = 30.0
 def test_fresh_retry_only_before_model_progress(monkeypatch, progress, failure):
     async def run():
         harness = _SendHarness()
-        harness._uses_claude_oauth_gateway = lambda: True
+        harness._uses_gateway = lambda: True
         attempts = []
 
         class SilentSDK(_SDKStream):
@@ -64,7 +64,7 @@ def test_fresh_retry_only_before_model_progress(monkeypatch, progress, failure):
 def test_steering_without_any_model_output_blocks_original_prompt_replay(monkeypatch, steer_mode):
     async def run():
         harness = _SendHarness()
-        harness._uses_claude_oauth_gateway = lambda: True
+        harness._uses_gateway = lambda: True
         release_error = asyncio.Event()
         attempts = []
 
@@ -126,7 +126,7 @@ def test_turn_request_totals_span_a_fresh_retry_and_survive_an_error_without_usa
     keeps the measured totals instead of dropping them."""
     async def run():
         harness = _SendHarness()
-        harness._uses_claude_oauth_gateway = lambda: True
+        harness._uses_gateway = lambda: True
         attempts = []
 
         class StartThenCrashSDK(_SDKStream):

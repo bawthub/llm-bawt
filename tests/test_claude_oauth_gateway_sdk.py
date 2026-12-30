@@ -16,6 +16,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 
+from claude_code_bridge.native_auth import GATEWAY_API_KEY
 from claude_code_bridge.proxy import claude_oauth as gateway
 
 pytestmark = [pytest.mark.integration, pytest.mark.sdk_probe, pytest.mark.skipif(
@@ -54,7 +55,8 @@ class Stream(httpx.AsyncByteStream):
         yield self.body
 
 
-def test_native_cli_recovers_after_tool_without_reexecuting_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("api_key", [False, True], ids=["subscription", "api-key"])
+def test_native_cli_recovers_after_tool_without_reexecuting_it(tmp_path, monkeypatch, api_key):
     from claude_agent_sdk import ClaudeAgentOptions, HookMatcher, ResultMessage, query
 
     home = tmp_path / "home"
@@ -72,7 +74,12 @@ def test_native_cli_recovers_after_tool_without_reexecuting_it(tmp_path, monkeyp
         broker_calls.append(kwargs)
         return state["token"], None
 
+    def key_broker(provider):
+        broker_calls.append(provider)
+        return state["token"]
+
     monkeypatch.setattr(gateway, "_fetch_broker_token", broker)
+    monkeypatch.setattr(gateway, "fetch_provider_api_key", key_broker)
 
     async def upstream(req):
         requests.append(req)
@@ -115,9 +122,10 @@ def test_native_cli_recovers_after_tool_without_reexecuting_it(tmp_path, monkeyp
                 model="claude-sonnet-4-6", cwd=str(work),
                 env={
                     "HOME": str(home), "CLAUDE_CONFIG_DIR": str(home / ".claude"),
-                    "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}/claude-oauth",
-                    "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-local-fixture",
-                    "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_API_KEY": "",
+                    "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}" + ("/anthropic-api/1" if api_key else "/claude-oauth"),
+                    "CLAUDE_CODE_OAUTH_TOKEN": "" if api_key else "sk-ant-oat01-local-fixture",
+                    "ANTHROPIC_AUTH_TOKEN": "",
+                    "ANTHROPIC_API_KEY": GATEWAY_API_KEY if api_key else "",
                     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                     "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
                 },
@@ -143,8 +151,14 @@ def test_native_cli_recovers_after_tool_without_reexecuting_it(tmp_path, monkeyp
     assert reads == ["Read"]
     assert len(requests) == 3
     assert requests[1].content == requests[2].content
-    assert [r.headers["authorization"] for r in requests] == ["Bearer a", "Bearer a", "Bearer b"]
-    assert broker_calls == [{}, {}, {"force": True, "rejected_token_sha256": hashlib.sha256(b"a").hexdigest()}]
+    if api_key:
+        assert [r.headers["x-api-key"] for r in requests] == ["a", "a", "b"]
+        assert not any("authorization" in r.headers for r in requests)
+        assert broker_calls == ["anthropic-api"] * 3
+    else:
+        assert [r.headers["authorization"] for r in requests] == ["Bearer a", "Bearer a", "Bearer b"]
+        assert broker_calls == [
+            {}, {}, {"force": True, "rejected_token_sha256": hashlib.sha256(b"a").hexdigest()}]
     history = json.loads(requests[-1].content)["messages"]
     assert any(b.get("type") == "tool_result" for m in history for b in m.get("content", []) if isinstance(b, dict))
-    assert "oauth-2025-04-20" in requests[-1].headers.get("anthropic-beta", "")
+    assert ("oauth-2025-04-20" in requests[-1].headers.get("anthropic-beta", "")) is not api_key

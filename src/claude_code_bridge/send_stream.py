@@ -133,16 +133,13 @@ class ClaudeStreamMixin:
             )
         return attempt, last_error
 
-    def _uses_claude_oauth_gateway(self) -> bool:
+    def _uses_gateway(self) -> bool:
         """Keep standalone env/file credentials on the legacy direct path."""
         return bool(self.proxy.base_url and os.environ.get("LLM_BAWT_API_URL"))
 
-    def _oauth_gateway_base_url(self, route: NativeAuthRoute) -> str | None:
-        """The gateway URL when this bridge runs one and ``route`` may use it."""
-        if route.oauth_gateway_eligible and self._uses_claude_oauth_gateway():
-            # TASK-3033: a later Claude account has its own gateway path.
-            return f"{self.proxy.base_url}/claude-oauth{getattr(route, 'gateway_suffix', '')}"
-        return None
+    def _gateway_base_url(self, route: NativeAuthRoute) -> str | None:
+        """The gateway URL for ``route``'s credential when this bridge runs one."""
+        return f"{self.proxy.base_url}{route.gateway_path}" if self._uses_gateway() else None
 
     def _build_sdk_env(
         self,
@@ -300,15 +297,15 @@ class ClaudeStreamMixin:
             )
         else:
             # Native Anthropic: the endpoint's access path picks the credential
-            # (TASK-1295). Under OAuth the CLI stays in native OAuth mode
-            # (models, beta headers, signed thinking, tools unchanged), and the
-            # gateway's loopback transport replaces the bootstrap bearer on
-            # EVERY HTTP request, including after tools.
+            # (TASK-1295). The CLI stays in its native mode (models, beta
+            # headers, signed thinking, tools unchanged), and the gateway's
+            # loopback transport replaces the placeholder credential on EVERY
+            # HTTP request, including after tools.
             route = native_route or LegacyNativeRoute()
             sdk_env.update(
                 route.env(
                     force_refresh=force_refresh,
-                    gateway_base_url=self._oauth_gateway_base_url(route),
+                    gateway_base_url=self._gateway_base_url(route),
                 )
             )
             # Native only: proxy upstreams have their own (or no) prompt cache,

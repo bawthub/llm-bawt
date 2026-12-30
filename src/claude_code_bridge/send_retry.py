@@ -122,7 +122,7 @@ class TurnRetry:
             is_auth_failure=auth_failure,
             direct_anthropic=(
                 not turn.route.use_proxy
-                and turn.bridge._oauth_gateway_base_url(turn.route.native_route) is None
+                and turn.bridge._gateway_base_url(turn.route.native_route) is None
             ),
             model_side_effects=progressed,
         ):

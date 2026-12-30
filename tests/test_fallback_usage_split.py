@@ -57,7 +57,7 @@ def _send(monkeypatch, runs, *, harness=None,
 
     monkeypatch.setattr("claude_code_bridge.send_handler.ClaudeSDKClient", lambda **_: Scripted())
     harness = harness or _SendHarness()
-    harness._uses_claude_oauth_gateway = lambda: True
+    harness._uses_gateway = lambda: True
 
     async def run():
         await harness.send(access_path=FIRST, secondary_route=json.dumps(

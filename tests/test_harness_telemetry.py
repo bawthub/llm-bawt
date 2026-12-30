@@ -57,7 +57,7 @@ def _sdk_env(*, use_proxy: bool) -> dict:
 
 @pytest.mark.parametrize("use_proxy", [False, True])
 def test_claude_sdk_env_disables_telemetry_on_every_route(use_proxy, monkeypatch):
-    monkeypatch.setattr("claude_code_bridge.send_stream.ClaudeStreamMixin._oauth_gateway_base_url",
+    monkeypatch.setattr("claude_code_bridge.send_stream.ClaudeStreamMixin._gateway_base_url",
                         lambda self, route: None)
     env = _sdk_env(use_proxy=use_proxy)
     assert env["DISABLE_TELEMETRY"] == "1"
@@ -67,7 +67,7 @@ def test_claude_sdk_env_disables_telemetry_on_every_route(use_proxy, monkeypatch
 
 def test_claude_sdk_env_opt_in(monkeypatch):
     monkeypatch.setenv(OPT_IN_ENV, "1")
-    monkeypatch.setattr("claude_code_bridge.send_stream.ClaudeStreamMixin._oauth_gateway_base_url",
+    monkeypatch.setattr("claude_code_bridge.send_stream.ClaudeStreamMixin._gateway_base_url",
                         lambda self, route: None)
     env = _sdk_env(use_proxy=False)
     assert "DISABLE_TELEMETRY" not in env

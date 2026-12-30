@@ -36,6 +36,26 @@ BOT_SECRETS = Sender("BRIDGE_BOT_SECRETS_TOKEN_FILE", "")
 
 _warned: set[str] = set()
 
+# The broker secret a bridge took out of its environment (``own_secrets``).
+_held: str | None = None
+
+
+def hold(value: str | None) -> None:
+    """Keep the broker secret in this process only; an empty value changes nothing."""
+    global _held
+    _held = (value or "").strip() or _held
+
+
+def held() -> str | None:
+    return _held
+
+
+def _legacy(sender: Sender, env: Mapping[str, str]) -> str | None:
+    value = (env.get(sender.legacy_env) or "").strip()
+    if not value and sender is BROKER and env is os.environ:
+        value = _held or ""
+    return value or None
+
 
 def _read_file(path: str) -> str | None:
     try:
@@ -56,7 +76,7 @@ def token(sender: Sender = BROKER, environ: Mapping[str, str] | None = None) -> 
         value = _read_file(path)
         if value:
             return value
-    return (env.get(sender.legacy_env) or "").strip() or None
+    return _legacy(sender, env)
 
 
 def headers(sender: Sender = BROKER, environ: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -71,6 +91,6 @@ def accepts(presented: str, sender: Sender = BROKER, environ: Mapping[str, str] 
     Tokens are read per request so root rotation takes effect without a restart.
     """
     env = os.environ if environ is None else environ
-    values = (token(sender, env), (env.get(sender.legacy_env) or "").strip())
+    values = (token(sender, env), _legacy(sender, env))
     matches = [hmac.compare_digest(value.encode(), presented.encode()) for value in values if value]
     return not matches or any(matches)

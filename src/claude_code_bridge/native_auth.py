@@ -5,10 +5,14 @@ The app resolves each agent turn to one catalog endpoint and sends its
 directly, and which credential it uses must follow that endpoint:
 
 * ``anthropic-api``: the connected Anthropic API key from the app's API-key
-  broker, sent as ``ANTHROPIC_API_KEY``.
+  broker.
 * ``anthropic-oauth``: the app-owned Claude subscription token from the Claude
-  broker (``CLAUDE_CODE_OAUTH_TOKEN``), behind the OAuth gateway when the
-  bridge runs one.
+  broker.
+
+When the bridge runs its local gateway, the CLI gets a placeholder and the
+gateway signs each request, so the real credential never enters a process a
+bot's shell inherits from (TASK-4167, TASK-4889). Without one, the CLI gets the
+credential itself as ``ANTHROPIC_API_KEY`` or ``CLAUDE_CODE_OAUTH_TOKEN``.
 
 Both explicit routes overwrite every inherited auth and base-URL value, so a
 parent environment or credentials file can't change the account or auth
@@ -38,6 +42,7 @@ ANTHROPIC_API_BASE_URL = "https://api.anthropic.com"
 # gateway, which signs each one itself (proxy/claude_oauth.py). The CLI needs a
 # token to start, and every Bash tool inherits it, so the real one stays out.
 GATEWAY_LOGIN = "sk-ant-oat01-held-by-the-bridge-gateway"
+GATEWAY_API_KEY = "sk-ant-api03-held-by-the-bridge-gateway"
 
 # Every inherited value that selects the Claude CLI's auth mode, credential
 # or upstream. Explicit routes set each one, so nothing leaks in from the
@@ -64,9 +69,8 @@ class NativeAuthRoute(ABC):
     """How a native turn authenticates to Anthropic."""
 
     access_path: ClassVar[str | None]
-    # The OAuth gateway swaps in the subscription bearer on every request, so
-    # only routes that authenticate with that subscription may use it.
-    oauth_gateway_eligible: ClassVar[bool]
+    # Where the local gateway signs requests with this route's own credential.
+    gateway_path: str
     # A credential failure on this route is the Claude subscription's, so
     # BawtHub may offer the Claude reconnect.
     claude_subscription: ClassVar[bool]
@@ -74,7 +78,7 @@ class NativeAuthRoute(ABC):
     @abstractmethod
     def env(self, *, force_refresh: bool, gateway_base_url: str | None) -> dict[str, str]:
         """The SDK env for one attempt. ``gateway_base_url`` is set only when
-        the bridge runs the OAuth gateway and this route is eligible."""
+        the bridge runs the local gateway."""
 
     @staticmethod
     def _cleared() -> dict[str, str]:
@@ -95,7 +99,7 @@ class LegacyNativeRoute(NativeAuthRoute):
     """A command with no ``access_path`` using broker or legacy-file credentials."""
 
     access_path = None
-    oauth_gateway_eligible = True
+    gateway_path = "/claude-oauth"
     claude_subscription = True
 
     def env(self, *, force_refresh: bool, gateway_base_url: str | None) -> dict[str, str]:
@@ -126,17 +130,12 @@ class AnthropicOAuthRoute(NativeAuthRoute):
     """
 
     access_path = "anthropic-oauth"
-    oauth_gateway_eligible = True
     claude_subscription = True
 
     def __init__(self, account: int = 1) -> None:
         self.account = account
         self.access_path = claude_accounts.access_path(account)  # type: ignore[misc]
-
-    @property
-    def gateway_suffix(self) -> str:
-        """Gateway path selecting this account's bearer."""
-        return "" if self.account == 1 else f"/account/{self.account}"
+        self.gateway_path = "/claude-oauth" + ("" if account == 1 else f"/account/{account}")
 
     def env(self, *, force_refresh: bool, gateway_base_url: str | None) -> dict[str, str]:
         # Broker only: the legacy credentials-file and env-token fallbacks may
@@ -162,11 +161,11 @@ class AnthropicApiKeyRoute(NativeAuthRoute):
     """``anthropic-api[-N]``: a connected Anthropic API key, broker only."""
 
     access_path = "anthropic-api"
-    oauth_gateway_eligible = False
     claude_subscription = False
 
     def __init__(self, number: int = 1) -> None:
         self.access_path = numbered("anthropic-api", number)  # type: ignore[misc]
+        self.gateway_path = f"/anthropic-api/{number}"
 
     def env(self, *, force_refresh: bool, gateway_base_url: str | None) -> dict[str, str]:
         # Static key: a post-401 retry simply rereads the broker, which picks
@@ -183,8 +182,8 @@ class AnthropicApiKeyRoute(NativeAuthRoute):
                 f"endpoint is {self.access_path} but its key is unavailable: {exc}"
             ) from exc
         env = self._cleared()
-        env["ANTHROPIC_API_KEY"] = key
-        env["ANTHROPIC_BASE_URL"] = ANTHROPIC_API_BASE_URL
+        env["ANTHROPIC_API_KEY"] = GATEWAY_API_KEY if gateway_base_url else key
+        env["ANTHROPIC_BASE_URL"] = gateway_base_url or ANTHROPIC_API_BASE_URL
         return env
 
 

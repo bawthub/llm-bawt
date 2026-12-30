@@ -283,3 +283,71 @@ def test_native_sdk_env_retains_oauth_and_model_semantics(monkeypatch, base, bro
     assert env.get("ANTHROPIC_BASE_URL") == (
         f"{base}/claude-oauth" if base and broker_configured else None
     )
+
+
+def test_an_api_key_is_signed_in_by_the_gateway_only(monkeypatch):
+    """TASK-4889: the CLI's placeholder never goes upstream; the connected key does."""
+    proxy, sent, _streams, broker = setup(monkeypatch, [401, 200])
+    keys = iter(["key-old", "key-new"])
+    asked = []
+    monkeypatch.setattr(gateway, "fetch_provider_api_key", lambda p: asked.append(p) or next(keys))
+
+    async def run():
+        result = await proxy.forward(request(), "messages", gateway.ApiKey(2))
+        assert result.status_code == 200
+        await result.aclose() if hasattr(result, "aclose") else None
+        await proxy.close()
+
+    asyncio.run(run())
+    assert [r.headers["x-api-key"] for r in sent] == ["key-old", "key-new"]
+    assert all("authorization" not in r.headers for r in sent)
+    assert asked == ["anthropic-api-2"] * 2 and broker == []
+
+
+def test_a_rejected_key_that_did_not_change_is_not_retried(monkeypatch):
+    proxy, sent, _streams, _broker = setup(monkeypatch, [401])
+    monkeypatch.setattr(gateway, "fetch_provider_api_key", lambda _p: "same")
+
+    async def run():
+        assert (await proxy.forward(request(), "messages", gateway.ApiKey())).status_code == 401
+        await proxy.close()
+
+    asyncio.run(run())
+    assert len(sent) == 1
+
+
+def test_a_missing_api_key_never_reaches_anthropic(monkeypatch):
+    proxy, sent, _streams, _broker = setup(monkeypatch, [])
+
+    def refuse(_provider):
+        raise gateway.BrokerKeyError("not connected")
+
+    monkeypatch.setattr(gateway, "fetch_provider_api_key", refuse)
+
+    async def run():
+        assert (await proxy.forward(request(), "messages", gateway.ApiKey())).status_code == 503
+        await proxy.close()
+
+    asyncio.run(run())
+    assert sent == []
+
+
+@pytest.mark.parametrize("path", ["/anthropic-api/3/v1/messages", "/anthropic-api/3/v1/messages/count_tokens"])
+def test_api_key_paths_pick_that_key(monkeypatch, path):
+    asked = []
+
+    def refuse(provider):
+        asked.append(provider)
+        raise gateway.BrokerKeyError("stop here")
+
+    monkeypatch.setattr(gateway, "fetch_provider_api_key", refuse)
+
+    async def run():
+        app = create_app()
+        app.state.claude_oauth_gateway = gateway.ClaudeOAuthGateway()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            assert (await client.post(path, json={})).status_code == 503
+            assert (await client.post("/anthropic-api/0/v1/messages", json={})).status_code == 404
+
+    asyncio.run(run())
+    assert asked == ["anthropic-api-3"]

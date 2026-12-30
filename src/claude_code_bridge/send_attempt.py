@@ -129,7 +129,7 @@ class SendAttempt:
             getattr(self.options, "env", {}), use_proxy=route.use_proxy,
             access_path=route.access_path,
             model=route.model, resumed=bool(session.resume_id),
-            oauth_gateway_url=(self.bridge._oauth_gateway_base_url(route.native_route)
+            oauth_gateway_url=(self.bridge._gateway_base_url(route.native_route)
                                if claude_accounts.is_claude_account_path(route.access_path)
                                and route.native_route else None),
         )

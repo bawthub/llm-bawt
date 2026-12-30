@@ -161,7 +161,7 @@ def test_fresh_retry_of_a_seeded_reset_reseeds(monkeypatch, reseed_ok):
 
     async def run():
         harness = _SendHarness()
-        harness._uses_claude_oauth_gateway = lambda: True
+        harness._uses_gateway = lambda: True
         second = ({"seeded": True, "clean_start": False, "session_id": "reseeded-sdk"}
                   if reseed_ok else {"seeded": False, "reason": "seed write failed: disk"})
         harness._seed_new_session = AsyncMock(side_effect=[

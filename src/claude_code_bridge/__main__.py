@@ -27,6 +27,10 @@ async def _health_server(bridge: ClaudeCodeBridge, publisher: RedisPublisher, po
 
 
 def main() -> None:
+    # TASK-4889: first, before anything here can start a child process.
+    from agent_bridge.own_secrets import protect
+
+    protect()
     # TASK-2842: secrets arrive as NAME_FILE mounts.
     import llm_bawt.secret_files as secret_files
 

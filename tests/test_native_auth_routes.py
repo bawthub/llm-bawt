@@ -17,6 +17,7 @@ from agent_bridge.command_publisher import CommandPublisherMixin
 from agent_bridge.events import AgentEventKind
 from claude_code_bridge import native_auth
 from claude_code_bridge.native_auth import (
+    GATEWAY_API_KEY,
     GATEWAY_LOGIN,
     ANTHROPIC_API_BASE_URL,
     AUTH_ENV_KEYS,
@@ -143,10 +144,10 @@ def test_api_key_route_overrides_every_inherited_value(monkeypatch, parent_env):
     sources = Sources(monkeypatch)
     env = _sdk_env(AnthropicApiKeyRoute())
     assert _effective(env) == {
-        "ANTHROPIC_API_KEY": "broker-api-key",
+        "ANTHROPIC_API_KEY": GATEWAY_API_KEY,  # TASK-4889: never the real key
         "ANTHROPIC_AUTH_TOKEN": "",
         "CLAUDE_CODE_OAUTH_TOKEN": "",
-        "ANTHROPIC_BASE_URL": ANTHROPIC_API_BASE_URL,  # never the OAuth gateway
+        "ANTHROPIC_BASE_URL": f"{PROXY_BASE}/anthropic-api/1",
         "CLAUDE_CODE_USE_BEDROCK": "",
         "CLAUDE_CODE_USE_VERTEX": "",
     }
@@ -165,6 +166,21 @@ def test_oauth_route_overrides_every_inherited_value(monkeypatch, parent_env):
         "CLAUDE_CODE_USE_VERTEX": "",
     }
     assert sources.calls == [("oauth", False)]
+
+
+def test_a_second_api_key_has_its_own_gateway_path(monkeypatch, parent_env):
+    sources = Sources(monkeypatch)
+    env = _sdk_env(AnthropicApiKeyRoute(2))
+    assert env["ANTHROPIC_BASE_URL"] == f"{PROXY_BASE}/anthropic-api/2"
+    assert sources.calls == [("api-key", "anthropic-api-2")]
+
+
+def test_api_key_route_without_gateway_uses_the_key_directly(monkeypatch, parent_env):
+    monkeypatch.delenv("LLM_BAWT_API_URL")
+    Sources(monkeypatch)
+    env = _effective(_sdk_env(AnthropicApiKeyRoute()))
+    assert env["ANTHROPIC_API_KEY"] == "broker-api-key"
+    assert env["ANTHROPIC_BASE_URL"] == ANTHROPIC_API_BASE_URL
 
 
 def test_oauth_route_without_gateway_targets_anthropic_directly(monkeypatch, parent_env):
@@ -271,7 +287,7 @@ def _app_publishes(monkeypatch, bot_config: dict) -> dict[str, str]:
 
 
 @pytest.mark.parametrize(("access_path", "credential"), [
-    ("anthropic-api", ("ANTHROPIC_API_KEY", "broker-api-key")),
+    ("anthropic-api", ("ANTHROPIC_API_KEY", GATEWAY_API_KEY)),
     ("anthropic-oauth", ("CLAUDE_CODE_OAUTH_TOKEN", GATEWAY_LOGIN)),
 ])
 def test_access_path_reaches_sdk_env_end_to_end(monkeypatch, parent_env, access_path, credential):

@@ -19,6 +19,8 @@ import os
 import signal
 import sys
 
+from agent_bridge import own_secrets
+
 logger = logging.getLogger(__name__)
 
 # The settings the retired codex-bridge service set in Compose; the explicit
@@ -98,7 +100,9 @@ class CodexSidecar:
                 # Own process group, so a crash can't leave its codex runs
                 # working on with nobody reading them.
                 self.proc = await asyncio.create_subprocess_exec(
-                    *self.argv, env=self.env, start_new_session=True)
+                    *self.argv, env={**self.env, own_secrets.STDIN_ENV: "1"},
+                    stdin=asyncio.subprocess.PIPE, start_new_session=True)
+                await self._hand_over_secret(self.proc)
                 logger.info("Codex harness started in this bridge (pid=%s)", self.proc.pid)
                 code = await self.proc.wait()
                 _kill_group(self.proc.pid)
@@ -115,6 +119,18 @@ class CodexSidecar:
                            code, backoff)
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, MAX_BACKOFF)
+
+    @staticmethod
+    async def _hand_over_secret(proc: asyncio.subprocess.Process) -> None:
+        """The child reads the broker secret from stdin, not its environment."""
+        assert proc.stdin is not None
+        try:
+            proc.stdin.write(own_secrets.payload())
+            await proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # it already exited; the wait below reports that
+        finally:
+            proc.stdin.close()
 
     async def stop(self, timeout: float = 10.0) -> None:
         self._stopping = True

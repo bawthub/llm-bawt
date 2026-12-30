@@ -132,6 +132,10 @@ def _redact(s: str | None, *, keep: int = 6) -> str:
 
 
 def main() -> None:
+    # TASK-4889: first, before anything here can start a child process.
+    from agent_bridge.own_secrets import protect
+
+    protect()
     # TASK-2842: secrets arrive as NAME_FILE mounts.
     import llm_bawt.secret_files as secret_files
 
