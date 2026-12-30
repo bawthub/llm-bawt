@@ -93,8 +93,8 @@ def test_bridge_routes_a_later_account_to_its_own_bearer(monkeypatch):
     route = native_auth.resolve_native_route("anthropic-oauth-2", proxy_provider=None)
     assert isinstance(route, native_auth.AnthropicOAuthRoute)
     assert (route.access_path, route.gateway_path) == ("anthropic-oauth-2", "/claude-oauth/account/2")
-    env = route.env(force_refresh=False, gateway_base_url=None)
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "bearer-2"
+    env = route.env(force_refresh=False, gateway_base_url="http://gateway")
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == native_auth.GATEWAY_LOGIN
     assert calls == [{"force": False, "rejected_token_sha256": None, "account": 2}]
     first = native_auth.resolve_native_route("anthropic-oauth", proxy_provider=None)
     assert first.gateway_path == "/claude-oauth"

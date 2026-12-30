@@ -19,7 +19,6 @@ from claude_code_bridge import native_auth
 from claude_code_bridge.native_auth import (
     GATEWAY_API_KEY,
     GATEWAY_LOGIN,
-    ANTHROPIC_API_BASE_URL,
     AUTH_ENV_KEYS,
     AnthropicApiKeyRoute,
     AnthropicOAuthRoute,
@@ -175,18 +174,19 @@ def test_a_second_api_key_has_its_own_gateway_path(monkeypatch, parent_env):
     assert sources.calls == [("api-key", "anthropic-api-2")]
 
 
-def test_api_key_route_without_gateway_uses_the_key_directly(monkeypatch, parent_env):
-    monkeypatch.delenv("LLM_BAWT_API_URL")
+@pytest.mark.parametrize("route", [AnthropicApiKeyRoute, AnthropicOAuthRoute])
+def test_a_connected_credential_never_reaches_the_cli_without_the_gateway(monkeypatch, parent_env, route):
+    """TASK-4889: with the proxy turned off, the turn fails and names the fix."""
     Sources(monkeypatch)
-    env = _effective(_sdk_env(AnthropicApiKeyRoute()))
-    assert env["ANTHROPIC_API_KEY"] == "broker-api-key"
-    assert env["ANTHROPIC_BASE_URL"] == ANTHROPIC_API_BASE_URL
-
-
-def test_oauth_route_without_gateway_targets_anthropic_directly(monkeypatch, parent_env):
-    monkeypatch.delenv("LLM_BAWT_API_URL")
-    Sources(monkeypatch)
-    assert _effective(_sdk_env(AnthropicOAuthRoute()))["ANTHROPIC_BASE_URL"] == ANTHROPIC_API_BASE_URL
+    bridge = _bridge()
+    bridge.proxy = proxy_runs(None)
+    with pytest.raises(NativeCredentialUnavailable, match="CLAUDE_CODE_BRIDGE_PROXY_DISABLED") as raised:
+        bridge._build_sdk_env(
+            use_proxy=False, model="claude-opus-5-5", subagent_model=None, force_refresh=False,
+            bot_id="byte", session_key="byte:test", thread_session_id="thread", request_id="req",
+            native_route=route(),
+        )
+    assert "broker-" not in str(raised.value)
 
 
 def test_api_key_route_without_connected_key_fails_closed_naming_the_fix(monkeypatch, parent_env):

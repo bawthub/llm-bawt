@@ -85,8 +85,8 @@ def test_oauth_route_retry_names_the_bearer_it_ran_on(monkeypatch):
 
     monkeypatch.setattr(native_auth, "_fetch_broker_token", fake_fetch)
     route = native_auth.AnthropicOAuthRoute()
-    assert route.env(force_refresh=False, gateway_base_url=None)["CLAUDE_CODE_OAUTH_TOKEN"] == "bearer-a"
-    assert route.env(force_refresh=True, gateway_base_url=None)["CLAUDE_CODE_OAUTH_TOKEN"] == "bearer-b"
+    route.env(force_refresh=False, gateway_base_url="http://gateway")
+    route.env(force_refresh=True, gateway_base_url="http://gateway")
     assert calls == [(False, None), (True, hashlib.sha256(b"bearer-a").hexdigest())]
 
 

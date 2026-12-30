@@ -7,7 +7,7 @@ import pytest
 
 from claude_code_bridge import broker_http
 from claude_code_bridge.native_auth import (
-    AnthropicApiKeyRoute, AnthropicOAuthRoute, NativeCredentialUnavailable,
+    GATEWAY_API_KEY, GATEWAY_LOGIN, AnthropicApiKeyRoute, AnthropicOAuthRoute, NativeCredentialUnavailable,
 )
 
 
@@ -40,13 +40,13 @@ DOWN = [
 ]
 
 
-@pytest.mark.parametrize("route,key", [
-    (AnthropicApiKeyRoute, "ANTHROPIC_API_KEY"),
-    (AnthropicOAuthRoute, "CLAUDE_CODE_OAUTH_TOKEN"),
+@pytest.mark.parametrize("route,key,placeholder", [
+    (AnthropicApiKeyRoute, "ANTHROPIC_API_KEY", GATEWAY_API_KEY),
+    (AnthropicOAuthRoute, "CLAUDE_CODE_OAUTH_TOKEN", GATEWAY_LOGIN),
 ])
-def test_turn_gets_its_credential_once_the_app_is_back(monkeypatch, route, key):
+def test_turn_gets_its_credential_once_the_app_is_back(monkeypatch, route, key, placeholder):
     app = App(monkeypatch, *DOWN, httpx.Response(200, json={"access_token": "t"}))
-    assert route().env(force_refresh=False, gateway_base_url=None)[key] == "t"
+    assert route().env(force_refresh=False, gateway_base_url="http://gateway")[key] == placeholder
     assert app.calls == len(DOWN) + 1
 
 

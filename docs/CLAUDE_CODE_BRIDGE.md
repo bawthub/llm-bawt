@@ -62,7 +62,7 @@ Compose sets the ones marked "Compose"; set any other in a Compose override.
 | `CLAUDE_CODE_PERMISSION_MODE` | `bypassPermissions` | SDK permission mode (Compose) |
 | `CLAUDE_CODE_ADD_DIRS` | unset | Extra Claude `--add-dir` paths |
 | `CLAUDE_CODE_BACKEND_NAME` | `claude-code` | Redis backend filter |
-| `CLAUDE_CODE_BRIDGE_PROXY_DISABLED` | unset | Disable provider-routing proxy |
+| `CLAUDE_CODE_BRIDGE_PROXY_DISABLED` | unset | Disable the local proxy. Connected Claude logins and Anthropic API keys stop working with it |
 | `CLAUDE_CODE_BRIDGE_PROXY_PORT` | `0` | Pin proxy port instead of ephemeral |
 | `LOCAL_ANTHROPIC_BASE_URL` | `http://localhost:11434` | Ollama or llama.cpp server for local models (Compose) |
 | `LLM_BAWT_CLAUDE_BACKGROUND_TASKS` | `1` | `0` turns off background shells and subagents (Compose) |

@@ -9,10 +9,10 @@ directly, and which credential it uses must follow that endpoint:
 * ``anthropic-oauth``: the app-owned Claude subscription token from the Claude
   broker.
 
-When the bridge runs its local gateway, the CLI gets a placeholder and the
-gateway signs each request, so the real credential never enters a process a
-bot's shell inherits from (TASK-4167, TASK-4889). Without one, the CLI gets the
-credential itself as ``ANTHROPIC_API_KEY`` or ``CLAUDE_CODE_OAUTH_TOKEN``.
+Both reach Anthropic only through the bridge's local gateway: the CLI gets a
+placeholder and the gateway signs each request, so the real credential never
+enters a process a bot's shell inherits from (TASK-4167, TASK-4889). With no
+gateway the turn fails.
 
 Both explicit routes overwrite every inherited auth and base-URL value, so a
 parent environment or credentials file can't change the account or auth
@@ -35,8 +35,6 @@ from llm_bawt.providers.account_numbers import numbered, provider_for_api_key_pa
 from ._bridge_helpers import _fetch_broker_token, _get_fresh_oauth_token
 from .provider_key_broker import BrokerKeyError, BrokerKeyNotInstalled, fetch_provider_api_key
 from llm_bawt.settings_locations import MODELS_SETTINGS
-
-ANTHROPIC_API_BASE_URL = "https://api.anthropic.com"
 
 # What the CLI gets instead of the login when its requests go through the local
 # gateway, which signs each one itself (proxy/claude_oauth.py). The CLI needs a
@@ -80,9 +78,19 @@ class NativeAuthRoute(ABC):
         """The SDK env for one attempt. ``gateway_base_url`` is set only when
         the bridge runs the local gateway."""
 
-    @staticmethod
-    def _cleared() -> dict[str, str]:
-        return {key: "" for key in AUTH_ENV_KEYS}
+    def _gateway_env(self, gateway_base_url: str | None, name: str, placeholder: str) -> dict[str, str]:
+        """The env for a connected credential: a placeholder, signed by the gateway.
+
+        Without the gateway the turn fails. Bots' shells inherit this env, so the
+        credential itself never goes in it (TASK-4889).
+        """
+        if not gateway_base_url:
+            raise NativeCredentialUnavailable(
+                f"endpoint is {self.access_path} but this bridge's local proxy, which signs "
+                "its requests, is not running; unset CLAUDE_CODE_BRIDGE_PROXY_DISABLED and "
+                "restart the bridge"
+            )
+        return {**{key: "" for key in AUTH_ENV_KEYS}, name: placeholder, "ANTHROPIC_BASE_URL": gateway_base_url}
 
     # The Claude bearer this turn's previous attempt ran on. A forced retry
     # names it by digest so the broker judges that bearer, not whatever the
@@ -151,10 +159,7 @@ class AnthropicOAuthRoute(NativeAuthRoute):
                 f"connect it in {MODELS_SETTINGS}"
             )
         self._last_oauth_token = token
-        env = self._cleared()
-        env["CLAUDE_CODE_OAUTH_TOKEN"] = GATEWAY_LOGIN if gateway_base_url else token
-        env["ANTHROPIC_BASE_URL"] = gateway_base_url or ANTHROPIC_API_BASE_URL
-        return env
+        return self._gateway_env(gateway_base_url, "CLAUDE_CODE_OAUTH_TOKEN", GATEWAY_LOGIN)
 
 
 class AnthropicApiKeyRoute(NativeAuthRoute):
@@ -171,7 +176,7 @@ class AnthropicApiKeyRoute(NativeAuthRoute):
         # Static key: a post-401 retry simply rereads the broker, which picks
         # up a rotated key. There is deliberately no env-key fallback.
         try:
-            key = fetch_provider_api_key(provider_for_api_key_path(self.access_path))
+            fetch_provider_api_key(provider_for_api_key_path(self.access_path))
         except BrokerKeyNotInstalled:
             raise NativeCredentialUnavailable(
                 f"endpoint is {self.access_path} but its Anthropic API key is "
@@ -181,10 +186,7 @@ class AnthropicApiKeyRoute(NativeAuthRoute):
             raise NativeCredentialUnavailable(
                 f"endpoint is {self.access_path} but its key is unavailable: {exc}"
             ) from exc
-        env = self._cleared()
-        env["ANTHROPIC_API_KEY"] = GATEWAY_API_KEY if gateway_base_url else key
-        env["ANTHROPIC_BASE_URL"] = gateway_base_url or ANTHROPIC_API_BASE_URL
-        return env
+        return self._gateway_env(gateway_base_url, "ANTHROPIC_API_KEY", GATEWAY_API_KEY)
 
 
 NATIVE_ROUTES: dict[str, Callable[[], NativeAuthRoute]] = {
