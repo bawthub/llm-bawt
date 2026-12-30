@@ -212,11 +212,23 @@ def test_the_host_ledger_counts_limits_against_its_whole_memory(tmp_path):
         ledger.reserve("d", "d", memory_mb=19500, **kw)
 
 
+def test_the_limits_granted_there_fit_in_its_memory(hosts):
+    ledger = test_host.TestHost("spare", None, hosts["lock_root"]).ledger  # 20 GB
+
+    def full(_s):
+        raise test_run.Stopped("full")
+    for job in ("a", "b"):
+        ledger.reserve(job, job, memory_mb=7168, cpus=6, host_cpus=16, sleep=full)
+    with pytest.raises(test_run.Stopped):
+        ledger.reserve("c", "c", memory_mb=7168, cpus=6, host_cpus=16, sleep=full)
+    ledger.reserve("small", "small", memory_mb=4096, cpus=1, host_cpus=16, sleep=full)
+
+
 def test_a_wait_there_names_that_host_and_asks_for_nothing(hosts):
     from llm_bawt.ops.wait_notice import notice_text
 
     ledger, seen = test_host.TestHost("spare", None, hosts["lock_root"]).ledger, []
-    ledger.reserve("a", "gate-1", memory_mb=20000, cpus=1, host_cpus=16)
+    ledger.reserve("a", "gate-1", memory_mb=16000, cpus=1, host_cpus=16)
     with pytest.raises(StopIteration):
         ledger.reserve("b", "b", memory_mb=12000, cpus=1, host_cpus=16, on_wait=seen.append,
                        sleep=lambda _s: (_ for _ in ()).throw(StopIteration))
@@ -224,8 +236,8 @@ def test_a_wait_there_names_that_host_and_asks_for_nothing(hosts):
     assert wait["reason"] == "memory" and wait["host"] == "spare" and "shmem_mb" not in wait
     text = notice_text(wait)
     assert "waited 6 min for room on the test host spare" in text
-    assert "gate-1 20000 MB" in text and "Nothing to do" in text
-    assert "spare has 30720 MB for tests" in text
+    assert "gate-1 16000 MB" in text and "Nothing to do" in text
+    assert "spare has 20480 MB for tests" in text
     assert "tmpfs" not in text and "free it" not in text and "{" not in text
 
 

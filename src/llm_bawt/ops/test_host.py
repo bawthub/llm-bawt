@@ -27,11 +27,11 @@ SOCKET = f"{MOUNT}/docker.sock"
 PING_SECONDS = 5
 #: One silent request to it, such as an image load. A dead tunnel closes sooner.
 REQUEST_SECONDS = 600
-#: Kept for the machine's own system. It runs nothing but tests.
+#: Kept for the machine's own system. It runs nothing but tests, and the limits
+#: of the jobs there never add up to more than the rest: jobs reach 5.5 of 7 GB,
+#: and what they leave is the file cache. Granting 1.5 times its memory left no
+#: cache, and every run read from disk instead of working (TASK-4950).
 HEADROOM_MB = 1024
-#: Memory limits granted per MB it has. Gate jobs peak at half of theirs (4.1 of
-#: 8 GB, measured in TASK-4163), and no live service shares the machine.
-MEMORY_OVERCOMMIT = 1.5
 #: Runs that may wait for room there before the next one stays on this host. One
 #: gate alone has jobs waiting, so a single waiter does not mean full.
 MAX_WAITING_RUNS = 2
@@ -148,7 +148,7 @@ class TestHost:
         self.cpus, self.memory_mb = info.get("NCPU"), (info.get("MemTotal") or 0) // (1024 * 1024)
         self.ledger = test_run.AdmissionLedger(
             Path(lock_root) / f"host-{name}", jobs_root=Path(lock_root).parent, host=name,
-            capacity_mb=int(self.memory_mb * MEMORY_OVERCOMMIT), headroom_mb=HEADROOM_MB)
+            capacity_mb=self.memory_mb, headroom_mb=HEADROOM_MB)
 
     def refusal(self) -> str | None:
         """Why a new run can't go there now, or None."""
