@@ -6,11 +6,13 @@
 
 **AgentTask** — the core work unit
 - `id`, `shortId` (e.g. "TASK-42"), `title`, `description`, `imageUrls`
-- `status`: QUEUED → PLANNING → REFINED → IN_PROGRESS → COMPLETED;
-  `REVIEW` when the operator is needed, `BLOCKED` for concrete internal or external
+- `status`: QUEUED → PLANNING → REFINED → IN_PROGRESS → REVIEW → COMPLETED;
+  `REVIEW` is the coordinator's check, `NEEDS_USER` when the operator is needed, `BLOCKED` for concrete internal or external
   dependencies (lifecycle and one-task-per-bot rule: parent agent-system skill;
   also FAILED, BUG, CANCELLED, DELETED)
 - `priority`: URGENT | HIGH | MEDIUM | LOW | NONE
+- `coordinatorBotId` — the coordinator told when the card reaches REVIEW. Picked when a bot is assigned
+  (fewest open cards, then least recently given one: `coordinatorSetAt`) unless one is named
 - `response` — agent's summary when done
 - `modelId` — which model worked on it
 - `planned` (boolean) — whether a project manager has spec'd it out
@@ -64,7 +66,7 @@ All under `/api/tasks/` (renamed from `/api/agents/` — old paths no longer exi
 | Param | Description |
 |---|---|
 | `q` | **Full-text search** across title, description, and shortId (case-insensitive substring) |
-| `status` | Filter by status (QUEUED, IN_PROGRESS, REVIEW, COMPLETED, FAILED, etc.) |
+| `status` | Filter by status (QUEUED, IN_PROGRESS, REVIEW, NEEDS_USER, COMPLETED, FAILED, etc.) |
 | `projectId` | Filter by project ID, or `"none"` for unassigned tasks |
 | `agentBotId` | Filter by assigned bot |
 | `sort` | `"position"` (default if projectId set) or `"updated"` (default otherwise) |

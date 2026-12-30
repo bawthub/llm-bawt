@@ -66,6 +66,10 @@ decide a card, not the authorization rules in
 `llm-bawt/reference/ops-actions.md`: a holder may approve every card class,
 including production release, deploy, rollback and bridge/Redis restarts.
 
+## Monitors
+
+Watching a device, website, job or service (`<mcp>monitors_*`): read [monitors.md](monitors.md).
+
 ## Media library and downloads
 
 Start with <mcp>media_lookup(query, kind): kind=auto searches movie+series, or choose
@@ -182,7 +186,7 @@ renders plain, as any other web page. The flag lives in the HTML, so revisions k
 - `link`: the exact app page. The row's task badge comes from a card link, or from the card
   its Playground item belongs to; you don't set it.
 
-REVIEW cards with a Playground `check_link` appear by themselves, so don't add those.
+NEEDS_USER cards with a Playground `check_link` appear by themselves, so don't add those.
 Their row shows the link's label and the last question in its steps
 ([tasks](tasks.md)).
 
@@ -197,6 +201,14 @@ Then read it inline in the command that needs it, e.g.
 it. `bawt-secret` exits 1 when the secret is missing or expired: ask again.
 Names are lowercase `[a-z0-9_.-]`; reusing a name lets the user replace it.
 The user manages them in Settings → Bot secrets.
+
+**Connecting email:** add `email="<address>"`. You fill in everything but the password:
+Gmail, Outlook, iCloud, Yahoo and Fastmail addresses need nothing more; for any other,
+look up the provider's servers and pass `imap_url="imaps://host:993"` and `smtp_url`
+(`smtps://host:465` or `smtp://host:587`), plus `username` if it isn't the address. Tell
+the user they need an app password, not their normal one, and where that provider makes
+them. Connect signs in first and saves only if that works; a message then tells you it's
+connected, or why not. Finish with `<mcp>email_search(limit=1)`. Only an admin can use the form.
 
 ## Showing the user a password
 

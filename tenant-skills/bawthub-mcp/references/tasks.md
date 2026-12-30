@@ -18,19 +18,19 @@ architecture. MCP names below are stable; harnesses may prefix `mcp__bawthub__`.
    commit, and test/live-check receipts in `response`; set `outcome` to the
    plain-language change. Verify objective UI acceptance yourself on dev
    (Playwright, phone and desktop width), record it and attach the screenshots
-   (`add_image_urls=[<asset_id>, ...]` from each screenshot result); a coordinator closes
-   that as `COMPLETED`, look/feel included; the operator reopens it if needed.
+   (`add_image_urls=[<asset_id>, ...]` from each screenshot result). Then set `REVIEW`:
+   BawtHub tells the card's coordinator, who checks the receipts and closes it
+   `COMPLETED`, look/feel included, their own reviewed work too; don't message them as well.
+   The operator reopens it if needed.
    Only when a step needs the operator (their hands on a device, their login, a product
-   call their words leave open; not a device bots reach over SSH or adb), submit `REVIEW`
+   call their words leave open; not a device bots reach over SSH or adb), submit `NEEDS_USER`
    with `check_links` ("Where to look", required for bots): the pages to open,
    each `{label, path, steps}` with an app-relative path ("/tools/approvals",
    no host) and 1-4 plain steps saying what to check. Open every link yourself
-   first and confirm the named controls are on the page. Otherwise a coordinator
-   checks receipts and closes complete backend/infra/tooling/skill work as
-   `COMPLETED`, including their own reviewed work; no extra closure reviewer.
+   first and confirm the named controls are on the page.
    Incomplete work stays open. Agents cannot leave `BUG` (human-only transition).
-   Moving an unowned card to PLANNING, IN_PROGRESS, WAITING or REVIEW makes you
-   its owner unless agent_bot_id is explicit.
+   Moving an unowned card to PLANNING, IN_PROGRESS, WAITING, REVIEW or
+   NEEDS_USER makes you its owner unless agent_bot_id is explicit.
 
 For new work use `<mcp>tasks_create(title, description, bot_id=<self>,
 status="IN_PROGRESS", associate_current_turn=true)` when starting now; you own
@@ -41,7 +41,7 @@ do not create the task again to repair a link.
 
 ## Fields and states
 
-- Task status: QUEUED, PLANNING, REFINED, IN_PROGRESS, REVIEW, BLOCKED,
+- Task status: QUEUED, PLANNING, REFINED, IN_PROGRESS, REVIEW, NEEDS_USER, BLOCKED,
   WAITING, COMPLETED, FAILED, BUG, CANCELLED, DELETED. An agent may flag BUG but cannot
   clear it (human-only transition). BLOCKED is an open status, not a terminal
   outcome; the blocked-reason field clears when the task leaves BLOCKED.
@@ -57,18 +57,21 @@ do not create the task again to repair a link.
   than presenting bot-owned blockers as the operator's action items. An empty reason or a
   reason without BLOCKED is rejected (400). Surplus deliberately paused or
   unstarted work belongs in QUEUED, not IN_PROGRESS or an invented blocker.
-- REVIEW is for what only the operator can do (see step 4), never sign-off, and a bot, cron or system caller entering
+- REVIEW means the card's coordinator checks it first. Each entry sends them one System
+  notice with the title, response, outcome and reviews; sending it back and re-entering
+  sends another. `coordinator_bot_id` names who. Leave it out unless the operator or
+  the card names one: when a bot is assigned, BawtHub picks the coordinator with the fewest
+  open cards, whoever assigns it, and that one stays (`""` picks again).
+- NEEDS_USER is for what only the operator can do (see step 4), never sign-off, and a bot, cron or system caller entering
   it must send `check_links` (400 without; people moving a card are exempt).
-  Links show at the top of the task popup and as a pill on REVIEW cards;
+  Links show at the top of the task popup and as a pill on NEEDS_USER cards;
   `check_links` replaces the list. A link to a Playground item is also a row on Home's
   Look at list: keep its label to a few words naming the subject, and end its steps with
   the one short question you want answered (the row shows the last question, or with none
   the longest step). Paths are app-relative and open on whatever
   origin the reader is on, so for dev-only changes add a step saying to open it
-  on the dev site. For backend, infra,
-  tooling and skill work, record the review, pushed commit and verification;
-  a coordinator closes `COMPLETED` after checking the receipts. Do not park
-  non-visual work, or UI a bot can verify, in REVIEW for the operator.
+  on the dev site. Do not park
+  non-visual work, or UI a bot can verify, in NEEDS_USER.
 - Priority: URGENT, HIGH, MEDIUM, LOW, NONE.
 - `<mcp>tasks_update` patches provided non-null fields; do not assume null clears a
   field. `model_id` is the actual execution model; `agent_bot_id` assigns owner.
@@ -87,7 +90,7 @@ do not create the task again to repair a link.
     Writing it replaces the whole field, and activity keeps no copy. To add a
     close-out or addendum to someone else's receipt, read the current
     `response` first and write it back with your text appended.
-  - `outcome` is the user's "What changed": 1–3 plain sentences, at most 400 characters; no task IDs, receipts, tests or file names. Technical notes go in `response`; REVIEW instructions go in `check_links.steps`, never `outcome`.
+  - `outcome` is the user's "What changed": 1–3 plain sentences, at most 400 characters; no task IDs, receipts, tests or file names. Technical notes go in `response`; NEEDS_USER instructions go in `check_links.steps`, never `outcome`.
     Draft the intended outcome when planning; overwrite it with what actually
     shipped when moving to REVIEW. Example: "Tasks now show a plain-English
     'What changed' summary above the technical notes, and search finds it."

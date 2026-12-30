@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""portrait - cut a bot's portrait off its flat background and save it on the profile.
+
+usage:
+  portrait cut <ma_id|FILE> OUT.png [--size 768]
+      Clear the flat green, magenta or blue background and crop to the
+      character. Also writes OUT-check.png, the result on light and on dark:
+      look at it before showing or saving anything.
+  portrait save <bot> FILE.png
+      Make FILE the bot's portrait. The one it replaces is kept for undo.
+  portrait undo <bot>
+      Swap back to the portrait the current one replaced.
+  portrait show <bot> OUT.webp
+      Write the bot's current portrait to a file.
+  portrait remove <bot>
+      Take the portrait off, along with the one kept for undo.
+
+<bot> is your own bot ID. The emoji is never touched.
+exit: 0 ok  1 failed, with the reason  2 usage
+"""
+from __future__ import annotations
+
+import base64
+import importlib.machinery
+import importlib.util
+import io
+import json
+import re
+import shutil
+import statistics
+import sys
+from pathlib import Path
+
+CORNER = 24  # px square read in each corner to find the background colour
+EDGE = 9     # px window around the background where edges are blended
+CREVICE = 12  # px the background is followed into narrow gaps
+
+
+def die(message: str, code: int = 1):
+    sys.stderr.write(f"portrait: {message}\n")
+    sys.exit(code)
+
+
+def client():
+    """The `bh api` client installed beside `bh`; it signs in as the calling bot."""
+    bh = shutil.which("bh")
+    path = Path(bh).resolve().parent / "bh-api.py" if bh else None
+    if path is None or not path.is_file():
+        die("the bh command isn't here; this runs in an agent bot's shell")
+    loader = importlib.machinery.SourceFileLoader("bh_api", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def api(method: str, path: str, body: dict | None = None) -> bytes:
+    bh = client()
+    try:
+        status, data, _ = bh.request(method, path, json.dumps(body).encode() if body else None)
+    except bh.Fail as err:
+        die(str(err))
+    if not 200 <= status < 300:
+        try:
+            reason = json.loads(data)["detail"]
+        except (ValueError, KeyError, TypeError):
+            reason = f"HTTP {status}"
+        die(str(reason))
+    return data
+
+
+def pixels_of(im) -> list:
+    return list(im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata())
+
+
+def key_colour(im):
+    """The flat background colour, read from the corners."""
+    w, h = im.size
+    corners = [im.getpixel((x + i, y + j)) for x in (0, w - CORNER) for y in (0, h - CORNER)
+               for i in range(CORNER) for j in range(CORNER)]
+    key = tuple(statistics.median(p[c] for p in corners) for c in range(3))
+    if max(abs(p[c] - key[c]) for p in corners for c in range(3)) > 32:
+        die("the background is not one flat colour, or the character touches a corner; generate it again")
+    if max(key) - min(key) < 150:
+        die("the background must be a strong green, magenta or blue; generate it again")
+    return key
+
+
+def cut_out(im, size: int):
+    """The character alone on transparent, cropped square around it."""
+    from PIL import Image, ImageChops, ImageFilter
+
+    if min(im.size) < 4 * CORNER:
+        die("that picture is too small")
+    key = key_colour(im)
+    hi = [c for c in range(3) if key[c] > 127]  # green: G; magenta: R and B
+    lo = [c for c in range(3) if c not in hi]
+
+    def excess(p):  # how much of the background colour a pixel carries
+        return max(0, min(p[c] for c in hi) - max(p[c] for c in lo))
+
+    full = excess(key)
+    pixels = pixels_of(im)
+    carried = [excess(p) / full for p in pixels]
+    # Only blend next to real background, so a purple hat on magenta stays solid.
+    background, tinted = Image.new("L", im.size), Image.new("L", im.size)
+    background.putdata([255 if v > 0.88 else 0 for v in carried])
+    tinted.putdata([255 if v > 0.5 else 0 for v in carried])
+    for _ in range(CREVICE):  # follow it into narrow gaps, such as between ear and cheek
+        reached = background.filter(ImageFilter.MaxFilter(3))
+        background = ImageChops.lighter(background, ImageChops.darker(reached, tinted))
+    near = pixels_of(background.filter(ImageFilter.MaxFilter(EDGE)))
+
+    def cut(p, v, close):
+        if not close:
+            return (*p, 255)
+        alpha = min(1, max(0, (1 - v - 0.06) / 0.88))
+        if alpha == 0:
+            return (0, 0, 0, 0)
+        a = max(alpha, 0.05)
+        q = [min(255, max(0, (p[c] - (1 - a) * key[c]) / a)) for c in range(3)]
+        tint = excess(q)
+        for c in hi:
+            q[c] -= tint
+        return (*(round(c) for c in q), round(alpha * 255))
+
+    out = Image.new("RGBA", im.size)
+    out.putdata([cut(*each) for each in zip(pixels, carried, near)])
+    box = out.getchannel("A").point(lambda v: 255 if v > 127 else 0).getbbox()
+    if box is None:
+        die("there is nothing in the picture but background")
+    x0, y0, x1, y1 = box
+    if x0 == 0 or y0 == 0 or x1 == im.width or y1 == im.height:
+        print("warning: the character runs off the edge of the picture")
+    side = int(max(x1 - x0, y1 - y0) * 1.06)
+    left, top = (x0 + x1 - side) // 2, (y0 + y1 - side) // 2
+    return out.crop((left, top, left + side, top + side)).resize((size, size), Image.LANCZOS)
+
+
+def cmd_cut(source: str, target: str, size: int) -> None:
+    from PIL import Image, UnidentifiedImageError
+
+    if re.fullmatch(r"ma_[0-9A-Za-z]{26}", source):
+        raw = api("get", f"/v1/uploads/{source}")
+    elif Path(source).is_file():
+        raw = Path(source).read_bytes()
+    else:
+        die(f"no such picture: {source}")
+    try:
+        im = Image.open(io.BytesIO(raw)).convert("RGB")
+    except (UnidentifiedImageError, OSError):
+        die("that file isn't a picture")
+    art = cut_out(im, size)
+    out = Path(target)
+    if out.suffix.lower() != ".png":
+        die("the output must be a .png, which keeps the background clear")
+    art.save(out)
+    check = Image.new("RGB", (size * 2, size), "#f4f4f5")
+    check.paste("#18181b", (size, 0, size * 2, size))
+    for x in (0, size):
+        check.paste(art, (x, 0), art)
+    beside = out.with_name(f"{out.stem}-check.png")
+    check.save(beside)
+    print(f"{out}\nlook at {beside}")
+
+
+def cmd_save(bot: str, source: str) -> None:
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        raw = Path(source).read_bytes()
+        alpha = Image.open(io.BytesIO(raw)).convert("RGBA").getchannel("A").getextrema()[0]
+    except (UnidentifiedImageError, OSError):
+        die(f"not a picture: {source}")
+    if alpha > 0:
+        die("that picture has no clear background; run `portrait cut` first")
+    api("put", f"/v1/profiles/bot/{bot}/portrait",
+        {"data_url": f"data:image/png;base64,{base64.b64encode(raw).decode()}"})
+    print(f"saved as {bot}'s portrait")
+
+
+def main(argv: list[str]) -> None:
+    if "-h" in argv or "--help" in argv:
+        print(__doc__.strip())
+        return
+    size = 768
+    if "--size" in argv:
+        at = argv.index("--size")
+        value = argv[at + 1] if at + 1 < len(argv) else ""
+        if not value.isdigit() or not 64 <= int(value) <= 2048:
+            die("--size takes 64 to 2048", 2)
+        size, argv = int(value), argv[:at] + argv[at + 2:]
+    match argv:
+        case ["cut", source, target]:
+            cmd_cut(source, target, size)
+        case [("save" | "undo" | "show" | "remove") as command, bot, *rest]:
+            if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", bot):
+                die(f"not a bot ID: {bot}", 2)
+            path = f"/v1/profiles/bot/{bot}/portrait"
+            if command == "save" and len(rest) == 1:
+                cmd_save(bot, rest[0])
+            elif command == "undo" and not rest:
+                api("post", f"{path}/undo")
+                print(f"{bot}'s earlier portrait is back")
+            elif command == "show" and len(rest) == 1:
+                Path(rest[0]).write_bytes(api("get", path))
+                print(rest[0])
+            elif command == "remove" and not rest:
+                api("delete", path)
+                print(f"{bot} has no portrait now")
+            else:
+                die("wrong arguments; see portrait --help", 2)
+        case _:
+            die("wrong arguments; see portrait --help", 2)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

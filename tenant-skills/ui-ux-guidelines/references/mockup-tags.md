@@ -29,6 +29,7 @@ In a Playground HTML page with `<meta name="bawthub-styles" content="app">`, `<b
 | `<bh-badge>` | `tone` (good warn bad neutral stale info), `size` (sm md); content is the label |
 
 - `id`, `class`, `style`, `data-*`, `aria-*` and `on*` land on the drawn component, so your page's script can reach it.
+- Write class names out in full in scripts: `up ? "mt-2" : "mb-2"`. One built from parts, such as `${side}-2`, gets no style.
 - A mistyped tag or value shows a red note in its place.
 - Drawings are still pictures: `<bh-select>` shows the closed control, not its menu, and the desktop frame leaves room for the bot rail without drawing it. `<bh-message>` replies have less space under the bot's name and fewer actions and details below than real ones, so don't judge that layout from them.
 - Something used often has no tag? Add it in `frontend/src/app/mockupTags/tags.tsx`, by mapping attributes onto the real component.

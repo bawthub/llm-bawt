@@ -22,12 +22,14 @@ inspect it with `bh api describe`, see `bh api --help`. pgq is for reads no endp
 an endpoint exists for. If an endpoint refuses you, report that gap.
 
 Admin and signed-in-only routes (voices and voice settings, the user's
-preferences, models, skill sources, updates and more) work too while the
-operator has "Let bots change admin settings" ticked under Ops → Approvals;
-it is off by default. You act only for your turn's user, and each change is
-logged under your name. Approvals, sign-in settings, saved credentials and
-that switch always stay closed to bots: ask the operator, never work around
-them.
+preferences, models, skill sources, updates and more) answer `needs_approval`
+unless the operator has "Let bots change admin settings" ticked under Ops →
+Approvals; it is off by default. Then call `<mcp>admin_change` with the same
+method, path and body: the user approves that one change on a card in the chat
+and you are woken with the result. Don't ask them to turn the setting on. You
+act only for your turn's user, and each change is logged under your name.
+Approvals, sign-in settings, saved credentials and that switch always stay
+closed to bots: ask the operator, never work around them.
 
 ## Tool names: `<mcp>` is your harness prefix
 
@@ -69,7 +71,7 @@ verify. Do not bypass approvals, billing controls, or access restrictions.
 | Tasks, steps, projects, activity | [references/tasks.md](references/tasks.md) |
 | Memory, messages, profiles, recall | [references/memory-history.md](references/memory-history.md) |
 | Sessions, inter-bot delivery, context, persona, houses (moving into one, pinning, leaving), editing another bot's profile/tags | [references/sessions-delivery.md](references/sessions-delivery.md) |
-| Ops, media library, image generation, search | [references/ops-media.md](references/ops-media.md) |
+| Ops, monitors ("tell me if X goes down"), media library, image generation, search | [references/ops-media.md](references/ops-media.md) |
 
 Tool descriptions supply the selection rule and immediate hazards. Typed schemas
 supply fields/defaults. These references supply workflow and advanced options.

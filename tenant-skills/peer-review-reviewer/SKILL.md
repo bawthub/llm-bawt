@@ -21,4 +21,4 @@ For an IMPLEMENTATION review of code, set `targetRevision` to the exact full Git
 
 When reviewing, do not edit the change you are judging. If you help implement a fix, another reviewer checks those lines. This restriction applies to the review assignment, not every other job held by a reviewer-capable bot.
 
-Send the recorded verdict to the requester once. No duplicate narratives or acknowledgment requests are needed. See [peer-review](../peer-review/SKILL.md) for selection and escalation.
+Recording the review delivers it to the card's owner. Send your own message only to a requester who isn't the owner, once. See [peer-review](../peer-review/SKILL.md) for selection and escalation.

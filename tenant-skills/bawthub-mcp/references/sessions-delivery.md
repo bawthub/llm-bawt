@@ -148,7 +148,7 @@ the Schedules page) owned by your signed user.
 - `list`: active wake-ups you created or that target you.
 - `cancel(schedule_id)`: same scope; never the user's hand-made schedules.
   A fallback wake-up guards one step: cancel it when that step completes, the
-  task leaves your hands, or you move the card to REVIEW/COMPLETED. Stale
+  task leaves your hands, or you move the card to REVIEW/NEEDS_USER/COMPLETED. Stale
   fallbacks land in the user's view and in whatever session you're in now.
 - Don't set one for work that already reports back: ops jobs and gates deliver
   a durable receipt to the requester, and a replying bot's message wakes you.

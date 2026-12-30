@@ -1,12 +1,14 @@
 {
   "source": "agent-skills",
-  "revision": "059353d63016e44bf8354fdbf7b9b013cd1b3fb6",
+  "revision": "51b517113f320c93307879701f258e4ea0711c07",
   "dirty": false,
   "skills": [
     "agent-system",
     "bawthub",
     "bawthub-mcp",
     "bawthub-ops",
+    "bawthub-setup",
+    "bot-portrait",
     "email",
     "frontend-design",
     "git-commits",

@@ -13,7 +13,7 @@ Prefer a different provider only when that reviewer is idle; an idle same-provid
 
 Review the requested outcome under its stated operating conditions. Do not make hypothetical future capabilities prerequisites. A blocker needs a concrete failure scenario; questions, preferences, and unrelated pre-existing defects are not blockers.
 
-Record the verdict on the task with `<mcp>tasks_reviews_add`. Send a callback only to the requester and anyone whose next action changes. No acknowledgment chain is needed.
+Record the verdict on the task with `<mcp>tasks_reviews_add`. Recording it sends the verdict and text to the card's owner, so never message them about it too. Message a requester who isn't the owner, or someone else whose next action changes. No acknowledgment chain is needed.
 
 Round one lists every blocker. Fix them and have the reviewer verify those fixes; a later new finding on unchanged code is a follow-up unless it loses data, exposes something private or breaks the requested result. If the API cannot represent another recheck, record a linked review of the new revision without erasing old findings. Escalate only a genuine technical disagreement or stalled approach, not routine revision.
 

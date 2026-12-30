@@ -62,11 +62,16 @@ repo `docs/INTER_BOT_COMMUNICATION.md` § "Steer priority".
 APIs: `POST|GET /v1/inter-bot-deliveries`, GET by ID, POST `/{id}/cancel`; MCP:
 `<mcp>bots_delivery_get`, `<mcp>bots_deliveries_list`, `<mcp>bots_delivery_cancel`.
 
-Automated service notices use the existing `user/system` author
-(`author_entity_type: "user"`, `author_entity_id: "system"`), not a new user per
-service or a fictitious bot. Keep the service identifier in `sender_bot_id` and
-provenance metadata. Real bot messages remain bot-authored; human messages keep
-their human author.
+Automated service notices are System notices: `sender_bot_id: "system"`,
+`author_entity_type: "bot"`, `author_entity_id: "system"`. They run in the
+owner's own chat, so the owner can still message, interrupt and see the bot
+while it handles one. Never author one as a user: that turn would run in a
+separate conversation and lock the owner out until it ends. Name the service in
+`metadata.source`. Real bot messages remain bot-authored; human messages keep
+their human author. Never send a service's notices under a working bot's name.
+When the operator wants a service shown by its own name, give it an `inactive`
+profile and send as that; don't also tag it `external`, which only the default
+outside-agent profile may combine with `inactive`.
 
 **User Stop holds the queue (TASK-1327).** A user Stop (`/v1/chat/abort` with
 `source` `chat_stop` or `bot_list_stop`) opens or extends a per-bot hold gate
