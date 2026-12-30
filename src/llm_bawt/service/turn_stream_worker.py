@@ -234,6 +234,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 from .quota_fallback_digest import apply_fallback_digests
 
                 messages = apply_fallback_digests(ctx, llm_bawt.bot, messages)
+                # TASK-4904: what an ended side chat said that main lacks.
+                from .side_chat_carry import apply_ended_sides
+
+                messages = apply_ended_sides(ctx, llm_bawt, messages)
                 prep.mark("notices")
                 # TASK-2432: the bot's open cards, on every eligible turn.
                 messages = apply_assigned_cards(ctx, messages, system_prompt_pin)

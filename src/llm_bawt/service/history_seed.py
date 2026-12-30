@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from agent_bridge.context_limits import largest_agent_seed
 
 from ..memory.speaker_attribution import named_label
@@ -19,7 +21,7 @@ SEEDED_AGENT_BACKENDS = frozenset({"claude-code", "codex"})
 
 
 def cap_seed_contents(
-    role_content_pairs: list[tuple[str, str]], cap: int
+    role_content_pairs: list[tuple[str, str]], cap: int, ids: Sequence[str | None] = (),
 ) -> tuple[list[str], int]:
     """Apply the per-message seed char cap (TASK-785). Pure, unit-tested.
 
@@ -28,20 +30,23 @@ def cap_seed_contents(
     the start, the rest from the end, where bots put their results (TASK-4050).
     Other roles (``summary`` — already
     the dense representation, bounded by summary_count) pass through untouched.
+    ``ids`` are the messages' own ids, for a marker that names the one to open.
     ``cap <= 0`` disables (pre-785 behavior). Returns (contents, trimmed_count).
     """
     contents: list[str] = []
     trimmed = 0
-    for role, content in role_content_pairs:
+    for index, (role, content) in enumerate(role_content_pairs):
         if cap <= 0 or len(content) <= cap or role not in ("user", "assistant"):
             contents.append(content)
             continue
         dropped = len(content) - cap
         head = cap // 3
+        message_id = ids[index] if index < len(ids) else None
+        lookup = f'messages_get_by_id "{message_id}"' if message_id else "messages_get"
         contents.append(
             content[:head].rstrip()
             + f"\n[... trimmed {dropped} chars for session seed — "
-            "full text is in durable chat history (messages_get)]\n"
+            f"full text is in durable chat history ({lookup})]\n"
             + content[head + dropped:].lstrip()
         )
         trimmed += 1
@@ -254,19 +259,22 @@ def build_context_seed(
         seed_cap = int(configured_default(service.config, "seed_message_max_chars")[0])
 
     seed_contents, trimmed_count = cap_seed_contents(
-        [(m.role, m.content or "") for m in seed_msgs], seed_cap
+        [(m.role, m.content or "") for m in seed_msgs], seed_cap,
+        [str(m.db_id) if getattr(m, "db_id", None) else None for m in seed_msgs],
     )
     side_ids: set[str] = set()
     if not session_id:
         # TASK-3887: a side chat is part of the same history, as its own block.
-        from .side_chat import read_side_ids, side_blocks
+        from .side_chat import read_side_ids, side_blocks, side_turns
 
+        engine = getattr(service._turn_log_store, "engine", None)
         side_ids = read_side_ids(
-            getattr(service._turn_log_store, "engine", None),
+            engine,
             {getattr(m, "session_id", None) for m in seed_msgs},
         )
         if side_ids:
-            folded = side_blocks(list(zip(seed_msgs, seed_contents)), side_ids)
+            folded = side_blocks(list(zip(seed_msgs, seed_contents)), side_ids,
+                                 side_turns(engine, effective_bot_id, side_ids))
             seed_msgs = [m for m, _ in folded]
             seed_contents = [content for _, content in folded]
 
@@ -393,6 +401,8 @@ def maybe_build_session_seed(
     _explicit = bool(_binding.get("explicit_thread"))
     from agent_bridge.maintenance import is_new_command, parse_new_command
 
+    from .side_chat_carry import FreshMain
+
     _is_new = is_new_command(user_prompt)
     _command = parse_new_command(user_prompt)
     _seed_size = _command.seed if _command else None
@@ -403,6 +413,7 @@ def maybe_build_session_seed(
     # its provider key exists, honor the receipt exactly once: retained mode
     # seeds from the archived predecessor; clean mode explicitly seeds [].
     if not _resume_id and _reset_policy == "reset_without_history":
+        FreshMain(service, llm_bawt, bot_id, _binding).settle([])
         return []
     if not _resume_id and _reset_policy == "reset_retain_history":
         seed = build_context_seed(
@@ -448,7 +459,10 @@ def maybe_build_session_seed(
 
     continuity_on = any(scope_flags(effective_history_scope(llm_bawt.config_resolver, history_scope)))
     if not continuity_on:
-        return [] if _thread_id and (_is_new or not _resume_id) else None
+        if not _thread_id or (_resume_id and not _is_new):
+            return None
+        FreshMain(service, llm_bawt, bot_id, _binding).settle([])
+        return []
 
     # Warm active thread: the bridge resumes its canonical per-thread SDK
     # transcript, so injecting history again would duplicate context.
@@ -462,8 +476,10 @@ def maybe_build_session_seed(
     # exchange and makes live delivery disagree with the preview. Explicit
     # historical-thread hydration and reset_retain_history remain scoped in
     # their dedicated branches above.
+    fresh = FreshMain(service, llm_bawt, bot_id, _binding)
     seed = build_context_seed(
         bot_id, model, service, llm_bawt=llm_bawt, history_scope=history_scope,
         seed_size=_seed_size,
     )
+    fresh.settle(seed.get("messages", []))
     return seed.get("messages", [])

@@ -2,4 +2,4 @@
 
 {messages}
 
-[End of side chat]
+[End of side chat. To look anything up: messages_get with session_id "{session_id}" reads all of it, messages_get_by_id one shortened message, and tool_calls with a turn_id what you did. Turns in it that used tools: {turns}]

@@ -19,7 +19,8 @@ from uuid import uuid4
 from sqlalchemy import bindparam, text
 
 from ..delivery.turn_admission import SIDE_LANE, classify_target
-from ..memory.speaker_attribution import named_label
+from ..memory.cut_off_text import as_model_reads
+from ..memory.speaker_attribution import TOOL, named_label, speaker_of
 from ..utils.bot_lock import lock_target
 from ..utils.temporal import iso_utc
 from ..prompts.text import prompt_text
@@ -29,6 +30,8 @@ logger = logging.getLogger(__name__)
 #: ``sessions.session_metadata`` keys.
 SIDE_OF = "side_of"
 SIDE_ENDED_AT = "side_ended_at"
+#: Set at the end: main may still lack what was said (see ``side_chat_carry``).
+SIDE_OWED = "side_owed"
 _PIN = "system_prompt_pin"
 
 SIDE_NOTICE_KEY = "agents.side_chat_notice"
@@ -198,7 +201,7 @@ def end_side_locked(conn, bot_id: str, user_id: str) -> dict | None:
     if row is None:
         return None
     ended = datetime.now(timezone.utc).isoformat()
-    _merge(conn, row["id"], {SIDE_ENDED_AT: ended})
+    _merge(conn, row["id"], {SIDE_ENDED_AT: ended, SIDE_OWED: True})
     row["meta"][SIDE_ENDED_AT] = ended
     return _view(row, running=False)
 
@@ -268,7 +271,49 @@ def latest_message_id(engine, bot_id: str, session_id: str) -> str | None:
     return str(found) if found else None
 
 
-def side_blocks(rows: list[tuple[Any, str]], side_ids: set[str]) -> list[tuple[Any, str]]:
+def side_text(message: Any) -> str | None:
+    """What a side chat row says, or None for one that isn't the user or the bot speaking."""
+    if speaker_of(message).kind == TOOL:
+        return None
+    content = as_model_reads(message.role, message.content or "").strip()
+    if not content and (files := getattr(message, "attachments", None)):
+        return f"(sent {len(files)} file{'s' if len(files) != 1 else ''})"
+    return content or None
+
+
+def side_line(message: Any, content: str) -> str:
+    return f"{named_label(message) or ('User' if message.role == 'user' else 'You')}: {content}"
+
+
+def side_turns(engine, bot_id: str, session_ids: Iterable[str], *, limit: int = 20) -> dict[str, str]:
+    """Per side chat, the ids of its newest turns that used tools, oldest first."""
+    ids = sorted({str(i) for i in session_ids})
+    if engine is None or not ids:
+        return {}
+    from ..utils.bot_partition import sanitize_table_name
+
+    found: dict[str, list[str]] = {}
+    try:
+        with engine.connect() as conn:
+            for row in conn.execute(text("""
+                SELECT m.session_id, t.id, count(*) AS calls FROM messages m
+                JOIN turn_logs t ON t.trigger_message_id = m.id AND t.bot_id = :slug
+                JOIN tool_call_records r ON r.turn_id = t.id
+                WHERE m.bot_id = :bot AND m.session_id IN :ids AND m.role = 'user'
+                GROUP BY m.session_id, t.id, t.created_at ORDER BY t.created_at DESC
+            """).bindparams(bindparam("ids", expanding=True)),
+                    {"slug": bot_id, "bot": sanitize_table_name(bot_id), "ids": ids}).mappings():
+                found.setdefault(str(row["session_id"]), []).append(
+                    f"{row['id']} ({row['calls']} calls)")
+    except Exception:
+        logger.warning("side chat turns unavailable", exc_info=True)
+        return {}
+    return {sid: ", ".join([*(["older ones left out"] if len(turns) > limit else []),
+                            *reversed(turns[:limit])]) for sid, turns in found.items()}
+
+
+def side_blocks(rows: list[tuple[Any, str]], side_ids: set[str],
+                turns: Mapping[str, str] | None = None) -> list[tuple[Any, str]]:
     """Seed rows with each side chat folded into one labelled block.
 
     ``rows`` pairs a history message with the content the seed carries for it.
@@ -284,10 +329,8 @@ def side_blocks(rows: list[tuple[Any, str]], side_ids: set[str]) -> list[tuple[A
     last: dict[str, int] = {}
     for index, (message, content) in enumerate(rows):
         sid = str(getattr(message, "session_id", None) or "")
-        if sid in side_ids and message.role in ("user", "assistant"):
-            lines.setdefault(sid, []).append(
-                f"{named_label(message) or ('User' if message.role == 'user' else 'You')}"
-                f": {content}")
+        if sid in side_ids and message.role in ("user", "assistant") and side_text(message):
+            lines.setdefault(sid, []).append(side_line(message, content or side_text(message)))
             last[sid] = index
     folded: list[tuple[Any, str]] = []
     for index, (message, content) in enumerate(rows):
@@ -298,11 +341,13 @@ def side_blocks(rows: list[tuple[Any, str]], side_ids: set[str]) -> list[tuple[A
             folded.append((message, f"[Side chat summary] {content}"))
         elif message.role not in ("user", "assistant"):
             folded.append((message, content))
-        elif last[sid] == index:
+        elif last.get(sid) == index:
             block = copy(message)
             block.role = "user"
             block.content = prompt_text(
-                "chat.side_chat_block", variables={"messages": "\n\n".join(lines[sid])})
+                "chat.side_chat_block", variables={
+                    "messages": "\n\n".join(lines[sid]), "session_id": sid,
+                    "turns": (turns or {}).get(sid, "none")})
             folded.append((block, block.content))
     return folded
 

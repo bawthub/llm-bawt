@@ -1,0 +1,3 @@
+[System notice: a side chat the user had with you has ended. Below is what was said in it that this conversation did not have yet. You said it and heard it, so treat it as known. It is background, not a new request: answer the message above.]
+
+{side_chats}
