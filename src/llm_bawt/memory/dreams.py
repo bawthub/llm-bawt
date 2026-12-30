@@ -336,8 +336,9 @@ def recent(conn, bot_id: str, user_id: str, limit: int) -> list[dict[str, Any]]:
 def wipe_for_messages(conn, bot_ids: Iterable[str], message_ids: list[str]) -> int:
     """Delete the dreams that followed, or were dreamed with, permanently wiped messages.
 
-    A dream written with a deleted dream's one-line version in view goes too.
-    That is a second statement so it sees a dream saved while the first waited.
+    So do the dreams written with a deleted dream's one-line version in view, and
+    the ones written with theirs: a detail can pass from each to the next. Every
+    step is its own statement so it sees a dream saved while the last one waited.
     """
     bots = list(bot_ids)
     gone = [r.id for r in conn.execute(text(
@@ -345,8 +346,10 @@ def wipe_for_messages(conn, bot_ids: Iterable[str], message_ids: list[str]) -> i
         " OR (jsonb_typeof(recipe->'source_message_ids') = 'array'"
         "     AND recipe->'source_message_ids' ?| CAST(:ids AS text[]))) RETURNING id"),
         {"bots": bots, "ids": message_ids})]
-    if not gone:
-        return 0
-    return len(gone) + conn.execute(text(
-        f"DELETE FROM {TABLE} WHERE bot_id = ANY(:bots) AND jsonb_typeof(recipe->'recent_dream_ids') = 'array'"
-        " AND recipe->'recent_dream_ids' ?| CAST(:gone AS text[])"), {"bots": bots, "gone": gone}).rowcount
+    wiped = len(gone)
+    while gone:
+        gone = [r.id for r in conn.execute(text(
+            f"DELETE FROM {TABLE} WHERE bot_id = ANY(:bots) AND jsonb_typeof(recipe->'recent_dream_ids') = 'array'"
+            " AND recipe->'recent_dream_ids' ?| CAST(:gone AS text[]) RETURNING id"), {"bots": bots, "gone": gone})]
+        wiped += len(gone)
+    return wiped

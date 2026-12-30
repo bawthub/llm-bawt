@@ -207,7 +207,7 @@ def test_wiping_a_source_message_wipes_the_dream(chat):
         assert dreams.wipe_for_messages(conn, [chat.bot], ["told-1"]) == 1
 
 
-def test_wiping_takes_the_dreams_that_had_the_wiped_one_in_view(chat):
+def test_wiping_follows_a_dream_through_every_later_one_it_reached(chat):
     def night(after, **recipe):
         chat.say(sid, -after)
         held = chat.claim(chat.due(chat.now + after + QUIET)[0], chat.now + after + QUIET)
@@ -216,10 +216,11 @@ def test_wiping_takes_the_dreams_that_had_the_wiped_one_in_view(chat):
 
     sid = chat.session()
     first = night(0, source_message_ids=["told-1"])
-    night(DAY, source_message_ids=["told-2"], recent_dream_ids=[first])
-    kept = night(2 * DAY, source_message_ids=["told-3"], recent_dream_ids=[])
+    second = night(DAY, source_message_ids=["told-2"], recent_dream_ids=[first])
+    night(2 * DAY, source_message_ids=["told-3"], recent_dream_ids=[second])
+    kept = night(3 * DAY, source_message_ids=["told-4"], recent_dream_ids=[])
     with chat.engine.begin() as conn:
-        assert dreams.wipe_for_messages(conn, [chat.bot], ["told-1"]) == 2
+        assert dreams.wipe_for_messages(conn, [chat.bot], ["told-1"]) == 3
     assert [d.id for d in chat.read()] == [kept]
 
 
