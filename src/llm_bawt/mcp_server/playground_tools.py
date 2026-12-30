@@ -137,7 +137,8 @@ async def _bell(row: dict) -> None:
         "Send the user an artifact (chat card + Playground). Revise any artifact by "
         "`bh-playground pull`, Edit, `push`, then asset_id+replaces; content+format only for "
         "a small first send. App UI mockups: put <meta name=bawthub-styles content=app> in "
-        "the HTML for the app's CSS. Don't open/screenshot one you sent."
+        "the HTML for the app's CSS. Look before calling a page ready: "
+        "playground_read picture=true."
     ),
 )
 async def playground_send(
@@ -174,8 +175,9 @@ async def playground_send(
     The receipt's ``link`` opens this artifact. To point the user at it in a
     later reply, write it as a Markdown link: ``[Title](link)``.
 
-    Don't open or screenshot an artifact you sent: opening marks it read for
-    the user, and the chat card is the delivery. ``bh-playground pull`` doesn't.
+    Before telling the user a page is ready, look at it once with
+    ``playground_read(id, picture=true)``. Unlike opening it in a browser, that
+    doesn't mark it read for them; nor does ``bh-playground pull``.
     """
     bot_id = (bot_id or "").strip().lower()
     title = (title or "").strip()
@@ -219,8 +221,9 @@ async def playground_send(
               "link": playground_bell.artifact_link(row["id"]),
               "title": row["title"], "note": row["note"], "sender_bot_id": row["sender_bot_id"],
               "revised_by_bot_id": row.get("revised_by_bot_id"), "task_id": row.get("task_id"),
-              "notice": "Don't open or screenshot an artifact you sent; the chat card is the "
-                        "delivery. To revise it: bh-playground pull, Edit, push, replaces."}
+              "notice": ("Before telling the user it's ready, look at it once: playground_read with this "
+                         "id and picture=true. " if row["kind"] == "html" else "")
+                        + "To revise it: bh-playground pull, Edit, push, replaces."}
     if warning:
         result["warning"] = warning
     return result
