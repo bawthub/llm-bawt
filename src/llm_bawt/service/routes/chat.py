@@ -247,7 +247,7 @@ async def chat_steer_cancel(request: ChatSteerEscalateRequest) -> dict:
     reply = {"ok": True, "detail": result.get("detail", "cancelled"), "message_id": request.message_id,
              "user_text": None, "user_attachments": None}
     if taken_back := result.get(TAKEN_BACK_FIELD):
-        from ..shown_attachments import shown_attachments
+        from ..attachments.shown import shown_attachments
 
         message = json.loads(taken_back)
         refs = [{"asset_id": asset_id} for asset_id in message["attachment_ids"]]

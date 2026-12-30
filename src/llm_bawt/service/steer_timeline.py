@@ -9,7 +9,7 @@ from sqlalchemy import text
 from ..entity_presentation import EntityPresentationResolver
 from ..message_authorship import AuthorReference
 from ..utils.bot_partition import sanitize_table_name
-from .shown_attachments import shown_attachments
+from .attachments.shown import shown_attachments
 
 log = logging.getLogger(__name__)
 

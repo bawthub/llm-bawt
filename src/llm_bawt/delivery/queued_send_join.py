@@ -23,8 +23,8 @@ from typing import Any
 from agent_bridge.steer_contract import JOIN_ANY
 from sqlalchemy import text
 
-from ..delivery.images import MAX_IMAGES, payload_steer_attachment_ids
-from ..delivery.record import DeliveryRecord
+from .images import MAX_IMAGES, payload_steer_attachment_ids
+from .record import DeliveryRecord
 from ..sessions.private_prompts import PROMPT_KEY, session_is_private
 
 
