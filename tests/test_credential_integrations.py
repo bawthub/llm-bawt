@@ -454,3 +454,58 @@ def test_delete_routes_credential_integrations_to_their_manager(client, store):
     response = client.delete("/v1/integrations/moshi")
     assert response.status_code == 200 and response.json() == {"disconnected": True}
     assert store.load("moshi") is None
+
+
+# --- checked before saving (TASK-4795) ------------------------------------------
+
+MAILBOX = {"address": "assistant@mail.example", "imap_url": "imaps://imap.mail.example:993",
+           "smtp_url": "smtps://smtp.mail.example:465", "username": "", "password": SECRET}
+
+
+@pytest.fixture
+def mail_server(monkeypatch):
+    """A mail server that accepts only ``SECRET``; returns the accounts that signed in."""
+    seen = []
+
+    def check(account):
+        seen.append(account)
+        if account.password != SECRET:
+            raise routes.email_account.EmailError("imap_login_failed")
+        return {"ok": True}
+
+    monkeypatch.setattr(routes.email_account, "check", check)
+    monkeypatch.setattr(routes, "sources_changed", lambda *_args: None)
+    return seen
+
+
+def test_a_checked_save_signs_in_with_exactly_what_it_saves(client, store, mail_server):
+    response = client.put("/v1/integrations/email/credentials?check=true", json={"values": MAILBOX})
+    assert response.status_code == 200 and SECRET not in response.text
+    account = mail_server[0]
+    assert (account.address, account.imap_host, account.smtp_host, account.username) == (
+        "assistant@mail.example", "imap.mail.example", "smtp.mail.example", "assistant@mail.example")
+    assert store.load("email").secret == {"password": SECRET}
+
+
+def test_a_refused_password_leaves_the_working_mailbox_alone(client, store, mail_server):
+    client.put("/v1/integrations/email/credentials?check=true", json={"values": MAILBOX})
+    before = store.snapshot("email").raw
+    wrong = {**MAILBOX, "address": "other@mail.example", "password": "mistyped-password"}
+    response = client.put("/v1/integrations/email/credentials?check=true", json={"values": wrong})
+    assert response.status_code == 400
+    assert response.json() == {"code": "imap_login_failed", "error": (
+        "The mail server refused the sign-in. Check the address and use an app password.")}
+    assert store.snapshot("email").raw == before
+
+
+def test_a_checked_save_counts_as_a_new_connection(client, store, mail_server, monkeypatch):
+    client.put("/v1/integrations/email/credentials?check=true", json={"values": MAILBOX})
+    first = store.load("email").connected_at
+    monkeypatch.setattr("llm_bawt.providers.base._now", lambda: "2099-01-01T00:00:00+00:00")
+    client.put("/v1/integrations/email/credentials?check=true", json={"values": MAILBOX})
+    assert store.load("email").connected_at == "2099-01-01T00:00:00+00:00" != first
+
+
+def test_only_email_can_be_checked_before_saving(client, store):
+    response = client.put("/v1/integrations/sonarr/credentials?check=true", json={"values": VALID["sonarr"]})
+    assert response.status_code == 400 and store.load("sonarr") is None

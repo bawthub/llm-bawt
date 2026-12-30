@@ -25,6 +25,7 @@ from email.utils import formatdate, getaddresses, make_msgid, parseaddr
 from html import unescape
 from urllib.parse import urlsplit
 
+from llm_bawt.integrations.credential_integrations import valid_url
 from llm_bawt.providers.connection_secrets import ConnectionUnavailable, integration_spec, read_connection
 
 INTEGRATION_ID = "email"
@@ -81,10 +82,14 @@ def _xoauth2(user: str, token: str) -> bytes:
 
 
 def _server(url: str, default_port: int) -> tuple[str, int]:
-    parts = urlsplit(url)
-    if not parts.hostname:
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:  # a malformed address, or a port that isn't a number
+        raise EmailError("invalid_server") from None
+    if not host:
         raise EmailError("invalid_server")
-    return parts.hostname, parts.port or default_port
+    return host, port or default_port
 
 
 # Well-known providers: their servers are filled in from the address, so
@@ -121,7 +126,11 @@ def load_account(config) -> EmailAccount | None:
         raise EmailError("not_connected" if error.code == "not_connected" else "unavailable") from None
     if found is None:
         return _google_account(config)
-    meta = found.meta
+    return account_from(found.meta, found.secret["password"])
+
+
+def account_from(meta: dict[str, str], password: str) -> EmailAccount:
+    """The mailbox these settings describe, saved or not yet."""
     address = meta["address"].strip()
     imap_url, smtp_url = server_urls(address, meta.get("imap_url") or "", meta.get("smtp_url") or "")
     imap_host, imap_port = _server(imap_url, 993)
@@ -131,8 +140,29 @@ def load_account(config) -> EmailAccount | None:
         address=address, display_name=(meta.get("display_name") or "").strip(),
         imap_host=imap_host, imap_port=imap_port, smtp_host=smtp_host, smtp_port=smtp_port,
         smtp_tls=smtp_tls, username=(meta.get("username") or "").strip() or address,
-        password=found.secret["password"],
+        password=password,
     )
+
+
+def requested_settings(address: str, imap_url: str = "", smtp_url: str = "", username: str = "") -> dict[str, str]:
+    """The settings a bot asks the person to type a password for (TASK-4795), or :class:`EmailError`.
+
+    A well-known address always gets its provider's own servers, so a bot can't
+    have that password sent anywhere else.
+    """
+    address = address.strip()
+    if not _ADDRESS.fullmatch(address) or len(address) > 254:
+        raise EmailError("invalid_address", "give the full email address")
+    if address.rsplit("@", 1)[-1].lower() in PROVIDER_SERVERS:
+        imap_url = smtp_url = ""
+    imap, smtp = server_urls(address, imap_url, smtp_url)
+    for url, schemes, port in ((imap, ("imaps",), 993), (smtp, ("smtps", "smtp"), 465)):
+        if not valid_url(url, schemes):
+            raise EmailError("invalid_server", f"{url!r} must look like {schemes[0]}://mail.example.com:{port}")
+        _server(url, port)
+    if any(ord(ch) < 32 for ch in username) or len(username) > 254:
+        raise EmailError("invalid_username", "use one line")
+    return {"address": address, "imap_url": imap, "smtp_url": smtp, "username": username.strip()}
 
 
 GMAIL_INTEGRATION_ID = "gmail"
@@ -172,7 +202,7 @@ def _imap(account: EmailAccount) -> imaplib.IMAP4_SSL:
                                    ssl_context=ssl.create_default_context(), timeout=TIMEOUT_S)
         account.login_imap(client)
         return client
-    except imaplib.IMAP4.error:
+    except (imaplib.IMAP4.error, UnicodeError):  # a password imaplib can't encode is refused the same way
         raise EmailError("imap_login_failed") from None
     except (OSError, ssl.SSLError):
         raise EmailError("imap_unreachable") from None
@@ -466,6 +496,11 @@ def check(account: EmailAccount) -> dict:
     except (smtplib.SMTPException, OSError, ssl.SSLError):
         raise EmailError("smtp_unreachable") from None
     return {"ok": True, "message": f"Working: bots can read and send as {account.address}."}
+
+
+def check_record(record) -> None:
+    """:func:`check` for a connection record that isn't saved yet."""
+    check(account_from(record.meta, record.secret["password"]))
 
 
 def _now() -> float:
