@@ -100,7 +100,10 @@ def drain_with_idle_flush(
             speech_deadline = clock() + speech_idle_s
         elif isinstance(item, dict) and item.get("event") in _TEXT_FLUSHING_EVENTS:
             deadline = None
-            speech_deadline = None
+            # A message landing mid-turn shows the text but doesn't speak it,
+            # so the held paragraph still needs its timer (TASK-4903).
+            if item["event"] != "steer_lifecycle":
+                speech_deadline = None
         yield item
 
 # Module-level subscriber singleton — set by service startup

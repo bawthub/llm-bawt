@@ -581,7 +581,12 @@ def test_a_call_keeps_the_time_its_row_first_appeared():
     assert [e["ts"] for e in starts] == [100.0, 100.0, 100.0, 116.0]
 
 
-def test_speech_idle_speaks_held_text_while_the_model_thinks():
+@pytest.mark.parametrize("between", [
+    [],
+    # TASK-4903: a message landing mid-turn is not the end of the paragraph.
+    [{"event": "steer_lifecycle", "state": "completed"}],
+])
+def test_speech_idle_speaks_held_text_while_the_model_thinks(between):
     """TASK-3455: text without a paragraph break stays unspoken through a
     thinking pause unless the quiet stream ends the speech block."""
     import queue
@@ -590,7 +595,8 @@ def test_speech_idle_speaks_held_text_while_the_model_thinks():
     from llm_bawt.utils.speech_text import StreamingTTSScrubber
 
     now = [0.0]
-    script = iter(["I'll trace what's pulling her gaze down", queue.Empty, queue.Empty, None])
+    script = iter([
+        "I'll trace what's pulling her gaze down", *between, queue.Empty, queue.Empty, None])
 
     class _Q:
         def get(self, timeout):
