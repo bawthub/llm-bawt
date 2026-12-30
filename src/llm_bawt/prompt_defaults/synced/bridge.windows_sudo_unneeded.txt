@@ -1,0 +1,3 @@
+[Not run, and no approval was requested: {computer} is a Windows computer, and Windows doesn't let a remote login use sudo. This login is an administrator, so its commands already have admin rights without it.
+
+Without sudo, no approval card comes up. If the command changes anything on that computer, first tell the user in plain words what it changes and wait for their yes in the chat, unless they asked for exactly that. Then run it without sudo.]

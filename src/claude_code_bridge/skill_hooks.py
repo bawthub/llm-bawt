@@ -58,7 +58,8 @@ _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 #: saved ones in the CLI's env.
 HOOK_PROMPT_KEYS = ("bridge.git_skill_required", "bridge.room_freeze_git", "bridge.skills_dropped",
                     "bridge.skills_dropped_injected", "bridge.host_environment_blocked",
-                    "bridge.admin_password_needed", "bridge.admin_password_maybe")
+                    "bridge.admin_password_needed", "bridge.admin_password_maybe",
+                    "bridge.windows_sudo_unneeded", "bridge.windows_sudo_refused")
 
 
 

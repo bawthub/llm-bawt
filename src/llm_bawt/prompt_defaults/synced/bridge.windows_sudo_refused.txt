@@ -1,0 +1,5 @@
+[Not run, and no approval was requested: {computer} is a Windows computer, and Windows doesn't let a remote login use sudo. This login has no admin rights, and approving a command doesn't supply them.
+
+If something that needs no admin rights gets the same result, do that instead. Otherwise tell the user in plain words what has to change on that computer and why. Give them one exact command to copy and run themselves there, without the ssh part and without sudo: they right-click Start, choose Terminal (Admin), or PowerShell (Admin) on older Windows, and say yes when Windows asks. When they say it's done, check that it worked and carry on with the rest.
+
+Never ask for a password, and never put one in a command, a file or the chat.]
