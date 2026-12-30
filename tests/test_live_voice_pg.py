@@ -89,13 +89,22 @@ def test_every_route_needs_the_service_bearer(env):
 
 def test_a_call_holds_its_bot_and_wakes_the_queue_when_it_lets_go(env, monkeypatch):
     """TASK-4807"""
-    woken = []
+    woken, relabelled = [], []
+
+    def relabel(_dispatcher, bot_id):
+        relabelled.append((bot_id, live_call_hold.held(bot_id)))
+        raise RuntimeError("the hold stands without its labels")
+
     monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(dispatcher=SimpleNamespace(wake=woken.append)))
+    monkeypatch.setattr(route, "republish_waiting", relabel)
     ask = {"bot_id": f" {BOT.upper()} ", "call_id": "call-1"}
-    assert env.client.post(f"{URL}/hold", json={**ask, "seconds": 60}).json() == {"held": True}
+    for _renewal in range(2):
+        assert env.client.post(f"{URL}/hold", json={**ask, "seconds": 60}).json() == {"held": True}
     assert live_call_hold.held(BOT) and woken == []
+    assert relabelled == [(BOT, True)]
     assert env.client.post(f"{URL}/hold", json={**ask, "seconds": 0}).json() == {"held": False}
     assert not live_call_hold.held(BOT) and woken == [BOT]
+    assert relabelled == [(BOT, True), (BOT, False)]
     assert env.client.post(f"{URL}/hold", json={**ask, "seconds": 9999}).status_code == 422
 
 
