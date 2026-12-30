@@ -11,7 +11,7 @@ from sqlmodel import SQLModel
 from llm_bawt.integrations.connections import IntegrationError, IntegrationStore
 from llm_bawt.integrations.mcp_servers.oauth import store_id
 from llm_bawt.integrations.mcp_servers.service import McpServers
-from llm_bawt.integrations.mcp_servers.store import McpServerError
+from llm_bawt.integrations.mcp_servers.store import Grant, McpServer, McpServerError
 from llm_bawt.runtime_settings import RuntimeSetting, RuntimeSettingsStore
 from llm_bawt.providers import crypto
 from llm_bawt.providers.base import ConnectionRecord
@@ -70,10 +70,19 @@ def test_a_server_can_be_added_with_who_may_use_it(servers):
     mine = [{"scope_type": "bot", "scope_id": "fixture-one"}]
     assert add(servers, "alpha", bearer_token=None, grants=mine)["grants"] == mine
     assert [s.slug for s in servers.resolve_for_bot("fixture-one", [])] == ["alpha"]
-    for bad in (["fixture-one"], [{"scope_type": "house", "scope_id": "x"}], "fixture-one"):
+    for bad in (["fixture-one"], [{"scope_type": "house", "scope_id": "x"}], "fixture-one",
+                [{"scope_type": "bot", "scope_id": "fixture\0one"}]):
         with pytest.raises(McpServerError, match="invalid_field"):
             add(servers, "beta", bearer_token=None, grants=bad)
     assert servers.store.get("beta") is None
+
+
+def test_a_grant_that_fails_leaves_no_server_behind(servers):
+    server = McpServer("alpha", "Alpha", "https://alpha.example.net/mcp", "streamable_http", "none", True, "g1")
+    with pytest.raises(Exception):  # the database's own refusal, past the service's checks
+        servers.store.create(server, None, [Grant("bot", "fixture-one"), Grant("bot", None)])
+    assert servers.store.get("alpha") is None
+    add(servers, "alpha", bearer_token=None)  # the name is still free
 
 
 def test_disabled_server_and_missing_credentials_are_skipped(servers):
