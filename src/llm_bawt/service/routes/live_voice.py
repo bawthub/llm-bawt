@@ -244,19 +244,38 @@ async def act_on_screen(request: Request):
     body = await read_body(request, ScreenAct)
     scope = await _checked(body)
 
-    async def keep(number: int, role: str, content: str) -> None:
+    async def keep(number: int, role: str, content: str, **where) -> None:
         try:
-            await _keep(scope, message_id=f"lv-app-{body.id}{number}", role=role, content=content, timestamp=time.time())
+            await _keep(scope, message_id=f"lv-app-{body.id}{number}", role=role, content=content,
+                        timestamp=time.time(), **where)
         except Exception as error:  # noqa: BLE001 - the caller must still get, and hear, what they asked for
             log.warning("What was asked of a call was not kept: %s", type(error).__name__)
 
     began = time.monotonic()
-    await keep(0, "user", body.text)
+    joins = await _reply_in_progress(scope)
+    await keep(0, "user", body.text, joins=joins)
     if time.monotonic() - began > ACT_WITHIN_SECONDS:
         raise HTTPException(503, "Too late")
     said, kept = await screen.act(body.choice, bot_id=scope["bot_id"], user_id=scope["user_id"])
-    await keep(1, "assistant", kept)
+    await keep(1, "assistant", kept, tells=joins and joins[0])
     return {"say": said}
+
+
+async def _reply_in_progress(scope: dict) -> tuple[str, int | None] | None:
+    """The message whose reply the bot is writing in this chat, and how much there is of it."""
+    service = get_service()
+    try:
+        rows = await run_in_threadpool(lambda: live_voice.chat_rows(service, **scope))
+        turn = await run_in_threadpool(lambda: progress.running_turn(
+            service._turn_log_store, rows, bot_id=scope["bot_id"], user_id=scope["user_id"]))
+        if turn is None:
+            return None
+        subscriber = service._redis_subscriber
+        offset = subscriber and await subscriber.turn_text_offset(turn.bot_id, turn.user_id, turn.id)
+        return turn.trigger_message_id, offset
+    except Exception as error:  # noqa: BLE001 - only where the lines are shown depends on it
+        log.warning("Not known which reply a call's line belongs to: %s", type(error).__name__)
+        return None
 
 
 @router.post("/usage")

@@ -205,12 +205,14 @@ def _asked_at(engine, bot_id: str, message_id: str) -> float | None:
 
 def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, message_id: str,
               role: str, content: str, timestamp: float, after: str | None = None,
-              tells: str | None = None) -> str:
+              tells: str | None = None, joins: tuple[str, int | None] | None = None) -> str:
     """Keep one line of the call that no turn saved. Repeating an id changes nothing.
 
     ``after`` is a message this line follows. A turn's message is timed when the
     bot takes it, which can be later than the "let me check" said meanwhile.
     ``tells`` is the message whose reply it tells, by which the chat places it.
+    ``joins`` is the message whose reply was being written when the caller said this,
+    and how much of it there was: the chat shows it there, as words sent into a turn.
     A private session's line needs ``writing_turn`` held around this.
     """
     from ..sessions.persistence import persistence_for_session, private_turn_fields
@@ -234,13 +236,20 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
         with service._turn_log_store.engine.connect() as conn:
             session_id = conn.execute(text("SELECT session_id FROM messages WHERE id = :id AND bot_id = :partition"),
                                       {"id": message_id, "partition": sanitize_table_name(bot_id)}).scalar()
-    if tells and not sink.private:
+    source, offset = joins or (None, None)
+    if (tells or source) and not sink.private:
         with service._turn_log_store.engine.begin() as conn:
-            conn.execute(text("UPDATE messages SET tells_message_id = :tells WHERE id = :id AND bot_id = :partition"),
-                         {"tells": tells, "id": message_id, "partition": sanitize_table_name(bot_id)})
+            # A repeat comes when the reply is longer; the line stays where it was.
+            offset = conn.execute(
+                text("UPDATE messages SET tells_message_id = :tells, interrupt_source_message_id = :source, "
+                     "interrupt_content_offset = COALESCE(interrupt_content_offset, :offset) "
+                     "WHERE id = :id AND bot_id = :partition RETURNING interrupt_content_offset"),
+                {"tells": tells, "source": source, "offset": offset, "id": message_id,
+                 "partition": sanitize_table_name(bot_id)}).scalar()
     publish_call_line(bot_id, user_id, {"id": message_id, "role": role, "content": content,
                                         "timestamp": timestamp, "session_id": session_id,
                                         "tells_message_id": tells,
+                                        "interrupt_source_message_id": source, "interrupt_content_offset": offset,
                                         **({} if role == "user" else {"author": system_presentation(narrator)})},
                       **({"line_turn_id": turn, **private_turn_fields(turn)} if turn else {}))
     return saved

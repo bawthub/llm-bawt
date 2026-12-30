@@ -450,6 +450,27 @@ def test_what_are_you_doing_is_answered_from_the_running_turns_steps(env, seen, 
     assert not seen.moved
 
 
+def test_what_the_call_answers_while_the_bot_writes_stays_with_that_reply(env, seen, monkeypatch):
+    """TASK-4833: as words sent into the turn do, so it isn't shown above the reply."""
+    turn, seen.answer, written = at_work(env, monkeypatch), "Testing the export fix.", [7, 90]
+
+    async def turn_text_offset(*who):
+        assert who == (BOT, USER, turn.id)
+        return written.pop(0)
+
+    monkeypatch.setattr(route.get_service(), "_redis_subscriber", SimpleNamespace(turn_text_offset=turn_text_offset),
+                        raising=False)
+    for _ in range(2):  # a repeat, when there is more of the reply, doesn't move it
+        show(env, "What are you doing?")
+    with env.engine.connect() as conn:
+        rows = conn.execute(text("SELECT role, tells_message_id, interrupt_source_message_id, interrupt_content_offset "
+                                 "FROM messages WHERE id LIKE 'lv-app-%' ORDER BY timestamp")).all()
+    asked = turn.trigger_message_id
+    assert [tuple(r) for r in rows] == [("user", None, asked, 7), ("assistant", asked, None, None)]
+    assert [(m["tells_message_id"], m["interrupt_source_message_id"], m["interrupt_content_offset"])
+            for *_, m in env.shown] == [(None, asked, 7), (asked, None, None)] * 2
+
+
 @pytest.mark.parametrize("answer", ["bot", "Bot.", "", None])
 def test_words_that_want_more_than_that_are_the_bots(env, seen, monkeypatch, answer):
     at_work(env, monkeypatch)
