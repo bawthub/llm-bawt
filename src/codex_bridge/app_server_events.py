@@ -21,6 +21,8 @@ from typing import Any
 
 from agent_bridge.usage_exhaustion import USAGE_EXHAUSTED, classify
 
+from .rollout_usage import reported_turn
+
 logger = logging.getLogger(__name__)
 
 # A stopped turn; the send treats it as an abort.
@@ -57,10 +59,19 @@ def usage_from_token_usage(token_usage: Any) -> dict | None:
     The rollout resolver (``rollout_usage``) checks its per-call counts
     against the thread total, so this is ``total``, not ``last``.
     """
-    total = token_usage.get("total") if isinstance(token_usage, Mapping) else None
-    if not isinstance(total, Mapping):
+    return _snake(token_usage.get("total")) if isinstance(token_usage, Mapping) else None
+
+
+def _snake(counts: Any) -> dict | None:
+    if not isinstance(counts, Mapping):
         return None
-    return {snake: total[camel] for camel, snake in _USAGE_FIELDS.items() if camel in total}
+    return {snake: counts[camel] for camel, snake in _USAGE_FIELDS.items() if camel in counts}
+
+
+def _token_count_info(token_usage: Mapping[str, Any]) -> dict:
+    """The rollout's ``token_count`` info for one reported count."""
+    return {"total_token_usage": _snake(token_usage.get("total")), "last_token_usage": _snake(token_usage.get("last")),
+            "model_context_window": token_usage.get("modelContextWindow")}
 
 
 class AppServerEventAdapter:
@@ -70,6 +81,8 @@ class AppServerEventAdapter:
     def __init__(self) -> None:
         self._agent_text: dict[str, str] = {}
         self._usage: dict | None = None
+        # What the newest turn reported, one count per model call.
+        self._counts: tuple[Any, list[dict]] = (None, [])
         self._reasoning_key: tuple[str, Any] | None = None
         # Commentary agent messages -> text streamed so far.
         self._commentary: dict[str, str] = {}
@@ -139,12 +152,16 @@ class AppServerEventAdapter:
             usage = usage_from_token_usage(params.get("tokenUsage"))
             if usage is not None:
                 self._usage = usage
+                if params.get("turnId") != self._counts[0]:
+                    self._counts = (params.get("turnId"), [])
+                self._counts[1].append(_token_count_info(params["tokenUsage"]))
             return None
         if method == "turn/completed":
             turn = params.get("turn") or {}
             status = turn.get("status") if isinstance(turn, Mapping) else None
             if status == "completed":
-                return SimpleNamespace(type="turn.completed", usage=self._usage)
+                return SimpleNamespace(type="turn.completed", usage=self._usage,
+                                       reported=reported_turn(self._counts[1]))
             if status == "interrupted":
                 return SimpleNamespace(type=ABORTED)
             error = turn.get("error") if isinstance(turn, Mapping) else None

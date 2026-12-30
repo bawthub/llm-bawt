@@ -12,7 +12,7 @@ import asyncio
 import json
 import logging
 import secrets
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
@@ -22,6 +22,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import Receive, Scope, Send
 
+from agent_bridge.bot_workspace.door_pass import TOKEN_HEADER, Opening
 from agent_bridge.shared_tls import shared_tls
 
 from .proxy.client_gone import ClosingStreamingResponse, while_connected
@@ -30,7 +31,6 @@ log = logging.getLogger(__name__)
 
 #: The only port of this bridge the workspace's rules let a bot reach.
 DOOR_PORT = 8790
-TOKEN_HEADER = "X-BawtHub-Door"
 #: A long conversation with pictures stays well under this.
 MAX_BODY = 64 * 1024 * 1024
 
@@ -42,25 +42,6 @@ _DROPPED = frozenset({
 })
 _DROPPED_PREFIXES = ("x-llm-bawt-", "x-bawthub-", "x-forwarded-")
 _NOT_RETURNED = frozenset({"connection", "keep-alive", "set-cookie", "transfer-encoding"})
-
-Headers = Mapping[str, str]
-
-
-@dataclass(frozen=True)
-class Opening:
-    """One destination a turn may call, as ``/<name>/<path>`` at the door."""
-
-    #: The destination, without a trailing slash.
-    upstream: str
-    #: Exactly these calls: ``("POST", "v1/messages")``. An empty path is ``upstream`` itself.
-    calls: frozenset[tuple[str, str]]
-    #: Who is asking and who pays. A function when the login can change during a turn.
-    headers: Headers | Callable[[], Awaitable[Headers]] = field(default_factory=dict)
-    #: The only models the body may name. None where the account is fixed by ``upstream``.
-    models: frozenset[str] | None = None
-
-    async def identity(self) -> Headers:
-        return await self.headers() if callable(self.headers) else self.headers
 
 
 @dataclass
@@ -78,11 +59,6 @@ def _refused(status: int, message: str) -> JSONResponse:
 def _passed_on(headers: Mapping[str, str]) -> dict[str, str]:
     return {name: value for name, value in headers.items()
             if name.lower() not in _DROPPED and not name.lower().startswith(_DROPPED_PREFIXES)}
-
-
-def _token(request: Request) -> str:
-    """The door's own header, or the last part of a login shaped like Codex's."""
-    return request.headers.get(TOKEN_HEADER) or request.headers.get("authorization", "").rpartition(".")[2]
 
 
 class Door:
@@ -115,7 +91,7 @@ class Door:
                 await send({"type": "websocket.close", "code": 1008})
             return
         request = Request(scope, receive)
-        grant = self._grants.get(_token(request))
+        grant = self._grants.get(request.headers.get(TOKEN_HEADER, ""))
         if grant is None:
             await _refused(401, "This turn has ended, or never had access.")(scope, receive, send)
             return
@@ -151,7 +127,7 @@ class Door:
         if request.url.query:
             url = url.copy_with(query=request.url.query.encode())
         headers = httpx.Headers(_passed_on(request.headers))
-        headers.update(await opening.identity())
+        headers.update(opening.headers)
         try:
             answer = await self._client.send(
                 self._client.build_request(request.method, url, headers=headers, content=body), stream=True)

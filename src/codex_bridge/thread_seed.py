@@ -38,9 +38,10 @@ async def seed_thread(
     bridge: Any, environment: dict[str, str], overrides: tuple[str, ...], *,
     model: str, cwd: str | None, messages: list[dict], framing: SeedFraming,
     timeout: float | None, computer_locked: bool = False,
+    program: str | None = None,
 ) -> str:
     """Start a thread, inject the seed, and return the new provider thread id."""
-    client = await bridge._open_app_server(environment, overrides)
+    client = await bridge._open_app_server(environment, overrides, program)
     try:
         options: dict[str, Any] = {
             "model": model, "approvalPolicy": "never", "sandbox": codex_sandbox(computer_locked),

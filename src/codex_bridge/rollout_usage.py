@@ -35,7 +35,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 logger = logging.getLogger(__name__)
 
@@ -171,13 +171,27 @@ def parse_latest_turn(lines: Iterable[str]) -> RolloutTurnUsage | None:
     unparseable count makes the turn unreadable. Lines that are not JSON (a
     partly flushed tail) are skipped.
     """
-    before_turn = TokenCounts()
-    running: TokenCounts | None = None
-    turn_end: TokenCounts | None = None
-    last_call: TokenCounts | None = None
-    calls = peak = 0
-    consistent = True
-    context_window: int | None = None
+    return _latest_turn(_events(lines))
+
+
+def reported_turn(counts: Iterable[Mapping[str, Any]]) -> RolloutTurnUsage | None:
+    """The same from the counts app-server reported during one turn.
+
+    Each is a ``token_count``'s ``info``. The first call's own count tells what the
+    thread's total was before the turn.
+    """
+    counts = list(counts)
+    if not counts:
+        return None
+    total = TokenCounts.from_mapping(counts[0].get("total_token_usage"))
+    last = TokenCounts.from_mapping(counts[0].get("last_token_usage"))
+    if total is None or last is None:
+        return None
+    return _latest_turn([{"type": "task_started"}, *({"type": "token_count", "info": info} for info in counts)],
+                        total - last)
+
+
+def _events(lines: Iterable[str]) -> Iterator[Mapping[str, Any]]:
     for line in lines:
         if '"token_count"' not in line and '"task_started"' not in line:
             continue
@@ -185,11 +199,18 @@ def parse_latest_turn(lines: Iterable[str]) -> RolloutTurnUsage | None:
             obj = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(obj, dict) or obj.get("type") != "event_msg":
-            continue
-        payload = obj.get("payload")
-        if not isinstance(payload, dict):
-            continue
+        if isinstance(obj, dict) and obj.get("type") == "event_msg" and isinstance(obj.get("payload"), dict):
+            yield obj["payload"]
+
+
+def _latest_turn(events: Iterable[Mapping[str, Any]], running: TokenCounts | None = None) -> RolloutTurnUsage | None:
+    before_turn = TokenCounts()
+    turn_end: TokenCounts | None = None
+    last_call: TokenCounts | None = None
+    calls = peak = 0
+    consistent = True
+    context_window: int | None = None
+    for payload in events:
         kind = payload.get("type")
         if kind == "task_started":
             before_turn = running or TokenCounts()

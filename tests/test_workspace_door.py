@@ -7,7 +7,8 @@ import json
 import httpx
 import pytest
 
-from claude_code_bridge.workspace_door import TOKEN_HEADER, Door, Opening
+from agent_bridge.bot_workspace.door_pass import TOKEN_HEADER, Opening
+from claude_code_bridge.workspace_door import Door
 
 UPSTREAM = "http://gateway.test/claude-oauth/account/2"
 
@@ -109,14 +110,6 @@ def test_no_token_and_a_made_up_token_are_refused():
     assert at_the_door(check) == ([401, 401, 401], [])
 
 
-def test_a_codex_login_carries_the_token():
-    async def check(client, token, upstream, _):
-        answer = await client.post("/model/v1/messages", headers={"Authorization": f"Bearer aa.bb.{token}"})
-        return answer.status_code
-
-    assert at_the_door(check) == 200
-
-
 def test_only_the_turns_models_are_allowed():
     openings = {"model": Opening("http://proxy.test", frozenset({("POST", "v1/messages")}),
                                  models=frozenset({"openrouter/kind"}))}
@@ -154,18 +147,3 @@ def test_a_caller_who_leaves_stops_the_call():
         return True
 
     assert at_the_door(check)
-
-
-def test_a_login_that_changes_during_the_turn_is_read_for_each_call():
-    logins = iter(["one", "two"])
-
-    async def login():
-        return {"Authorization": f"Bearer {next(logins)}"}
-
-    async def check(client, token, upstream, _):
-        for _n in range(2):
-            await client.post("/codex/responses", headers={TOKEN_HEADER: token})
-        return [request.headers["authorization"] for request in upstream.seen]
-
-    openings = {"codex": Opening("https://models.test/codex", frozenset({("POST", "responses")}), login)}
-    assert at_the_door(check, openings) == ["Bearer one", "Bearer two"]

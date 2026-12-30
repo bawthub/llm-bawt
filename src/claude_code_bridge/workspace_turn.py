@@ -7,28 +7,36 @@ bot's commands only ever see a token that ends with the turn.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import sys
 import tempfile
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
 from claude_agent_sdk import ClaudeAgentOptions
 
 from agent_bridge.bot_workspace import relay
+from agent_bridge.bot_workspace.door_pass import (
+    MCP_CALLS,
+    TOKEN_HEADER,
+    Opening,
+    Pass,
+    WorkspaceUnavailable,
+    serve_passes,
+)
 from agent_bridge.bot_workspace.hub import WorkspaceHub, load_or_make_secret
 from agent_bridge.bot_workspace.users import home_of, project_of
 
 from .native_auth import GATEWAY_API_KEY, GATEWAY_LOGIN, PROXY_LOGIN
-from .workspace_door import DOOR_PORT, TOKEN_HEADER, Door, Opening
+from .workspace_door import DOOR_PORT, Door
 from .workspace_sessions import WorkspaceSessions, project_folder
 
 SECRET_FILE_ENV = "BAWT_WORKSPACE_SECRET_FILE"
 _MODEL_CALLS = frozenset({("POST", "v1/messages"), ("POST", "v1/messages/count_tokens")})
-_MCP_CALLS = frozenset({("POST", ""), ("GET", ""), ("DELETE", "")})
 _LOGINS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 _STAND_INS = frozenset({GATEWAY_LOGIN, GATEWAY_API_KEY, PROXY_LOGIN})
 _MODELS = (
@@ -50,12 +58,6 @@ CROSSING = (
 )
 
 
-class WorkspaceUnavailable(RuntimeError):
-    def __init__(self) -> None:
-        super().__init__("The bots' workspace isn't running, so this turn couldn't start. "
-                         "Restart BawtHub, or check that its workspace container is up.")
-
-
 def openings_for(options: ClaudeAgentOptions) -> dict[str, Opening]:
     """What this turn may call, taken from the settings it would have had in the bridge."""
     env = options.env
@@ -70,7 +72,7 @@ def openings_for(options: ClaudeAgentOptions) -> dict[str, Opening]:
         if headers else None,
     )}
     for name, server in _servers(options).items():
-        openings[f"mcp-{name}"] = Opening(server["url"].rstrip("/"), _MCP_CALLS, server.get("headers") or {})
+        openings[f"mcp-{name}"] = Opening(server["url"].rstrip("/"), MCP_CALLS, server.get("headers") or {})
     return openings
 
 
@@ -125,6 +127,7 @@ class Workspace:
         self._door = door
         self._door_port = door_port
         self._programs: Path | None = None
+        self._passes: asyncio.Server | None = None
 
     @classmethod
     def from_env(cls) -> Workspace:
@@ -133,13 +136,16 @@ class Workspace:
     async def start(self) -> None:
         # The SDK takes one path, so the relay gets a file of its own to start from.
         self._programs = Path(tempfile.mkdtemp(prefix="bawt-relay-"))
-        program = self._programs / "claude"
+        program = self._program
         program.write_text(f"#!{sys.executable} -P\nfrom agent_bridge.bot_workspace.relay import main\n\nmain()\n")
         program.chmod(0o700)
         self._door_port = await self._door.start(port=self._door_port)
         await self._hub.start()
+        self._passes = await serve_passes(self._pass)
 
     async def close(self) -> None:
+        if self._passes:
+            self._passes.close()
         await self._hub.close()
         await self._door.close()
         if self._programs:
@@ -152,10 +158,24 @@ class Workspace:
     @contextmanager
     def turn(self, options: ClaudeAgentOptions, key: str, copy: Path | None = None) -> Iterator[ClaudeAgentOptions]:
         """The options for one run there. Its token stops working when the block ends."""
-        assert self._programs is not None
         with self._door.grant(openings_for(options)) as token:
-            yield at_the_door(options, key=key, token=token, copy=copy, program=self._programs / "claude",
-                              door=f"http://{self._hub.address}:{self._door_port}")
+            yield at_the_door(options, key=key, token=token, copy=copy, program=self._program, door=self._address)
+
+    @asynccontextmanager
+    async def _pass(self, openings: Mapping[str, Opening]) -> AsyncIterator[Pass]:
+        """The same for a turn of the Codex bridge."""
+        await self.ready()
+        with self._door.grant(openings) as token:
+            yield Pass(token, self._address, str(self._program))
+
+    @property
+    def _program(self) -> Path:
+        assert self._programs is not None
+        return self._programs / "relay"
+
+    @property
+    def _address(self) -> str:
+        return f"http://{self._hub.address}:{self._door_port}"
 
 
 __all__ = ["Workspace", "WorkspaceUnavailable", "at_the_door", "openings_for"]

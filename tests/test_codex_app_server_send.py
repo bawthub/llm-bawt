@@ -148,9 +148,9 @@ def test_a_locked_turn_starts_read_only_and_without_its_own_tools(tmp_path, fake
     bridge = fake_codex(mode="complete")
     real_open = bridge._open_app_server
 
-    async def record(environment, overrides):
+    async def record(environment, overrides, program):
         opened.append(overrides)
-        return await real_open(environment, overrides)
+        return await real_open(environment, overrides, program)
 
     bridge._open_app_server = record
     asyncio.run(_send(bridge, SimpleNamespace(xack=AsyncMock()), computer_access="locked"))

@@ -70,9 +70,11 @@ HELD_MESSAGE = (
 
 #: Codex features that give the model a tool of its own on the computer.
 _CODEX_FEATURES_OFF = (
-    "apps", "browser_use", "browser_use_external", "computer_use", "hooks",
-    "image_generation", "in_app_browser", "multi_agent", "plugins",
-    "shell_snapshot", "shell_tool", "unified_exec", "view_image",
+    "hooks", "multi_agent", "plugins", "shell_snapshot", "shell_tool", "unified_exec", "view_image",
+)
+#: Features that need the user's own desktop or a signed-in account.
+CODEX_DESKTOP_FEATURES = (
+    "apps", "browser_use", "browser_use_external", "computer_use", "image_generation", "in_app_browser",
 )
 #: Second layer: some models still offer ``apply_patch`` with the features
 #: off, and only the sandbox refuses its writes.
@@ -142,7 +144,7 @@ def codex_overrides(configured_servers: Iterable[str]) -> tuple[str, ...]:
     ``configured_servers``: the MCP servers in this turn's ``config.toml``.
     """
     return (
-        *(f"features.{name}=false" for name in _CODEX_FEATURES_OFF),
+        *(f"features.{name}=false" for name in (*CODEX_DESKTOP_FEATURES, *_CODEX_FEATURES_OFF)),
         *(f"mcp_servers.{name}.enabled=false" for name in sorted(configured_servers)
           if name not in KEPT_MCP_SERVERS),
     )

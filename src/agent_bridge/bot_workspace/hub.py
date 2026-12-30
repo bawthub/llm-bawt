@@ -7,7 +7,7 @@ import os
 import secrets
 from pathlib import Path
 
-from .link import HUB_SOCKET, LINK_PORT, receive_line, same_secret, send_line, splice
+from .link import HUB_SOCKET, LINK_PORT, private_server, receive_line, same_secret, send_line, splice
 
 log = logging.getLogger(__name__)
 
@@ -61,12 +61,7 @@ class WorkspaceHub:
 
     async def start(self) -> None:
         self._servers.append(await asyncio.start_server(self._from_workspace, "0.0.0.0", self._port))
-        self._socket.unlink(missing_ok=True)
-        before = os.umask(0o177)
-        try:
-            self._servers.append(await asyncio.start_unix_server(self._from_relay, str(self._socket)))
-        finally:
-            os.umask(before)
+        self._servers.append(await private_server(self._from_relay, self._socket))
 
     async def close(self) -> None:
         for server in self._servers:

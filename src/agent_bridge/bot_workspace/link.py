@@ -10,6 +10,7 @@ import asyncio
 import hmac
 import json
 import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +58,16 @@ async def receive_line(reader: asyncio.StreamReader) -> dict[str, Any] | None:
     except (ConnectionError, ValueError):
         return None
     return message if isinstance(message, dict) else None
+
+
+async def private_server(answer: Callable[..., Awaitable[None]], socket: Path, **options: Any) -> asyncio.Server:
+    """Listen on ``socket``, which only this process's own user can open."""
+    socket.unlink(missing_ok=True)
+    before = os.umask(0o177)
+    try:
+        return await asyncio.start_unix_server(answer, str(socket), **options)
+    finally:
+        os.umask(before)
 
 
 async def splice(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

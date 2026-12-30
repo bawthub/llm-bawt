@@ -441,7 +441,7 @@ class CodexAppServerRun:
     """
 
     def __init__(self, client: JsonRpcStdioClient, *, request_id: str, thread_id: str,
-                 image_dir: Path) -> None:
+                 image_dir: Path | None) -> None:
         self.client = client
         self.request_id = request_id
         self.thread_id = thread_id
@@ -509,7 +509,7 @@ class CodexAppServerRun:
         input_items, paths = CodexEventMixin._build_prompt_input(
             text, images or [], image_dir=self.image_dir)
         self.tmp_paths.extend(paths)
-        if len(paths) != len(images or []):
+        if len(input_items) - 1 != len(images or []):
             raise RuntimeError("chat.steer attachment could not be decoded")
         params: dict[str, Any] = {
             "threadId": self.thread_id,

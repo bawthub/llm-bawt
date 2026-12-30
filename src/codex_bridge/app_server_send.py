@@ -63,9 +63,11 @@ class CodexAppServerMixin:
     _app_server_unsupported: str | None = None
 
     async def _open_app_server(
-        self, environment: dict[str, str], overrides: tuple[str, ...],
+        self, environment: dict[str, str], overrides: tuple[str, ...], program: str | None = None,
     ) -> JsonRpcStdioClient:
         """A ready app-server for this attempt; failures raise into the send.
+
+        ``program``: what to start instead of codex itself, for a turn in the workspace.
 
         A binary that is not the pinned app-server version fails the send,
         and is remembered for this process (the binary doesn't change under it).
@@ -74,7 +76,7 @@ class CodexAppServerMixin:
             raise AppServerVersionMismatch(self._app_server_unsupported)
         try:
             return await spawn_app_server(
-                codex_executable(),
+                program or codex_executable(),
                 overrides=overrides,
                 env=codex_process_env(environment),
                 cwd=None,
@@ -92,7 +94,7 @@ class CodexAppServerMixin:
         client: JsonRpcStdioClient,
         *,
         prompt_input: list[dict],
-        image_dir: Path,
+        image_dir: Path | None,
         resume_id: str | None,
         model: str,
         cancel_event: asyncio.Event | None,
@@ -108,6 +110,7 @@ class CodexAppServerMixin:
         config_overrides: tuple[str, ...],
         codex_home: Path | None,
         computer_locked: bool = False,
+        cwd: str | None = None,
     ) -> tuple[int, bool]:
         """Run one turn on ``client`` and tear it down; returns ``(seq, aborted)``.
 
@@ -125,8 +128,8 @@ class CodexAppServerMixin:
                 "model": model, "approvalPolicy": "never",
                 "sandbox": codex_sandbox(computer_locked),
             }
-            if self._cwd:
-                options["cwd"] = self._cwd
+            if cwd:
+                options["cwd"] = cwd
             if resume_id:
                 opened = await client.request(
                     "thread/resume", {"threadId": resume_id, "excludeTurns": True, **options},
