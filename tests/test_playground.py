@@ -470,8 +470,10 @@ def test_tool_sends_inline_for_the_signed_caller(tool, pg, monkeypatch):
     result = _run(bot_id="Vex", title="Notes", content="# Hi", format="markdown")
     assert result["status"] == "unopened" and result["kind"] == "markdown"
     assert result["title"] == "Notes" and result["sender_bot_id"] == "vex"
-    assert "Don't open or screenshot" in result["notice"] and "bh-playground pull" in result["notice"]
-    assert "Don't open or screenshot" in playground_tools.playground_send.__doc__
+    assert "picture=true" not in result["notice"] and "bh-playground pull" in result["notice"]
+    page = _run(bot_id="vex", title="Page", content="<p>Hi</p>", format="html")
+    tool.remove(page["id"])
+    assert "playground_read" in page["notice"] and "picture=true" in page["notice"]
     assert "bh-playground pull" in playground_tools.playground_send.__doc__
     # TASK-3034: the receipt links this artifact, for reuse in a later reply.
     assert result["link"] == f"/bots/playground?open={result['id']}"
