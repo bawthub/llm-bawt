@@ -13,9 +13,12 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 #: Clear of the image's own users.
 FIRST_ID = 20_000
+#: The workspace's own volume. Both sides name a turn's home, so it is fixed here.
+STATE = Path("/var/lib/bawt-workspace")
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,12 @@ def pair_of(session_key: str) -> str:
     if not bot.strip() or not person.strip():
         raise ValueError(f"session key names no bot and person: {session_key!r}")
     return f"{bot}:{person}"
+
+
+def home_of(session_key: str, state: Path = STATE) -> Path:
+    """The home of a key's user. No two keys share one, and none holds a ``/`` or ``:``."""
+    pair_of(session_key)
+    return state / "homes" / quote(session_key, safe="")
 
 
 class WorkspaceUsers:
@@ -64,4 +73,4 @@ class WorkspaceUsers:
         fresh.replace(self._path)
 
 
-__all__ = ["FIRST_ID", "WorkspaceUser", "WorkspaceUsers", "pair_of"]
+__all__ = ["FIRST_ID", "WorkspaceUser", "WorkspaceUsers", "home_of", "pair_of"]

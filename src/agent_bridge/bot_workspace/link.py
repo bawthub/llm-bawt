@@ -17,8 +17,9 @@ from typing import Any
 LINK_PORT = 8791
 HUB_SOCKET = Path(os.environ.get("BAWT_WORKSPACE_SOCKET", "/tmp/bawt-workspace.sock"))
 
-#: Towards the program: what to start, its input (empty: no more), a signal.
-START, INPUT, SIGNAL = b"S", b"I", b"K"
+#: Towards the program: what to start, the session it continues (empty: that was all),
+#: its input (empty: no more), a signal.
+START, SESSION, INPUT, SIGNAL = b"S", b"T", b"I", b"K"
 #: From the program: output, errors, and how it ended.
 OUTPUT, ERRORS, ENDED = b"O", b"E", b"X"
 

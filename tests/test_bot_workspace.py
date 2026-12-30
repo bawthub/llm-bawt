@@ -15,7 +15,7 @@ from agent_bridge.bot_workspace import supervisor
 from agent_bridge.bot_workspace.fence import NOT_PUBLIC, TABLE, Fence, FenceError
 from agent_bridge.bot_workspace.hub import WorkspaceHub
 from agent_bridge.bot_workspace.relay import private_arguments, start_message
-from agent_bridge.bot_workspace.users import WorkspaceUsers, pair_of
+from agent_bridge.bot_workspace.users import WorkspaceUsers, home_of, pair_of
 
 
 class Kernel:
@@ -162,6 +162,7 @@ def running(tmp_path, monkeypatch):
     stopped: list[int] = []
     monkeypatch.setattr(supervisor, "stop_all", stopped.append)
     monkeypatch.setattr(supervisor, "command_for", lambda user, program, argv, turn: [program, *argv])
+    monkeypatch.setattr(supervisor, "_as", lambda uid: {})
     monkeypatch.setattr(supervisor.Places, "prepare", lambda self, key, user, files: (tmp_path,) * 3)
 
     async def join(check, secret="s3"):
@@ -178,11 +179,11 @@ def running(tmp_path, monkeypatch):
             await hub.close()
             served.cancel()
 
-    def relay(script):
+    def relay(script, **extra):
         return asyncio.create_subprocess_exec(
             sys.executable, "-m", "agent_bridge.bot_workspace.relay", "-c", script,
             env={**os.environ, "BAWT_WORKSPACE_SOCKET": str(tmp_path / "hub.sock"),
-                 "BAWT_WORKSPACE_PROGRAM": "claude", "BAWT_WORKSPACE_KEY": "ada:sam"},
+                 "BAWT_WORKSPACE_PROGRAM": "claude", "BAWT_WORKSPACE_KEY": "ada:sam", **extra},
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     return join, relay, stopped
@@ -198,6 +199,31 @@ def test_a_program_runs_through_the_relay(running):
     out, err, code = asyncio.run(join(check))
     assert (len(out), err, code) == (300_000, b"oops\n", 7)
     assert set(stopped) == {20_001}
+
+
+def test_a_session_is_in_place_before_the_program_starts(running, tmp_path):
+    join, relay, _ = running
+    kept = tmp_path / "kept.jsonl"
+    kept.write_bytes(b"line\n" * 50_000)
+
+    async def check(hub):
+        process = await relay(
+            f"cat {tmp_path}/.claude/projects/p/s.jsonl; cat", BAWT_WORKSPACE_SESSION_FROM=str(kept),
+            BAWT_WORKSPACE_SESSION_TO=".claude/projects/p/s.jsonl")
+        out, err = await process.communicate(b"then input")
+        escape = await relay("echo ran", BAWT_WORKSPACE_SESSION_FROM=str(kept), BAWT_WORKSPACE_SESSION_TO="../x")
+        return out, err, *await escape.communicate(), escape.returncode
+
+    out, err, refused, why, code = asyncio.run(join(check))
+    assert (out, err) == (kept.read_bytes() + b"then input", b"")
+    assert (refused, code) == (b"", 1) and b"not a place" in why
+
+
+def test_homes_are_apart_and_fit_in_a_search_path():
+    keys = ("ada:sam", "ada:sam:side", "ada:s:am", "ada%3Asam:x")
+    homes = {str(home_of(key)) for key in keys}
+    assert len(homes) == len(keys)
+    assert not any(":" in home or home.count("/") != 5 for home in homes)
 
 
 def test_a_stop_signal_reaches_the_program(running):

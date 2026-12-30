@@ -15,11 +15,14 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .link import CHUNK, ENDED, ERRORS, HUB_SOCKET, INPUT, OUTPUT, SIGNAL, START, receive, send
+from .link import CHUNK, ENDED, ERRORS, HUB_SOCKET, INPUT, OUTPUT, SESSION, SIGNAL, START, receive, send
 
 PROGRAM = "BAWT_WORKSPACE_PROGRAM"
 SESSION_KEY = "BAWT_WORKSPACE_KEY"
 PASSED = "BAWT_WORKSPACE_ENV"
+#: A session file on this side, and where in the user's home it goes first.
+SESSION_FROM = "BAWT_WORKSPACE_SESSION_FROM"
+SESSION_TO = "BAWT_WORKSPACE_SESSION_TO"
 
 #: Any user can read a program's arguments, so these go over as files instead.
 #: The second name is the option that takes a file.
@@ -64,6 +67,7 @@ def start_message(argv: Sequence[str], environ: Mapping[str, str]) -> dict[str, 
         "argv": arguments,
         "files": files,
         "env": {name: environ[name] for name in names if name in environ},
+        "session": environ.get(SESSION_TO) if environ.get(SESSION_FROM) else None,
     }
 
 
@@ -97,6 +101,11 @@ async def _run(argv: Sequence[str], socket: Path) -> int:
 
     try:
         await send(writer, START, json.dumps(start_message(argv, os.environ)).encode())
+        if source := os.environ.get(SESSION_FROM):
+            with open(source, "rb") as file:
+                while data := file.read(CHUNK):
+                    await send(writer, SESSION, data)
+            await send(writer, SESSION)
         for number in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(number, on_signal, number)
         feeding = loop.create_task(pass_input())

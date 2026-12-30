@@ -28,6 +28,7 @@ from .link import (
     INPUT,
     LINK_PORT,
     OUTPUT,
+    SESSION,
     SIGNAL,
     START,
     receive,
@@ -35,7 +36,7 @@ from .link import (
     send,
     send_line,
 )
-from .users import FIRST_ID, WorkspaceUser, WorkspaceUsers, pair_of
+from .users import FIRST_ID, STATE, WorkspaceUser, WorkspaceUsers, home_of, pair_of
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +48,13 @@ _SIGNALS = {signal.SIGTERM, signal.SIGINT, signal.SIGKILL}
 #: Run as the user itself. The kernel signals everything that user owns in one go, so a
 #: program that keeps forking can't outrun it.
 _KILL_ALL = "import os\ntry: os.kill(-1, 9)\nexcept ProcessLookupError: pass"
+#: Also run as the user: its home can hold links that root must not follow.
+_SAVE = """import os, shutil, sys
+path = sys.argv[1]
+os.makedirs(os.path.dirname(path), 0o700, True)
+with open(path + ".new", "wb") as file:
+    shutil.copyfileobj(sys.stdin.buffer, file)
+os.replace(path + ".new", path)"""
 
 
 def find_program(name: str) -> str:
@@ -77,6 +85,10 @@ def processes_of(uid: int, proc: Path = Path("/proc")) -> list[int]:
     return found
 
 
+def _as(uid: int) -> dict[str, Any]:
+    return {"user": uid, "group": uid, "extra_groups": []}
+
+
 def stop_all(uid: int) -> None:
     """End everything ``uid`` runs, and check it is gone."""
     if uid < FIRST_ID:
@@ -84,8 +96,7 @@ def stop_all(uid: int) -> None:
     for _ in range(5):
         if not processes_of(uid):
             return
-        subprocess.run([sys.executable, "-I", "-S", "-c", _KILL_ALL], user=uid, group=uid, extra_groups=[],
-                       timeout=10, check=False)
+        subprocess.run([sys.executable, "-I", "-S", "-c", _KILL_ALL], **_as(uid), timeout=10, check=False)
     if left := processes_of(uid):
         raise RuntimeError(f"user {uid} still runs {len(left)} processes")
 
@@ -97,7 +108,7 @@ class Places:
     #: Project files, shared with the bridge.
     projects: Path = Path("/workspace")
     #: Homes and the list of users: the workspace's own volume.
-    state: Path = Path("/var/lib/bawt-workspace")
+    state: Path = STATE
     #: Files one turn's program reads.
     turns: Path = Path("/run/bawt-turns")
 
@@ -113,7 +124,7 @@ class Places:
         self.projects.joinpath(bot).mkdir(mode=0o755, exist_ok=True)
         project = self._own(self.projects / bot / person, 0, user.gid, 0o2770)
         self.state.joinpath("homes").mkdir(mode=0o711, exist_ok=True)
-        home = self._own(self.state / "homes" / str(user.uid), user.uid, user.uid, 0o700)
+        home = self._own(home_of(session_key, self.state), user.uid, user.uid, 0o700)
         turn = self.turns / str(user.uid)
         if turn.exists():
             shutil.rmtree(turn)
@@ -167,6 +178,36 @@ def environment_for(session_key: str, passed: Mapping[str, str], project: Path, 
         "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": str(project),
         "GIT_CONFIG_KEY_1": "safe.directory", "GIT_CONFIG_VALUE_1": f"{project}/*",
     }
+
+
+async def save_session(user: WorkspaceUser, home: Path, name: str, reader: asyncio.StreamReader) -> None:
+    """Put the session the bridge sends at ``name`` in the user's home."""
+    if name.startswith("/") or ".." in Path(name).parts:
+        raise ValueError(f"not a place in a home: {name!r}")
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-I", "-S", "-c", _SAVE, str(home / name), **_as(user.uid), env={},
+        stdin=subprocess.PIPE, stderr=subprocess.PIPE, umask=0o077)
+    assert process.stdin and process.stderr
+    try:
+        while True:
+            frame = await receive(reader)
+            if frame is None or frame[0] != SESSION:
+                raise ConnectionError("the session stopped halfway")
+            if not frame[1]:
+                break
+            try:
+                process.stdin.write(frame[1])
+                await process.stdin.drain()
+            except ConnectionError:
+                break  # it gave up; its error says why
+        process.stdin.close()
+        errors = await process.stderr.read()
+        if await process.wait():
+            raise RuntimeError(f"session not saved: {errors.decode(errors='replace')[-200:]}")
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
 
 
 def own_public_address() -> str:
@@ -265,6 +306,8 @@ class Supervisor:
         async with self._user_locks.setdefault(user.uid, asyncio.Lock()):
             await asyncio.to_thread(stop_all, user.uid)
             project, home, turn = self._places.prepare(key, user, start["files"])
+            if session := start.get("session"):
+                await save_session(user, home, str(session), reader)
             process = await asyncio.create_subprocess_exec(
                 *command_for(user, program, start["argv"], turn),
                 env=environment_for(key, start["env"], project, home, turn), cwd=project,
