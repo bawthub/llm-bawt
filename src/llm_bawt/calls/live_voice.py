@@ -31,7 +31,7 @@ from ..message_authorship import (
 )
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
-from . import live_voices
+from . import live_voices, pronouns
 
 log = logging.getLogger(__name__)
 
@@ -165,7 +165,7 @@ def start_info(service, *, bot_id: str, user_id: str, session_id: str | None,
     """What Narrator needs for a call with this bot, or None when it isn't switched on.
 
     ``asked``: the call itself wants Narrator, on the default model if the bot names none (TASK-4732).
-    ``pronoun``: what Narrator calls the bot, which the voice backend takes from the bot's own voice.
+    ``pronoun``: what Narrator calls the bot by its own voice, which the voice backend knows; the bot's own setting goes first.
     """
     from ..bots import BotManager
     from ..runtime_settings import RuntimeSettingsResolver
@@ -179,6 +179,7 @@ def start_info(service, *, bot_id: str, user_id: str, session_id: str | None,
     if history:
         # A last line that was clipped or cut by a hang-up is one the voice would finish aloud.
         history.append({"role": "developer", "content": prompt_text(CALL_STARTS_KEY, bot_id)})
+    pronoun = str(settings.resolve(pronouns.SETTING_KEY) or "") or pronoun
     answering = "\n\n".join((
         prompt_text(ANSWERING_KEYS[settings.resolve(ANSWERS_KEY)], bot_id, {"bot_name": bot.name}),
         prompt_text(PRONOUN_KEY, bot_id, {"bot_name": bot.name, "pronoun": pronoun}),

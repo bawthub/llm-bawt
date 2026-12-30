@@ -392,6 +392,7 @@ async def completion_stream(
                         observer = asyncio.create_task(observe_voice_step(
                             service, request, payload, reader, deadline=deadline,
                             on_text=_on_text, on_step=_on_step if request.narrated or narration is not None else None,
+                            on_earlier=narration.before_joining if narration is not None else None,
                         ))
                         telling = asyncio.create_task(_narrate()) if narration is not None else None
                         try:

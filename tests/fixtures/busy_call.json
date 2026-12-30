@@ -1,0 +1,232 @@
+{
+ "bot": "Sam",
+ "pronouns": {
+  "Sam": "he",
+  "Max": "he"
+ },
+ "over": 290.0,
+ "messages": [
+  {
+   "text": "What is Max doing?",
+   "begins": -2,
+   "sent": 0,
+   "taken": 0
+  },
+  {
+   "text": "The router, not the storage server.",
+   "begins": 43,
+   "sent": 45.5,
+   "taken": 48.2
+  },
+  {
+   "text": "Can you stop calling him they? He's a he.",
+   "begins": 64,
+   "sent": 68,
+   "taken": 82.7
+  },
+  {
+   "text": "Wow. Um, hello? Yeah, the narrator thing is a mess on a small phone screen.",
+   "begins": 85.5,
+   "sent": 95.5,
+   "taken": 117.6
+  },
+  {
+   "text": "One sec, one sec, one sec.",
+   "begins": 101,
+   "sent": 104.5,
+   "taken": 117.6
+  },
+  {
+   "text": "Can you say one sec again? How about one sec?",
+   "begins": 112,
+   "sent": 117,
+   "taken": 211.7
+  },
+  {
+   "text": "One sec?",
+   "begins": 123.5,
+   "sent": 125.5,
+   "taken": null
+  }
+ ],
+ "text": [
+  [
+   2.6,
+   "Max is in the middle of something right now, so I'm checking what it is."
+  ],
+  [
+   10.0,
+   "Max has been on a message since 9:38 AM, with five more queued behind it. I'm looking at what they're about."
+  ],
+  [
+   20.6,
+   "Max is stuck on something started at 9:38 AM, so your messages about the outage haven't been answered yet. I'm now checking whether the storage server updated or restarted anything."
+  ],
+  [
+   40.4,
+   "The storage server never restarted, but the network dropped for about two minutes from around 9:36 AM. I'm checking what caused that."
+  ],
+  [
+   49.4,
+   "Got it, the router, and that fits: the storage server never restarted, but the network did drop from about 9:36 to 9:38 AM. I'm checking now whether the router or a switch updated itself."
+  ],
+  [
+   84.0,
+   "Yes, Max is a he. The router isn't giving me a proper answer yet, so I'm finding out whether it's still starting up."
+  ],
+  [
+   119.5,
+   "I'm here, take your time. The narrator being a mess on your phone is noted, and I'll get the details from you once the network's sorted; I'm still on the router."
+  ],
+  [
+   214.0,
+   "One sec. The router says it got its internet back at 9:38 AM, so it looks like it restarted itself, and I'm confirming why."
+  ],
+  [
+   283.0,
+   "**It looks like your router restarted itself, but I can't yet say whether an update caused it.** The network dropped at about 9:36 AM, and the router got its internet back at 9:38.\n\n- **Working now:** internet, DNS and the storage server all respond.\n- **Not back yet:** the router's own app, which lists updates and restarts. I'll check again at 9:51.\n\n**Max is on this same outage.** Your three messages to him are waiting behind that. You don't need to resend them.\n\n**What's going wrong with the narrator on your phone?** Is it covering the chat, taking up too much room, or something else?"
+  ]
+ ],
+ "steps": [
+  {
+   "start": 4.0,
+   "end": 4.5,
+   "tool": "bots_list_available",
+   "description": "",
+   "failed": 0
+  },
+  {
+   "start": 5.0,
+   "end": 8.7,
+   "tool": "context_recall",
+   "description": "",
+   "failed": 0
+  },
+  {
+   "start": 5.4,
+   "end": 5.6,
+   "tool": "tasks_board",
+   "description": "",
+   "failed": 0
+  },
+  {
+   "start": 13.3,
+   "end": 13.3,
+   "tool": "bots_deliveries_list",
+   "description": "",
+   "failed": 0
+  },
+  {
+   "start": 13.9,
+   "end": 14.1,
+   "tool": "messages_get",
+   "description": "",
+   "failed": 0
+  },
+  {
+   "start": 18.0,
+   "end": 18.1,
+   "tool": "Bash",
+   "description": "Read Max's last messages",
+   "failed": 0
+  },
+  {
+   "start": 18.5,
+   "end": 18.6,
+   "tool": "bots_deliveries_list",
+   "description": "",
+   "failed": 0
+  },
+  {
+   "start": 22.1,
+   "end": 22.2,
+   "tool": "Skill",
+   "description": "",
+   "failed": 0
+  },
+  {
+   "start": 25.2,
+   "end": 28.9,
+   "tool": "Bash",
+   "description": "Check the network, DNS and web from here",
+   "failed": 0
+  },
+  {
+   "start": 32.4,
+   "end": 34.9,
+   "tool": "Bash",
+   "description": "Check whether the storage server restarted",
+   "failed": 0
+  },
+  {
+   "start": 35.3,
+   "end": 37.6,
+   "tool": "Bash",
+   "description": "Read the DNS check history",
+   "failed": 0
+  },
+  {
+   "start": 43.2,
+   "end": 43.7,
+   "tool": "Bash",
+   "description": "Read the storage server's network log",
+   "failed": 0
+  },
+  {
+   "start": 46.6,
+   "end": 47.9,
+   "tool": "Bash",
+   "description": "Read the main server's network log",
+   "failed": 0
+  },
+  {
+   "start": 48.3,
+   "end": 48.5,
+   "tool": "Bash",
+   "description": "Find how to read router events",
+   "failed": 0
+  },
+  {
+   "start": 51.2,
+   "end": 51.3,
+   "tool": "Bash",
+   "description": "Read how to query the router",
+   "failed": 0
+  },
+  {
+   "start": 57.6,
+   "end": 82.7,
+   "tool": "Bash",
+   "description": "Read the router's update and restart events",
+   "failed": 1
+  },
+  {
+   "start": 87.8,
+   "end": 117.6,
+   "tool": "Bash",
+   "description": "Check whether the router's own app answers",
+   "failed": 0
+  },
+  {
+   "start": 124.4,
+   "end": 211.7,
+   "tool": "Bash",
+   "description": "Ask the router for its state until it answers",
+   "failed": 0
+  },
+  {
+   "start": 219.6,
+   "end": 274.9,
+   "tool": "Bash",
+   "description": "Wait for the router's app to come back",
+   "failed": 0
+  },
+  {
+   "start": 280.8,
+   "end": 280.9,
+   "tool": "schedule_wakeup",
+   "description": "",
+   "failed": 0
+  }
+ ]
+}

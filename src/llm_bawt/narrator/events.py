@@ -13,6 +13,7 @@ class UserSaid:
 @dataclass(frozen=True)
 class TextDelta:
     text: str
+    earlier: bool = False  # written before the bot had the user's last words, so no answer to them
 
 
 @dataclass(frozen=True)

@@ -3,15 +3,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from ...clients.usage_hook import report_usage
 from ...default_user import request_user_id
-from ...narrator.core import QUIET, Narrator
-from ...narrator.events import TextDelta, TurnEnded, UserSaid
+from ...narrator.core import CUE_GAP_SEC, QUIET, Narrator
+from ...narrator.events import StepStarted, TextDelta, TurnEnded, UserSaid
 from ...narrator.live import LiveNarration, Stream
+from ...narrator.memory import ChatMemory
+from ...narrator.steps import Step
 from ..chat_message_text import last_user_text
 
 log = logging.getLogger(__name__)
@@ -27,6 +31,18 @@ _BRIDGED_ENGINES = ("llama-cpp", "gguf", "vllm")
 
 #: Each model's client with what it was made from, kept between turns so its connection is already open.
 _clients: dict[str, tuple[Any, Any]] = {}
+
+#: What each chat's Narrators share.
+_memories: dict[tuple[str, str, str | None], ChatMemory] = {}
+
+
+def _memory(chat: tuple[str, str, str | None], now: float) -> ChatMemory:
+    """The one for ``chat``; chats long silent are forgotten."""
+    for key, kept in list(_memories.items()):
+        kept.lines[:] = [line for line in kept.lines if now - line[0] < CUE_GAP_SEC]
+        if key != chat and now - kept.started_at >= CUE_GAP_SEC and not kept.lines:
+            del _memories[key]
+    return _memories.setdefault(chat, ChatMemory())
 
 
 def _client(config: Any, ref: str) -> Any:
@@ -190,44 +206,90 @@ async def answer_once(service: Any, bot_id: str, prompt_key: str, message: str, 
         return None
 
 
-def _narrator(service: Any, *, bot_id: str, user_id: str, session_id: str | None, pronoun: str,
-              said: str = "", said_id: str | None = None) -> tuple[Narrator, Stream] | None:
-    """Narrator with the chat so far, and its model. None when it has no model."""
+@dataclass(frozen=True)
+class Running:
+    """The turn the bot is still in when the user speaks."""
+
+    untold: str = ""  # of what it wrote
+    written: int | None = None  # all it wrote, in UTF-16 units
+    steps: Mapping[str, Step] = field(default_factory=dict)
+
+
+def _narrator(service: Any, *, bot_id: str, user_id: str, session_id: str | None, pronoun: str, said: str = "",
+              said_id: str | None = None, memory: ChatMemory | None = None) -> tuple[Narrator, Stream, Running] | None:
+    """Narrator with the chat so far, its model, and the turn the bot is still in.
+    None when it has no model."""
     from ...bots import BotManager
-    from ...calls.narrator_chat import chat_so_far, spoke_lately
+    from ...calls.narrator_chat import ChatSoFar, chat_so_far, spoke_lately, still_writing
+    from ...calls.progress import recorded_steps
+    from ...calls.pronouns import bot_pronouns
     from ..jobs.own_model import known_user_name
 
-    bot = BotManager(service.config).get_bot(bot_id)
-    chat, writing, listener = [], "", ""
+    bots = BotManager(service.config)
+    bot = bots.get_bot(bot_id)
+    chat, known, running, listener = ChatSoFar([]), "", Running(), ""
+    others: dict[str, str] = {}
+    pronoun = "" if pronoun == "they" else pronoun  # the voice backend says that when the voice has no gender
     try:
-        chat, writing = chat_so_far(service, bot_id=bot_id, bot_name=bot.name, user_id=user_id,
-                                    session_id=session_id, said=said, said_id=said_id)
+        chat = chat_so_far(service, bot_id=bot_id, bot_name=bot.name, user_id=user_id, session_id=session_id, said=said,
+                           said_id=said_id, heard_since=memory.started if memory else 0.0)
         listener = known_user_name(service, user_id)
     except Exception as error:  # noqa: BLE001 - it can still tell what is new
         log.warning("Narrator starts without the chat: %s", type(error).__name__)
-    if (stream := _stream_for(service, bot_id, chat=chat)) is None:
+    try:
+        if memory:
+            memory.forget_unheard(chat.heard)
+        if (turn := chat.turn) is not None:
+            known, untold = str(turn.response_text or ""), ""
+            written = len(known.encode("utf-16-le", "surrogatepass")) // 2
+            if memory:
+                known, untold = memory.split(turn.id, _epoch(turn.created_at), known)
+            running = Running(untold, written, recorded_steps(service._turn_log_store.engine, turn.id))
+        chosen = bot_pronouns(service.config)
+        others = {other.name: chosen.get(other.slug, "") for other in bots.list_bots()}
+        pronoun = chosen.get(bot.slug) or pronoun
+    except Exception as error:  # noqa: BLE001 - as above
+        log.warning("Narrator starts without what the bot does: %s", type(error).__name__)
+    if (stream := _stream_for(service, bot_id, chat=chat.messages)) is None:
         return None
-    return Narrator(bot=bot.name, pronoun=pronoun, listener=listener, named=spoke_lately(chat),
-                    history=[*chat, {"role": "user", "content": writing}] if writing else list(chat)), stream
+    return Narrator(bot=bot.name, pronoun=pronoun, others=others, listener=listener, named=spoke_lately(chat.messages),
+                    history=[*chat.messages, *still_writing(bot.name, known)]), stream, running
+
+
+def _epoch(when: datetime | None) -> float:
+    """Stored in UTC, with or without saying so."""
+    return 0.0 if when is None else (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
 
 
 async def start_narration(service: Any, request: Any, say: Callable[[str, int], None]) -> LiveNarration | None:
     """Narrator for this request, already told what the user said; None when it can't run,
     and then the call speaks the reply itself."""
     said = last_user_text(request.messages) or ""
+    bot_id, session_id = request.bot_id or service._default_bot, request.session_id or None
     try:
         user_id = await request_user_id(service.config, request.user)
+        memory = _memory((bot_id, user_id, session_id), asyncio.get_running_loop().time())
         made = await asyncio.to_thread(
-            _narrator, service, bot_id=request.bot_id or service._default_bot, user_id=user_id,
-            session_id=request.session_id or None, pronoun=request.narrator_pronoun,
-            said=said, said_id=request.user_message_id)
+            _narrator, service, bot_id=bot_id, user_id=user_id, session_id=session_id, pronoun=request.narrator_pronoun,
+            said=said, said_id=request.user_message_id, memory=memory)
     except Exception as error:  # noqa: BLE001 - the reply matters more than its short version
         log.warning("Narrator can't start: %s", type(error).__name__)
         return None
     if made is None:
         return None
-    narration = LiveNarration(made[1], say, narrator=made[0])
+    narrator, stream, running = made
+    now = asyncio.get_running_loop().time()
+    narrator.lines, narrator.answers = memory.lines, memory.answers
+    memory.started, memory.started_at = time.time(), now
+    narration = LiveNarration(stream, say, narrator=narrator)
+    if running.written is not None:
+        narration.hand_over(running.untold, running.written)
     narration.feed(UserSaid(said))
+    # The bot takes these words only once its step is over, a minute on: until then the
+    # turn's events don't come here, and what it is doing is all there is to tell.
+    for id_, step in running.steps.items():
+        if step.ended is None:
+            narrator.feed(StepStarted(id_, step.tool, step.args), now - max(0.0, time.time() - step.since))
     return narration
 
 
@@ -240,7 +302,7 @@ async def retell(service: Any, *, bot_id: str, user_id: str, session_id: str | N
         made = _narrator(service, bot_id=bot_id, user_id=user_id, session_id=session_id, pronoun=pronoun)
         if made is None:
             raise LookupError("no model")
-        narrator, stream = made
+        narrator, stream, _ = made
         narrator.may_be_told = narrator.named
         narrator.feed(TextDelta(text), 0.0)
         narrator.feed(TurnEnded(), 0.0)

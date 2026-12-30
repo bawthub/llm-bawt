@@ -15,12 +15,15 @@ and then said to be the bot's.
 It never works through a backlog: a line covers everything untold at once. An answer gets
 a short line when it begins, one more whenever the bot goes back to work, and one closing
 line when it is finished. In between it says what the bot is doing. With nothing true and
-new to say it stays quiet; only the wait before the bot's first sign of life gets a stock line.
+new to say it stays quiet; only the wait before the bot's first sign of life gets a stock line,
+and not again for a while (TASK-4864).
+
+After any change here, run ``scripts/narrator_call.py`` a few times and read what it says.
 """
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from agent_bridge.secret_scrub import MASK, scrub_log, scrub_text
@@ -48,6 +51,8 @@ REPEAT_SEC = 90.0
 STALE_SEC = 3.0
 #: The bot gets this long to start writing after the user spoke, before a stock line.
 HEARD_WAIT_SEC = 1.5
+#: One stock line in this long, however often the user speaks: heard again and again it says nobody listens.
+CUE_GAP_SEC = 300.0
 #: Stock lines, true whatever is going on.
 HEARD_CUES = ("One sec.", "Just a moment.", "One moment.")
 #: For a failed step the model had no words for. ``{bot}`` is the bot's name.
@@ -56,6 +61,8 @@ FAILED_CUES = ("One of {bot}'s steps failed.", "That step didn't work.", "That o
 OPENERS_BACK = 3
 #: Ask for the next line this long before the last one has been said.
 LEAD_SEC = 1.2
+#: "One sec." and "Yes." wait for what comes after them.
+FILLER_CHARS = 9
 #: Longest pause after a failed model call.
 MAX_HOLD_SEC = 16.0
 #: Characters of ordinary speech in a second.
@@ -68,6 +75,7 @@ CLOSING_WORDS = 30
 #: While the model fails, a part of the reply this short is read out.
 OWN_WORDS = 28
 _SAID_CHARS = 1500
+_LATELY = 6  # messages back in which another bot may have been named
 #: One turn's conversation with the model may grow to this; then its oldest half goes.
 HISTORY_CHARS = 45_000
 _SENTENCE = re.compile(r"(?s).*(?:(?:(?<!\s\d)(?<!\s\d\d)[.!?]|:(?=\n))[\"')\]*`]*(?=\s)|\n\n)")
@@ -76,6 +84,8 @@ _SENTENCE = re.compile(r"(?s).*(?:(?:(?<!\s\d)(?<!\s\d\d)[.!?]|:(?=\n))[\"')\]*`
 _NOT_SPEAKABLE = re.compile(r"`|https?:|\]\(|[\w~.]*/\w+/|\w_\w|\w\.[a-z]{2,4}\b|(?m:^\s*(?:[-*+#|>]|\d+\.)\s)|\|")
 #: The first sentence with some substance ("Yes." alone goes with the next one).
 _SENTENCES = re.compile(r"(?s).{12,}?(?<!\s\d)(?<!\s\d\d)[.!?][\"')\]*]*(?=\s)")
+_AS_ITSELF = re.compile(r"\b(?:I|I['’](?:m|ll|ve|d)|[Mm]y|[Mm]e)\b")
+_THEY = re.compile(r"(?i)\b(?:they|them|their|theirs)\b")
 _ASKS = re.compile(r"\?[\"')*]*(?=\s|$)")
 _PATH = re.compile(r"(?<![\w/\\])(?:[A-Za-z]:\\|~?/)[\w.@+-]+(?:[\\/][\w.@+-]*)+(?<![.])")
 _FILE = re.compile(r"[\w./@~+-]*\w\.(?:py|tsx?|m?js|json|md|sh|exe|txt|sql|css|html|ya?ml|toml|vrm|zip|log)\b(?!/)(?:\.\w[\w-]*)?")
@@ -93,6 +103,7 @@ class Ask:
     messages: list[dict[str, str]]
     at: float
     steps: dict[str, str] = field(default_factory=dict)  # each step it is about, as it was described
+    running: tuple[str, ...] = ()  # those of them it was told are going on
     reply_chars: int = 0
     said: int = 0
     line: str | None = None  # the words themselves, no model needed
@@ -101,14 +112,20 @@ class Ask:
 @dataclass
 class Narrator:
     bot: str = "The bot"  # its name, as the user knows it
-    pronoun: str = "they"
+    pronoun: str = ""  # empty when nobody knows: then it is the name each time
+    others: Mapping[str, str] = field(default_factory=dict)  # other bots by name, and their pronoun or nothing
     listener: str = ""  # the user's name, which the bot's words may hold
     named: bool = False  # the user has heard the name, so from here it is the pronoun
     may_be_told: bool = False  # the first of the reply may be in the chat as told already
     history: list[dict[str, str]] = field(default_factory=list)
+    #: What was said, when. A call hands the same list to the next one: each message gets its own Narrator.
+    lines: list[tuple[float, str]] = field(default_factory=list)
+    #: Likewise each line about the reply: when, the line, and the part it told.
+    answers: list[tuple[float, str, str]] = field(default_factory=list)
     _said: list[str] = field(default_factory=list)
     _asks_again: bool = False  # they said much the same earlier in the chat
     _reply: str = ""
+    _earlier: int = 0  # characters of it, at the start, from before the bot had the last message
     _steps: dict[str, Step] = field(default_factory=dict)
     _over: bool = False
     _moved_on: bool = False  # the bot went on to a step after what it wrote last
@@ -119,7 +136,6 @@ class Narrator:
     told: int = 0  # characters of the reply that need no more telling
     _progress_run: int = 0  # lines about steps since the last reply or message
     _steps_asked: float = float("-inf")
-    _lines: list[tuple[float, str]] = field(default_factory=list)  # what was said, when
     _failures: int = 0  # model calls failed in a row
     _hold_until: float = 0.0  # no model call before this, after a failure
     _quiet_from: float = 0.0  # when the last line was finished aloud
@@ -136,6 +152,7 @@ class Narrator:
             self._quiet_from = min(self._quiet_from, now)  # the user talks: we stop
         elif isinstance(event, TextDelta):
             self._reply += event.text
+            self._earlier += len(event.text) if event.earlier else 0
             if event.text.strip():
                 self._moved_on = False
         elif isinstance(event, TurnEnded):
@@ -157,7 +174,7 @@ class Narrator:
         if free and self._steps_due(now) and (now >= self._hold_until or self._failed_steps()):
             return self._ask(PROGRESS, now)
         if (self._heard_due and now - self._heard_at >= HEARD_WAIT_SEC
-                and not self._ready_reply() and not self._news()):
+                and not self._ready_reply() and not self._news() and not self._cued(now)):
             return self._ask(HEARD, now)
         return None
 
@@ -166,7 +183,7 @@ class Narrator:
 
         ``QUIET`` when the model says there is nothing left to tell, or it only has
         something about a step that was said already. None when a part of the reply
-        still to be told got no words: that is a failed call.
+        still to be told got no words, or somebody is called the wrong thing: that is a failed call.
         """
         ask = self._out
         assert ask is not None
@@ -178,6 +195,8 @@ class Narrator:
         if closing and not whole:
             line = _short(line, CLOSING_WORDS)
         if ask.kind == REPLY and line == QUIET and not ((self._retold or self.may_be_told) and answer.strip() == QUIET):
+            return None
+        if not self._failures and self._wrong_person(line, ask):
             return None
         if ask.kind == PROGRESS and (line == QUIET or self._repeats(line, ask.at)):
             return self._cue(FAILED_CUES) if self._failed_steps() else QUIET
@@ -191,18 +210,22 @@ class Narrator:
         if ask.kind == HEARD:
             return not self._ready_reply()
         if ask.kind == PROGRESS:
-            return not self._over and not self._reply_due(now) and now - ask.at <= STALE_SEC
+            return (not self._over and not self._reply_due(now) and now - ask.at <= STALE_SEC
+                    and (not ask.running or any(self._steps[i].ended is None for i in ask.running)))
         return True
 
     def spoke(self, line: str, first_word: float) -> None:
         """The whole line; ``QUIET`` when the model had nothing to say."""
+        part, earlier = self._reply, self._earlier
         ask = self._settle(line)
+        if ask.kind == REPLY:
+            self.answers.append((first_word, line, part[:ask.reply_chars]))
         if ask.line is None:
             self._failures = 0
         if line == QUIET:
             return
-        self._retold = self._retold or ask.kind == REPLY
-        self._lines.append((first_word, line))
+        self._retold = self._retold or ask.reply_chars > earlier
+        self.lines.append((first_word, line))
         self._progress_run = self._progress_run + 1 if ask.kind == PROGRESS else 0
         self.named = self.named or ask.kind != HEARD
         start = max(first_word, self._quiet_from)
@@ -253,9 +276,11 @@ class Narrator:
             self.history = self.history[oldest_kept(sizes, HISTORY_CHARS // 2):]
             while self.history and self.history[0]["role"] != "user":
                 self.history.pop(0)
-        self._said = self._said[ask.said:]
-        self._heard_due = bool(self._said)
+        self._heard_due = len(self._said) > ask.said
+        if ask.kind == REPLY:
+            self._said = self._said[ask.said:]
         self._reply = self._reply[ask.reply_chars:]
+        self._earlier = max(0, self._earlier - ask.reply_chars)
         self.told += ask.reply_chars
         for id_, described in ask.steps.items():
             self._steps[id_].told_as = described
@@ -274,6 +299,8 @@ class Narrator:
         if not self._over:
             match = _SENTENCE.match(text + "\n" if self._moved_on else text)
             text = match.group(0)[:len(text)] if match else ""
+            if len(text.strip()) < FILLER_CHARS and not self._moved_on:
+                return ""
         return text if text.strip() else ""
 
     def _reply_due(self, now: float) -> bool:
@@ -299,10 +326,15 @@ class Narrator:
             step.untold_failure or step.ended is None
             and now - step.since >= (WRITING_SEC if step.writing else RUNNING_SEC) for step in news)
 
+    def _wrong_person(self, line: str, ask: Ask) -> bool:
+        """"They" for one bot, though nothing it was told has a "they"; or "I" for itself."""
+        return bool(self.pronoun != "they" and _THEY.search(line) and not _THEY.search(self._reply[:ask.reply_chars] + " ".join(ask.steps.values()))
+                    or ask.kind == PROGRESS and _AS_ITSELF.search(line))
+
     def _repeats(self, line: str, now: float) -> bool:
         words = _content(line)
         return any(now - at < REPEAT_SEC and len(words & old) >= 0.7 * min(len(words), len(old))
-                   for at, said in self._lines if words and (old := _content(said)))
+                   for at, said in self.lines if words and (old := _content(said)))
 
     def _said_before(self, text: str) -> bool:
         """The same question again: the chat has its answer, but they want to hear it now."""
@@ -311,10 +343,13 @@ class Narrator:
                    for said in _USER_WORDS.findall(message["content"])]
         return len(words) >= 3 and any(len(words & _content(said)) >= 0.7 * len(words) for said in earlier)
 
+    def _cued(self, now: float) -> bool:
+        return any(line in HEARD_CUES and now - at < CUE_GAP_SEC for at, line in self.lines)
+
     def _cue(self, cues: tuple[str, ...]) -> str:
         """The cue not heard for the longest."""
         cues = tuple(cue.format(bot=self.bot) for cue in cues)
-        said = [line for _, line in self._lines]
+        said = [line for _, line in self.lines]
         return min(cues, key=lambda cue: max((i for i, line in enumerate(said) if line == cue), default=-1))
 
     def _reply_words(self, reply: str) -> int:
@@ -328,7 +363,7 @@ class Narrator:
 
     def _openers(self) -> list[str]:
         """First words the next line should not have. One "Checking" rules out every -ing."""
-        words = [word for _, line in self._lines[-OPENERS_BACK:] if (word := _opener(line))]
+        words = [word for _, line in self.lines[-OPENERS_BACK:] if (word := _opener(line))]
         if any(len(word) > 5 and word.endswith("ing") for word in words):
             words.append("any other -ing word")
         return list(dict.fromkeys(words))
@@ -360,16 +395,27 @@ class Narrator:
             line = line and self._quoted(line)
         content = self._told(kind, steps, reply, now)
         messages = [*self.history, {"role": "user", "content": content}]
-        self._out = Ask(kind, messages, now, steps, len(reply), len(self._said), line)
+        running = tuple(i for i in steps if self._steps[i].ended is None)
+        self._out = Ask(kind, messages, now, steps, running, len(reply), len(self._said), line)
         return self._out
+
+    def _others_words(self, text: str) -> str:
+        """How to speak of the other bots in ``text``: "Can you stop calling him they? He's a he." """
+        there = [name for name in self.others if name != self.bot and re.search(rf"\b{re.escape(name)}\b", text)]
+        said = "".join(f". {name} is \"{self.others[name]}\", never \"they\"" for name in there
+                       if self.others[name] not in ("", "they"))
+        unknown = [name for name in there if not self.others[name]]
+        return said + (f". For {', '.join(unknown)} say the name, never \"they\"" if unknown else "")
 
     def _told(self, kind: str, steps: Iterable[str], reply: str, now: float) -> str:
         """What is new, and what to say of it."""
-        parts = [f"<said>\n{plain(scrub_text(text))[:_SAID_CHARS]}\n</said>" for text in self._said]
-        # "He" may begin every line; the name only the one time it is said.
+        # Not with a step: it would answer the user itself, "Sure, I'll do that from here on."
+        parts = [f"<said>\n{plain(scrub_text(text))[:_SAID_CHARS]}\n</said>" for text in self._said if kind == REPLY]
+        # "He" may begin every line; the name only the one time it is said, or without a pronoun.
+        by_name = not (self.named and self.pronoun)
         openers = [word for word in self._openers()
-                   if word.split("'")[0] not in (self.pronoun.capitalize(), "" if self.named else _opener(self.bot))]
-        if self.named:
+                   if word.split("'")[0] not in (self.pronoun.capitalize(), _opener(self.bot) if by_name else "")]
+        if not by_name:
             openers = list(dict.fromkeys([_opener(self.bot), *openers]))
         if kind == REPLY:
             parts.append(f"<reply>\n{plain(reply).strip()}\n</reply>")
@@ -389,15 +435,22 @@ class Narrator:
                 told = re.sub(rf"\b{re.escape(self.listener)}\b", "the listener", told)
             parts.append(f"<steps>\n{told}\n</steps>")
             say = f"SAY: {kind}, {_length(PROGRESS_WORDS)}"
-        say += (f". {self.bot} is \"{self.pronoun}\" now, not \"{self.bot}\"" if self.named else
-                f". \"{self.bot}\" once, then \"{self.pronoun}\"")
-        if kind == REPLY and self._said and not self.may_be_told:
+        if not self.pronoun:
+            say += f". Always \"{self.bot}\" by name or left out, never \"he\", \"she\" or \"they\""
+        else:
+            say += (f". {self.bot} is \"{self.pronoun}\" now, not \"{self.bot}\"" if self.named else
+                    f". \"{self.bot}\" once, then \"{self.pronoun}\"")
+            say += "" if self.pronoun == "they" else ", never \"they\""
+        say += self._others_words("\n".join([*parts, *(m["content"] for m in self.history[-_LATELY:])]))
+        if kind == REPLY and self._said and 0 < len(reply) <= self._earlier:
+            say += f". {self.bot} wrote this before hearing <said>, so it is news and no answer to <said>"
+        elif kind == REPLY and self._said and not self.may_be_told:
             say += f". They know what they said: begin with what {self.bot} answers, not with <said>"
         if kind == REPLY and self._asks_again and not self.may_be_told:
             say += (". They ask this again, so the answer is told in full again, its names and numbers too, "
                     "never \"the same\" or \"unchanged\"")
-        if kind == REPLY and self._lines and not self._said:
-            say += f". You just said \"{self._lines[-1][1]}\": nothing of that again"
+        if kind == REPLY and self.lines and not self._said:
+            say += f". You just said \"{self.lines[-1][1]}\": nothing of that again"
         if self.listener and re.search(rf"\b(?:{re.escape(self.listener)}|the listener)\b", "\n".join(parts)):
             say += f". {self.listener} is who you talk to: say \"you\" and \"your\", never \"{self.listener}\" or \"the listener\""
         if re.search(r"(?i)\bnarrat", "\n".join(parts)):  # it takes that for itself

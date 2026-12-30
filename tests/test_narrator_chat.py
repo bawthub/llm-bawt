@@ -25,9 +25,9 @@ def read(monkeypatch):
     def chat(rows, said="Why would it do that?", said_id=None, running=None):
         turn[0] = running
         monkeypatch.setattr(narrator_chat, "chat_rows", lambda *_args, **_kw: rows)
-        lines, writing = narrator_chat.chat_so_far(
+        so_far = narrator_chat.chat_so_far(
             service, bot_id="sam", bot_name="Sam", user_id="u", session_id=None, said=said, said_id=said_id)
-        return [line["content"] for line in lines], writing
+        return [line["content"] for line in so_far.messages], so_far.turn
     return chat
 
 
@@ -61,7 +61,7 @@ def test_what_waited_is_retold_in_one_line(monkeypatch, read, answer, named, lin
             raise ConnectionError
         yield answer
 
-    monkeypatch.setattr(narration, "_narrator", lambda *_a, **_kw: (Narrator("Sam", named=named), stream))
+    monkeypatch.setattr(narration, "_narrator", lambda *_a, **_kw: (Narrator("Sam", named=named), stream, {}))
     text = "The backup ran. It took an hour. " * 20
     assert asyncio.run(narration.retell(
         None, bot_id="sam", user_id="u", session_id=None, text=text, pronoun="he", seconds=5)) == line
@@ -76,10 +76,11 @@ def test_the_oldest_drop_out_a_large_piece_at_a_time(read) -> None:
     assert all(sum(map(len, read(rows[:n])[0])) <= narrator_chat.MAX_CHARS for n in range(1, 60))
 
 
-def test_what_the_bot_is_still_writing_is_known(read) -> None:
-    running = SimpleNamespace(user_id="u", trigger_message_id="1", response_text="The backup skips Sundays.")
-    _, writing = read([_row("1", "user", "Is the backup okay?")], running=running)
-    assert writing == "[Sam, in an answer still being written] The backup skips Sundays."
+def test_what_they_heard_of_a_running_answer_is_known(read) -> None:
+    running = SimpleNamespace(id="t1", user_id="u", trigger_message_id="1", response_text="The backup skips Sundays.")
+    assert read([_row("1", "user", "Is the backup okay?")], running=running)[1] is running
+    [writing] = narrator_chat.still_writing("Sam", running.response_text)
+    assert writing["content"] == "[Sam, in an answer still being written] The backup skips Sundays."
 
 
 def test_a_long_turn_stays_within_a_size_too() -> None:

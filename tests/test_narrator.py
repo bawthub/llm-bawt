@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from llm_bawt.narrator.core import (
-    FAILED_CUES, HEARD, HEARD_WAIT_SEC, PROGRESS, QUIET, REPLY, SPEECH_CPS, Narrator, own_words, plain, spoken_line,
+    CUE_GAP_SEC, FAILED_CUES, HEARD, HEARD_WAIT_SEC, PROGRESS, QUIET, REPLY, SPEECH_CPS, Narrator, own_words, plain, spoken_line,
 )
 from llm_bawt.narrator.events import StepEnded, StepStarted, StepWriting, TextDelta, TurnEnded, UserSaid
 from llm_bawt.narrator.replay import replay
@@ -127,7 +127,69 @@ def test_a_step_silences_the_stock_line() -> None:
     n.feed(UserSaid("look at the login page"), 0.0)
     n.feed(StepStarted("1", "Bash", {"description": "Read the login page"}), 0.5)
     _, ask = _until_ask(n, 0.5, 10.0)
-    assert ask.kind == PROGRESS and "look at the login page" in ask.messages[-1]["content"]
+    assert ask.kind == PROGRESS and "Read the login page" in ask.messages[-1]["content"]
+
+
+def test_one_stock_line_however_often_the_user_speaks() -> None:
+    """TASK-4864: "One sec, one sec, one sec." Each message gets its own Narrator."""
+    lines: list = []
+    heard = []
+    for at in (0.0, 22.0, 50.0, 58.0, 71.0, CUE_GAP_SEC + 80.0):
+        n = Narrator("Sam", lines=lines)
+        n.feed(UserSaid("hello?"), at)
+        _, ask = _until_ask(n, at, at + 20.0)
+        if ask:
+            n.spoke(ask.line, at + HEARD_WAIT_SEC)
+            heard.append(ask.line)
+    assert heard == ["One sec.", "Just a moment."]
+
+
+def test_what_an_earlier_narrator_said_of_a_step_is_not_said_again() -> None:
+    lines: list = []
+    said = []
+    for at in (100.0, 120.0):
+        n = Narrator("Sam", lines=lines)
+        n.feed(UserSaid("hello?"), at)
+        n.feed(StepStarted("1", "Bash", {"description": "Read the router log"}), at - 10.0)
+        when, ask = _until_ask(n, at, at + 5.0)
+        assert ask.kind == PROGRESS and when - at < 0.5  # at once, it has run for a while
+        said.append(n.words("Sam's reading the router log."))
+        n.spoke(said[-1], when)
+    assert said == ["Sam's reading the router log.", QUIET]
+
+
+def test_a_line_about_a_step_is_not_an_answer_and_not_late() -> None:
+    n = Narrator("Sam", "he")
+    n.feed(UserSaid("Stop calling him they."), 100.0)
+    n.feed(StepStarted("1", "Bash", {"description": "Read the router log"}), 90.0)
+    _, ask = _until_ask(n, 100.0, 103.0)
+    assert ask.kind == PROGRESS and "Stop calling" not in ask.messages[-1]["content"]
+    for wrong in ("Sure, I'll say he from here on.", "Sam says they're reading the router log."):
+        assert n.words(wrong) is None
+    assert n.words("Sam's reading the router log.") == "Sam's reading the router log." and n.wanted(103.0)
+    n.feed(StepEnded("1"), 103.1)
+    assert not n.wanted(103.2)
+    n.drop()
+    n.feed(TextDelta("He it is from now on. "), 103.3)
+    assert "Stop calling" in n.poll(103.4).messages[-1]["content"]  # the bot answers it
+
+
+def test_a_word_of_its_own_waits_for_what_follows() -> None:
+    n = Narrator("Sam")
+    n.feed(UserSaid("One sec?"), 0.0)
+    n.feed(TextDelta("One sec. "), 0.1)
+    assert n.poll(0.2) is None
+    n.feed(TextDelta("The router is back. "), 0.3)
+    assert "The router is back" in n.poll(0.4).messages[-1]["content"]
+
+
+def test_other_bots_get_their_own_pronoun_and_an_unknown_one_its_name() -> None:
+    n = Narrator("Sam", others={"Sam": "she", "Max": "he", "Kim": "", "Lee": "he"})
+    n.feed(UserSaid("Can you stop calling Max they?"), 0.0)
+    n.feed(TextDelta("Kim is busy too. "), 0.1)
+    said = n.poll(0.2).messages[-1]["content"]
+    assert 'Max is "he", never "they"' in said and 'For Kim say the name, never "they"' in said and "Lee" not in said
+    assert 'Always "Sam" by name' in said
 
 
 def test_it_catches_up_in_one_line_and_is_soon_silent_after_the_reply() -> None:

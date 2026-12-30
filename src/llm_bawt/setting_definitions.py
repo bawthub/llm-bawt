@@ -1100,6 +1100,17 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         help="Fast model that writes the short version Narrator says aloud on calls. It is sent what the bot writes. Unset, Claude Haiku is used if an API key for it is connected. A private bot uses only a model chosen for that bot.",
         ui_widget="model",
     ),
+    # TASK-4864: read at each spoken message, by calls/pronouns.
+    "pronoun": SettingDefinition(
+        key="pronoun",
+        type="str",
+        default=None,  # unset: by the bot's voice
+        applies_to=BOT_TYPES_ALL,
+        storage=STORAGE_RUNTIME_SETTING,
+        label="He, she or they",
+        help="What a narrator calls this bot on calls after its name. Unset, it goes by the bot's voice, or by name when the voice doesn't say.",
+        choices=("she", "he", "they"),
+    ),
     # TASK-4246: read when a call starts, by calls/live_voice and the voice backend.
     "live_voice_model": SettingDefinition(
         key="live_voice_model",

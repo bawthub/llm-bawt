@@ -8,6 +8,7 @@ at a time: between those, the start stays the same and the model has it cached.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from agent_bridge.secret_scrub import scrub_text
@@ -32,17 +33,31 @@ CUT_OFF = " … (cut off here: the rest was not heard)"
 _begins: dict[tuple[str, str, str | None], Any] = {}
 
 
+@dataclass(frozen=True)
+class ChatSoFar:
+    messages: list[dict[str, str]]
+    turn: Any | None = None  # the bot's, when it is still in an answer
+    #: What Narrator said since the time asked for, as far as it was heard. None: nothing is saved of it.
+    heard: str | None = None
+
+
 def chat_so_far(service: Any, *, bot_id: str, bot_name: str, user_id: str, session_id: str | None,
-                said: str, said_id: str | None = None) -> tuple[list[dict[str, str]], str]:
-    """The messages before what was just ``said``, and what the bot has written of an answer it is still in."""
+                said: str, said_id: str | None = None, heard_since: float = 0.0) -> ChatSoFar:
+    """The chat before what was just ``said``."""
     rows = chat_rows(service, bot_id=bot_id, user_id=user_id, session_id=session_id, limit=ROWS)
     lines = [(_row_id(row), line) for row in _before(rows, said, said_id) if (line := _line(row, bot_name))]
     chat = (bot_id, user_id, session_id)
     lines = _kept(chat, lines)
     turn = progress.running_turn(service._turn_log_store, rows, bot_id=bot_id, user_id=user_id)
-    writing = plain(scrub_text(str(turn.response_text or ""))).strip() if turn is not None else ""
-    return [{"role": "user", "content": line} for _, line in lines], (
-        f"[{bot_name}, in an answer still being written] {writing[-BOT_CHARS:]}" if writing else "")
+    heard = [str(_field(row, "content") or "") for row in rows
+             if live_voice_speaker(_row_id(row), _field(row, "role")) and float(_field(row, "timestamp") or 0) >= heard_since]
+    return ChatSoFar([{"role": "user", "content": line} for _, line in lines], turn, " ".join(heard) if heard else None)
+
+
+def still_writing(bot_name: str, written: str) -> list[dict[str, str]]:
+    """What they know already of an answer the bot is still in."""
+    text = plain(scrub_text(written)).strip()
+    return [{"role": "user", "content": f"[{bot_name}, in an answer still being written] {text[-BOT_CHARS:]}"}] if text else []
 
 
 def _before(rows: list[Any], said: str, said_id: str | None) -> list[Any]:

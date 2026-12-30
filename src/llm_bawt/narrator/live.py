@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable, Iterable
 
 from .core import QUIET, REPLY, Ask, Narrator
-from .events import Event, TurnEnded
+from .events import Event, TextDelta, TurnEnded
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +37,25 @@ class LiveNarration:
         self._news = asyncio.Event()
         self._over = False
         self._failures = 0
+        self._handed = 0  # characters of the reply that are not in this message's own stream
+        self._position: int | None = None  # how far into the turn's text it is, in UTF-16 units
+
+    def hand_over(self, untold: str, position: int) -> None:
+        """What the bot wrote earlier in this turn that nobody told the user."""
+        self._position = position
+        if untold:
+            self._handed += len(untold)
+            self.feed(TextDelta(untold, earlier=True))
+
+    def before_joining(self, start: int, text: str) -> None:
+        """What it writes between the user's words and its taking them; it is in nobody else's stream."""
+        raw = text.encode("utf-16-le", "surrogatepass")
+        end = start + len(raw) // 2
+        if self._position is not None and end > self._position:
+            self.hand_over(raw[max(0, self._position - start) * 2:].decode("utf-16-le", "ignore"), end)
+
+    def _told(self) -> int:
+        return max(0, self._narrator.told - self._handed)
 
     def feed(self, event: Event) -> None:
         self._over = isinstance(event, TurnEnded)
@@ -67,7 +86,7 @@ class LiveNarration:
             narrator.failed(self._loop.time())
             self._failures += 1
             if self._over and self._failures >= GIVE_UP_AFTER and (rest := narrator.rest()):
-                self._say(rest, narrator.told)
+                self._say(rest, self._told())
             return
         if ask.line is None and ask.kind == REPLY:
             self._failures = 0
@@ -76,7 +95,7 @@ class LiveNarration:
             narrator.drop()
             return
         narrator.spoke(line, now)
-        self._say("" if line == QUIET else line, narrator.told)
+        self._say("" if line == QUIET else line, self._told())
 
     async def _ask_model(self, ask: Ask) -> str:
         """The whole line."""

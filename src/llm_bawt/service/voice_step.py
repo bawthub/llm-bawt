@@ -62,6 +62,15 @@ class VoiceStep:
     withdrawn: bool = False
     queued_later: set[str] = field(default_factory=set)
 
+    def before(self, event: dict) -> tuple[int, str] | None:
+        """Text of this turn from before the message joined it, and where it starts (TASK-4864)."""
+        if (self.offset is not None or event.get("_type") != "text_delta"
+                or (event.get("turn_id"), event.get("bot_id"), event.get("user_id"))
+                != (self.binding["turn_id"], self.bot_id, self.user_id)):
+            return None
+        start, text = event.get("text_offset"), event.get("delta")
+        return (start, text) if type(start) is int and start >= 0 and isinstance(text, str) else None
+
     def accept(self, event: dict) -> tuple[bool, str | None]:
         """Return (finished, text); None means no provable spoken answer."""
         if (event.get("turn_id") != self.binding["turn_id"]
@@ -269,8 +278,11 @@ def _unspoken_remainder(text: str, spoken: str) -> str | None:
 async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: Any,
                              *, deadline: float,
                              on_text: Callable[[str], None] | None = None,
-                             on_step: Callable[[Event], None] | None = None) -> VoiceReply | None:
+                             on_step: Callable[[Event], None] | None = None,
+                             on_earlier: Callable[[int, str], None] | None = None) -> VoiceReply | None:
     """Wait for durable identity, then consume the cursor claimed BEFORE admission.
+
+    ``on_earlier`` gets what the turn writes before these words join it, with its place.
 
     Lifecycle may precede delivery settlement; Redis retains those events while
     the exact injected message/session is verified. No whole-turn reply fallback.
@@ -367,6 +379,8 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                 async for event in events:
                     if event is not None and not await joined_silently(event):
                         on_event(event, binding["turn_id"])
+                        if on_earlier and (earlier := step.before(event)):
+                            on_earlier(*earlier)
                         done, text = step.accept(event)
                         if done:
                             if text:
