@@ -16,6 +16,12 @@ AVATAR_PRESET_PATH = "/internal/avatar-preset"
 _SAVED = ("Saved; an open avatar view changes to it. This does not say one is open: "
           "ui_navigate path=/avatar shows your avatar and reports whether it did.")
 
+# TASK-4741: this bot has an avatar pinned, so another one isn't saved.
+_FOR_NOW = ("You have an avatar pinned, so this one is just for now and nothing is saved: an avatar view "
+            "already open on you wears it until it changes bots or closes, or the user picks Keep. If none was "
+            "open, use ui_navigate path=/avatar first, then change it again. To put a preset on it, "
+            "pass avatar and preset together.")
+
 
 def _http():
     return notify_bell.bell_http()
@@ -56,4 +62,5 @@ async def avatar_preset(
             response = await http.post(AVATAR_PRESET_PATH, params=params, json=change)
     if not response.is_success:
         return _error(response)
-    return {**response.json(), "message": _SAVED} if change else response.json()
+    body = response.json()
+    return {**body, "message": _FOR_NOW if body.get("just_for_now") else _SAVED} if change else body
