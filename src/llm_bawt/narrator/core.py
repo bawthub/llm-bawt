@@ -168,6 +168,8 @@ class Narrator:
         if self._out is not None:
             return None
         free = self._quiet_from - now <= LEAD_SEC
+        if free and self._doing_due() and self._steps_due(now) and now >= self._hold_until:
+            return self._ask(PROGRESS, now)  # what they asked, before what is left to tell
         if free and self._reply_due(now) and (
                 now >= self._hold_until or self._own_part(self._ready_reply())[0]):
             return self._ask(REPLY, now)
@@ -200,6 +202,9 @@ class Narrator:
             return None
         if not self._failures and self._wrong_person(line, ask):
             return None
+        if (ask.kind == REPLY and ask.reply_chars <= self._earlier and not whole and not closing
+                and self._heard_already(line, ask.at)):
+            return QUIET  # written before their last message, so no answer to it
         if ask.kind == PROGRESS and self._asks_doing:
             return None if line == QUIET else line  # told again: they asked
         if ask.kind == PROGRESS and (line == QUIET or self._repeats(line, ask.at)):
@@ -214,7 +219,7 @@ class Narrator:
         if ask.kind == HEARD:
             return not self._ready_reply()
         if ask.kind == PROGRESS:
-            return (not self._over and not self._reply_due(now) and now - ask.at <= STALE_SEC
+            return (not self._over and (self._asks_doing or not self._reply_due(now)) and now - ask.at <= STALE_SEC
                     and (not ask.running or any(self._steps[i].ended is None for i in ask.running)))
         return True
 
@@ -315,6 +320,9 @@ class Narrator:
         return bool(self._ready_reply()) and (
             not self._retold or self._over or self._moved_on or now - self._quiet_from >= ANSWER_GAP_SEC)
 
+    def _doing_due(self) -> bool:
+        return self._asks_doing and not self._over and any(step.ended is None for step in self._steps.values())
+
     def _news(self) -> list[Step]:
         """Steps there is something to say about that wasn't said: a call being written says more as it grows."""
         return [step for step in self._steps.values() if step.untold_failure or not step.reported and (
@@ -327,7 +335,7 @@ class Narrator:
         silent = now - self._quiet_from
         if now - self._steps_asked < STEP_ASK_SEC:
             return False
-        if self._asks_doing and any(step.ended is None for step in self._steps.values()):
+        if self._doing_due():
             return True
         if not (news := self._news()):
             return False
@@ -346,6 +354,12 @@ class Narrator:
         words = _content(line)
         return any(now - at < REPEAT_SEC and len(words & old) >= 0.7 * min(len(words), len(old))
                    for at, said in self.lines if words and (old := _content(said)))
+
+    def _heard_already(self, line: str, now: float) -> bool:
+        """Next to nothing in ``line`` is new: unlike for a step, a longer line than the old one has news."""
+        words = _content(line)
+        return any(now - at < REPEAT_SEC and len(words & _content(said)) >= 0.7 * len(words)
+                   for at, said in self.lines if len(words) >= 3)  # fewer can't tell two lines apart
 
     def _said_before(self, text: str) -> bool:
         """The same question again: the chat has its answer, but they want to hear it now."""

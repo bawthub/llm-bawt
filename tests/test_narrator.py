@@ -414,3 +414,28 @@ def test_after_that_it_goes_on_telling_the_turn() -> None:
     ask = n.poll(20.6)
     assert ask.kind == REPLY and "72% full" in ask.messages[-1]["content"]
     assert "You just said" in ask.messages[-1]["content"] and "<said>" not in ask.messages[-1]["content"]
+
+
+def test_asked_what_it_does_the_running_step_goes_before_what_is_left_to_tell() -> None:
+    n = Narrator("Sam", "he", named=True, lines=[(0.0, "Yes, the backup file is missing.")])
+    n.feed(UserSaid("What are you doing right now?", asks_doing=True), 10.0)
+    n.feed(TextDelta("Yes, one step failed: the backup file is missing. ", earlier=True), 10.0)
+    n.feed(StepStarted("1", "Bash", {"description": "Count the folders"}), 9.0)
+    assert n.poll(10.0).kind == PROGRESS and n.wanted(10.4)
+    n.spoke(n.words("He's counting the folders."), 10.5)
+    ask = _until_ask(n, 10.5, 40.0)[1]
+    assert ask.kind == REPLY and n.words("Sam says the backup file is missing.") == QUIET
+
+
+def test_what_was_heard_is_not_told_again_unless_it_answers_them_or_has_news() -> None:
+    def told(line: str, earlier: bool) -> str | None:
+        n = Narrator("Sam", "he", named=True, lines=[(0.0, "The backup file is missing.")])
+        n.feed(UserSaid("Did anything fail so far?"), 10.0)
+        n.feed(TextDelta("The backup file is missing, and the load is high. ", earlier=earlier), 10.0)
+        assert n.poll(10.0).kind == REPLY
+        return n.words(line)
+
+    assert told("He says the backup file is missing.", True) == QUIET
+    assert told("Yes, the backup file is missing.", False) == "Yes, the backup file is missing."
+    news = "The backup file is missing, and the load reached 17, above the 16 processors."
+    assert told(news, True) == news
