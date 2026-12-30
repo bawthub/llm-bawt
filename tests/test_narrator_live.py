@@ -177,7 +177,7 @@ def test_what_the_turn_does_is_heard_while_the_words_wait_for_its_step(monkeypat
     async def scenario(user):
         service = _service()
         service._turn_log_store.get_turn = lambda _id: SimpleNamespace(
-            bot_id=who["bot_id"], user_id=user, response_text="The file is missing. ")
+            bot_id=who["bot_id"], user_id=user, response_text="Yes, I am here.")
         await voice_step.observe_voice_step(
             service, _request(), dict(RECEIPT), _Reader([_started(), _complete()]),
             deadline=asyncio.get_running_loop().time() + 5, on_text=heard.append, on_step=heard.append,
@@ -186,7 +186,8 @@ def test_what_the_turn_does_is_heard_while_the_words_wait_for_its_step(monkeypat
     asyncio.run(scenario(who["user_id"]))
     assert [event for event in heard if not isinstance(event, tuple)] == [
         StepStarted("c1", "Read", first.args), StepEnded("c1", "failed"), StepStarted("c2", "Bash", second.args)]
-    assert (0, "The file is missing. ") in heard
+    # The record may already hold the answer to these words, which the stream speaks (TASK-4873).
+    assert not any("Yes, I am here." in event for event in heard if isinstance(event, tuple))
 
     heard.clear()
     last.clear()

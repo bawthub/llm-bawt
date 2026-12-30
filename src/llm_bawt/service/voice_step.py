@@ -284,8 +284,9 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                              on_earlier: Callable[[int, str], None] | None = None) -> VoiceReply | None:
     """Wait for durable identity, then consume the cursor claimed BEFORE admission.
 
-    ``on_earlier`` gets what the turn writes before these words join it, with its place:
-    from the turn's own record while they wait for a step to end, which can take minutes.
+    ``on_earlier`` gets what the turn writes before these words join it, with its place.
+    While they wait for a step to end, ``on_step`` hears the turn's steps from its record.
+    Its text is not read there: only the join event says where the answer to them starts.
 
     Lifecycle may precede delivery settlement; Redis retains those events while
     the exact injected message/session is verified. No whole-turn reply fallback.
@@ -334,8 +335,6 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
             if step is None or step.ended is not None:
                 running[call_id] = False
                 on_step(StepEnded(call_id, step.error if step else None))
-        if on_earlier and turn is not None and turn.response_text:
-            on_earlier(0, turn.response_text)
 
     fresh: FreshTurnText | None = None
     step: VoiceStep | None = None
