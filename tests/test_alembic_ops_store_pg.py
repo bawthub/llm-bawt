@@ -113,6 +113,11 @@ def test_the_previous_release_and_an_early_install_end_with_the_same_tables(make
     assert_same(owned(early, tables), expected)
 
 
+#: Columns no model maps any more, kept (nullable) while the previous release may come
+#: back and select them. See "Changing an ops or gate table" in ``migrations/README.md``.
+LEAVING = {"ops_jobs": {"test_run_pin_json": True}}  # TASK-4205
+
+
 def test_the_models_match_what_is_created(make_db):
     engine = make_db()
     alembic_state.upgrade_on_startup(engine)
@@ -120,7 +125,8 @@ def test_the_models_match_what_is_created(make_db):
     for model in MODELS:
         table = model.__table__
         columns = {column["name"]: column["nullable"] for column in found.get_columns(table.name)}
-        assert columns == {column.name: column.nullable for column in table.columns}, table.name
+        mapped = {column.name: column.nullable for column in table.columns}
+        assert columns == mapped | LEAVING.get(table.name, {}), table.name
         assert {index.name for index in table.indexes} <= {index["name"] for index in found.get_indexes(table.name)}
 
 
