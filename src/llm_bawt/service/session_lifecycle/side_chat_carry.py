@@ -22,11 +22,11 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..prompts.text import prompt_text
-from ..statuses import TURN_UNSUCCESSFUL
-from ..utils.bot_partition import sanitize_table_name
-from ..utils.token_estimate import CHARS_PER_TOKEN, estimate_message_tokens
-from .side_chat import (
+from ...prompts.text import prompt_text
+from ...statuses import TURN_UNSUCCESSFUL
+from ...utils.bot_partition import sanitize_table_name
+from ...utils.token_estimate import CHARS_PER_TOKEN, estimate_message_tokens
+from ..side_chat import (
     SIDE_ENDED_AT, SIDE_OWED, _merge, _sides, metadata_of, side_line, side_text, side_turns,
 )
 
@@ -101,7 +101,7 @@ def mark_told(engine, owed: Iterable[OwedSide], turn_id: str) -> None:
 
 def _summary(service: Any, bot_id: str, session_id: str, rows: list[SimpleNamespace]) -> str:
     """What ``rows`` said, briefly. Stores nothing; a slow or missing model gets the plain template."""
-    from ..memory.summarization import (
+    from ...memory.summarization import (
         Session, split_session_into_chunks, summarize_session_heuristic, summarize_session_with_client,
     )
 
@@ -112,7 +112,7 @@ def _summary(service: Any, bot_id: str, session_id: str, rows: list[SimpleNamesp
 
     def write() -> None:
         try:
-            from .history_summarizer import build_history_summarizer
+            from ..history_summarizer import build_history_summarizer
 
             client = build_history_summarizer(
                 service, bot_id, job="session_seed_summary", heuristic_fallback=True,
@@ -135,7 +135,7 @@ def _summary(service: Any, bot_id: str, session_id: str, rows: list[SimpleNamesp
 
 def render_side(service: Any, engine, bot_id: str, side: OwedSide, *, tokens: int, cap: int) -> str | None:
     """One side chat's block within ``tokens``: all of it, or a summary and the latest messages."""
-    from .history_seed import cap_seed_contents
+    from ..history_seed import cap_seed_contents
 
     cap = min(cap, tokens * CHARS_PER_TOKEN) if cap > 0 else tokens * CHARS_PER_TOKEN
     said = [(row, content) for row in side.rows if (content := side_text(row))]
@@ -164,8 +164,8 @@ def render_side(service: Any, engine, bot_id: str, side: OwedSide, *, tokens: in
 
 def apply_ended_sides(ctx: Any, llm_bawt: Any, messages: list) -> list:
     """``messages`` with what ended side chats said that main lacks. Never raises."""
-    from ..working_memory.turn import append_to_last_user, is_maintenance_command
-    from .quota_fallback_digest import _fallback_of
+    from ...working_memory.turn import append_to_last_user, is_maintenance_command
+    from ..quota_fallback_digest import _fallback_of
 
     try:
         engine = ctx.svc._turn_log_store.engine
@@ -186,7 +186,7 @@ def apply_ended_sides(ctx: Any, llm_bawt: Any, messages: list) -> list:
         # 0 means "as much as fits" for a seed; a running conversation gets the default.
         tokens = setting("history_tokens")
         if tokens <= 0:
-            from ..setting_definitions import SETTING_DEFINITIONS
+            from ...setting_definitions import SETTING_DEFINITIONS
 
             tokens = int(SETTING_DEFINITIONS["history_tokens"].default)
         tokens //= max(1, sum(bool(side.rows) for side in owed))

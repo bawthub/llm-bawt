@@ -10,7 +10,8 @@ import pytest
 from sqlalchemy import text
 
 from llm_bawt.models.message import Message
-from llm_bawt.service import side_chat, side_chat_carry
+from llm_bawt.service import side_chat
+from llm_bawt.service.session_lifecycle import side_chat_carry
 from llm_bawt.service.turn_logs import TurnLogStore
 from llm_bawt.utils.bot_partition import sanitize_table_name
 

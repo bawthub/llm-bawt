@@ -438,7 +438,7 @@ class NewSessionExecution:
                 if plan.predecessor_session_id else []
             )
         elif plan and plan.continuity is Continuity.CLEAN:
-            from ..side_chat_carry import FreshMain
+            from .side_chat_carry import FreshMain
 
             FreshMain(service, llm_bawt, bot_id, thread_binding).settle([])
             seed = []

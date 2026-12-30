@@ -235,7 +235,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
 
                 messages = apply_fallback_digests(ctx, llm_bawt.bot, messages)
                 # TASK-4904: what an ended side chat said that main lacks.
-                from .side_chat_carry import apply_ended_sides
+                from .session_lifecycle.side_chat_carry import apply_ended_sides
 
                 messages = apply_ended_sides(ctx, llm_bawt, messages)
                 prep.mark("notices")
