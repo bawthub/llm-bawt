@@ -186,7 +186,9 @@ through the bridge's own `/claude-oauth` gateway, which fetches the token for ev
 HTTP request and forwards the bytes unchanged, so a token renewed in the middle of
 a turn is picked up. On a `401` the gateway asks the app for a new token once and
 retries that request once, before any of the response is forwarded. It never
-restarts the turn.
+restarts the turn. An Anthropic API key takes the same route under
+`/anthropic-api`, so neither kind of credential is given to the Claude CLI or a
+bot's shell.
 
 ## Relevant environment variables
 
