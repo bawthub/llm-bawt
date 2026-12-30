@@ -368,16 +368,13 @@ def test_route_keeps_user_authored_workspace_delivery(delivery_route) -> None:
     assert kwargs["author"].entity_type == "user"
 
 
-@pytest.mark.parametrize("service_sender", ["dns-watchdog", "example-automation"])
-def test_service_notice_uses_existing_system_user_and_preserves_sender(delivery_route, service_sender) -> None:
-    _create(sender_bot_id=service_sender, author_entity_type="user", author_entity_id="system",
-            metadata={"source": service_sender})
-    kwargs = delivery_route.enqueue.call_args.kwargs
-    assert kwargs["sender_bot_id"] == service_sender
-    assert kwargs["author"].entity_type == "user"
-    assert kwargs["author"].entity_id == "system"
-    assert kwargs["payload"]["user"] == "system"
-    assert kwargs["metadata"]["source"] == service_sender
+@pytest.mark.parametrize("sender", ["system", "example-automation"])
+def test_system_is_refused_as_a_user(delivery_route, sender) -> None:
+    """TASK-4861: such a turn ran outside the owner's chat and locked them out of the bot."""
+    with pytest.raises(HTTPException, match="System is not a user") as error:
+        _create(sender_bot_id=sender, author_entity_type="user", author_entity_id="system")
+    assert error.value.status_code == 422
+    delivery_route.enqueue.assert_not_called()
 
 
 def test_system_notice_lands_in_the_owners_chat_authored_as_system(delivery_route) -> None:

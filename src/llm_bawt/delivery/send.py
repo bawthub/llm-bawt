@@ -81,7 +81,7 @@ class _DeliveryFields(BaseModel):
     author_entity_type: Literal["user", "bot"] | None = Field(
         default=None,
         description=("Automated notices to the owner's chat use sender_bot_id=system with author bot/system "
-                     "(shown as System); user/system runs in System's own thread."),
+                     "(shown as System); a user named system is refused."),
     )
     author_entity_id: str | None = Field(default=None, max_length=128)
     message: str
@@ -353,6 +353,12 @@ def _author(request: Any, body: DeliveryCreate, sender: str) -> tuple[str, Autho
     except ValueError as exc:
         raise DeliveryRefused(status_code=422, detail=str(exc)) from exc
     author = explicit_author or AuthorReference.bot(sender)
+    if author.entity_type == "user" and (author.entity_id or "").strip().lower() == SYSTEM_BOT_ID:
+        # TASK-4861: System is nobody's chat. A turn run for it locks the
+        # owner out: nothing of theirs can queue into, steer or show it.
+        raise DeliveryRefused(status_code=422, detail=(
+            "System is not a user: send an automated notice with sender_bot_id=system, "
+            "author_entity_type=bot and author_entity_id=system"))
     if body.remote_sender is not None:
         sender, author = _remote_author(request, body)
     system_notice = author.entity_type == "bot" and author.entity_id == SYSTEM_BOT_ID
