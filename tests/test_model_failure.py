@@ -68,6 +68,20 @@ def test_a_server_that_is_up_but_silent_is_too_slow(server):
     assert mf.classify(None, OLLAMA, "Rook", "some tool broke") is None
 
 
+def test_a_model_that_stopped_on_a_running_server_blames_memory(server):
+    """TASK-4876: the system ended the model to free memory; the server itself stayed up."""
+    failure = mf.classify(None, OLLAMA, "Rook", GATEWAY)
+    assert failure.title == mf.OFFLINE and failure.needs_user
+    assert failure.message == (
+        "Rook's model (sample-8b) didn't answer. It stopped, probably because the computer it runs on ran out of "
+        "memory. Close other programs there, or pick another model that is smaller, then send your message again.")
+    assert failure_code(failure.message) == "model_no_answer"
+    assert mf.failure_in(turn_failure_suffix("", GATEWAY, failure)) == failure
+    # Ollama's cloud models don't use this computer's memory.
+    cloud = {**OLLAMA, "upstream_model_id": "sample-large:cloud"}
+    assert mf.classify(None, cloud, "Rook", GATEWAY).title == mf.UNAVAILABLE
+
+
 def test_a_chat_too_long_to_shorten_does_not_blame_speed(server):
     """TASK-4641: the model was still summarizing the old chat, not answering."""
     failure = mf.classify(None, OLLAMA, "Rook", SILENT, compacting=True)

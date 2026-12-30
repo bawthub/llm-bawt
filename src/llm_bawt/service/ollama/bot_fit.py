@@ -10,6 +10,7 @@ says when a model is too small to follow a bot's instructions (TASK-4438).
 from __future__ import annotations
 
 import math
+import os
 import uuid
 from collections.abc import Mapping
 from typing import Any
@@ -34,6 +35,11 @@ HOPELESS_SECONDS = 540
 _SLOWDOWN = 1.8
 #: Loaded size to peak size: a model that loaded at 5.0 GB was killed at 5.9 GB, still growing.
 _GROWTH = 1.3
+#: Ollama also keeps earlier conversations in memory, up to this much, and doesn't count them in the
+#: model's size. Only a setting on the Ollama server itself changes it (TASK-4876).
+_KEPT_CONVERSATIONS = 8 * GB
+#: What BawtHub and the system use without a model: 2.8 GB on a plain Linux computer, and some to spare.
+_REST = 3.25 * GB
 #: Models with fewer parameters than this get a warning. Behind a bot's instructions, every
 #: model tried from 1.2B to 3.4B failed simple requests, such as listing three fruits, that
 #: the 4.0B and 8.8B ones got right each time.
@@ -68,8 +74,25 @@ def is_small(row: Mapping[str, Any]) -> bool:
 
 
 def processor_room(memory_gb: float) -> float:
-    """The most bytes a loaded model may take without a graphics card: BawtHub and the system need the other half."""
-    return memory_gb / 2 * GB / _GROWTH
+    """The most bytes a loaded model may take without a graphics card.
+
+    BawtHub and the system need the other half, and the conversations Ollama keeps must fit too.
+    """
+    return max(0.0, min(memory_gb / 2 * GB / _GROWTH, memory_gb * GB - _KEPT_CONVERSATIONS - _REST))
+
+
+def _memory_here() -> int | None:
+    """This computer's memory in GB, rounded as the installer does, for an install that never recorded it.
+
+    None under Docker Desktop and WSL: what a container sees there is a virtual
+    machine's share, and Ollama runs outside it.
+    """
+    if any(name in os.uname().release.lower() for name in ("linuxkit", "microsoft")):
+        return None
+    try:
+        return round(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / GB)
+    except (OSError, ValueError):
+        return None
 
 
 def card_runs_a_model(facts: Mapping[str, Any]) -> bool:
@@ -167,5 +190,5 @@ def fit(config: Any, connection: Connection, row: dict, facts: Mapping[str, Any]
     from ..model_failure import on_this_computer
 
     root, headers = access_server(config, connection.access_key)
-    return _fit_ollama(root, headers, row, facts.get("memory_gb") if on_this_computer(root) else None,
-                       accepted)
+    memory_gb = (facts.get("memory_gb") or _memory_here()) if on_this_computer(root) else None
+    return _fit_ollama(root, headers, row, memory_gb, accepted)

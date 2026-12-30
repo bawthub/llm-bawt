@@ -150,12 +150,11 @@ def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str,
         return None
     silent = _SILENT.search(error_text)
     waited = f" for {_waited(silent)}" if silent else ""
+    unavailable = ModelFailure(UNAVAILABLE, (
+        f"{bot_name}'s model{name} didn't answer{waited}. This is usually temporary. "
+        f"Send your message again in a few minutes, {PICK_ANOTHER_MODEL}."))
     if not is_self_hosted(route):
-        if not silent and not _SERVER_FAULT.search(error_text):
-            return None
-        return ModelFailure(UNAVAILABLE, (
-            f"{bot_name}'s model{name} didn't answer{waited}. This is usually temporary. "
-            f"Send your message again in a few minutes, {PICK_ANOTHER_MODEL}."))
+        return unavailable if silent or _SERVER_FAULT.search(error_text) else None
     server = _server(config, route)
     app = "Ollama" if route.get("engine_kind") == "ollama" or "ollama" in str(route.get("access_path")) else None
     if server is not None and not _answers(server[1], server[2]):
@@ -171,6 +170,13 @@ def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str,
         return ModelFailure(TOO_SLOW, (
             f"{bot_name}'s model ({model}) didn't answer{waited}. It may be too slow for the computer "
             f"it runs on. Pick a smaller or faster model, {RESEND}"))
+    if _SERVER_FAULT.search(error_text):
+        if str(model).endswith((":cloud", "-cloud")):
+            return unavailable  # Ollama only passes it on; it runs elsewhere
+        # The server is there, but the model it runs is gone: usually the system ended it to free memory.
+        return ModelFailure(OFFLINE, (
+            f"{bot_name}'s model{name} didn't answer. It stopped, probably because the computer it runs on ran out "
+            f"of memory. Close other programs there, {PICK_ANOTHER_MODEL} that is smaller, {RESEND}"))
     return None
 
 

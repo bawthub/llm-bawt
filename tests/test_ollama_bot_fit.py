@@ -87,6 +87,32 @@ def test_a_model_on_the_processor_must_leave_memory_to_grow(ollama):
     assert fit(memory_gb=None, accepted=True)[1] == 64 * K  # another computer's memory is unknown
 
 
+@pytest.mark.parametrize(("memory_gb", "fits"), [(12, False), (14, False), (16, True)])
+def test_the_conversations_ollama_keeps_must_fit_too(memory_gb, fits):
+    """TASK-4876: they grow to 8 GB beside the model, whatever its own size."""
+    assert (sf.processor_room(memory_gb) >= sf.USEFUL_BYTES) is fits
+    assert sf.processor_room(8) == 0
+    assert sf.processor_room(64) == 64 * GB / 2 / 1.3
+
+
+@pytest.mark.parametrize(("facts", "root", "kernel", "known"), [
+    ({"memory_gb": 64}, "http://host.docker.internal:11434", "6.8.0-generic", 64),
+    ({}, "http://host.docker.internal:11434", "6.8.0-generic", 12),
+    ({}, "http://host.docker.internal:11434", "6.6-microsoft-standard-WSL2", None),
+    ({}, "http://host.docker.internal:11434", "6.10-linuxkit", None),
+    ({}, "http://models.example:11434", "6.8.0-generic", None),  # another computer
+])
+def test_an_unrecorded_memory_is_read_from_this_computer(monkeypatch, facts, root, kernel, known):
+    seen = []
+    monkeypatch.setattr("llm_bawt.providers.ollama.access_server", lambda *_a: (root, {}))
+    monkeypatch.setattr(sf.os, "uname", lambda: SimpleNamespace(release=kernel))
+    monkeypatch.setattr(sf.os, "sysconf", lambda name: {"SC_PHYS_PAGES": 12 * GB // 4096, "SC_PAGE_SIZE": 4096}[name])
+    monkeypatch.setattr(sf, "_fit_ollama", lambda _r, _h, _row, memory_gb, _a: seen.append(memory_gb))
+    connection = SimpleNamespace(billing="local", provider_id="ollama", access_key="ollama")
+    sf.fit(None, connection, ROW, facts)
+    assert seen == [known]
+
+
 @pytest.mark.parametrize(("facts", "runs"), [
     ({"graphics_usable": True, "graphics_memory_gb": 8}, True),
     ({"graphics_usable": True}, True),  # its size couldn't be read

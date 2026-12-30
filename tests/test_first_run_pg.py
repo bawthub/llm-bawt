@@ -207,7 +207,7 @@ def test_guidance_lasts_a_week_for_that_bot_and_person_and_repeats_only_known_fa
         first_run.record(conn, BOT, user_id=USER, job=first_run.FirstJob(), now=datetime.now(UTC))
     said = first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
     assert "- System: Linux" in said and "- Memory (GB): 16" in said and "Voice is off here" in said
-    assert "32K of context): 6.2 at most" in said
+    assert "32K of context): 4.8 at most" in said
     assert first_run.week_prompt(env.config, bot_id="other", user_id=USER) is None
     assert first_run.week_prompt(env.config, bot_id=BOT, user_id="alex") is None
     env.age(timedelta(days=8))
