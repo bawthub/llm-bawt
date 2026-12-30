@@ -1,11 +1,12 @@
-"""A bot reads or changes a setting of its live call (TASK-4515), or acts in its app (TASK-4660).
+"""A bot reads or changes a setting of its live call (TASK-4515), or acts in the user's app (TASK-4660).
 
 ``call_settings`` publishes one ``call_setting`` event on the bot/user stream.
 The window running the call claims it, applies it to the live call and answers
 with the value it reads back. The window's list (``callSettingList.ts``) decides
 what exists and what each setting takes, so names and values only pass through
 here. ``call_action`` sends its ``call_action`` event the same way; the window
-carries it out (``callActionList.ts``). The request's Redis keys are those of :mod:`llm_bawt.ui_navigation`.
+carries it out (``callActionList.ts``). Asked for in a typed chat, it goes to the
+window that sent that message instead (TASK-4913). The request's Redis keys are those of :mod:`llm_bawt.ui_navigation`.
 """
 from __future__ import annotations
 
@@ -27,17 +28,24 @@ CLAIM_SECONDS = 4.0
 ANSWER_SECONDS = 10.0
 
 NO_WINDOW = {"error": "The device on the call did not answer, so nothing was changed. It may be asleep or need a reload."}
+NO_CHAT_WINDOW = {"error": "The window the user wrote from did not answer, so nothing was done. It may be closed or need a reload. "
+                           "Tell them, and give them a link with ui_navigate (path=/chat/<bot> for a chat)."}
 UNCONFIRMED = {"error": "The device took the request but did not confirm it. Read the setting again before saying it changed."}
+
+UNCONFIRMED_ACTION = {"error": "The window received the request, but did not confirm whether it worked. Say so; don't say it was done."}
 
 
 def new_event(*, bot_id: str, user_id: str, setting: str | None, value: str | None) -> dict:
     return _event(EVENT_TYPE, bot_id, user_id, setting=setting, value=value)
 
 
-def action_event(*, bot_id: str, user_id: str, action: str, text: str | None, user_wrote: bool) -> dict:
+def action_event(*, bot_id: str, user_id: str, action: str, text: str | None, user_wrote: bool,
+                 message_id: str | None = None) -> dict:
     """``user_wrote``: the turn has a message of the user's own. A private conversation's is never
-    saved, so there the window decides."""
-    return _event(ACTION_EVENT_TYPE, bot_id, user_id, action=action, text=text, user_wrote=user_wrote)
+    saved, so there the window decides. ``message_id``: only the window that sent it acts; None is
+    the window on the call."""
+    return _event(ACTION_EVENT_TYPE, bot_id, user_id, action=action, text=text, user_wrote=user_wrote,
+                  message_id=message_id)
 
 
 def _event(kind: str, bot_id: str, user_id: str, **asked: object) -> dict:
@@ -53,7 +61,7 @@ def _event(kind: str, bot_id: str, user_id: str, **asked: object) -> dict:
 
 
 async def ask(client, event: dict) -> dict:
-    """Publish ``event`` and return the call window's answer."""
+    """Publish ``event`` and return the window's answer."""
     from agent_bridge.user_events import publish_user_event
 
     request, answers = nav.request_key(event["request_id"]), nav.ack_key(event["request_id"])
@@ -73,7 +81,11 @@ async def ask(client, event: dict) -> dict:
     await client.delete(request)
     got.extend(await client.lrange(answers, 0, -1))
     await client.delete(answers)
-    return _answer(got) or (UNCONFIRMED if got else NO_WINDOW)
+    if answer := _answer(got):
+        return answer
+    if got:
+        return UNCONFIRMED_ACTION if event["_type"] == ACTION_EVENT_TYPE else UNCONFIRMED
+    return NO_CHAT_WINDOW if event.get("message_id") else NO_WINDOW
 
 
 def _answer(got: list[str]) -> dict | None:

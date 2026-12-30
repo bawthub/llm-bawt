@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from llm_bawt import ui_navigation as nav
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.calls import settings
+from llm_bawt.delivery.user_request import UserRequest
 from llm_bawt.mcp_server import call_tools
 from llm_bawt.service.routes import ui_navigation as route
 
@@ -131,21 +132,28 @@ def test_the_route_takes_a_claim_or_an_answer_never_both_or_too_much(monkeypatch
 
 # --- call_action (TASK-4660) ---
 
+SPOKEN = UserRequest("d1", "m1", typed=False), "m1"
+TYPED = UserRequest("d1", "m1", typed=True), "m1"
+PRIVATE = None, "m1"
+NOBODY = None, None
+
+
 @pytest.fixture
 def act(tool, monkeypatch):
-    tool.wrote = True
-    monkeypatch.setattr(call_tools, "_user_wrote", lambda bot, user: tool.wrote and (bot, user) == ("ada", USER))
+    tool.asked = SPOKEN
+    monkeypatch.setattr(call_tools, "_asked", lambda bot, user: tool.asked if (bot, user) == ("ada", USER) else (None, None))
     tool.act = lambda *args, **kw: asyncio.run(call_tools.call_action(*args, **kw))
     return tool
 
 
-@pytest.mark.parametrize("wrote", [True, False])
-def test_an_action_goes_to_the_calls_window_with_who_asked(act, wrote):
-    act.wrote = wrote
+@pytest.mark.parametrize("asked,wrote", [(SPOKEN, True), (TYPED, True), (PRIVATE, False), (NOBODY, False)])
+def test_an_action_goes_to_the_calls_window_with_who_asked(act, asked, wrote):
+    act.asked = asked
     assert act.act("hang_up") == ANSWER
     event, = act.sent
-    assert {k: event[k] for k in ("_type", "bot_id", "user_id", "action", "text", "user_wrote")} == {
-        "_type": "call_action", "bot_id": "ada", "user_id": USER, "action": "hang_up", "text": None, "user_wrote": wrote}
+    assert {k: event[k] for k in ("_type", "bot_id", "user_id", "action", "text", "user_wrote", "message_id")} == {
+        "_type": "call_action", "bot_id": "ada", "user_id": USER, "action": "hang_up", "text": None, "user_wrote": wrote,
+        "message_id": None}
 
 
 def test_no_action_without_a_call_its_words_or_a_signed_caller(act):
@@ -156,3 +164,31 @@ def test_no_action_without_a_call_its_words_or_a_signed_caller(act):
     act.caller = BotAccessError("caller_unverified")
     assert act.act("hang_up") == {"error": "caller_unverified"}
     assert act.sent == []
+
+
+@pytest.mark.parametrize("live,asked,message_id", [
+    (False, SPOKEN, "m1"), (False, TYPED, "m1"), (False, PRIVATE, "m1"),
+    (True, TYPED, "m1"), (True, SPOKEN, None), (True, PRIVATE, None), (True, NOBODY, None),
+])
+def test_an_action_asked_for_in_chat_goes_to_the_window_they_wrote_from(act, live, asked, message_id):
+    act.live, act.asked = live, asked
+    assert act.act("pin_chat") == ANSWER
+    assert act.sent[0]["message_id"] == message_id
+
+
+def test_in_chat_nothing_happens_unless_the_user_asked(act):
+    act.live, act.asked = False, NOBODY
+    assert "did not ask" in act.act("pin_chat")["error"]
+    assert act.sent == []
+
+
+def test_a_closed_chat_window_says_so_and_offers_the_link(monkeypatch):
+    monkeypatch.setattr(settings, "new_event", lambda bot_id, user_id, **_: settings.action_event(
+        bot_id=bot_id, user_id=user_id, action="pin_chat", text=None, user_wrote=True, message_id="m1"))
+    assert _ask(monkeypatch)[0] == settings.NO_CHAT_WINDOW
+
+
+def test_a_claimed_action_without_an_answer_is_not_called_a_setting(monkeypatch):
+    monkeypatch.setattr(settings, "new_event", lambda bot_id, user_id, **_: settings.action_event(
+        bot_id=bot_id, user_id=user_id, action="pin_chat", text=None, user_wrote=True, message_id="m1"))
+    assert _ask(monkeypatch, nav.CLAIMED)[0] == settings.UNCONFIRMED_ACTION

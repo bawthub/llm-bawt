@@ -195,11 +195,14 @@ def _caller(monkeypatch, caller=None, error=False):
     monkeypatch.setattr(bot_access_identity, "trusted_caller", trusted)
 
 
-def _tool(monkeypatch, outcome="navigated", on_call=False, page=None):
+def _tool(monkeypatch, outcome="navigated", on_call=False, page=None, message_id=None):
     sent = []
 
     async def lookup(user_id, bot_id):
         return on_call
+
+    async def asked_in(caller, live):
+        return None, message_id
 
     async def publish(event):
         sent.append(event)
@@ -207,6 +210,7 @@ def _tool(monkeypatch, outcome="navigated", on_call=False, page=None):
 
     monkeypatch.setattr(ui_tools, "_publish", publish)
     monkeypatch.setattr(ui_tools, "on_call", lookup)
+    monkeypatch.setattr(ui_tools, "asked_in", asked_in)
     return sent
 
 
@@ -291,6 +295,14 @@ def test_the_event_says_whether_the_user_is_on_a_call_with_the_bot(monkeypatch, 
     sent = _tool(monkeypatch, on_call=live)
     asyncio.run(ui_tools.ui_navigate(bot_id="vex", path="/tasks"))
     assert sent[0]["on_call"] is live
+
+
+@pytest.mark.parametrize("message_id", ["m1", None])
+def test_the_event_names_the_message_a_typed_request_came_in(monkeypatch, message_id):
+    _caller(monkeypatch, SimpleNamespace(bot_id="vex", user_id=USER))
+    sent = _tool(monkeypatch, message_id=message_id)
+    asyncio.run(ui_tools.ui_navigate(bot_id="vex", path="/chat/byte"))
+    assert sent[0]["message_id"] == message_id
 
 
 def test_the_page_a_tab_ended_on_reaches_the_tool(monkeypatch):
