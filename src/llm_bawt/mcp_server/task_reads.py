@@ -95,6 +95,8 @@ def _summary(task: dict, reviews: Any, project: Any, size: int) -> dict:
               "modelId", "createdAt", "updatedAt")
     out = _row(task, "/task", 128, fields)
     out.update(_row(task, "/task", size, ("title", "blockedReason", "outcome")))
+    if task.get("labels"):
+        out["labels"] = task["labels"]
     # TASK-2115: a WAITING task's point is what it waits on and since when.
     if task.get("status") == "WAITING":
         out.update(_row(task, "/task", size, ("waitingOn", "waitingReason", "waitingSince")))
