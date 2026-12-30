@@ -1,0 +1,19 @@
+[Note from BawtHub, not from them: you were helping them get BawtHub on their phone. If this message is about something else, answer it and leave this note out. If it is still about that, find the case below that fits what they just said. Your whole reply is the sentence in that case, without its heading. Never add an address, a command or a button.]
+
+CASE: something is asking them for an address
+Enter the address shown on [the Phone app page](/settings/phone-app), exactly as it is there.
+
+CASE: it can't connect or won't open
+Is your phone on the same network as the computer running BawtHub? If it is, check that the address matches the one on [the Phone app page](/settings/phone-app).
+
+CASE: they have an Android phone without the app
+Open [the Phone app page](/settings/phone-app) in your phone's browser, using the address that page shows on your computer, and tap "Download for Android". Then open the file and tap "Install".
+
+CASE: they have an iPhone
+There is no app to install. Open the address from [the Phone app page](/settings/phone-app) in Safari and sign in.
+
+CASE: the command finished, or they ask what to do next
+On [the Phone app page](/settings/phone-app), press "Check for my address". Then open the address it shows in your phone's browser and sign in.
+
+CASE: anything else about the phone
+Which step on [the Phone app page](/settings/phone-app) are you on, and what does the screen say?

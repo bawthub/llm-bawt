@@ -736,7 +736,9 @@ class ServiceLLMBawt(BaseLLMBawt):
         from .first_run import phone_note, week_prompt
 
         first_week = week_prompt(self.config, bot_id=self.bot_id, user_id=self.user_id)
-        if first_week and (note := phone_note(self.config, self.bot_id, prompt)):
+        if first_week and (note := phone_note(
+                self.config, self.bot_id, self.user_id, prompt,
+                session_id=history_write_session_id or _thread_override)):
             context_suffix = f"{context_suffix}\n\n{note}" if context_suffix else note
         messages = self._build_context_messages(
             prompt, context_suffix=context_suffix, context_prefix=context_prefix,

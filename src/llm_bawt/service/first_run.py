@@ -27,7 +27,10 @@ FACTS_KEY = "tenant.install_facts"
 WEEK_PROMPT_KEY = "setup.first_week"
 HELLO_PROMPT_KEY = "setup.first_hello"
 PHONE_PROMPT_KEY = "setup.phone_note"
+PHONE_FOLLOWUP_KEY = "setup.phone_followup"
 _PHONE = re.compile(r"\b(?:(?:smart|cell)?phones?|iphones?|android|mobile)\b", re.IGNORECASE)
+#: A reply that sent them to the page. A small model often names it and drops the link.
+_PHONE_PAGE = re.compile(r"/settings/phone-app|\bphone app page\b", re.IGNORECASE)
 WEEK = timedelta(days=7)
 log = logging.getLogger(__name__)
 
@@ -257,20 +260,41 @@ def week_prompt(config, *, bot_id: str, user_id: str) -> str | None:
         return None
 
 
-def phone_note(config, bot_id: str, message: str) -> str | None:
-    """What a first-week bot on a local model is told right after a message that mentions a phone.
+def phone_note(config, bot_id: str, user_id: str, message: str, *, session_id: str | None = None) -> str | None:
+    """What a first-week bot on a local model is told right after a message about getting BawtHub on a phone.
 
-    A small model skips the same guidance in the long week prompt and makes the steps up (TASK-4727).
+    That is one that mentions a phone, or any reply to the bot sending them to the Phone app page: "What do I
+    do next?" needs no phone in it. A small model skips the same guidance in the long week prompt and makes the
+    steps up (TASK-4727).
     """
     from ..utils.db import get_shared_engine
 
-    if not _PHONE.search(message or ""):
-        return None
     try:
         with get_shared_engine(config).connect() as conn:
             if local_model(conn, bot_id) is None:
                 return None
-        return prompt_text(PHONE_PROMPT_KEY, bot_id, config=config)
+            if _PHONE_PAGE.search(_last_reply(conn, bot_id, user_id, session_id)):
+                key = PHONE_FOLLOWUP_KEY
+            elif _PHONE.search(message or ""):
+                key = PHONE_PROMPT_KEY
+            else:
+                return None
+        return prompt_text(key, bot_id, config=config)
     except (SQLAlchemyError, LookupError) as exc:
         log.warning("Could not read the phone note (%s)", type(exc).__name__)
         return None
+
+
+def _last_reply(conn, bot_id: str, user_id: str, session_id: str | None) -> str:
+    """The bot's newest message to this person, in this chat when it is known."""
+    from ..memory.read_scope import history_owner_clause
+    from ..utils.bot_partition import sanitize_table_name
+
+    params = {"bot": sanitize_table_name(bot_id)}
+    where = history_owner_clause(params, bot_id=bot_id, user_id=user_id)
+    if session_id:
+        where += " AND session_id = :session"
+        params["session"] = session_id
+    return conn.execute(text(
+        f"SELECT content FROM messages WHERE bot_id = :bot AND role = 'assistant' AND content <> '' AND {where}"
+        " ORDER BY timestamp DESC, id DESC LIMIT 1"), params).scalar() or ""

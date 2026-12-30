@@ -1483,6 +1483,15 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "(TASK-4727). A small one ignores the same guidance in setup.first_week and makes up an app and an address."
         )},
     ),
+    "setup.phone_followup": PromptDefinition(
+        key="setup.phone_followup",
+        title="Setup: Phone Follow-up for a Local Model",
+        category="setup",
+        metadata={"notes": (
+            "In place of setup.phone_note when the bot's last reply sent them to the Phone app page (TASK-4727). "
+            "Its lines repeat what that page says, so change them together."
+        )},
+    ),
     "setup.first_hello": PromptDefinition(
         key="setup.first_hello",
         title="Setup: First Hello",

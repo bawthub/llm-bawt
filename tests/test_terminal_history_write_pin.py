@@ -110,7 +110,7 @@ def test_invalid_write_pin_does_not_read_or_write_history(pin):
     ("guidance", None, "note"), ("guidance", "files", "files\n\nnote"), (None, "files", "files")])
 def test_the_phone_note_follows_a_first_week_message_and_is_never_saved(monkeypatch, week, suffix, sent):
     monkeypatch.setattr(first_run, "week_prompt", lambda *args, **kwargs: week)
-    monkeypatch.setattr(first_run, "phone_note", lambda *args: "note")
+    monkeypatch.setattr(first_run, "phone_note", lambda *args, **kwargs: "note")
     bawt, _ = service()
     bawt.prepare_messages_for_query("on my phone", context_suffix=suffix)
     assert bawt._build_context_messages.call_args.kwargs["context_suffix"] == sent

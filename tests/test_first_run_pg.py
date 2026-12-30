@@ -154,9 +154,39 @@ def test_a_local_model_that_is_big_enough_or_of_unknown_size_keeps_the_offer(env
 
 def test_a_local_model_is_sent_to_the_phone_page_when_a_message_mentions_a_phone(env, on_small_model):
     for asks in ("Help me get BawtHub on my phone", "There is no app on my iPhone", "It's an Android."):
-        assert "/settings/phone-app" in first_run.phone_note(env.config, BOT, asks)
-    assert first_run.phone_note(env.config, BOT, "Play it on the headphones") is None
-    assert first_run.phone_note(env.config, "other", "Help me get BawtHub on my phone") is None  # no local model
+        assert "/settings/phone-app" in first_run.phone_note(env.config, BOT, USER, asks)
+    assert first_run.phone_note(env.config, BOT, USER, "Play it on the headphones") is None
+    assert first_run.phone_note(env.config, "other", USER, "Help me get BawtHub on my phone") is None  # no local model
+
+
+def test_a_reply_to_the_phone_page_gets_the_follow_up_note_without_mentioning_a_phone(env, on_small_model):
+    with env.engine.begin() as conn:
+        ensure_bot_partitions(conn, BOT)
+
+    def said(at, content, *, session="chat", user=USER, role="assistant"):
+        with env.engine.begin() as conn:
+            conn.execute(text("INSERT INTO sessions (id, bot_id, user_id, status, started_at)"
+                              " VALUES (:s, :b, :u, 'archived', now()) ON CONFLICT (id) DO NOTHING"),
+                         {"s": session, "b": BOT, "u": user})
+            conn.execute(text("INSERT INTO messages (bot_id, id, role, content, timestamp, session_id)"
+                              " VALUES (:b, :i, :r, :c, :t, :s)"),
+                         {"b": BOT, "i": f"m{at}", "r": role, "c": content, "t": at, "s": session})
+
+    def note(message="What do I do next?", session="chat"):
+        return first_run.phone_note(env.config, BOT, USER, message, session_id=session)
+
+    first, follow_up = (first_run.prompt_text(key, BOT, config=env.config)
+                        for key in (first_run.PHONE_PROMPT_KEY, first_run.PHONE_FOLLOWUP_KEY))
+    said(1, "See the Phone app page.", session="theirs", user="alex")
+    assert note() is None and note(session=None) is None  # nobody else's chat counts
+    said(2, "The steps are on [the page](/settings/phone-app).")
+    said(3, "What do I do next?", role="user")  # already saved by the time the note is chosen
+    assert note() == note("It's an Android") == note(session=None) == follow_up
+    assert note(session="new") is None and note("It's an Android", "new") == first
+    said(4, "The steps are on the **Phone app page**.")  # the link dropped
+    assert note() == follow_up
+    said(5, "Fry the chicken first.")
+    assert note() is None
 
 
 def test_the_offer_is_only_for_the_two_setup_introduced(env):
