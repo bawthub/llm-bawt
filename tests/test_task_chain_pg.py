@@ -52,16 +52,9 @@ def chain(private_app_pg):
     blocked: list[tuple[str, str]] = []
     latest: dict[str, dict] = {}  # a closed card leaves the board but can still be read
 
-    # BawtHub picks the coordinator when asked for "automatic" (null).
-    bawthub_pick = {"bot": lead}
-    asked: list[str] = []
-
     def patch(ref, fields, expected):
         if any(latest[ref].get(name) != value for name, value in expected.items()):
             return False
-        if "coordinatorBotId" in fields:
-            asked.append(ref)
-            fields = {**fields, "coordinatorBotId": fields["coordinatorBotId"] or bawthub_pick["bot"]}
         latest[ref].update(fields)  # the board holds the same row
         return True
 
@@ -111,8 +104,7 @@ def chain(private_app_pg):
 
     ctx = SimpleNamespace(engine=engine, checker=checker, board=board, owner=owner, lead=lead, other_lead=other_lead,
                           short=short, card=card, latest=latest, role=role, sql=sql, turn_end=turn_end, notices=notices,
-                          handled=handled, activity=activity, protected=protected, blocked=blocked,
-                          bawthub_pick=bawthub_pick, asked=asked)
+                          handled=handled, activity=activity, protected=protected, blocked=blocked)
     yield ctx
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM task_chain_breaks WHERE bot_id = :o"), {"o": owner})
@@ -164,43 +156,18 @@ def test_a_chainless_card_wakes_its_owner_then_escalates_once_by_capability(chai
     assert chain.sql("SELECT state FROM task_chain_breaks WHERE bot_id = :o", o=chain.owner).scalar() == "resolved"
 
 
-@pytest.mark.parametrize("status", ["QUEUED", "IN_PROGRESS", "WAITING", "REVIEW"])
-@pytest.mark.parametrize("had", [None, "stranger", "owner"])
-def test_an_open_assigned_card_without_a_usable_coordinator_gets_bawthubs_pick_once(chain, status, had):
-    """Older cards, and those whose coordinator was deleted, lost the role or took the work."""
-    chain.bawthub_pick["bot"] = chain.other_lead
-    chain.card(status=status, coordinatorBotId=getattr(chain, str(had), had), waitingOn="RELEASE")
-    chain.checker.run_pass()
-    chain.checker.run_pass()
-    assert chain.latest[chain.short]["coordinatorBotId"] == chain.other_lead
-    assert chain.asked == [chain.short]
-
-
-@pytest.mark.parametrize("card", [{"agentBotId": None}, {"coordinatorBotId": "lead"}, {"status": "COMPLETED"}])
-def test_no_coordinator_is_asked_for_when_none_is_needed(chain, card):
-    chain.card(**{"status": "QUEUED", **{name: getattr(chain, str(value), value) for name, value in card.items()}})
-    chain.checker.run_pass()
-    assert chain.asked == []
-
-
-def test_a_card_keeps_its_coordinator_when_that_bots_protection_cant_be_read(chain):
-    chain.card(coordinatorBotId=chain.lead)
-    chain.protected.add(chain.lead)  # what an unknown answers
-    chain.checker.run_pass()
-    assert chain.asked == []
-
-
-def test_an_escalation_waits_for_the_cards_coordinator(chain):
-    chain.bawthub_pick["bot"] = None  # BawtHub couldn't pick yet
+def test_escalation_skips_a_busy_coordinator(chain):
     chain.card()
     chain.turn_end()
     chain.checker.run_pass()
     chain.handled(chain.owner)
+    chain.sql("INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text) VALUES (:id, now(), '/test', true, :b, 'operator', 'streaming', '', '')",
+              id=f"turn-busy-{uuid.uuid4().hex}", b=chain.lead)
     chain.turn_end()
-    assert chain.checker.run_pass()["judged"] == {chain.short: "deferred"}
-    chain.bawthub_pick["bot"] = chain.other_lead
     assert chain.checker.run_pass()["judged"] == {chain.short: "escalated"}
     assert len(chain.notices(chain.other_lead)) == 1
+    assert chain.notices(chain.lead) == []
 
 
 def _ended_turn(chain, response_text, status="error"):
