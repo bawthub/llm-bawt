@@ -173,10 +173,10 @@ def classify(config: Any, route: dict[str, Any], bot_name: str, error_text: str,
     if _SERVER_FAULT.search(error_text):
         if str(model).endswith((":cloud", "-cloud")):
             return unavailable  # Ollama only passes it on; it runs elsewhere
-        # The server is there, but the model it runs is gone: usually the system ended it to free memory.
+        # The server is there, but its model failed: often the system ended it to free memory.
         return ModelFailure(OFFLINE, (
-            f"{bot_name}'s model{name} didn't answer. It stopped, probably because the computer it runs on ran out "
-            f"of memory. Close other programs there, {PICK_ANOTHER_MODEL} that is smaller, {RESEND}"))
+            f"{bot_name}'s model{name} didn't answer. The computer running it may have run out of memory. "
+            f"Close other programs on that computer or pick a smaller model, {RESEND}"))
     return None
 
 

@@ -73,8 +73,8 @@ def test_a_model_that_stopped_on_a_running_server_blames_memory(server):
     failure = mf.classify(None, OLLAMA, "Rook", GATEWAY)
     assert failure.title == mf.OFFLINE and failure.needs_user
     assert failure.message == (
-        "Rook's model (sample-8b) didn't answer. It stopped, probably because the computer it runs on ran out of "
-        "memory. Close other programs there, or pick another model that is smaller, then send your message again.")
+        "Rook's model (sample-8b) didn't answer. The computer running it may have run out of memory. "
+        "Close other programs on that computer or pick a smaller model, then send your message again.")
     assert failure_code(failure.message) == "model_no_answer"
     assert mf.failure_in(turn_failure_suffix("", GATEWAY, failure)) == failure
     # Ollama's cloud models don't use this computer's memory.
