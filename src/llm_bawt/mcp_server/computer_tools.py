@@ -182,4 +182,5 @@ async def computer_access_request(
         return AccessRequestResult(status="unavailable")
     card = f" {reply['task']} is under “Needs you” until then; leave its status." if reply.get("task") else ""
     return AccessRequestResult(status="requested", next_step=(
-        f"The user has it in chat and on Home.{card} End your turn; you get a turn when they allow it."))
+        "The request is in the user's chat with you in the BawtHub app and on its Home page; in a terminal they see "
+        f"a link to it, not buttons.{card} End your turn; you get a turn when they allow it."))
