@@ -43,7 +43,7 @@ class Env:
         self.titles, self.down, self.events, self.turns = ["Station loses a cooling loop"], False, [], 0
         self.calls = [CALL]
 
-    async def gather(self, config, topic, *, now, cadence, ask, seen_keys, seen_titles):
+    async def gather(self, config, topic, *, now, cadence, ask, look_for, seen_keys, seen_titles):
         for call in self.calls:
             ROWS.get().append(call)
         if self.down:
@@ -314,7 +314,7 @@ def test_looking_between_reports_changes_nothing(env):
 def test_sources_that_do_not_answer_are_never_called_no_news(env):
     env.down = True
     found = env.make("I couldn't get the news just now.")
-    assert "gave nothing at all" in found["problem"] and found["sources"]["failed"] == {"Brave": "Brave is down."}
+    assert "isn't working" in found["problem"] and found["sources"]["failed"] == {"Brave": "Brave is down."}
     first = env.report
     assert (first["status"], first["missing"]) == ("no_sources", ["Brave"]) and first["message_id"]
     env.down = False

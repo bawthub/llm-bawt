@@ -107,17 +107,23 @@ def names(name: str, story: Story) -> bool:
     return next(joined) in next(joined)
 
 
+def short_name(name: str) -> str:
+    """The last word of a name when headlines may say only that: "Eagles", but not the "agents" of "AI agents"."""
+    last = name.split()[-1]
+    return last if len(last) >= 5 and last[0].isupper() else ""
+
+
 def of_name(name: str, stories: list[Story]) -> list[Story]:
     """The stories a search for ``name`` found that are about it.
 
     Headlines say "Eagles" for "Philadelphia Eagles". The last word is enough once another story has
     the whole name, so a name the model made up finds nothing.
     """
-    last = name.split()[-1]
+    last = short_name(name)
     if not any(names(name, story) for story in stories):
         return []
     return [replace(story, name=story.name or name) for story in stories
-            if names(name, story) or len(last) >= 5 and last in _told(story)]
+            if names(name, story) or last and last in _told(story)]
 
 
 # ---- one event -----------------------------------------------------------------

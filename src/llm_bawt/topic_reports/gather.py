@@ -3,7 +3,8 @@
 Each source is asked on its own, more than once, in the few plain ways headlines are written. What it
 finds is merged with the rest, so a story comes once however many outlets carry it, and the ones most
 outlets carry come first. A story on "Texas sports" says "Cowboys" and none of the topic's words, so
-when those find little, the bot's model names what to look for (TASK-4588).
+the bot says what else to look for, or its model is asked when those find little (TASK-4588). A search
+wants every word it is given, so a topic of several parts is also searched part by part (TASK-4908).
 """
 from __future__ import annotations
 
@@ -25,9 +26,9 @@ from ..search.multi import search_all_detailed
 from ..search.settings import rejected, search_settings
 from ..search.sources import Filters
 from . import feeds
-from .match import Event, about, in_turn, merge, mostly, names, of_name, pointer, telling
+from .match import Event, about, in_turn, merge, mostly, names, of_name, pointer, short_name, telling
 from .packet import same_story, story_key
-from .sources import Story, Topic, _web_link, plain
+from .sources import Story, Topic, _web_link, plain, typed
 from .titles import headline, whole_first
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,10 @@ X_RESULTS = 10
 #: Stories a bot is offered. Fewer than this, and the topic's names are searched too.
 MAX_OFFERED = 15
 ENOUGH = 24
+#: Fewer than this without any names, and each part of the topic is searched by itself.
+FEW = 6
+#: Every news search has stories on this at any time, so one without any isn't working.
+CONTROL = "news"
 NAMES_PROMPT_KEY = "reports.topic_names"
 #: Names searched for one report. A small model makes some up, and those find nothing.
 MAX_NAMES, MAX_PAID_NAMES = 15, 5
@@ -145,6 +150,8 @@ class _Look:
         self.until = time.monotonic() + seconds
         self.found: list[Story] = []
         self.named: dict[str, list[Story]] = {}
+        #: The searches known to work although they found nothing on the topic.
+        self.working: set[SearchProvider] = set()
         self.fed: dict[Any, list[Story]] = {}
 
     @property
@@ -201,6 +208,23 @@ class _Look:
                 self.named[name] = of_name(name, stories) if query == name else [
                     replace(story, name=name) for story in stories if names(query, story)]
 
+    async def part_searches(self, provider: SearchProvider, parts: list[str]) -> None:
+        for part in parts:
+            stories = await self.search(provider, part)
+            if stories is None:
+                return
+            self.named[part] = [story for story in stories if about(story, part)]
+
+    async def try_out(self, provider: SearchProvider) -> None:
+        """Whether a search that found nothing works at all."""
+        use = self.uses[provider]
+        found = use.found
+        if await self.search(provider, CONTROL):
+            self.working.add(provider)
+            use.found = found  # these aren't on the topic
+        else:
+            use.error = use.error or f"{use.label} isn't giving any news right now."
+
     async def read_feeds(self) -> None:
         use = self.uses[SearchProvider.FEEDS]
         use.searches = 1
@@ -230,6 +254,23 @@ def typed_parts(label: str) -> list[str]:
     if all(part[0].isupper() for part in parts):
         return []
     return [" ".join(f"{label[:listed.start()]}{part}{label[listed.end():]}".split()) for part in parts]
+
+
+def subjects(label: str) -> list[str]:
+    """What a topic of several subjects is about: "AI news and agentic coding" is AI, and agentic coding.
+    Empty for one subject, and for "and" inside a name."""
+    said, cut = [], 0
+    for joint in re.finditer(r"\s*[,;/]\s*(?:(?:and|or)\s+)?|\s+(?:and|or|plus|&)\s+", label):
+        around = label[:joint.start()].split()[-1:] + label[joint.end():].split()[:1]
+        if len(around) < 2 or all(word.istitle() for word in around):
+            continue
+        said.append(label[cut:joint.start()])
+        cut = joint.end()
+    if not said:
+        return []
+    # "General AI news" is news on AI, but General Motors is a name.
+    found = (re.sub(r"^[Gg]eneral\s+(?=[A-Z]{2}|[a-z])", "", typed(part).label) for part in (*said, label[cut:]))
+    return list(dict.fromkeys(filter(None, found)))
 
 
 def names_for(ask: Ask, label: str) -> tuple[tuple[str, ...], ...]:
@@ -317,11 +358,13 @@ def _publishers(event: Event) -> int:
 
 
 async def gather(config, topic: Topic, *, now: datetime, cadence: str = "daily", ask: Ask | None = None,
-                 seconds: float = REPORT_S, free_only: bool = False, seen_keys: Iterable[str] = (),
+                 look_for: Iterable[str] = (), seconds: float = REPORT_S, free_only: bool = False,
+                 seen_keys: Iterable[str] = (),
                  seen_titles: Iterable[str] = ()) -> Gathered:
     """The events on ``topic`` since the last report.
 
-    ``ask`` is the bot's model, only asked for names when the topic's own words don't find enough.
+    ``look_for`` are the names the bot itself gave. Without them ``ask``, a model, is asked for some when the
+    topic's own words don't find enough.
     ``free_only`` leaves the sources that cost money alone.
     """
     uses = await asyncio.to_thread(report_sources, config)
@@ -330,7 +373,7 @@ async def gather(config, topic: Topic, *, now: datetime, cadence: str = "daily",
     look = _Look(config, topic, "w" if cadence == "weekly" else "d", uses, seconds)
     searches = [provider for provider in look.uses if provider is not SearchProvider.FEEDS]
     # Names still need time after the first round.
-    first = seconds * 0.6 if ask is not None else seconds
+    first = seconds * 0.6
     await look.in_time({**{provider: look.topic_searches(provider) for provider in searches},
                         **({SearchProvider.FEEDS: look.read_feeds()} if SearchProvider.FEEDS in look.uses else {})}, first)
     keyed = [provider for provider in searches if provider in KEYED_WEB]
@@ -341,30 +384,47 @@ async def gather(config, topic: Topic, *, now: datetime, cadence: str = "daily",
         use.state = "used"
         look.uses[stand_in] = use
         await look.in_time({stand_in: look.topic_searches(stand_in)}, first)
-    parts: tuple[tuple[str, ...], ...] = ()
-    if ask is not None and look.left > 0 and len(_events(look, (), now, cadence)) < ENOUGH:
+    parts = tuple((name,) for name in dict.fromkeys(" ".join(name.split()) for name in look_for) if name)
+    if not parts and ask is not None and look.left > 0 and len(_events(look, (), now, cadence)) < ENOUGH:
         try:
             parts = await asyncio.wait_for(asyncio.to_thread(names_for, ask, topic.label), look.left)
         except TimeoutError:
             logger.warning("The names of a report topic took too long")
+    free = [provider for provider in look.uses if "web" in PROVIDERS[provider].sources and not look.uses[provider].paid]
     if parts:
         listed = in_turn(parts)
-        free = [provider for provider in look.uses if "web" in PROVIDERS[provider].sources and not look.uses[provider].paid]
         paid = [provider for provider in keyed if look.uses[provider].found]
         await look.in_time({provider: look.name_searches(provider, listed[:MAX_NAMES]) for provider in free[:1]}
                            or {provider: look.name_searches(provider, listed[:MAX_PAID_NAMES]) for provider in paid[:1]})
+    for some in _splits(topic) if free else ():
+        if look.left > 0 and len(_events(look, parts, now, cadence)) < FEW:
+            await look.in_time({free[0]: look.part_searches(free[0], some)})
+    await look.in_time({provider: look.try_out(provider) for provider in free[:1] if not look.uses[provider].found})
     events = await asyncio.to_thread(_events, look, parts, now, cadence)
     fresh, told = _unseen(events, frozenset(seen_keys), list(seen_titles))
     fresh[:MAX_OFFERED] = await asyncio.to_thread(_whole_titles, fresh[:MAX_OFFERED])
     own = any(look.fed.get(source) for source in topic.sources)
     logger.info("Report stories: %d events from %s", len(events),
                 ", ".join(f"{use.id} ({use.searches} searches, {use.found} found)" for use in look.uses.values()))
-    return Gathered(fresh, told, uses, own or any(_answered(provider, use) for provider, use in look.uses.items()))
+    return Gathered(fresh, told, uses, own or any(
+        provider in look.working or _answered(provider, use) for provider, use in look.uses.items()))
+
+
+def _splits(topic: Topic) -> list[list[str]]:
+    """The ways to search a topic part by part, the likelier first."""
+    if topic.sources:
+        return []
+    shared, apart = typed_parts(topic.label), subjects(topic.label)
+    # With "news" inside, or nothing to share, the parts are subjects of their own.
+    if any(part.casefold() not in topic.label.casefold() for part in shared) and not re.search(
+            r"\b(?:news|headlines|stories|updates)(?:\s*[,;/]|\s+(?:and|or|plus|&)\s)", topic.label, re.IGNORECASE):
+        return [shared, apart] if apart else [shared]
+    return [apart] if apart else []
 
 
 def _answered(provider: SearchProvider, use: SourceUse) -> bool:
     """Whether an empty search means there is no news. One without a key also comes back empty when it is
-    turned away, and the feeds aren't about the topic."""
+    turned away (:meth:`_Look.try_out` tells), and the feeds aren't about the topic."""
     if provider is SearchProvider.FEEDS:
         return False
     return use.found > 0 or provider in KEYED_WEB and use.searches > 0 and use.error is None
@@ -387,7 +447,7 @@ def _events(look: _Look, parts: tuple[tuple[str, ...], ...], now: datetime, cade
 
     def named(story: Story) -> str:
         return next((name for name in listed if names(name, replace(story, summary=""))), None) or next(
-            (name for name in listed if len(name.split()[-1]) >= 5
+            (name for name in listed if short_name(name)
              and names(name.split()[-1], replace(story, summary=""))), None) or next(
             (name for name in listed if names(name, story)), "")
 

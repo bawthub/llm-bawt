@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import threading
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -93,16 +94,24 @@ def publish(engine, bot_id: str, user_id: str):
 # ---- the stories ---------------------------------------------------------------
 
 
-def _own_model(service: Any, bot: Any):
-    """``ask(prompt)`` on the bot's own model, with no tools and no conversation."""
+def _naming_model(service: Any, bot: Any):
+    """``ask(prompt)`` on the bot's own model, with no tools and no conversation. A model on a subscription
+    only works in the bot's own turns, so for that bot it is the model set for background jobs."""
     from ...model_catalog import bot_model_ref
     from ...models.message import Message
+    from ..background_clients import resolve_background_model
 
     def ask(prompt: str) -> str:
         ref = bot_model_ref(service.config, bot) or service._resolve_request_model(None, bot.slug, False)[0]
+        try:
+            usable = resolve_background_model(service.config, ref) is not None
+        except ValueError:
+            usable = False
+        if not usable:
+            ref = None
         client, _ = service._get_background_client(model_override=ref, job="topic_reports", bot_id=bot.slug)
         if client is None:
-            raise RuntimeError("the bot's model can't be called outside a conversation")
+            raise RuntimeError("no model can name what to look for")
         return client.query(messages=[Message(role="user", content=prompt)], plaintext_output=True, stream=False,
                             max_tokens=NAMES_TOKENS, temperature=0.3)
     return ask
@@ -136,7 +145,7 @@ def _reported(conn, watch) -> list[str]:
     return [item["text"] for told in store.recent_told(conn, watch["id"]) for item in told["items"]]
 
 
-def _look(service, engine, bot, watch) -> tuple[dict[str, Any], list[dict], list[str]]:
+def _look(service, engine, bot, watch, look_for: Iterable[str] = ()) -> tuple[dict[str, Any], list[dict], list[str]]:
     """``(stories and whether the sources answered, what each source did, headlines reported before)``."""
     now = datetime.now(UTC)
     with engine.connect() as conn:
@@ -145,7 +154,7 @@ def _look(service, engine, bot, watch) -> tuple[dict[str, Any], list[dict], list
     with collected() as calls:
         found: Gathered = asyncio.run(gather(
             service.config, sources.resolve(watch["topic"]), now=now, cadence=watch["cadence"],
-            ask=_own_model(service, bot), seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen]))
+            ask=_naming_model(service, bot), look_for=look_for, seen_keys={key for key, _ in seen}, seen_titles=[title for _, title in seen]))
     # News on a story already told comes first: the reader is following it.
     offered = [*((event, True) for event in found.told), *((event, False) for event in found.events)][:MAX_OFFERED]
     stories = [_story(number, event, update=update) for number, (event, update) in enumerate(offered, start=1)]
@@ -174,15 +183,16 @@ def _given(gathered: dict[str, Any], used: list[dict], reported: list[str]) -> d
         "already_reported": reported,
         "sources": {"used": [source["label"] for source in used if source["found"]],
                     "failed": {source["label"]: source["error"] for source in used if source["error"]}},
-        **({} if gathered["answered"] else {"problem": "The searches gave nothing at all, so there may be news this missed."}),
+        **({} if gathered["answered"] else {"problem": "The news search isn't working right now, so nobody knows whether there is news."}),
     }
 
 
-def find_stories(service: Any, bot_id: str, user_id: str, turn_id: str | None) -> dict[str, Any] | None:
+def find_stories(service: Any, bot_id: str, user_id: str, turn_id: str | None,
+                 look_for: Iterable[str] = ()) -> dict[str, Any] | None:
     """What is new on a watch's topic since its last report, or None without a watch.
 
     For the turn a report was asked of, this is its report's record. For someone who asks in between,
-    nothing is remembered as told, so the next report is still complete.
+    nothing is remembered as told, so the next report is still complete. ``look_for`` are names the bot gave.
     """
     from ...bots import BotManager
     from ...utils.db import get_shared_engine
@@ -200,7 +210,7 @@ def find_stories(service: Any, bot_id: str, user_id: str, turn_id: str | None) -
             with engine.connect() as conn:
                 reported = _reported(conn, watch)
             return {"topic": sources.resolve(watch["topic"]).label, **_given(report["gathered"], report["sources"], reported)}
-    gathered, used, reported = _look(service, engine, BotManager(service.config).get_bot(bot_id), watch)
+    gathered, used, reported = _look(service, engine, BotManager(service.config).get_bot(bot_id), watch, look_for)
     if report:
         with engine.begin() as conn:
             store.set_gathered(conn, report["id"], gathered=gathered, sources=used)
@@ -237,7 +247,9 @@ def _request(engine, service, watch, report, *, stories: dict[str, Any] | None) 
         facts.append("They haven't opened the last three reports. Offer, in one sentence at the end, to send"
                      " these once a week instead.")
     if stories is None:
-        how = "First call the topic_report tool once with find_stories=true. It searches every source connected here."
+        how = ("First call the topic_report tool once with find_stories=true and look_for. It searches every source"
+               " connected here. look_for is up to 12 short searches that cover every part of the topic: the names its"
+               " headlines use, such as companies, products, people or teams, or a subject in two or three words.")
     else:
         how = "The app searched every source connected here for you and found this:\n" + json.dumps(stories, ensure_ascii=False)
     local = report["slot"].astimezone(zone)

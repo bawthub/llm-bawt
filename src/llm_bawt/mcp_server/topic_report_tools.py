@@ -18,7 +18,7 @@ from .tool_access import Access
 _URL = os.getenv("LLM_BAWT_APP_BASE_URL", "http://localhost:8642").rstrip("/") + "/v1/topic-reports"
 #: Searching every source more than once may take two minutes.
 _FIND_S, _CALL_S = 140, 40
-_ENDED = {"nothing_new": "It found nothing new.", "no_sources": "The searches gave nothing, so there may be news it missed.",
+_ENDED = {"nothing_new": "It found nothing new.", "no_sources": "The news search wasn't working.",
           "failed": "The turn failed, so there is no report."}
 _BILLING = {"subscription": "covered by a subscription, no charge of its own", "local": "none, it ran on this computer",
             "unknown": "not known"}
@@ -31,9 +31,9 @@ def _answer(reply: httpx.Response) -> dict[str, Any]:
     return reply.json()
 
 
-def _find(bot_id: str, user_id: str, turn_id: str | None) -> dict[str, Any]:
+def _find(bot_id: str, user_id: str, turn_id: str | None, look_for: list[str]) -> dict[str, Any]:
     return _answer(httpx.post(f"{_URL}/{bot_id}/find-stories", timeout=_FIND_S, params={
-        "user_id": user_id, **({"turn_id": turn_id} if turn_id else {})}))
+        "user_id": user_id, "look_for": look_for, **({"turn_id": turn_id} if turn_id else {})}))
 
 
 def _change(bot_id: str, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -108,6 +108,8 @@ async def topic_report(
     day: Annotated[str | None, Field(max_length=10, description="today, yesterday or YYYY-MM-DD")] = None,
     about: Annotated[str | None, Field(max_length=60, description="Read the report on this topic")] = None,
     find_stories: bool = False,
+    look_for: Annotated[list[Annotated[str, Field(max_length=60)]] | None, Field(
+        max_length=15, description="With find_stories: short searches that cover every part of the topic")] = None,
     topic: Annotated[str | None, Field(max_length=200, description="Set your report's topic; the first report comes right away")] = None,
     local_time: Annotated[str | None, Field(max_length=5, description="HH:MM, in their time zone. Never change it to force a report")] = None,
     timezone: Annotated[str | None, Field(max_length=64)] = None,
@@ -130,7 +132,7 @@ async def topic_report(
     try:
         if find_stories:
             turn = calling_turn()
-            return await asyncio.to_thread(_find, *who, turn.turn_id if turn else None)
+            return await asyncio.to_thread(_find, *who, turn.turn_id if turn else None, look_for or [])
         if body:
             return await asyncio.to_thread(_change, *who, body)
         return await asyncio.to_thread(_read, *who, day, about)

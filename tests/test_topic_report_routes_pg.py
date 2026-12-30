@@ -170,8 +170,8 @@ async def test_looking_for_stories_is_for_the_turn_that_asks(client, signed, mon
     monkeypatch.setattr(route, "find_stories", lambda service, *who: asked.append(who) or (
         {"stories": []} if len(asked) == 1 else None))
     monkeypatch.setattr(httpx, "post", lambda url, *, params, timeout: client.post(url, params=params))
-    assert await tool.topic_report(find_stories=True) == {"stories": []}
-    assert asked == [("reporter", "sam", "this-turn")]
+    assert await tool.topic_report(find_stories=True, look_for=["Example Labs", "AI agents"]) == {"stories": []}
+    assert [(*who, list(names)) for *who, names in asked] == [("reporter", "sam", "this-turn", ["Example Labs", "AI agents"])]
     assert "no daily reports" in (await tool.topic_report(find_stories=True))["error"]
 
 

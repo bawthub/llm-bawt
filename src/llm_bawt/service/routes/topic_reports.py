@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ...bot_tags import BotTags
 from ...topic_reports import history, store
-from ...topic_reports.gather import CHECK_S, gather, report_sources
+from ...topic_reports.gather import CHECK_S, MAX_NAMES, gather, report_sources
 from ...topic_reports.sources import resolve
 from ...user_time_zone import user_time_zone
 from ...utils.db import get_shared_engine
@@ -96,9 +96,10 @@ def read(bot_id: Bot, user_id: User) -> dict:
 
 
 @router.post("/{bot_id}/find-stories")
-def stories(bot_id: Bot, user_id: User, turn_id: Annotated[str | None, Query(max_length=128)] = None) -> dict:
+def stories(bot_id: Bot, user_id: User, turn_id: Annotated[str | None, Query(max_length=128)] = None,
+            look_for: Annotated[list[str] | None, Query(max_length=MAX_NAMES)] = None) -> dict:
     """What is new since the last report, for the report ``turn_id`` is writing or someone who asks in between."""
-    if (found := find_stories(get_service(), bot_id, user_id, turn_id)) is None:
+    if (found := find_stories(get_service(), bot_id, user_id, turn_id, look_for or ())) is None:
         raise HTTPException(422, "There are no daily reports yet.")
     return found
 

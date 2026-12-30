@@ -443,7 +443,7 @@ def test_a_part_the_reader_typed_is_asked_about_on_its_own(look):
 
     search = texas(**{"Texas Longhorns": [row("Texas Longhorns win", url="https://p.example/l")]})
     found = look(TEXAS, [], search, model=model).events
-    assert search.asked[3:] == ["Texas Longhorns", "Dallas Cowboys"]
+    assert search.asked[3:5] == ["Texas Longhorns", "Dallas Cowboys"]
     assert "Texas Longhorns" in [event.story.name for event in found[:2]]
 
 
@@ -477,7 +477,53 @@ def test_a_name_no_story_gives_in_full_finds_nothing(look):
 def test_without_names_a_topic_is_searched_by_its_own_words(look, answer):
     search = texas()
     assert len(look(TEXAS, [], search, model=lambda _: answer).events) == 3
-    assert search.asked == [TEXAS, f"{TEXAS} news", f"top {TEXAS} news stories"]
+    assert search.asked[:3] == [TEXAS, f"{TEXAS} news", f"top {TEXAS} news stories"]
+
+
+@pytest.mark.parametrize("label,parts", [
+    ("General AI news and agentic coding", ["AI", "agentic coding"]),
+    ("electric cars and solar power", ["electric cars", "solar power"]),
+    ("chess, go; and poker news", ["chess", "go", "poker"]), ("AI/robotics", ["AI", "robotics"]),
+    ("General Motors and electric trucks", ["General Motors", "electric trucks"]),
+    ("Dungeons and Dragons", []), ("home gardening", [])])
+def test_the_subjects_a_topic_joins(label, parts):
+    assert gather.subjects(label) == parts
+
+
+JOINED = "General AI news and agentic coding"
+
+
+def test_a_topic_of_two_subjects_is_searched_one_by_one_when_nothing_has_every_word(look):
+    """TASK-4908: a first report found nothing, because no headline has all of a long topic's words."""
+    search = Search(**{"AI": [row("AI lab opens", url="https://p.example/1"), row("Bake sale", url="https://p.example/2")],
+                       "agentic coding": [row("A tool for agentic coding", url="https://p.example/3")]})
+    found = look(JOINED, [], search)
+    assert sorted(told(found)) == ["A tool for agentic coding", "AI lab opens"] and found.answered
+    assert search.asked[3:] == ["AI", "agentic coding"]
+
+
+def test_a_shared_word_stays_with_each_part_before_the_parts_stand_alone(look):
+    search = Search(**{"Texas college sports": [
+        row(f"Texas college sports {what}", url=f"https://p.example/{number}")
+        for number, what in enumerate(("budget grows by millions", "stadium opens downtown", "coach retires after decades",
+                                       "lawsuit reaches judge", "attendance record broken", "tickets sell out overnight"))]})
+    look(TEXAS, [], search)
+    assert search.asked[3:] == ["Texas pro sports", "Texas college sports"]
+
+
+def test_the_bots_own_names_are_searched_and_no_model_is_asked(look):
+    search = Search(**{"Example Labs": [row("Example Labs ships a model", url="https://p.example/1")],
+                       "AI agents": [row("AI agents book trips", url="https://p.example/2"),
+                                     row("Free agents sign with teams", url="https://p.example/3")]})
+    found = look(JOINED, [], search, model=lambda _: pytest.fail("asked"), look_for=["Example Labs", " AI  agents ", ""])
+    assert sorted(told(found)) == ["AI agents book trips", "Example Labs ships a model"]
+
+
+def test_an_empty_search_that_works_says_there_is_no_news(look):
+    found = look("ferrets", [], Search(**{gather.CONTROL: [row("Something else happened")]}))
+    assert found.answered and not found.events and not found.used()[0]["error"] and not found.used()[0]["found"]
+    (broken, _) = look("ferrets", [], Search()).used()
+    assert "isn't giving any news" in broken["error"]
 
 
 def test_a_model_that_is_down_or_names_that_find_nothing_never_empty_a_topic(look):

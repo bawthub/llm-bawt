@@ -1459,8 +1459,9 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         category="reports",
         required_vars=("topic",),
         metadata={"notes": (
-            "One tool-less call on the reporting bot's own model, when a typed topic's own words find few "
-            "stories (TASK-4588). Each line is a part of the topic and its names (TASK-4724). The app searches "
+            "One tool-less call on the reporting bot's own model, or the one for background jobs when the bot's "
+            "can't be called on its own, when a typed topic's own words find few stories and the bot gave no "
+            "names itself (TASK-4588, TASK-4908). Each line is a part of the topic and its names (TASK-4724). The app searches "
             "the news for a name of each part in turn; one that finds nothing is ignored."
         )},
     ),
