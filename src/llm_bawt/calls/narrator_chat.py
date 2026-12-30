@@ -7,6 +7,7 @@ at a time: between those, the start stays the same and the model has it cached.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from agent_bridge.secret_scrub import scrub_text
@@ -23,6 +24,9 @@ ROWS = 200
 MAX_CHARS, KEEP_CHARS = 30_000, 15_000
 BOT_CHARS, LINE_CHARS = 4000, 1500
 _CHATS = 200
+_LATELY = 6
+_ENDED = re.compile(r"[.!?…][\"')\]]*$")
+CUT_OFF = " … (cut off here: the rest was not heard)"
 
 #: The first message each chat's Narrator still has.
 _begins: dict[tuple[str, str, str | None], Any] = {}
@@ -69,7 +73,15 @@ def _line(row: Any, bot_name: str) -> str | None:
         who = "Narrator"
     else:
         who = "BawtHub, the app" if is_bawthub_line(row) else bot_name
-    return f"[{who}] {_clip(content, BOT_CHARS if _of_bot(row) else LINE_CHARS)}"
+    line = f"[{who}] {_clip(content, BOT_CHARS if _of_bot(row) else LINE_CHARS)}"
+    if who == "Narrator" and not _ENDED.search(content):
+        line += CUT_OFF  # kept only as far as it was heard
+    return line
+
+
+def spoke_lately(chat: list[dict[str, str]]) -> bool:
+    """Whether the user has just heard whom Narrator is talking about."""
+    return any(message["content"].startswith("[Narrator]") for message in chat[-_LATELY:])
 
 
 def _kept(chat: tuple[str, str, str | None], lines: list[tuple[Any, str]]) -> list[tuple[Any, str]]:

@@ -15,7 +15,7 @@ from sqlalchemy import text
 
 from agent_bridge.secret_scrub import scrub_text
 
-from ..narrator.core import PROGRESS, QUIET, plain, spoken_line
+from ..narrator.core import QUIET, plain, spoken_line
 from ..narrator.steps import MAX_STEPS, THINKING, Step, lines
 
 PROMPT_KEY = "calls.doing"
@@ -88,5 +88,5 @@ def parse(answer: str | None) -> str | None:
     """The line to say, or None when the words are the bot's to answer."""
     if not (answer or "").strip() or re.fullmatch(r"\W*bot\W*", answer or "", re.IGNORECASE):
         return None
-    line = spoken_line(PROGRESS, scrub_text(answer or ""))
+    line = spoken_line(scrub_text(answer or ""), one_sentence=True)
     return None if line == QUIET else line

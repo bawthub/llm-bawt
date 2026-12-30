@@ -32,7 +32,7 @@ from llm_bawt.calls import handover, live_voice, live_voices, progress, screen
 from llm_bawt.delivery import live_call_hold
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.service.dependencies import get_service, require_known_bot
-from llm_bawt.service.calls.narration import Inherited, answer_once, inherited_model, is_connected
+from llm_bawt.service.calls.narration import Inherited, answer_once, inherited_model, is_connected, retell
 from llm_bawt.service.usage.live_voice import ACCESS_PATH, USD_PER_MINUTE, charge_call
 from llm_bawt.sessions.persistence import persistence_for_session
 from llm_bawt.sessions.private_streams import NotListed, writing_turn
@@ -42,6 +42,7 @@ from .service_auth import read_body, require_service_token
 log = logging.getLogger(__name__)
 
 DECIDE_SECONDS = 1.5  # then the bot has the words
+RETELL_SECONDS = 5.0
 ACT_WITHIN_SECONDS = 4.0  # a move that starts later could undo what they asked for since
 
 router = APIRouter(prefix="/v1/internal/live-voice", dependencies=[Depends(require_service_token)],
@@ -108,6 +109,11 @@ class CallLine(CallScope):
 
 class ScreenWords(CallScope):
     text: str = Field(min_length=1, max_length=20_000)
+
+
+class Unheard(CallScope):
+    text: str = Field(min_length=1, max_length=65_536)
+    pronoun: Literal["she", "he", "they"] = "they"
 
 
 class ScreenAct(ScreenWords):
@@ -208,6 +214,17 @@ async def _to_show(scope: dict, rows: list, said: str) -> screen.Choice | None:
     answer = await answer_once(get_service(), scope["bot_id"], screen.PROMPT_KEY,
                                screen.question(said, rows, items), seconds=DECIDE_SECONDS)
     return screen.parse(answer, items)
+
+
+@router.post("/retell")
+async def retell_unheard(request: Request):
+    """Narrator's line for something the bot wrote that a call has yet to tell."""
+    body = await read_body(request, Unheard)
+    line = await retell(get_service(), **await _checked(body), text=body.text, pronoun=body.pronoun,
+                        seconds=RETELL_SECONDS)
+    if line is None:
+        raise HTTPException(503, "Narrator's model gave no line")
+    return {"say": line}
 
 
 @router.post("/screen/decide")

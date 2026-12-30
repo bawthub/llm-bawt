@@ -63,12 +63,17 @@ def own_model(service: Any, bot: Any, *, job: str, max_tokens: int) -> Callable[
     return ask
 
 
-def user_name(service: Any, user_id: str) -> str:
+def known_user_name(service: Any, user_id: str) -> str:
+    """The profile's display name, empty without one."""
     from ...profiles import EntityType
     from ..dependencies import get_profile_manager
 
     profile = get_profile_manager(service.config).get_profile(EntityType.USER, user_id)
-    return " ".join((getattr(profile, "display_name", None) or "").split()) or "The person you talk with"
+    return " ".join((getattr(profile, "display_name", None) or "").split())
+
+
+def user_name(service: Any, user_id: str) -> str:
+    return known_user_name(service, user_id) or "The person you talk with"
 
 
 def active_chat_bots(service: Any, wanted: Callable[[Any, Any], bool]) -> list[Any]:

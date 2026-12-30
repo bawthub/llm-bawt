@@ -1,6 +1,7 @@
 """The chat Narrator has read before a turn (TASK-4751)."""
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -42,6 +43,30 @@ def test_each_part_says_who_it_is_from_and_the_new_message_is_left_out(read) -> 
     assert said[:2] == ["[User] Is the backup okay?", "[Narrator] Sam says it ran last night."]
     assert said[2].startswith("[Sam] It ran last night.") and "sample-secret" not in said[2] and len(said) == 3
     assert read(rows, said_id="1")[0][0].startswith("[Narrator]")  # the id decides when there is one
+
+
+def test_a_line_they_talked_over_says_so(read) -> None:
+    said, _ = read([_row("lv-own-1", "assistant", "Sam says it ran"), _row("lv-own-2", "assistant", 'It is "done."')])
+    assert said == ["[Narrator] Sam says it ran" + narrator_chat.CUT_OFF, '[Narrator] It is "done."']
+
+
+@pytest.mark.parametrize("answer, named, line", [
+    ("Sam says it ran.", False, "Sam says it ran."), ("-", True, ""), ("-", False, None), (None, True, None)])
+def test_what_waited_is_retold_in_one_line(monkeypatch, read, answer, named, line) -> None:
+    asked: list = []
+
+    def stream(messages):
+        asked.append(messages[-1]["content"])
+        if answer is None:
+            raise ConnectionError
+        yield answer
+
+    monkeypatch.setattr(narration, "_narrator", lambda *_a, **_kw: (Narrator("Sam", named=named), stream))
+    text = "The backup ran. It took an hour. " * 20
+    assert asyncio.run(narration.retell(
+        None, bot_id="sam", user_id="u", session_id=None, text=text, pronoun="he", seconds=5)) == line
+    assert len(asked) == 1 and "SAY: closing" in asked[0]
+    assert ("<heard>" in asked[0]) is named  # else nothing was
 
 
 def test_the_oldest_drop_out_a_large_piece_at_a_time(read) -> None:
