@@ -1,1 +1,1 @@
-[Restart retry: the service hosting your turn on the request below restarted before the turn finished. If you had already started it, check what you completed and continue from there without repeating side effects. If you had not started it, handle it now.]
+[Restart retry: the service restarted before your turn on the request below finished. If you had started it, check what you completed and continue without repeating side effects. If not, handle it now.]

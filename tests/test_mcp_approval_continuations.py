@@ -227,7 +227,8 @@ def test_outbox_dispatches_ops_continuation_once_after_terminal_receipt(monkeypa
     current = store.requests.get_request(row.id)
     assert current.continuation_state == CONT_DELIVERED
     assert len(service.requests) == 1
-    assert service.requests[0].continuation_payload.result == terminal
+    assert service.requests[0].continuation_payload.result == {
+        "job_id": "job-1", "operation": "llm-bawt.restart-app", "state": "succeeded"}
 
 
 def test_ops_continuation_waits_for_terminal_job_receipt():
@@ -283,7 +284,7 @@ def test_blocked_ops_warning_is_deduped_without_consuming_terminal_receipt(monke
     assert warning["payload"]["session_id"] is None  # not pinned to the origin thread
     assert warning["payload"]["prefer_steer"] is False
     assert "receipt volume missing" in warning["message"]
-    assert "Do not submit another job" in warning["message"]
+    assert "Don't submit another job" in warning["message"]
 
     # A different blocker is new evidence, not an endless repeat of one alert.
     blocked["error_text"] = "worker image missing"
@@ -349,7 +350,8 @@ def test_terminal_ops_receipt_replaces_initial_accepted_result():
             service, store, row, result_override=final,
         )
     )
-    assert service.requests[0].continuation_payload.result == terminal
+    assert service.requests[0].continuation_payload.result == {
+        "job_id": "job-1", "operation": "llm-bawt.restart-app", "state": "succeeded"}
     assert service.requests[0].continuation_payload.is_error is False
     assert '"state": "succeeded"' in service.requests[0].messages[0].content
 

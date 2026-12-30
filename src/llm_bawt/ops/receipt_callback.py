@@ -33,11 +33,13 @@ from ..delivery.notice import send_system_notice, with_facts
 from ..prompts.text import prompt_text
 from .models import JOB_TERMINAL_STATES
 from .quiesce_prompts import RECEIPT_KEY
+from .receipt_facts import receipt_facts
 
 logger = logging.getLogger(__name__)
 
 PROMPT_KEY = RECEIPT_KEY
-OUTPUT_TAIL_BYTES = 4096
+#: Read enough output to reach a failure above the passing tests, which are then dropped.
+OUTPUT_TAIL_BYTES = 65_536
 
 
 def receipt_prompt(bot_id: str) -> str:
@@ -97,7 +99,7 @@ class QuiesceReceiptSender:
         receipt = self.ops.get_job_status(job_id, output_tail_bytes=OUTPUT_TAIL_BYTES,
                                           reconcile_if_active=False)
         record, _ = send_system_notice(
-            self.deliveries, bot_id, with_facts(receipt_prompt(bot_id), receipt),
+            self.deliveries, bot_id, with_facts(receipt_prompt(bot_id), receipt_facts(receipt)),
             key=f"ops-receipt:{job_id}", kind="OPS_RECEIPT", user=callback.get("user_id"),
             # TASK-3261: the card the submitting turn worked, so the receipt
             # can run in that card's session.

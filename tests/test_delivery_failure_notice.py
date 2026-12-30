@@ -109,9 +109,8 @@ def test_failure_prompt_is_registered_with_only_redacted_variables():
 
     definition = DEFAULT_PROMPT_DEFINITIONS[PROMPT_KEY]
     assert set(definition.required_vars) == {
-        "worker_bot_id", "task_id", "delivery_id", "original_delivery_id", "failed_turn_id",
-        "initiating_turn_id", "delivery_status", "turn_status", "error_code",
-        "existing_retry_delivery_id",
+        "worker_bot_id", "task_id", "delivery_id", "failed_turn_id",
+        "turn_status", "error_code", "existing_retry_delivery_id",
     }
     assert definition.default_body() == DEFAULT_FAILURE_NOTICE
     rendered = definition.default_body().format(**{key: key for key in definition.required_vars})

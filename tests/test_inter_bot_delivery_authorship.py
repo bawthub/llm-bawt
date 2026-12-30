@@ -54,8 +54,8 @@ def test_waited_delivery_note_tells_target_final_answer_is_the_reply() -> None:
     note = delivery_reply_channel_note(_record("waited"))
     assert note == DEFAULT_REPLY_CHANNEL_WAITED
     assert "Your final response on this turn is the answer" in note
-    assert "Do not send a separate message back merely to repeat that answer" in note
-    assert "intentional, distinct follow-up" in note
+    assert "Do not send a separate message back merely to repeat it" in note
+    assert "separate_message_reason" in note
 
 
 def test_async_delivery_note_names_the_sender_to_call_back() -> None:
@@ -109,7 +109,7 @@ def test_waited_delivery_from_an_inactive_sender_drops_the_follow_up(monkeypatch
     monkeypatch.setattr("llm_bawt.bot_tags.BotTags", _tags(vex=["external", "inactive"]))
     note = delivery_reply_channel_note(_record("waited"))
     assert note == DEFAULT_REPLY_CHANNEL_WAITED_NO_RETURN
-    assert "Give the answer in your final response" in note
+    assert "Your final response on this turn is the answer" in note
     assert "bots_send_message" not in note and "separate_message_reason" not in note
 
 
@@ -174,10 +174,10 @@ def test_async_note_tells_target_to_reply_manually_to_the_sender() -> None:
     """The Loopy miss: an async review verdict stayed in the reviewer's chat."""
     note = resolve_reply_channel_note("async", sender_bot_id="vex", target_bot_id="loopy")
     assert note.startswith("[Reply channel: async delivery.")
-    assert "is NOT returned to it" in note
+    assert "does not see your final response" in note
     assert 'bots_send_message(target_bot_id="vex")' in note
     assert "{sender_bot_id}" not in note
-    assert "If no response is needed, do not send one." in note
+    assert "Otherwise send nothing." in note
 
 
 class _Resolved:

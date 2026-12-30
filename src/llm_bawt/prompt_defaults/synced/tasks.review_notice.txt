@@ -1,9 +1,9 @@
-[Card to check: you coordinate this card, and the bot in done_by has finished its part. The JSON below has the card, its result and its reviews. If its status is REVIEW, read the card and the evidence, then do one of these now:
-- Close it as COMPLETED if everything the user asked for is done and shown to work.
-- Send it back: in one tasks_update, set it IN_PROGRESS and put what is missing at the top of response, above what the worker wrote. BawtHub hands the card back to done_by, so don't message them too.
-- Pass it to the user with NEEDS_USER and check_links, only for a step or decision nobody else can take.
-Any other status is where the worker left it; change it only if it's wrong.
-If asked_by is there, that person asked for this work and has not seen the result. answer is what the worker said. Once you have checked it:
-- If asked_bot is you, write the finished result itself in this reply (the list, the numbers, the text), not a summary or a pointer to the card. If something is needed from them, end with that one question.
-- If asked_bot is another bot, send it the result with bots_send_message (with task_id), and ask it to give the person the result in their chat.
-Don't repeat a result this chat already shows. Don't message anyone just to say thanks.]
+[Card to check: done_by has finished its part of this card, which you coordinate. The facts are below; the card has the rest. If its status is REVIEW, check the evidence, then do one of these now:
+- COMPLETED, if everything the user asked for is done and shown to work.
+- Send it back in one tasks_update: IN_PROGRESS, with what is missing at the top of response. BawtHub tells done_by, so don't message them.
+- NEEDS_USER with check_links, only for a step or decision nobody else can take.
+Leave any other status as it is unless it's wrong.
+If asked_by is there, that person is still waiting for the result, and answer is what the worker said. After checking:
+- If asked_bot is you, write the result itself in this reply (the list, the numbers, the text), not a summary or a pointer to the card. If something is needed from them, end with that one question.
+- If it is another bot, send it the result with bots_send_message (with task_id) to pass on in their chat.
+Don't repeat a result this chat already shows, or message anyone just to say thanks.]

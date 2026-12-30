@@ -40,8 +40,10 @@ logger = logging.getLogger(__name__)
 
 #: Statuses that end the worker's part: done, or waiting on someone else.
 FINISHED = ("REVIEW", "NEEDS_USER", "COMPLETED", "BLOCKED")
-#: Longest answer a notice carries; the card has the rest.
-ANSWER_CHARS = 12_000
+#: Longest answer a notice carries: the person who asked is given the result from it.
+ANSWER_CHARS = 6_000
+#: The start of the card's own notes; whoever checks the card reads the rest there.
+RESPONSE_CHARS = 1_000
 #: How many of a card's handoffs are searched for the one a person asked for.
 HANDOFFS_SEARCHED = 10
 
@@ -193,13 +195,13 @@ def _review_line(review: Mapping[str, Any]) -> dict[str, Any]:
 def _facts(card: Mapping[str, Any], waiting: Waiting | None, reviews: Iterable[Mapping[str, Any]] = ()) -> dict[str, Any]:
     response, answer = str(card.get("response") or "").strip(), waiting.answer if waiting else ""
     facts = {"task": card_key(card), "title": card.get("title"), "status": card.get("status"),
-             "done_by": owner(card), "outcome": card.get("outcome"), "response": response[:ANSWER_CHARS],
+             "done_by": owner(card), "outcome": card.get("outcome"), "response": response[:RESPONSE_CHARS],
              "blocked_reason": card.get("blockedReason"), "reviews": [_review_line(r) for r in reviews]}
     if waiting:
         # The end of a long answer: the last thing the worker said is the result.
         facts |= {"asked_by": waiting.person, "asked_bot": waiting.asked, "answer": answer[-ANSWER_CHARS:]}
     facts = {key: value for key, value in facts.items() if value not in (None, "", [])}
-    if max(len(response), len(answer)) > ANSWER_CHARS:
+    if len(response) > RESPONSE_CHARS or len(answer) > ANSWER_CHARS:
         facts["cut_short"] = True
     return facts
 

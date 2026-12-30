@@ -898,8 +898,8 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="deliveries.failure_notice",
         title="Delegated Delivery Failure Notice",
         category="agent_execution",
-        required_vars=("worker_bot_id", "task_id", "delivery_id", "original_delivery_id",
-                       "failed_turn_id", "initiating_turn_id", "delivery_status", "turn_status",
+        required_vars=("worker_bot_id", "task_id", "delivery_id",
+                       "failed_turn_id", "turn_status",
                        "error_code", "existing_retry_delivery_id"),
         metadata={"notes": (
             "System-authored failure callback to the verified initiating durable session. "

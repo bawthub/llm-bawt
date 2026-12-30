@@ -416,9 +416,10 @@ class ChainChecker:
                 "escalated_to": brk.get("escalated_to")})
 
     def _facts(self, card: dict, brk: dict) -> dict[str, Any]:
-        return {"task": card_key(card), "title": card.get("title"), "status": card.get("status"),
-                "waiting_on": card.get("waitingOn"), "waiting_reason": card.get("waitingReason"),
-                "owner": brk["bot_id"], "missing": brk.get("missing"), "break_id": brk["id"]}
+        facts = {"task": card_key(card), "title": card.get("title"), "status": card.get("status"),
+                 "waiting_on": card.get("waitingOn"), "waiting_reason": card.get("waitingReason"),
+                 "owner": brk["bot_id"], "missing": brk.get("missing")}
+        return {key: value for key, value in facts.items() if value}
 
     def _notify_owner(self, card: dict, brk: dict) -> None:
         facts = self._facts(card, brk)
