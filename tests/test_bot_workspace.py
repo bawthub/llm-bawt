@@ -1,11 +1,20 @@
 """The workspace's fence and users (TASK-4939)."""
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
+from agent_bridge.bot_workspace import hub as hub_module
+from agent_bridge.bot_workspace import supervisor
 from agent_bridge.bot_workspace.fence import NOT_PUBLIC, TABLE, Fence, FenceError
+from agent_bridge.bot_workspace.hub import WorkspaceHub
+from agent_bridge.bot_workspace.relay import private_arguments, start_message
 from agent_bridge.bot_workspace.users import WorkspaceUsers, pair_of
 
 
@@ -119,3 +128,125 @@ def test_numbers_survive_a_restart_and_a_damaged_file_stops_it(tmp_path):
 def test_a_key_without_a_bot_and_person_gets_no_user(key):
     with pytest.raises(ValueError):
         pair_of(key)
+
+
+def test_private_arguments_cross_as_files(tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text('{"a": 1}')
+    argv, files = private_arguments(
+        ["--verbose", "--system-prompt=be kind", "--mcp-config", '{"mcpServers": {}}', "--settings", str(settings)])
+    assert "be kind" not in " ".join(argv)
+    assert argv[0] == "--verbose" and argv[1] == "--system-prompt-file"
+    assert list(files.values()) == ["be kind", '{"mcpServers": {}}', '{"a": 1}']
+
+
+def test_only_named_variables_cross():
+    message = start_message([], {"BAWT_WORKSPACE_PROGRAM": "claude", "BAWT_WORKSPACE_KEY": "ada:sam",
+                                 "BAWT_WORKSPACE_ENV": "GOOD,MISSING", "GOOD": "1", "SECRET": "no"})
+    assert message["env"] == {"GOOD": "1"}
+
+
+def test_the_kill_never_aims_at_an_ordinary_account():
+    with pytest.raises(ValueError):
+        supervisor.stop_all(1000)
+
+
+def test_a_relay_cannot_name_its_own_program():
+    with pytest.raises(ValueError):
+        supervisor.find_program("/bin/sh")
+
+
+@pytest.fixture
+def running(tmp_path, monkeypatch):
+    """A hub and a supervisor joined for real; programs run as this test's own user."""
+    stopped: list[int] = []
+    monkeypatch.setattr(supervisor, "stop_all", stopped.append)
+    monkeypatch.setattr(supervisor, "command_for", lambda user, program, argv, turn: [program, *argv])
+    monkeypatch.setattr(supervisor.Places, "prepare", lambda self, key, user, files: (tmp_path,) * 3)
+
+    async def join(check, secret="s3"):
+        hub = WorkspaceHub("s3", port=0, socket=tmp_path / "hub.sock")
+        await hub.start()
+        internet = supervisor.Internet(Fence(lambda argv: None), look_up=lambda: "198.51.100.7")
+        served = asyncio.create_task(supervisor.Supervisor(
+            host="127.0.0.1", port=hub.port, secret=secret, internet=internet,
+            users=WorkspaceUsers(tmp_path / "users.json"), program=lambda name: "/bin/sh").serve())
+        try:
+            async with asyncio.timeout(20):
+                return await check(hub)
+        finally:
+            await hub.close()
+            served.cancel()
+
+    def relay(script):
+        return asyncio.create_subprocess_exec(
+            sys.executable, "-m", "agent_bridge.bot_workspace.relay", "-c", script,
+            env={**os.environ, "BAWT_WORKSPACE_SOCKET": str(tmp_path / "hub.sock"),
+                 "BAWT_WORKSPACE_PROGRAM": "claude", "BAWT_WORKSPACE_KEY": "ada:sam"},
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    return join, relay, stopped
+
+
+def test_a_program_runs_through_the_relay(running):
+    join, relay, stopped = running
+
+    async def check(hub):
+        process = await relay("cat; echo oops >&2; exit 7")
+        return *await process.communicate(b"x" * 300_000), process.returncode
+
+    out, err, code = asyncio.run(join(check))
+    assert (len(out), err, code) == (300_000, b"oops\n", 7)
+    assert set(stopped) == {20_001}
+
+
+def test_a_stop_signal_reaches_the_program(running):
+    join, relay, _ = running
+
+    async def check(hub):
+        process = await relay("trap 'echo bye; exit 3' TERM; echo up; while :; do sleep 0.1; done")
+        assert await process.stdout.readline() == b"up\n"
+        process.terminate()
+        return await process.stdout.read(), await process.wait()
+
+    assert asyncio.run(join(check)) == (b"bye\n", 3)
+
+
+def test_the_program_ends_with_its_relay(running, tmp_path):
+    join, relay, _ = running
+
+    async def check(hub):
+        process = await relay("echo $$; exec sleep 300")
+        pid = int(await process.stdout.readline())
+        process.kill()
+        while Path(f"/proc/{pid}").exists():
+            await asyncio.sleep(0.05)
+
+    asyncio.run(join(check))
+
+
+def test_a_wrong_secret_is_not_the_workspace(running, monkeypatch):
+    join, relay, _ = running
+    monkeypatch.setattr(hub_module, "WAIT_SECONDS", 0.3)
+
+    async def check(hub):
+        process = await relay("echo no")
+        return *await process.communicate(), process.returncode, hub.connected
+
+    out, err, code, connected = asyncio.run(join(check, secret="guess"))
+    assert out == b"" and code == 75 and not connected and b"stopped" in err
+
+
+def test_a_failed_address_lookup_keeps_what_is_refused():
+    kernel = Kernel()
+    fence = Fence(kernel)
+    fence.raise_up(door="10.1.2.3", port=80)
+    answers = iter(["198.51.100.7"])
+    internet = supervisor.Internet(fence, frozenset({"203.0.113.9"}), look_up=lambda: next(answers))
+
+    async def twice():
+        await internet.check()
+        await internet.check()
+
+    asyncio.run(twice())
+    assert {"198.51.100.7/32", "203.0.113.9/32"} <= kernel.routes and fence.internet

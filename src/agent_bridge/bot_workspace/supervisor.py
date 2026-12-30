@@ -1,0 +1,363 @@
+"""The workspace's root process: raises the fence, then runs each bot's program as its own user.
+
+Everything a bot runs is a child of this, without capabilities or any way to gain them.
+Nothing starts until the fence is up; without the fence this process ends instead.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .fence import Fence
+from .link import (
+    CHUNK,
+    ENDED,
+    ERRORS,
+    INPUT,
+    LINK_PORT,
+    OUTPUT,
+    SIGNAL,
+    START,
+    receive,
+    receive_line,
+    send,
+    send_line,
+)
+from .users import FIRST_ID, WorkspaceUser, WorkspaceUsers, pair_of
+
+log = logging.getLogger(__name__)
+
+#: How often this network's own public address is checked again.
+ADDRESS_SECONDS = 60.0
+_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+#: Signals a relay may pass on.
+_SIGNALS = {signal.SIGTERM, signal.SIGINT, signal.SIGKILL}
+#: Run as the user itself. The kernel signals everything that user owns in one go, so a
+#: program that keeps forking can't outrun it.
+_KILL_ALL = "import os\ntry: os.kill(-1, 9)\nexcept ProcessLookupError: pass"
+
+
+def find_program(name: str) -> str:
+    """The program a relay may ask for. Never a path of the caller's choosing."""
+    if name == "claude":
+        import claude_agent_sdk
+
+        return str(Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude")
+    if name == "codex":
+        from codex_cli_bin import bundled_codex_path
+
+        return str(bundled_codex_path())
+    raise ValueError(f"not a program the workspace runs: {name!r}")
+
+
+def processes_of(uid: int, proc: Path = Path("/proc")) -> list[int]:
+    """What ``uid`` still runs. A dead process nobody has collected yet doesn't count."""
+    found = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = dict(line.split(":", 1) for line in (entry / "status").read_text().splitlines() if ":" in line)
+        except OSError:
+            continue  # it just ended
+        if int(fields["Uid"].split()[0]) == uid and fields["State"].split()[0] != "Z":
+            found.append(int(entry.name))
+    return found
+
+
+def stop_all(uid: int) -> None:
+    """End everything ``uid`` runs, and check it is gone."""
+    if uid < FIRST_ID:
+        raise ValueError(f"{uid} is not a workspace user")
+    for _ in range(5):
+        if not processes_of(uid):
+            return
+        subprocess.run([sys.executable, "-I", "-S", "-c", _KILL_ALL], user=uid, group=uid, extra_groups=[],
+                       timeout=10, check=False)
+    if left := processes_of(uid):
+        raise RuntimeError(f"user {uid} still runs {len(left)} processes")
+
+
+@dataclass(frozen=True)
+class Places:
+    """Where the workspace keeps things."""
+
+    #: Project files, shared with the bridge.
+    projects: Path = Path("/workspace")
+    #: Homes and the list of users: the workspace's own volume.
+    state: Path = Path("/var/lib/bawt-workspace")
+    #: Files one turn's program reads.
+    turns: Path = Path("/run/bawt-turns")
+
+    def prepare(self, session_key: str, user: WorkspaceUser, files: Mapping[str, str]) -> tuple[Path, Path, Path]:
+        """The project folder, home and turn folder of one program, ready for ``user``.
+
+        Call it with nothing of the user's running: root works in folders the user owned.
+        """
+        bot, _, person = pair_of(session_key).partition(":")
+        for name in (bot, person):
+            if "/" in name or name.startswith("."):
+                raise ValueError(f"not a folder name: {name!r}")
+        self.projects.joinpath(bot).mkdir(mode=0o755, exist_ok=True)
+        project = self._own(self.projects / bot / person, 0, user.gid, 0o2770)
+        self.state.joinpath("homes").mkdir(mode=0o711, exist_ok=True)
+        home = self._own(self.state / "homes" / str(user.uid), user.uid, user.uid, 0o700)
+        turn = self.turns / str(user.uid)
+        if turn.exists():
+            shutil.rmtree(turn)
+        turn.mkdir(mode=0o700, parents=True)
+        for name, text in files.items():
+            if "/" in name:
+                raise ValueError(f"not a file name: {name!r}")
+            path = turn / name
+            path.write_text(text)
+            os.chmod(path, 0o600)
+            os.chown(path, user.uid, user.uid)
+        temp = turn / "tmp"
+        temp.mkdir()
+        os.chown(temp, user.uid, user.uid)
+        os.chown(turn, user.uid, user.uid)
+        return project, home, turn
+
+    @staticmethod
+    def _own(path: Path, uid: int, gid: int, mode: int) -> Path:
+        path.mkdir(exist_ok=True)
+        if path.is_symlink():
+            raise RuntimeError(f"{path} is a link")
+        os.chown(path, uid, gid)
+        os.chmod(path, mode)
+        # Without CAP_FSETID the kernel drops the shared-group bit and says nothing.
+        if stat.S_IMODE(path.stat().st_mode) != mode:
+            raise RuntimeError(f"{path} didn't take its permissions")
+        return path
+
+
+def command_for(user: WorkspaceUser, program: str, argv: Iterable[str], turn: Path) -> list[str]:
+    return [
+        "/usr/bin/setpriv", f"--reuid={user.uid}", f"--regid={user.uid}", f"--groups={user.gid}",
+        "--no-new-privs", "--inh-caps=-all", "--bounding-set=-all", "--",
+        program, *(arg.replace("{file:", f"{turn}/").removesuffix("}") if arg.startswith("{file:") else arg
+                   for arg in argv),
+    ]
+
+
+def environment_for(session_key: str, passed: Mapping[str, str], project: Path, home: Path,
+                    turn: Path) -> dict[str, str]:
+    """The passed variables, with everything that names a place set here."""
+    return {
+        **passed,
+        "HOME": str(home), "PWD": str(project), "TMPDIR": str(turn / "tmp"),
+        "USER": pair_of(session_key).partition(":")[0], "SHELL": "/bin/bash", "LANG": "C.UTF-8",
+        "PATH": f"{home}/.local/bin:{_PATH}",
+        # Main and side chat own files in the same project folder.
+        # The image's own settings point at a file only the bridge may read.
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": str(project),
+        "GIT_CONFIG_KEY_1": "safe.directory", "GIT_CONFIG_VALUE_1": f"{project}/*",
+    }
+
+
+def own_public_address() -> str:
+    from llm_bawt.integrations.web_fetch.public_page import own_public_address as look_up
+    from llm_bawt.utils.public_http import Deadline
+
+    return look_up(Deadline(8.0))
+
+
+@dataclass
+class Internet:
+    """Keeps the fence told which public addresses are the home's own."""
+
+    fence: Fence
+    always_refused: frozenset[str] = frozenset()
+    look_up: Callable[[], str] = own_public_address
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    async def check(self) -> None:
+        async with self._lock:
+            try:
+                address = await asyncio.to_thread(self.look_up)
+            except Exception as exc:  # noqa: BLE001 - whatever went wrong, the address isn't known
+                # What was refused stays refused; never known means the internet stays closed.
+                log.warning("own public address not found (%s); internet %s", type(exc).__name__,
+                            "open" if self.fence.internet else "closed")
+                return
+            self.fence.refuse_own({address, *self.always_refused})
+
+    async def watch(self) -> None:
+        while True:
+            await self.check()
+            await asyncio.sleep(ADDRESS_SECONDS)
+
+
+class Supervisor:
+    def __init__(self, *, host: str, port: int, secret: str, internet: Internet, users: WorkspaceUsers,
+                 places: Places = Places(), program: Callable[[str], str] = find_program) -> None:
+        self._host = host
+        self._port = port
+        self._secret = secret
+        self._internet = internet
+        self._users = users
+        self._places = places
+        self._program = program
+        self._jobs: set[asyncio.Task[None]] = set()
+        self._user_locks: dict[int, asyncio.Lock] = {}
+
+    async def serve(self) -> None:
+        """Wait for work on one connection to the bridge, until it closes."""
+        reader, writer = await asyncio.open_connection(self._host, self._port)
+        try:
+            await send_line(writer, {"secret": self._secret})
+            log.info("connected to the bridge")
+            while message := await receive_line(reader):
+                task = asyncio.create_task(self._job(str(message["job"])))
+                self._jobs.add(task)
+                task.add_done_callback(self._jobs.discard)
+        finally:
+            writer.close()
+
+    async def _job(self, job: str) -> None:
+        try:
+            reader, writer = await asyncio.open_connection(self._host, self._port)
+        except OSError:
+            log.warning("could not open a program's connection")
+            return
+        try:
+            await send_line(writer, {"secret": self._secret, "job": job})
+            frame = await receive(reader)
+            if not frame or frame[0] != START:
+                return
+            try:
+                code = await self._run(json.loads(frame[1]), reader, writer)
+            except ConnectionError:
+                raise
+            except Exception as exc:
+                log.exception("program not run")
+                await send(writer, ERRORS, f"The workspace couldn't run this: {exc}\n".encode())
+                code = 1
+            await send(writer, ENDED, str(code).encode())
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    async def _run(self, start: dict[str, Any], reader: asyncio.StreamReader,
+                   writer: asyncio.StreamWriter) -> int:
+        key = str(start["key"])
+        program = self._program(str(start["program"]))
+        user = self._users.get(key)
+        await self._internet.check()
+        # The bridge runs one turn at a time per key. A leftover of the last one ends
+        # here, before this turn's login exists anywhere in the workspace.
+        await asyncio.to_thread(stop_all, user.uid)
+        async with self._user_locks.setdefault(user.uid, asyncio.Lock()):
+            await asyncio.to_thread(stop_all, user.uid)
+            project, home, turn = self._places.prepare(key, user, start["files"])
+            process = await asyncio.create_subprocess_exec(
+                *command_for(user, program, start["argv"], turn),
+                env=environment_for(key, start["env"], project, home, turn), cwd=project,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                umask=0o002, start_new_session=True,
+            )
+            try:
+                return await self._carry(process, user, reader, writer)
+            finally:
+                await asyncio.to_thread(stop_all, user.uid)
+                await process.wait()
+
+    @staticmethod
+    async def _carry(process: asyncio.subprocess.Process, user: WorkspaceUser, reader: asyncio.StreamReader,
+                     writer: asyncio.StreamWriter) -> int:
+        assert process.stdin and process.stdout and process.stderr
+        turn = asyncio.Lock()
+
+        async def pass_output(kind: bytes, stream: asyncio.StreamReader) -> None:
+            while data := await stream.read(CHUNK):
+                async with turn:
+                    await send(writer, kind, data)
+
+        async def pass_input() -> None:
+            """Returns once the relay is gone, which ends the program."""
+            while frame := await receive(reader):
+                kind, payload = frame
+                if kind == INPUT and not payload:
+                    process.stdin.close()
+                elif kind == INPUT:
+                    try:
+                        process.stdin.write(payload)
+                        await process.stdin.drain()
+                    except (ConnectionError, RuntimeError):
+                        pass  # it stopped reading; how it ends is reported below
+                elif kind == SIGNAL and int(payload) in _SIGNALS and process.returncode is None:
+                    process.send_signal(int(payload))
+
+        outputs = [asyncio.create_task(pass_output(OUTPUT, process.stdout)),
+                   asyncio.create_task(pass_output(ERRORS, process.stderr))]
+        ended = asyncio.create_task(process.wait())
+        feeding = asyncio.create_task(pass_input())
+        try:
+            await asyncio.wait({ended, feeding}, return_when=asyncio.FIRST_COMPLETED)
+            # Whatever it left running would hold the output open, and a turn's
+            # login must not outlive the turn.
+            # By number first: it may not have become that user yet.
+            if process.returncode is None:
+                process.kill()
+            await asyncio.to_thread(stop_all, user.uid)
+            code = await ended
+            await asyncio.gather(*outputs)
+            return code
+        finally:
+            for task in (*outputs, feeding, ended):
+                task.cancel()
+
+
+async def _main() -> None:
+    env = os.environ
+    host = env["BAWT_WORKSPACE_BRIDGE"]
+    secret = Path(env["BAWT_WORKSPACE_SECRET_FILE"])
+    while not secret.exists():  # the bridge makes it on its first start
+        await asyncio.sleep(1)
+    door = await asyncio.to_thread(socket.gethostbyname, host)
+    fence = Fence()
+    fence.raise_up(door=door, port=int(env["BAWT_WORKSPACE_DOOR_PORT"]))
+    refused = frozenset(part for part in env.get("BAWT_WORKSPACE_REFUSED", "").replace(",", " ").split())
+    internet = Internet(fence, refused)
+    places = Places()
+    places.state.mkdir(mode=0o711, parents=True, exist_ok=True)
+    supervisor = Supervisor(host=door, port=LINK_PORT, secret=secret.read_text().strip(), internet=internet,
+                            users=WorkspaceUsers(places.state / "users.json"), places=places)
+    watching = asyncio.create_task(internet.watch())
+    while not watching.done():
+        try:
+            await supervisor.serve()
+        except OSError:
+            pass
+        await asyncio.sleep(1)
+        # A new bridge container can have a new address. The rules name the old one,
+        # so end here; the restarted workspace begins with clean rules.
+        if await asyncio.to_thread(socket.gethostbyname, host) != door:
+            log.warning("the bridge moved; restarting")
+            return
+    watching.result()
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line a minute otherwise
+    asyncio.run(_main())
+
+
+if __name__ == "__main__":
+    main()
