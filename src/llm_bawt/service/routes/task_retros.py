@@ -33,8 +33,8 @@ class RetroRead(BaseModel):
     start: AwareDatetime | None = None
     end: AwareDatetime | None = None
     # A caller reading a long range in weekly slices needs the quota week once.
-    # "totals" returns the week's fleet spend instead of every one of its turns.
-    include_quota: bool | Literal["totals"] = True
+    # "totals" returns the week's fleet spend, never its turns.
+    include_quota: Literal["totals", False] = False
 
     @model_validator(mode="after")
     def bounded_window(self):
@@ -68,17 +68,13 @@ def task_retro_read(body: RetroRead) -> JSONResponse:
             snapshot = cached_claude_quota() if body.include_quota else None
             result["claude_quota"] = None
             if snapshot is not None:
-                week = {"start": window_datetime(snapshot["start"]),
-                        "end": window_datetime(snapshot["fetched_at"])}
-                if body.include_quota == "totals":
-                    whole = body.start is not None and body.task_refs is None
-                    quota = read_quota_fleet(
-                        conn, **week,
-                        access_path=snapshot["access_path"],
-                        window=(body.start, body.end, result) if whole else None,
-                    )
-                else:
-                    quota = read_retro_turns(conn, links=links, **week)
+                whole = body.start is not None and body.task_refs is None
+                quota = read_quota_fleet(
+                    conn, start=window_datetime(snapshot["start"]),
+                    end=window_datetime(snapshot["fetched_at"]),
+                    access_path=snapshot["access_path"],
+                    window=(body.start, body.end, result) if whole else None,
+                )
                 result["claude_quota"] = {**snapshot, **quota, "basis": "recorded_fleet"}
     except SQLAlchemyError as exc:
         raise HTTPException(503, "Task usage temporarily unavailable") from exc

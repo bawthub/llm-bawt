@@ -88,6 +88,7 @@ def test_quota_share_estimate_not_fraction_of_bill_or_current_utc_week():
     {"start": "2026-11-01T00:00:00Z", "end": "2026-11-09T00:00:00Z"},
     {"start": "2026-11-01T00:00:00", "end": "2026-11-02T00:00:00"},
     {"task_refs": []}, {"task_refs": ["TASK-1"], "links": [{}]},
+    {"task_refs": ["TASK-1"], "include_quota": True},
 ])
 def test_read_route_rejects_unbounded_or_invalid_input(extra):
     from fastapi import FastAPI
@@ -100,7 +101,7 @@ def test_read_route_rejects_unbounded_or_invalid_input(extra):
     assert response.status_code == 422
 
 
-@pytest.mark.parametrize("include", [True, False, "totals"])
+@pytest.mark.parametrize("include", [False, "totals"])
 def test_read_route_skips_the_quota_week_when_asked(monkeypatch, include):
     import json
     from contextlib import nullcontext
@@ -130,8 +131,8 @@ def test_read_route_skips_the_quota_week_when_asked(monkeypatch, include):
     result = json.loads(route.task_retro_read(body).body)
     quota = result["claude_quota"]
     assert (quota is not None) is bool(include)
-    assert len(reads) == (2 if include is True else 1)
-    if include == "totals":
+    assert len(reads) == 1
+    if include:
         assert "turns" not in quota
         assert fleet_reads[0]["window"][2]["turns"] == []
         assert fleet_reads[0]["access_path"] == quota["access_path"] == "anthropic-oauth"
