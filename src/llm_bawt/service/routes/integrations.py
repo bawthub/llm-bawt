@@ -6,7 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from llm_bawt.integrations import home_audio
+from llm_bawt.integrations import email_account, home_audio
 from llm_bawt.integrations.connections import IntegrationConnections, IntegrationError, OAUTH, REGISTRY
 from llm_bawt.integrations.credential_integrations import CREDENTIAL_INTEGRATIONS, CredentialIntegrations
 from llm_bawt.integrations.ha_credentials import INTEGRATION_ID as HOME_ASSISTANT
@@ -119,12 +119,19 @@ async def credential_values(request: Request) -> dict[str, str]:
 
 
 @router.put("/{integration_id}/credentials", dependencies=_SERVICE)
-async def configure_credentials(integration_id: str, request: Request):
+async def configure_credentials(integration_id: str, request: Request, check: bool = False):
+    """Save the values. ``check`` signs in with them first, and saves nothing if that fails (TASK-4795)."""
     service = credential_manager(integration_id)
     values = await credential_values(request)
+    if check and integration_id != email_account.INTEGRATION_ID:
+        raise HTTPException(400, "check_unsupported")
     if integration_id == HOME_ASSISTANT:
         await run_in_threadpool(home_audio.remember_home, get_service().config)
-    result = await call(service.configure, integration_id, values)
+    try:
+        result = await call(service.configure, integration_id, values, email_account.check_record if check else None)
+    except email_account.EmailError as exc:
+        return JSONResponse({"code": exc.code, "error": email_account.describe_error(exc.code)},
+                            status_code=400, headers={"Cache-Control": "no-store"})
     await run_in_threadpool(sources_changed, get_service().config, integration_id)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
@@ -153,7 +160,6 @@ async def save_announcement_speakers(body: SpeakerChoice):
 @router.post("/email/test", dependencies=_SERVICE)
 async def test_email():
     """Sign in to the saved mailbox's IMAP and SMTP servers (TASK-3038)."""
-    from llm_bawt.integrations import email_account
     try:
         account = await run_in_threadpool(email_account.require_account, get_service().config)
         return await run_in_threadpool(email_account.check, account)
