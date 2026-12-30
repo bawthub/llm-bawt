@@ -133,8 +133,9 @@ def test_seeded_scheduler_receipt_reports_the_acknowledged_continuity(
     new_id = str(uuid.uuid4())
     continuity = {"status": "restored", "summary_count": 0, "message_count": 40,
                   "approx_tokens": 11034, "oldest_timestamp": 1792553315.54,
-                  "newest_timestamp": 1792617268.65}
-    expected = "New conversation started. Carried over 40 recent messages from 2026-10-21 (about 11.0k tokens)."
+                  "newest_timestamp": 1792617268.65,
+                  "time_zone": "Etc/GMT+1"}
+    expected = "New conversation started. Carried over 40 recent messages from Oct 21 (about 11.0k tokens)."
     with rig.engine.begin() as conn:
         SessionResetLineage.rotate(
             None, connection=conn, bot_id=rig.bot, user_id=rig.user,

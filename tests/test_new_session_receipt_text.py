@@ -17,7 +17,7 @@ def _restored(**overrides) -> dict:
     continuity = {
         "status": "restored", "summary_count": 0, "message_count": 40,
         "approx_tokens": 11034, "oldest_timestamp": _ts("2026-10-21T03:28:00"),
-        "newest_timestamp": _ts("2026-10-21T21:14:00"),
+        "newest_timestamp": _ts("2026-10-21T21:14:00"), "time_zone": "Etc/GMT+1",
     }
     return {"continuity": {**continuity, **overrides}}
 
@@ -34,7 +34,7 @@ def test_unacknowledged_or_absent_continuity_keeps_the_plain_confirmation(metada
 
 def test_restored_inline_history_reports_messages_without_a_zero_summary_clause():
     assert reset_confirmation(_restored()) == (
-        "New conversation started. Carried over 40 recent messages from 2026-10-21 (about 11.0k tokens)."
+        "New conversation started. Carried over 40 recent messages from Oct 21 (about 11.0k tokens)."
     )
 
 
@@ -43,7 +43,7 @@ def test_restored_summaries_and_messages_report_both_buckets_and_span():
                          oldest_timestamp=_ts("2026-09-29T12:00:00"))
     assert reset_confirmation(metadata) == (
         "New conversation started. Carried over 1 recent message and 1 summary "
-        "from 2026-09-29 to 2026-10-21 (about 812 tokens)."
+        "from Sep 29 to Oct 21 (about 812 tokens)."
     )
 
 
@@ -53,6 +53,26 @@ def test_restored_summaries_only_and_missing_span_stay_factual():
     assert reset_confirmation(metadata) == (
         "New conversation started. Carried over 3 summaries (about 2.1k tokens)."
     )
+
+
+@pytest.mark.parametrize(("zone", "oldest", "newest", "span"), [
+    # An evening west of UTC is already tomorrow there (TASK-4834).
+    ("America/New_York", "2026-12-30T00:10:00", "2026-12-30T00:50:00", " from Dec 29"),
+    ("Asia/Tokyo", "2026-12-28T14:00:00", "2026-12-28T16:00:00", " from Dec 28 to Dec 29"),
+    ("America/New_York", "2025-11-03T15:00:00", "2026-01-02T15:00:00", " from Nov 3, 2025 to Jan 2"),
+    (None, "2026-12-30T00:10:00", "2026-12-30T00:50:00", ""),
+    ("Not/AZone", "2026-12-30T00:10:00", "2026-12-30T00:50:00", ""),
+])
+def test_dates_are_the_users_own_days_or_left_out(zone, oldest, newest, span):
+    metadata = _restored(time_zone=zone, oldest_timestamp=_ts(oldest), newest_timestamp=_ts(newest))
+    assert reset_confirmation(metadata) == (
+        f"New conversation started. Carried over 40 recent messages{span} (about 11.0k tokens)."
+    )
+
+
+def test_a_year_shows_when_it_is_not_the_year_of_the_reset():
+    metadata = _restored(captured_at=_ts("2027-01-02T15:00:00"))
+    assert " from Oct 21, 2026 (" in reset_confirmation(metadata)
 
 
 @pytest.mark.parametrize("counts", [
@@ -79,7 +99,7 @@ SKILLS = {"refs": ["agent-system", "bawthub", "llm-bawt"], "tokens": 18342, "tur
 def test_restored_receipt_names_injected_skills_and_their_tokens():
     metadata = {**_restored(), "reset_injected_skills": SKILLS}
     assert reset_confirmation(metadata) == (
-        "New conversation started. Carried over 40 recent messages from 2026-10-21 (about 11.0k tokens). "
+        "New conversation started. Carried over 40 recent messages from Oct 21 (about 11.0k tokens). "
         "Loaded skills: agent-system, bawthub, llm-bawt (about 18.3k tokens)."
     )
 
@@ -116,7 +136,7 @@ MEMORY = {"state": "ok", "items": 3, "tokens": 412}
 def test_receipt_names_working_memory_after_skills():
     metadata = {**_restored(), "reset_injected_skills": {**SKILLS, "working_memory": MEMORY}}
     assert reset_confirmation(metadata) == (
-        "New conversation started. Carried over 40 recent messages from 2026-10-21 (about 11.0k tokens). "
+        "New conversation started. Carried over 40 recent messages from Oct 21 (about 11.0k tokens). "
         "Loaded skills: agent-system, bawthub, llm-bawt (about 18.3k tokens). "
         "Working memory: 3 items (about 412 tokens)."
     )
