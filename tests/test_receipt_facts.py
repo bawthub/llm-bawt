@@ -53,8 +53,8 @@ def test_a_json_record_keeps_its_short_facts():
 
 
 def test_a_sequence_explains_only_the_step_that_failed():
-    steps = [{"op": "a", "state": "succeeded", "output_tail": "long"},
-             {"op": "b", "state": "failed", "reason": "no disk", "output_tail": "boom"}]
+    steps = [{"op": "a", "target": "web", "state": "succeeded", "output_tail": "long"},
+             {"op": "a", "target": "worker", "state": "failed", "reason": "no disk", "output_tail": "boom"}]
     assert receipt_facts(_job(state="failed", sequence={"steps": steps}))["steps"] == [
-        {"op": "a", "state": "succeeded"},
-        {"op": "b", "state": "failed", "reason": "no disk", "output_tail": "boom"}]
+        {"op": "a", "target": "web", "state": "succeeded"},
+        {"op": "a", "target": "worker", "state": "failed", "reason": "no disk", "output_tail": "boom"}]

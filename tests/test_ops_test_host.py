@@ -223,7 +223,8 @@ def test_a_wait_there_names_that_host_and_asks_for_nothing(hosts):
     wait = {**seen[-1], "waited_s": 360}
     assert wait["reason"] == "memory" and wait["host"] == "spare" and "shmem_mb" not in wait
     text = notice_text(wait)
-    assert "test host spare for 6 min" in text and "gate-1 20000 MB" in text and "Nothing needs doing" in text
+    assert "waited 6 min for room on the test host spare" in text
+    assert "gate-1 20000 MB" in text and "Nothing to do" in text
     assert "spare has 30720 MB for tests" in text
     assert "tmpfs" not in text and "free it" not in text and "{" not in text
 

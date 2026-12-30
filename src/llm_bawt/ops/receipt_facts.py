@@ -92,7 +92,8 @@ def _argument(value: Any) -> Any:
 
 
 def _step(step: Mapping[str, Any]) -> dict[str, Any]:
-    told = {"op": step.get("op"), "state": step.get("state")}
+    # Steps often run one operation on several targets, so the target says which.
+    told = {"op": step.get("op"), "target": step.get("target"), "state": step.get("state")}
     if step.get("state") != SUCCEEDED:
         told |= {"reason": step.get("reason"), "rollback": step.get("rollback"),
                  "output_tail": _output(str(step.get("output_tail") or ""), OUTPUT_CHARS)[0]}

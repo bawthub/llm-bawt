@@ -306,10 +306,13 @@ def test_one_terminal_callback_preserves_all_six_steps_after_service_recreation(
     asyncio.run(dispatch_pass(fresh, store))
     assert len(fresh.requests) == 1
     payload = fresh.requests[0].continuation_payload
-    assert payload.result["sequence"] == ledger
+    # Every step is told in order; only one that didn't succeed carries its output.
+    told = payload.result["steps"]
+    assert [(s["op"], s["target"], s["state"]) for s in told] == [
+        (s["op"], s["target"], s["state"]) for s in ledger["steps"]]
+    assert ["output_tail" in s for s in told] == [s["state"] != "succeeded" for s in ledger["steps"]]
     assert payload.is_error is (state != "succeeded")
-    assert '"step": 6' in fresh.requests[0].messages[0].content
-    assert len(json.dumps(payload.result)) > 4096
+    assert ledger["steps"][5]["target"] in fresh.requests[0].messages[0].content
 
 
 @pytest.mark.parametrize("kind", ["rollback", "deadline"])
