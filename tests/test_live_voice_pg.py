@@ -465,16 +465,6 @@ def test_what_are_you_doing_goes_on_to_the_bot_and_narrator(env, seen, monkeypat
     assert show(env, "What are you doing?") is None and not seen.asked
 
 
-@pytest.mark.parametrize(("said", "asks"), [
-    ("What are you doing?", True), ("How's it going?", True), ("How much longer?", True), ("What's taking so long?", True),
-    ("Are you still there?", True), ("Did the tests pass?", False), ("Make it blue", False), ("How are you " + "x" * 200, False),
-])
-def test_which_words_ask_how_it_goes(said, asks):
-    from llm_bawt.calls import progress
-
-    assert progress.may_ask(said) is asks
-
-
 @pytest.fixture
 def models(env, monkeypatch):
     """Which bots are private or local, and which small models have a working key."""

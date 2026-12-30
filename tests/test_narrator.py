@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import pytest
 
+from llm_bawt.narrator.asks import DOING, FAILED, THERE, asks
 from llm_bawt.narrator.core import (
-    CUE_GAP_SEC, FAILED_CUES, HEARD, HEARD_WAIT_SEC, PROGRESS, QUIET, REPLY, SPEECH_CPS, Narrator, own_words, plain, spoken_line,
+    BUSY_CUES, CUE_GAP_SEC, FAILED_CUES, HEARD, HEARD_WAIT_SEC, PROGRESS, QUIET, REPLY, SPEECH_CPS, Narrator, own_words, plain, spoken_line,
 )
 from llm_bawt.narrator.events import StepEnded, StepStarted, StepWriting, TextDelta, TurnEnded, UserSaid
 from llm_bawt.narrator.replay import replay
+from llm_bawt.narrator.steps import Step
 
 
 def _greeted(at: float = 0.0) -> Narrator:
@@ -389,7 +391,7 @@ def test_a_question_asked_again_gets_its_answer_told_in_full(chat, again):
 
 def _asked_while_it_runs() -> Narrator:
     n = Narrator("Sam", "he", named=True, lines=[(0.0, "He's checking the free disk space.")])
-    n.feed(UserSaid("What are you doing right now?", asks_doing=True), 10.0)
+    n.feed(UserSaid("What are you doing right now?", asks=DOING), 10.0)
     n.feed(StepStarted("1", "Bash", {"description": "Check the free disk space"}), 9.0)
     return n
 
@@ -418,7 +420,7 @@ def test_after_that_it_goes_on_telling_the_turn() -> None:
 
 def test_asked_what_it_does_the_running_step_goes_before_what_is_left_to_tell() -> None:
     n = Narrator("Sam", "he", named=True, lines=[(0.0, "Yes, the backup file is missing.")])
-    n.feed(UserSaid("What are you doing right now?", asks_doing=True), 10.0)
+    n.feed(UserSaid("What are you doing right now?", asks=DOING), 10.0)
     n.feed(TextDelta("Yes, one step failed: the backup file is missing. ", earlier=True), 10.0)
     n.feed(StepStarted("1", "Bash", {"description": "Count the folders"}), 9.0)
     assert n.poll(10.0).kind == PROGRESS and n.wanted(10.4)
@@ -439,3 +441,62 @@ def test_what_was_heard_is_not_told_again_unless_it_answers_them_or_has_news() -
     assert told("Yes, the backup file is missing.", False) == "Yes, the backup file is missing."
     news = "The backup file is missing, and the load reached 17, above the 16 processors."
     assert told(news, True) == news
+
+
+@pytest.mark.parametrize("said, what", [
+    ("What are you doing?", DOING), ("How's it going?", DOING), ("How much longer?", DOING), ("What's taking so long?", DOING),
+    ("Wow. Hello? Are you still there?", THERE), ("Wow. Um, hello?", THERE), ("Hello?", THERE), ("Can you hear me?", THERE),
+    ("Did anything fail so far?", FAILED), ("Has anything gone wrong?", FAILED), ("What failed?", FAILED), ("Any errors so far?", FAILED),
+    ("Did the tests pass?", ""), ("Did anything fail in last night's backup?", ""), ("Make it blue", ""), ("Hello Sam, make it blue", ""),
+    ("How are you " + "x" * 200, ""), ("", ""),
+])
+def test_which_words_the_steps_answer(said, what) -> None:
+    assert asks(said) == what
+
+
+def _busy(said: str, *, failed: bool = False, cued: bool = True) -> Narrator:
+    n = Narrator("Sam", "he", named=True, lines=[(0.0, "One sec.")] if cued else [])
+    n.feed(UserSaid(said, asks=asks(said), busy=True), 10.0)
+    if failed:
+        n.failed_before({"0": Step("Read", {"title": "Read the backup status"}, 1.0, ended=2.0, error="failed")})
+    return n
+
+
+def test_asked_if_anyone_is_there_the_running_step_answers_at_once() -> None:
+    n = _busy("Hello? Are you still there?")
+    n.feed(StepStarted("1", "Bash", {"description": "Check the uptime"}), 10.0)
+    ask = n.poll(10.0)
+    assert ask.kind == PROGRESS and "Sam is still here" in ask.messages[-1]["content"]
+    n.spoke(n.words("He's still here, checking the uptime."), 10.5)
+    assert _until_ask(n, 10.5, 40.0) == (None, None)
+
+
+def test_between_two_steps_it_still_says_the_bot_is_there_and_then_tells_the_step() -> None:
+    n = _busy("Are you still there?")
+    at, ask = _until_ask(n, 10.0, 20.0)
+    assert ask.kind == HEARD and at < 12 and ask.line == BUSY_CUES[0].format(bot="Sam")
+    n.spoke(n.words(""), at)
+    n.feed(StepStarted("1", "Bash", {"description": "Check the uptime"}), 12.0)
+    ask = _until_ask(n, 12.0, 20.0)[1]
+    assert ask.kind == PROGRESS and "They just asked" not in ask.messages[-1]["content"]
+
+
+def test_a_bot_that_isnt_busy_answers_for_itself() -> None:
+    n = Narrator("Sam", "he", named=True, lines=[(0.0, "One sec.")])
+    n.feed(UserSaid("Did anything fail so far?", asks=FAILED), 10.0)
+    assert _until_ask(n, 10.0, 20.0) == (None, None)
+
+
+@pytest.mark.parametrize("failed", [True, False])
+def test_asked_if_anything_failed_it_knows(failed) -> None:
+    n = _busy("Did anything fail so far?", failed=failed)
+    n.feed(StepStarted("1", "Bash", {"description": "Count the folders"}), 10.0)
+    ask = n.poll(10.0)
+    told = ask.messages[-1]["content"]
+    assert ask.kind == PROGRESS and "asked if anything failed" in told and "Count the folders" not in told
+    assert ("failed: Read; title=Read the backup status" in told) is failed
+    assert ("none has failed so far" in told) is not failed
+
+
+def test_what_failed_before_is_no_news_unless_asked() -> None:
+    assert _until_ask(_busy("Make it blue", failed=True), 10.0, 40.0) == (None, None)

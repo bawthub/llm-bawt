@@ -5,7 +5,6 @@ Narrator tells it on a call, at once when it is asked, while the bot works on.
 from __future__ import annotations
 
 import json
-import re
 import time
 from typing import Any
 
@@ -13,31 +12,18 @@ from sqlalchemy import text
 
 from ..narrator.steps import MAX_STEPS, Step
 
-MAX_SAID = 120  # longer is more than "what are you doing"
-
-#: Words like these are answered with the running step.
-_MAY_ASK = re.compile(
-    r"\bwhat('s|’s| is| are|'re|’re)?\s+(you|it|that|happening|going on|taking)\b"
-    r"|\bhow('s|’s| is| are|'re|’re)?\s+(it|that|things|you|we|far|long|much\s+longer)\b"
-    r"|\bwhere\s+(are|were)\s+(you|we)\b|\b(are\s+)?you\s+(still|done|finished|stuck|there)\b"
-    r"|\bstill\s+(working|going|there|on it)\b|\b(any\s+)?(progress|update|status)\b", re.IGNORECASE)
-
 _STEPS = text("""
     SELECT call_id, tool_name, arguments_json, started_at, ended_at, is_error FROM (
         SELECT id, call_id, tool_name, arguments_json, started_at, ended_at, is_error FROM tool_call_records
         WHERE turn_id = :turn AND parent_tool_use_id IS NULL AND call_id IS NOT NULL
+          AND (ended_at IS NULL OR is_error)
         ORDER BY (ended_at IS NULL) DESC, id DESC LIMIT :limit
     ) latest ORDER BY id
 """)
 
 
-def may_ask(said: str) -> bool:
-    said = said.strip()
-    return 0 < len(said) <= MAX_SAID and bool(_MAY_ASK.search(said))
-
-
 def recorded_steps(engine: Any, turn_id: str) -> dict[str, Step]:
-    """The turn's latest own steps, and any still running. Times are by the wall clock."""
+    """The turn's own steps that are running or failed, the latest ones. Times are by the wall clock."""
     with engine.connect() as conn:
         rows = conn.execute(_STEPS, {"turn": turn_id, "limit": MAX_STEPS}).all()
     return {row.call_id: Step(

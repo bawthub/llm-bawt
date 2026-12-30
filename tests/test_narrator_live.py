@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -14,7 +16,7 @@ from llm_bawt.narrator.steps import Step, describe
 from llm_bawt.service import chat_response_adapter as adapter
 from llm_bawt.service import voice_step
 from tests.test_voice_step import (  # noqa: F401 - resolver is a fixture
-    DONE, RECEIPT, _collect, _complete, _delta, _Reader, _request, _spoken, _started, _stream_service, _tool, resolver,
+    DONE, RECEIPT, _collect, _complete, _delta, _Reader, _request, _service, _spoken, _started, _stream_service, _tool, resolver,
 )
 
 LONG = "The login page was missing its password check, so I put that back and " * 3 + "it works again."
@@ -140,7 +142,7 @@ def test_a_step_already_running_when_the_user_speaks_is_known(monkeypatch, resol
     """TASK-4747"""
     now = time.time()
     monkeypatch.setattr(voice_step, "recorded_steps", lambda _engine, turn: {
-        "c0": Step("Read", {}, now, ended=now), "c1": Step("Bash", {"title": "Run the tests"}, now)})
+        "c1": Step("Bash", {"title": "Run the tests"}, now)})
     fed: list = []
     feed = LiveNarration.feed
     monkeypatch.setattr(LiveNarration, "feed", lambda self, event: (fed.append(event), feed(self, event))[1])
@@ -154,3 +156,40 @@ def test_a_step_already_running_when_the_user_speaks_is_known(monkeypatch, resol
 def test_a_step_is_told_without_its_secrets():
     told = describe("Bash", {"command": "deploy --token abc123def", "password": "hunter2", "description": "Ship it"})
     assert told.startswith("Bash; description=Ship it") and "abc123" not in told and "hunter2" not in told
+
+
+def test_what_the_turn_does_is_heard_while_the_words_wait_for_its_step(monkeypatch, resolver):  # noqa: F811
+    """TASK-4873: "Are you still there?" was said between two steps, and the next took 30 s."""
+    monkeypatch.setattr(voice_step, "TURN_LOOK_SECONDS", 0.0)
+    now = time.time()
+    first, second = Step("Read", {"title": "Read the backup status"}, now), Step("Bash", {"title": "Check the uptime"}, now)
+    looks = iter([{"c1": first}, {"c1": Step(first.tool, first.args, now, ended=now, error="failed")}, {"c1": Step(
+        first.tool, first.args, now, ended=now, error="failed"), "c2": second}])
+    last: dict = {}
+    monkeypatch.setattr(voice_step, "recorded_steps", lambda _engine, turn: last.update(next(looks, last)) or dict(last))
+    bound = resolver.return_value
+    waits = {"status": "STEERING", "voice_direct_reply": False, "joining_turn_id": bound["voice_binding"]["turn_id"]}
+    resolver.side_effect = [waits, waits, waits, bound]
+    who = _tool()
+    monkeypatch.setattr(voice_step.asyncio, "sleep", AsyncMock())
+    heard: list = []
+
+    async def scenario(user):
+        service = _service()
+        service._turn_log_store.get_turn = lambda _id: SimpleNamespace(
+            bot_id=who["bot_id"], user_id=user, response_text="The file is missing. ")
+        await voice_step.observe_voice_step(
+            service, _request(), dict(RECEIPT), _Reader([_started(), _complete()]),
+            deadline=asyncio.get_running_loop().time() + 5, on_text=heard.append, on_step=heard.append,
+            on_earlier=lambda *said: heard.append(said))
+
+    asyncio.run(scenario(who["user_id"]))
+    assert [event for event in heard if not isinstance(event, tuple)] == [
+        StepStarted("c1", "Read", first.args), StepEnded("c1", "failed"), StepStarted("c2", "Bash", second.args)]
+    assert (0, "The file is missing. ") in heard
+
+    heard.clear()
+    last.clear()
+    resolver.side_effect = [waits, {"status": "FAILED"}]
+    asyncio.run(scenario("somebody-else"))
+    assert heard == []

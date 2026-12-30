@@ -8,7 +8,8 @@ from typing import Any
 @dataclass(frozen=True)
 class UserSaid:
     text: str
-    asks_doing: bool = False  # like "what are you doing?": the running step answers it
+    asks: str = ""  # what of the bot's work they want to know, see .asks
+    busy: bool = False  # the bot is in a turn already, and takes these words when its step is over
 
 
 @dataclass(frozen=True)

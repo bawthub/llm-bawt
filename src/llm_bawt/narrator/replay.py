@@ -11,9 +11,11 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from .asks import asks
 from .core import PROGRESS, QUIET, SPEECH_CPS, Ask, Narrator
 from .events import Event, StepEnded, StepStarted, TextDelta, UserSaid
 from .memory import ChatMemory
+from .steps import Step, follow
 
 TICK_SEC = 0.1
 #: Nothing to say this long after the turn's end means it is over.
@@ -135,6 +137,10 @@ def replay_call(messages: list[Message], turn: list[tuple[float, Event]], stream
         until = messages[n + 1].begins if n + 1 < len(messages) else None
         memory.forget_unheard(heard)
         events: list[tuple[float, Event]] = []
+        earlier: dict[str, Step] = {}
+        for at, event in turn:
+            if at < message.sent:
+                follow(earlier, event, at)
         if n:
             written = "".join(event.text for at, event in turn if at < message.sent and isinstance(event, TextDelta))
             _, untold = memory.split("turn", 0.0, written)
@@ -147,7 +153,8 @@ def replay_call(messages: list[Message], turn: list[tuple[float, Event]], stream
         memory.started = memory.started_at = message.sent
         for at, event in events:
             narrator.feed(event, at)
-        narrator.feed(UserSaid(message.text), message.sent)
+        narrator.feed(UserSaid(message.text, asks=asks(message.text), busy=bool(n)), message.sent)
+        narrator.failed_before({id_: step for id_, step in earlier.items() if step.error is not None})
         taken = message.taken if message.taken is not None else float("inf")
         coming = [(at, TextDelta(event.text, earlier=at < taken) if n and isinstance(event, TextDelta) else event)
                   for at, event in turn if at >= message.sent and (until is None or at < until)]

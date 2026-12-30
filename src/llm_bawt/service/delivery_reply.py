@@ -123,6 +123,8 @@ def resolve_delivery_reply(
                        user_message_id=user_message_id)
     if include_voice_binding:
         receipt["voice_direct_reply"] = record.delivery_mode != "steer"
+        if record.status in DELIVERY_REPLY_PENDING and record.delivery_mode == "steer" and record.target_turn_id:
+            receipt["joining_turn_id"] = record.target_turn_id
         if ((record.metadata.get("ordinary_chat") or {}).get("voice_input")
                 and record.status == "CANCELLED" and record.last_error == USER_CANCELLED
                 and record.delivery_mode == "steer" and record.target_turn_id):

@@ -13,7 +13,7 @@ from ..calls.progress import recorded_steps
 from ..default_user import request_user_id
 from ..delivery.steer_fence import USER_CANCELLED
 from ..narrator.events import Event, StepEnded, StepStarted, StepWriting
-from .delivery_reply import resolve_delivery_reply
+from .delivery_reply import _same_user, resolve_delivery_reply
 from ..statuses import DELIVERY_REPLY_PENDING, TURN_SUCCEEDED
 
 logger = logging.getLogger(__name__)
@@ -23,6 +23,8 @@ VOICE_STEP_TIMEOUT_SECONDS = 60.0
 # agent turns that take calls routinely run several minutes.
 STEERED_REPLY_TIMEOUT_SECONDS = 900.0
 MAX_STEP_UNITS = 65536
+#: How often a waiting message looks at what the turn it will join is doing.
+TURN_LOOK_SECONDS = 1.0
 
 
 @dataclass(frozen=True)
@@ -282,7 +284,8 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                              on_earlier: Callable[[int, str], None] | None = None) -> VoiceReply | None:
     """Wait for durable identity, then consume the cursor claimed BEFORE admission.
 
-    ``on_earlier`` gets what the turn writes before these words join it, with its place.
+    ``on_earlier`` gets what the turn writes before these words join it, with its place:
+    from the turn's own record while they wait for a step to end, which can take minutes.
 
     Lifecycle may precede delivery settlement; Redis retains those events while
     the exact injected message/session is verified. No whole-turn reply fallback.
@@ -304,18 +307,35 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
         if on_step and (step := narrated_step(event, turn_id=turn_id, bot_id=bot, user_id=user)):
             on_step(step)
 
-    async def already_running(turn_id: str) -> None:
-        """Steps that began before these words joined the turn (TASK-4747)."""
-        if on_step is None:
+    running: dict[str, bool] = {}  # steps of the turn these words join, and whether each still runs
+    next_look = 0.0
+
+    async def look_at_turn(turn_id: str, *, waiting: bool) -> None:
+        """What the turn did before these words joined it (TASK-4747, TASK-4873)."""
+        nonlocal next_look
+        if on_step is None or waiting and loop.time() < next_look:
             return
+        next_look = loop.time() + TURN_LOOK_SECONDS
+        store = service._turn_log_store
         try:
-            steps = await asyncio.to_thread(recorded_steps, service._turn_log_store.engine, turn_id)
+            turn = await asyncio.to_thread(store.get_turn, turn_id) if waiting else None
+            if waiting and (turn is None or turn.bot_id != bot or not _same_user(turn.user_id, user)):
+                return
+            steps = await asyncio.to_thread(recorded_steps, store.engine, turn_id)
         except Exception:  # noqa: BLE001 - the reply matters more than what is said meanwhile
-            logger.warning("Running steps of turn %s could not be read", turn_id, exc_info=True)
+            logger.warning("Turn %s could not be read", turn_id, exc_info=True)
             return
         for call_id, step in steps.items():
-            if step.ended is None:
+            if call_id not in running:
+                running[call_id] = True
                 on_step(StepStarted(call_id, step.tool, step.args))
+        for call_id in [call_id for call_id, runs in running.items() if runs]:
+            step = steps.get(call_id)
+            if step is None or step.ended is not None:
+                running[call_id] = False
+                on_step(StepEnded(call_id, step.error if step else None))
+        if on_earlier and turn is not None and turn.response_text:
+            on_earlier(0, turn.response_text)
 
     fresh: FreshTurnText | None = None
     step: VoiceStep | None = None
@@ -371,8 +391,10 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                     if fresh.handed_off:
                         return STEER_QUIET
                     continue
+                if resolved.get("joining_turn_id"):
+                    await look_at_turn(resolved["joining_turn_id"], waiting=True)
                 await asyncio.sleep(min(0.25, max(0, deadline - loop.time())))
-            await already_running(binding["turn_id"])
+            await look_at_turn(binding["turn_id"], waiting=False)
             step = VoiceStep(binding, receipt["user_message_id"], bot, user, on_text=on_text,
                              withdrawn=ended_by_user(resolved))
             async with aclosing(reader.events(timeout_s=max(0, deadline - loop.time()))) as events:
