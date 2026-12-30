@@ -1,14 +1,14 @@
 """A bot at work on its own time: called alone, on the model it is bound to.
 
 Dreams and the nightly memory update both speak as the bot. Every call goes to
-its own model with its own personality, through a client that knows nothing of
-its conversation: no thread, tools, delivery or saved history. A bot whose model
+its own model with its own personality, through a client with no thread, tools,
+delivery or saved history: it has only what the job sends. A bot whose model
 has no such client goes without; nothing else ever stands in for it.
 """
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -43,8 +43,8 @@ def can_ask(service: Any, bot: Any) -> bool:
         return False
 
 
-def own_model(service: Any, bot: Any, *, job: str, max_tokens: int) -> Callable[[str, float], str]:
-    """``ask(prompt, temperature)`` on the bot's own model, or :class:`CannotAsk`."""
+def own_model(service: Any, bot: Any, *, job: str, max_tokens: int) -> Callable[..., str]:
+    """``ask(prompt, temperature, conversation=())`` on the bot's own model, or :class:`CannotAsk`."""
     from ...core.base import bot_base_prompt
     from ...models.message import Message
 
@@ -54,9 +54,9 @@ def own_model(service: Any, bot: Any, *, job: str, max_tokens: int) -> Callable[
         raise CannotAsk(f"{ref} can't be called outside a conversation")
     personality = (bot_base_prompt(service.config, bot) or "").strip()
 
-    def ask(prompt: str, temperature: float) -> str:
+    def ask(prompt: str, temperature: float, conversation: Sequence[Message] = ()) -> str:
         messages = [Message(role="system", content=personality)] if personality else []
-        return client.query(messages=[*messages, Message(role="user", content=prompt)],
+        return client.query(messages=[*messages, *conversation, Message(role="user", content=prompt)],
                             plaintext_output=True, stream=False,
                             max_tokens=max_tokens, temperature=temperature)
 

@@ -8,10 +8,9 @@ import pytest
 
 from llm_bawt.core.prompt_builder import PromptBuilder
 from llm_bawt.core.prompt_sections import PromptSectionsMixin
-from llm_bawt.memory.dream_recipe import DreamFailed, Scrap, dream_prompt, make_dream, repeats_itself
+from llm_bawt.memory.dream_recipe import MAX_WORDS, DreamFailed, dream_prompt, make_dream, waking_talk
 from llm_bawt.memory.dreams import CONTEXT_MARK, Dream
 from llm_bawt.models.message import Message
-from llm_bawt.prompts.definitions import DEFAULT_PROMPT_DEFINITIONS
 from llm_bawt.prompts.synced_defaults import synced_body
 from llm_bawt.memory.context_selection import ContextLimits, select_context
 
@@ -24,70 +23,73 @@ def shipped_prompts(monkeypatch):
     monkeypatch.setattr(dream_recipe, "prompt_text", lambda key, _bot, values=None: usable_text(key, None, values))
 
 
-def lines(key):
-    return DEFAULT_PROMPT_DEFINITIONS[key].default_body().splitlines()
+def talk(*lines):
+    """Lines of chat, the user first, turn about."""
+    return [Message("user" if i % 2 == 0 else "assistant", line, db_id=line) for i, line in enumerate(lines)]
 
 
-def make(seed=1, recent=(), ask=None, scraps=("Sam one", "Sam two")):
-    prompts = []
+def make(seed=1, recent=(), ask=None, conversation=("the gate is stuck", "Oil it.")):
+    asked = []
 
-    def default(prompt, temperature):
-        prompts.append(prompt)
-        return "gate, Sam, rope" if prompt.startswith("Boil") else f"I pull a rope {len(prompts)}."
+    def default(prompt, temperature, conversation=()):
+        asked.append((prompt, conversation))
+        return f"I pull a rope {len(asked)}."
 
-    made = make_dream(ask or default, bot_id="helper", user_name="Sam", recent=list(recent),
-                      draw=lambda: [Scrap(s, s) for s in scraps], rng=random.Random(seed))
-    return (*made, prompts)
+    made = make_dream(ask or default, bot_id="helper", recent=list(recent),
+                      conversation=talk(*conversation), rng=random.Random(seed))
+    return (*made, asked)
 
 
 def test_a_dream_varies_and_its_odds_hold():
     recipes = [make(seed)[2] for seed in range(400)]
-    share = lambda key: sum(bool(r[key]) for r in recipes) / len(recipes)  # noqa: E731
-    assert 0.17 < share("fear") < 0.33 and 0.17 < share("wrong_face") < 0.33
-    assert 0.5 < share("user_present") < 0.7
+    assert 0.17 < sum(bool(r["fear"]) for r in recipes) / len(recipes) < 0.33
     assert len({r["shape"] for r in recipes}) == 4
     assert len({r["ending"] for r in recipes if not r["fear"]}) == 4
     assert len({r["fear"] for r in recipes if r["fear"]}) == 6
-    assert len({r["odd_thing"] for r in recipes}) > 100
 
 
-def test_things_from_the_last_dreams_stay_away_but_people_may_return():
-    odd = lines("dreams.odd_things")
-    past = [{"content": "I tie the ropes.", "recipe": {"nouns": ["gate"], "odd_thing": o}} for o in odd[:200]]
-    for seed in range(20):
-        _, _, recipe, _ = make(seed, recent=past)
-        assert recipe["nouns"] == ["Sam"]
-        assert recipe["odd_thing"] in odd[200:]
+def test_the_conversation_is_there_and_the_prompt_never_points_at_it():
+    dream, gist, recipe, asked = make()
+    (writing, conversation), (gisting, none) = asked
+    assert [m.content for m in conversation] == ["the gate is stuck", "Oil it."] and none == ()
+    assert "gate" not in writing and "conversation" not in writing and "{" not in writing
+    assert dream in gisting and gist == "I pull a rope 2."
+    assert recipe["source_message_ids"] == ["the gate is stuck", "Oil it."]
 
 
-def test_a_short_word_stays_away_too():
-    past = [{"content": "The dogs watch the car.", "recipe": {}}]
-    recipe = make(recent=past, scraps=("the dog by the car",),
-                  ask=lambda p, t: "dog, car, gate" if p.startswith("Boil") else "I run.")[2]
-    assert recipe["nouns"] == ["gate"]
+def test_the_last_dreams_are_named_so_the_next_is_different():
+    past = [{"gist": "I tied a rope.", "recipe": {"fear": "x"}}, {"gist": "I rode a goat.", "recipe": {}}]
+    assert "I tied a rope. I rode a goat." in dream_prompt("helper", past)[0]
+    assert "lately" not in dream_prompt("helper", [])[0]
 
 
-def test_a_name_the_line_does_not_have_is_dropped():
-    recipe = make(scraps=("swept the Garage with Ana, birdseed everywhere",),
-                  ask=lambda p, t: "Mara, Ana, Birdseed" if p.startswith("Boil") else "I run.")[2]
-    assert recipe["nouns"] == ["Ana", "birdseed"]
+def test_dreams_are_not_dreamed_from_dreams():
+    rows = [Message("summary", "They fixed a gate. She dreamt of a goat. He left.\nDream, didn't happen: I sank."),
+            *talk("bye", "Night.", "what did you dream?", "I rode a goat.", "ha", "Morning.")]
+    got = waking_talk(rows)
+    assert [m.content for m in got] == ["They fixed a gate. He left.", "bye", "Night.", "ha", "Morning."]
+    assert {m.role for m in got} == {"user", "assistant"} and rows[0].role == "summary"
 
 
-def test_a_dream_that_repeats_a_sentence_is_written_again():
-    drafts = iter(["I run. I run.", "I run. I stop."])
-    dream, _, recipe, _ = make(ask=lambda p, t: "gate" if p.startswith("Boil")
-                               else next(drafts) if p.startswith("You are asleep") else "I ran.")
+def test_a_line_the_bot_did_not_say_is_named():
+    said = Message("assistant", "Opening the page.", db_id="lv-1")
+    [line] = waking_talk([said])
+    assert line.role == "user" and line.content.endswith("] Opening the page.") and said.role == "assistant"
+
+
+@pytest.mark.parametrize("bad", ["I run. I run.", "Come in.\nCome in!", "word " * (MAX_WORDS + 1)])
+def test_a_dream_that_repeats_or_runs_on_is_written_again(bad):
+    drafts = iter([bad, "I run. I stop.", "I ran."])
+    dream, _, recipe, _ = make(ask=lambda *_: next(drafts))
     assert dream == "I run. I stop." and recipe["tries"] == 2
-    assert repeats_itself("Come in.\nCome in!") and not repeats_itself("Come in. Go out.")
 
 
-@pytest.mark.parametrize("ask, scraps", [
-    (lambda p, t: "", ("one",)), (None, ()),
-    (lambda p, t: "gate" if p.startswith("Boil") else "Again. Again.", ("one",)),
+@pytest.mark.parametrize("ask, conversation", [
+    (lambda *_: "", ("one",)), (None, ()), (lambda *_: "Again. Again.", ("one",)),
 ])
-def test_no_dream_rather_than_a_broken_one(ask, scraps):
+def test_no_dream_rather_than_a_broken_one(ask, conversation):
     with pytest.raises(DreamFailed):
-        make(ask=ask, scraps=scraps)
+        make(ask=ask, conversation=conversation)
 
 
 # ---------------------------------------------------------------- reading it back
@@ -174,16 +176,6 @@ def test_the_bot_is_told_when_it_dreamed():
     assert whole[-2].content == f"{CONTEXT_MARK}\nDreamed {when}.\nI carry a gate."
     after = selected([row("summary", "They talked.", 60, "sum")], replace(a_dream(30, "sum"), when=when))
     assert after[0].content == whole[-2].content
-
-
-def test_a_bot_that_writes_its_own_dream_gets_the_whole_prompt():
-    scraps = [Scrap("1", "the garden gate is stuck"), Scrap("2", "we fixed the accordion")]
-    prompts = {dream_prompt(bot_id="helper", user_name="Sam", scraps=scraps, recent=[], rng=random.Random(seed))
-               for seed in range(20)}
-    assert len(prompts) == 20
-    assert all('"the garden gate is stuck" / "we fixed the accordion"' in p and "{" not in p for p in prompts)
-    with pytest.raises(DreamFailed):
-        dream_prompt(bot_id="helper", user_name="Sam", scraps=[], recent=[])
 
 
 @pytest.mark.parametrize("has_dream", [True, False])

@@ -13,7 +13,6 @@ from sqlalchemy import text
 
 from llm_bawt.bots import invalidate_bots_cache
 from llm_bawt.memory import dreams
-from llm_bawt.memory.dream_recipe import DAY, draw_scraps
 from llm_bawt.memory.postgresql import PostgreSQLMemoryBackend
 from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
 from llm_bawt.service import background_clients
@@ -23,6 +22,7 @@ from tests.private_postgres import private_app_pg  # noqa: F401  (pytest fixture
 
 pytestmark = pytest.mark.integration
 
+DAY = 86400
 QUIET = 6 * 3600
 
 
@@ -75,7 +75,7 @@ class Chat:
         with self.engine.begin() as conn:
             return dreams.publish(conn, held, now=now or self.now, **{
                 "content": "I carry a gate.", "gist": "I carried a gate.",
-                "recipe": {"nouns": ["gate"]}, **over})
+                "recipe": {"shape": "one scene"}, **over})
 
     def dream(self, now=None):
         [last] = self.due(now)
@@ -201,24 +201,27 @@ def test_wiping_a_source_message_wipes_the_dream(chat):
     sid = chat.session()
     chat.say(sid, 8 * 3600)
     held = chat.claim(chat.due()[0])
-    chat.publish(held, recipe={"source_message_ids": ["scrap-1"]})
+    chat.publish(held, recipe={"source_message_ids": ["told-1"]})
     with chat.engine.begin() as conn:
         assert dreams.wipe_for_messages(conn, [chat.bot], ["else"]) == 0
-        assert dreams.wipe_for_messages(conn, [chat.bot], ["scrap-1"]) == 1
+        assert dreams.wipe_for_messages(conn, [chat.bot], ["told-1"]) == 1
 
 
-def test_scraps_are_one_recent_and_one_old_line_of_this_chat(chat):
+def test_wiping_follows_a_dream_through_every_later_one_it_reached(chat):
+    def night(after, **recipe):
+        chat.say(sid, -after)
+        held = chat.claim(chat.due(chat.now + after + QUIET)[0], chat.now + after + QUIET)
+        assert chat.publish(held, chat.now + after + QUIET, recipe=recipe)
+        return held.id
+
     sid = chat.session()
-    recent, old = chat.say(sid, 8 * 3600), chat.say(sid, 60 * DAY, "we repaired the old accordion in May")
-    chat.say(sid, 9 * 3600, "I had the strangest dream about a boat")
-    chat.say(sid, 9 * 3600, "deploy the build now please, thank you", author="bot")
-    chat.say(sid, 9 * 3600, "a summary of everything that was said", role="summary", author=None)
-    chat.say(chat.session(private=True), 9 * 3600, "nobody may ever hear about this one")
-    chat.say(chat.session("kim"), 9 * 3600, "kim talks about a different garden")
-    held = chat.claim(next(d for d in chat.due() if d["user_id"] == "sam"))
-    with chat.engine.connect() as conn:
-        for _ in range(5):
-            assert [s.message_id for s in draw_scraps(conn, chat.bot, "sam", held.anchor_at)] == [recent, old]
+    first = night(0, source_message_ids=["told-1"])
+    second = night(DAY, source_message_ids=["told-2"], recent_dream_ids=[first])
+    night(2 * DAY, source_message_ids=["told-3"], recent_dream_ids=[second])
+    kept = night(3 * DAY, source_message_ids=["told-4"], recent_dream_ids=[])
+    with chat.engine.begin() as conn:
+        assert dreams.wipe_for_messages(conn, [chat.bot], ["told-1"]) == 3
+    assert [d.id for d in chat.read()] == [kept]
 
 
 def _service(chat, reply):
@@ -257,15 +260,48 @@ def _setting(chat, value, scope="bot"):
 
 def test_the_job_dreams_once_on_the_bots_own_model(quiet_chat):
     chat = quiet_chat
-    service, calls = _service(chat, lambda prompt: "gate, garden" if prompt.startswith("Boil") else "I hold a gate.")
+    old = chat.say(chat.session(), 60 * DAY, "we repaired the old accordion in May")
+    chat.say(chat.session(private=True), 9 * 3600, "nobody may ever hear about this one")
+    chat.say(chat.session("kim"), 2 * DAY, "kim talks about a different garden")  # too long ago for a dream
+    chat.summarize(chat.session(), 50 * DAY, old)
+    service, calls = _service(chat, lambda _: "I hold a gate.")
     assert job.run_dreams(service, chat.bot)["dreamed"] == 1
     assert {c for c in calls if isinstance(c, str)} == {"own-model"}
     asked = [c["messages"] for c in calls if isinstance(c, dict)]
-    assert len(asked) == 3 and all(m[0].content == "You are wry." for m in asked)
+    assert len(asked) == 2 and all(m[0].content == "You are wry." for m in asked)
+    carried = "\n".join(m.content for m in asked[0][1:-1])
+    assert "the garden gate is stuck again" in carried and "accordion" in carried
+    assert "nobody may ever" not in carried and "kim" not in carried
     assert all(set(c) == {"messages", "plaintext_output", "stream", "max_tokens", "temperature"}
                for c in calls if isinstance(c, dict))
     assert chat.read()[0].content == "I hold a gate."
     assert job.run_dreams(service, chat.bot)["dreamed"] == 0
+    with chat.engine.begin() as conn:  # the message behind the summary, whatever became of the summary
+        assert dreams.wipe_for_messages(conn, [chat.bot], [old]) == 1
+
+
+@pytest.mark.parametrize("wiped", ["message", "summary", "dream"])
+def test_a_dream_is_not_saved_once_something_it_was_made_with_is_wiped(quiet_chat, wiped):
+    chat = quiet_chat
+    before = chat.claim({"id": "long-ago", "user_id": "sam", "session_id": chat.session(), "at": chat.now - 3 * DAY},
+                        chat.now - 3 * DAY)
+    assert before is not None
+    with chat.engine.begin() as conn:
+        conn.execute(text("UPDATE bot_dreams SET status = 'done', content = 'x', gist = 'x', recipe = '{}'"
+                          " WHERE id = :i"), {"i": before.id})
+    older = chat.say(chat.session(), 9 * 3600, "the kettle whistles twice")
+    summary = chat.summarize(chat.session(), 50 * DAY, chat.say(chat.session(), 60 * DAY, "the accordion"))
+    table, gone = {"message": ("messages", older), "summary": ("messages", summary),
+                   "dream": ("bot_dreams", before.id)}[wiped]
+
+    def wipe_meanwhile(_prompt):
+        with chat.engine.begin() as conn:
+            conn.execute(text(f"DELETE FROM {table} WHERE id = :i"), {"i": gone})
+        return "I hold a gate."
+
+    result = job.run_dreams(_service(chat, wipe_meanwhile)[0], chat.bot)
+    assert result["dreamed"] == 0 and result["failed"] == ["something it was dreamed with is gone"]
+    assert chat.read() == []
 
 
 class Nights:
@@ -422,10 +458,9 @@ def test_a_dream_on_request_is_told_and_leaves_no_trace(nights):
     chat = nights.chat
     _setting(chat, False)  # asked for, so the nightly setting doesn't matter
     nights.say("10 20:00")
-    service, calls = _service(chat, lambda p: "gate" if p.startswith("Boil") else f"I hold gate {len(calls)}.")
+    service, calls = _service(chat, lambda _: f"I hold gate {len(calls)}.")
     told = [job.dream_on_request(service, chat.bot, "sam")["dream"] for _ in range(3)]
-    written = [c["messages"][-1].content for c in calls if isinstance(c, dict)]
-    assert len(set(told)) == 3 and len({p for p in written if not p.startswith("Boil")}) == 3
+    assert len(set(told)) == 3
     with chat.engine.connect() as conn:
         assert not dreams.any_dream(conn, chat.bot, "sam")
         assert conn.execute(text("SELECT count(*) FROM bot_dreams WHERE bot_id = :b"), {"b": chat.bot}).scalar() == 0
@@ -437,10 +472,9 @@ def test_a_dream_on_request_is_told_and_leaves_no_trace(nights):
 def test_a_bot_that_cannot_be_called_alone_is_given_the_prompt(quiet_chat):
     service, calls = _service(quiet_chat, lambda _: "x")
     service._resolve_request_model = lambda *_: ("subscription-model", [])
-    assert "the garden gate is stuck again" in job.dream_on_request(service, quiet_chat.bot, "sam")["prompt"]
+    prompt = job.dream_on_request(service, quiet_chat.bot, "sam")["prompt"]
+    assert "you are asleep" in prompt and "{" not in prompt
     assert calls == []
-    with pytest.raises(job.DreamFailed):
-        job.dream_on_request(service, quiet_chat.bot, "kim")
 
 
 def test_the_tool_lists_and_reads_night_dreams_newest_first(chat, monkeypatch):
