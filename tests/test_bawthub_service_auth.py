@@ -11,6 +11,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import json
 import logging
 
 import httpx
@@ -367,5 +368,7 @@ def test_recall_task_source_sends_bearer(bawthub):
 def test_changed_file_commit_evidence_sends_bearer(bawthub):
     from llm_bawt.service.changed_files.commits import reconcile_files
 
-    reconcile_files([{"path": "repo/file", "in_repo": True}])
+    reconcile_files([{"path": "repo/file", "in_repo": True, "git_head_sha": "a" * 40}])
     _assert_bearer(bawthub)
+    # The commit a file was recorded on proves edits recorded after their commit.
+    assert json.loads(bawthub[0].content)["files"][0]["git_head_sha"] == "a" * 40

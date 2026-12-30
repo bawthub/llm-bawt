@@ -26,7 +26,7 @@ def reconcile_files(files: list[dict[str, Any]]) -> None:
         if file.get("in_repo") is not False:
             descriptors.append({"id": str(index), **{key: file.get(key) for key in (
                 "path", "old_path", "created_at", "change_kind", "before_sha256",
-                "after_sha256", "binary", "truncated", "in_repo",
+                "after_sha256", "binary", "truncated", "in_repo", "git_head_sha",
             )}})
     if not descriptors:
         return
