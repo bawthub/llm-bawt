@@ -1031,7 +1031,9 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         metadata={"notes": (
             "TASK-2700: prefix of the system delivery sent to a card's owner when a turn "
             "ends and the card (IN_PROGRESS or WAITING) has no next event. JSON with the "
-            "card, its status and what is missing is appended. It must ask for the next "
+            "card, its status and what is missing is appended. The steps live in the "
+            "agent-system skill's Card checks section, added here only for a bot whose "
+            "conversation lacks it (TASK-4936). One line asking for the next "
             "step now, a next event, or a status naming who acts. Used verbatim; a blank "
             "body falls back to the seed. Target-bot overrides supported."
         )},
@@ -1069,7 +1071,9 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "TASK-4685: prefix of the system delivery sent to a card's coordinator each time "
             "the card enters REVIEW, and once when a bot finishes work a person asked another "
             "bot for without a REVIEW. JSON with the card, its result and reviews is appended, "
-            "plus asked_by, asked_bot and answer when a person is waiting. It must ask for the "
+            "plus asked_by, asked_bot and answer when a person is waiting. The steps live in the "
+            "agent-system skill's Card checks section, added here only for a bot whose "
+            "conversation lacks it (TASK-4936). One line asking for the "
             "card to be closed, sent back or passed to the user, and for the person's result to "
             "reach the chat they asked in. Used verbatim; a blank body falls back to the seed. "
             "Target-bot overrides supported."
@@ -1084,7 +1088,8 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "to another bot because a person asked it to, once that bot finishes the card "
             "without reporting back. Only for an install with no usable coordinator; otherwise "
             "tasks.review_notice goes to one (TASK-4685). JSON with the card and the finished "
-            "answer is appended. "
+            "answer is appended, after the agent-system skill's Card checks steps when the bot's "
+            "conversation lacks them (TASK-4936). "
             "It must ask for the result itself in the assigner's own chat. Used verbatim; a "
             "blank body falls back to the seed. Target-bot overrides supported."
         )},

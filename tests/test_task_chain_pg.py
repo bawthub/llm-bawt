@@ -862,14 +862,32 @@ def test_a_new_card_given_away_with_bot_id_alone_counts(chain):
     assert len(_finish(chain, _handed_over(chain, assigned_with="bot_id"))) == 1
 
 
-def test_an_answer_given_before_the_closing_turn_still_arrives(chain):
+@pytest.mark.parametrize("notes, answer", [
+    ({}, f"Two ideas so far.\n\n{ANSWER}"),  # nothing on the card: everything the worker said goes
+    ({"response": "The list, with shops."}, ANSWER),
+    ({"outcome": "You have two present ideas."}, ANSWER),
+])
+def test_an_earlier_answer_is_sent_only_when_the_card_has_no_notes(chain, notes, answer):
     handoff = _handed_over(chain)
     chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
               " response_text, task_ref) VALUES (:id, now(), now(), '/test', true, :b, 'sam', 'completed', '',"
               " 'Two ideas so far.', :r)", id=f"turn-{uuid.uuid4().hex}", b=chain.owner, r=chain.short)
-    [notice] = _finish(chain, handoff, "COMPLETED", response="The list, with shops.")
-    assert _facts(notice)["answer"] == f"Two ideas so far.\n\n{ANSWER}"
-    assert _facts(notice)["response"] == "The list, with shops."
+    [notice] = _finish(chain, handoff, "COMPLETED", **notes)
+    facts = _facts(notice)
+    assert facts["answer"] == answer
+    assert notes.items() <= facts.items()
+
+
+def test_a_long_answer_keeps_its_end(chain):
+    from llm_bawt.task_chain.review_notice import ANSWER_CHARS
+
+    handoff = _handed_over(chain)
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text) VALUES (:id, now(), now(), '/test', true, :b, 'sam', 'completed', '', :r)",
+              id=f"turn-{handoff.id}", b=chain.owner, r="x" * ANSWER_CHARS + ANSWER)
+    [notice] = _finish(chain, handoff)
+    facts = _facts(notice)
+    assert len(facts["answer"]) == ANSWER_CHARS and facts["answer"].endswith(ANSWER) and facts["cut_short"] is True
 
 
 @pytest.mark.parametrize("progress, reply, answer", [
@@ -995,3 +1013,80 @@ def test_a_card_handed_over_for_someone_who_did_not_ask_is_not_reported(chain):
 def test_a_protected_bot_on_either_side_stays_out_of_it(chain, side):
     chain.protected.add(getattr(chain, side))
     assert _finish(chain, _handed_over(chain), "COMPLETED") == []
+
+
+# -- the steps live in a skill; a notice carries them only for a bot that lacks them (TASK-4936) --
+
+SECTION = "## Card checks\n\n**Card to check**: call `<mcp>tasks_update`."
+
+
+@pytest.fixture
+def skill(tmp_path, monkeypatch):
+    """The installed agent-system skill, with another section after the steps."""
+    from agent_bridge.skill_sources import AmbientSource
+    from llm_bawt.task_chain import steps
+
+    file = tmp_path / "agent-system" / "SKILL.md"
+    file.parent.mkdir()
+    file.write_text(f"---\nname: agent-system\ndescription: Cards.\n---\n# Tasks\n\n{SECTION}\n\n## Other\n\nMore.\n")
+    monkeypatch.setattr(steps, "AmbientSource", lambda: AmbientSource((tmp_path,)))
+    return file
+
+
+def _conversation(chain, bot, prompt, *, user="sam", backend="claude-code"):
+    """``bot``'s active conversation with ``user``, pinned to ``prompt``."""
+    from llm_bawt.service.system_prompt_pin import PIN_KEY, prompt_sha256
+
+    turn, pin = f"turn-{uuid.uuid4().hex}", {"sha256": prompt_sha256(prompt)}
+    chain.sql("INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id, status, user_prompt,"
+              " response_text, request_json) VALUES (:id, now(), now(), '/test', true, :b, :u, 'completed', '', '', :j)",
+              id=turn, b=bot, u=user, j=json.dumps({PIN_KEY: {**pin, "text": prompt}}))
+    chain.sql("INSERT INTO sessions (id, bot_id, user_id, status, started_at, session_metadata)"
+              " VALUES (:id, :b, :u, 'active', now(), CAST(:m AS jsonb))",
+              id=uuid.uuid4().hex, b=bot, u=user, m=json.dumps({PIN_KEY: {**pin, "turn_id": turn}}))
+    _profile(chain, bot, backend)
+
+
+def _profile(chain, bot, backend):
+    from llm_bawt.runtime_settings import BotProfile
+
+    with Session(chain.engine) as session:
+        session.add(BotProfile(slug=bot, name=bot, description="", system_prompt="",
+                                        bot_type="agent", harness=backend))  # a trigger sets agent_backend from it
+        session.commit()
+
+
+@pytest.mark.parametrize("prompt, user, backend, carried", [
+    (f"You are a bot.\n\n{SECTION}\n\nMore.", "sam", "claude-code", False),
+    ("You are a bot with that skill turned off.", "sam", "claude-code", True),
+    (f"{SECTION[:-1]}, as it read before.", "sam", "claude-code", True),
+    (SECTION, "sam", "codex", True),  # its first compaction drops the skill
+    (SECTION, "alex", "claude-code", True),  # the notice runs in sam's conversation, not this one
+])
+def test_a_notice_carries_the_steps_only_for_a_bot_that_lacks_them(chain, skill, prompt, user, backend, carried):
+    _conversation(chain, chain.lead, prompt, user=user, backend=backend)
+    [notice] = _finish(chain, _handed_over(chain))
+    assert notice["message"].startswith("[Card to check: ")
+    assert ("**Card to check**: call `tasks_update`." in notice["message"]) is carried
+    assert "## Other" not in notice["message"]
+    assert _facts(notice)["answer"] == ANSWER
+
+
+def test_a_bot_with_no_conversation_yet_gets_the_steps(chain, skill):
+    [notice] = _finish(chain, _handed_over(chain))
+    assert "**Card to check**" in notice["message"]
+
+
+def test_a_chain_check_names_the_skill_and_carries_the_steps_when_needed(chain, skill, monkeypatch):
+    monkeypatch.setattr("llm_bawt.task_chain.steps.resolve_delivery_user", lambda *a, **k: "sam")
+    chain.card()
+    chain.turn_end()
+    chain.checker.run_pass()
+    [without] = chain.notices(chain.owner)
+    assert "Steps: agent-system skill, Card checks.]" in without["message"] and SECTION[:15] in without["message"]
+
+
+def test_an_installed_skill_without_the_section_still_sends_the_line(chain, skill):
+    skill.write_text("---\nname: agent-system\ndescription: Cards.\n---\n# Tasks\n")
+    [notice] = _finish(chain, _handed_over(chain))
+    assert notice["message"].splitlines()[0].endswith("Card checks.]") and len(notice["message"].splitlines()) == 2

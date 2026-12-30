@@ -1,5 +1,1 @@
-[Chain check: your turn ended and nothing will move this card (below) on its own. Do one of these now:
-- Take the next step in this turn.
-- Give it a next event: message the bot who acts next (with task_id), schedule a wake-up tagged with the card, or start the job whose receipt wakes you.
-- Set the status that says who acts: REVIEW when your part is done, WAITING with waiting_on and a reason naming who acts, NEEDS_USER with check_links for a step only the user can take, BLOCKED, QUEUED if parked, or COMPLETED.
-If it is still stuck when your next turn ends, a coordinator is told.]
+[Chain check: your turn ended and nothing will move this card on its own. Take its next step now, give it a next event, or set the status that says who acts. If it is still stuck when your next turn ends, a coordinator is told. Steps: agent-system skill, Card checks.]
