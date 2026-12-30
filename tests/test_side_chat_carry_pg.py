@@ -78,9 +78,9 @@ class Chat:
         self.finish(turn_id, status, reply)
         return sent[-1].content
 
-    def fresh_start(self, seeded=()):
-        start = side_chat_carry.FreshMain(self.service, self.llm, self.rig.bot, {})
-        return lambda: start.settle([{"source_id": i} for i in seeded])
+    def fresh_start(self, *seeded, clean=False):
+        side_chat_carry.started_fresh(self.service, self.llm, self.rig.bot, {},
+                                      None if clean else [{"source_id": i} for i in seeded])
 
 
 @pytest.fixture
@@ -135,32 +135,50 @@ def test_only_the_active_main_conversation_gets_it(chat):
 
 def test_a_main_that_started_fresh_midway_gets_only_the_rest(chat):
     chat.say("user", "early question")
-    settle = chat.fresh_start()
-    between = chat.say("assistant", "saved while the seed was read")
-    settle_with_it = chat.fresh_start([between])
-    settle()
-    settle_with_it()
+    # The seed keeps the newest messages, so what it cut before this one is as gone as old main talk.
+    seeded = chat.say("assistant", "early answer")
     chat.say("assistant", "late answer")
+    chat.fresh_start(seeded)
     chat.end()
     sent = chat.main()
     assert "late answer" in sent
-    assert "early question" not in sent and "saved while" not in sent
+    assert "early" not in sent
     assert "late answer" not in chat.main()
 
 
-def test_a_message_the_seed_missed_is_still_owed(chat):
-    chat.say("user", "early question")
-    settle = chat.fresh_start()
-    chat.say("assistant", "answer the seed missed")
-    settle()
-    chat.end()
-    assert "answer the seed missed" in chat.main()
+@pytest.mark.parametrize("ended", [False, True])
+def test_a_side_chat_the_seed_had_no_room_for_is_still_owed(chat, ended):
+    chat.say("user", "side words")
+    if ended:
+        chat.end()
+    chat.fresh_start(str(uuid.uuid4()))  # only a long main message fit
+    if not ended:
+        chat.end()
+    assert "side words" in chat.main()
+    assert chat.main() == "and now?"
 
 
-def test_a_fresh_start_after_the_end_owes_nothing(chat):
+def test_a_block_main_already_had_is_not_repeated_by_a_later_fresh_start(chat):
     chat.say("user", "side words")
     chat.end()
-    chat.fresh_start()()
+    assert "side words" in chat.main()
+    chat.fresh_start()
+    assert chat.main() == "and now?"
+
+
+@pytest.mark.parametrize("role", ["assistant", "summary"])
+def test_a_fresh_start_that_carries_the_side_chat_owes_nothing(chat, role):
+    chat.say("user", "side words")
+    seeded = chat.say(role, "all of it")
+    chat.end()
+    chat.fresh_start(seeded)
+    assert chat.main() == "and now?"
+
+
+def test_a_clean_start_leaves_the_side_chat_behind(chat):
+    chat.say("user", "side words")
+    chat.end()
+    chat.fresh_start(clean=True)
     assert chat.main() == "and now?"
 
 

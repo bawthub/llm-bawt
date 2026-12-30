@@ -3,8 +3,8 @@
 Main keeps its own provider transcript, so it never sees the side chat's
 messages. The first main turn after the side chat ends gets them on its user
 message: outbound only, so the visible chat and the cached prefix stay as they
-are. A main conversation that starts fresh meanwhile already carries the side
-chat so far in its seed; it is then owed only what came later.
+are. A main conversation that starts fresh meanwhile usually carries the side
+chat so far in its seed; it is then owed only what the seed didn't have.
 
 What main has is kept on the side session's metadata, as the ``created_at`` of
 the newest message it was given. A turn that failed before the bot took its
@@ -202,51 +202,38 @@ def apply_ended_sides(ctx: Any, llm_bawt: Any, messages: list) -> list:
         return messages
 
 
-class FreshMain:
-    """A main conversation starting fresh: the side chats' messages so far count as given.
+def started_fresh(service: Any, llm_bawt: Any, bot_id: str, binding: dict | None, seed: list[dict] | None) -> None:
+    """Record what a main conversation starting fresh has of the side chats.
 
-    Created before the seed is read and settled with the finished seed, so a
-    message saved in between is counted only when the seed has it.
+    That is what ``seed`` carries, as messages or in a summary; a side chat it had
+    no room for stays owed. None is a start that leaves history behind on purpose:
+    everything said so far counts as given.
     """
-
-    def __init__(self, service: Any, llm_bawt: Any, bot_id: str, binding: dict | None):
-        user_id = getattr(llm_bawt, "user_id", None)
-        self.engine = None if (binding or {}).get("lane") else getattr(
-            getattr(service, "_turn_log_store", None), "engine", None)
-        self.bot_id, self.partition = bot_id, sanitize_table_name(bot_id)
-        self.sides: dict[str, str | None] = {}
-        if self.engine is None or not user_id:
-            return
-        try:
-            with self.engine.connect() as conn:
-                for side in _sides(conn, bot_id, user_id):
-                    if side["meta"].get(SIDE_OWED) or not side["meta"].get(SIDE_ENDED_AT):
-                        self.sides[str(side["id"])] = self._newest(conn, str(side["id"]))
-        except Exception:
-            log.warning("side chats unreadable before a fresh start of %s", bot_id, exc_info=True)
-
-    def _newest(self, conn, session_id: str, ids: list[str] | None = None) -> str | None:
-        found = conn.execute(text(f"""
-            SELECT max(created_at) FROM messages
-            WHERE bot_id=:bot AND session_id=:sid AND role IN ('user', 'assistant')
-              {'AND id = ANY(:ids)' if ids is not None else ''}
-        """), {"bot": self.partition, "sid": session_id,
-               **({} if ids is None else {"ids": ids})}).scalar_one_or_none()
-        return found.isoformat() if found else None
-
-    def settle(self, seed: list[dict]) -> None:
-        if not self.sides:
-            return
-        try:
-            seeded = [str(message["source_id"]) for message in seed if message.get("source_id")]
-            with self.engine.begin() as conn:
-                for session_id, before in self.sides.items():
-                    through = max(filter(None, (before, self._newest(conn, session_id, seeded))), default=None)
-                    meta = metadata_of(conn.execute(
-                        text("SELECT session_metadata FROM sessions WHERE id=:id FOR UPDATE"),
-                        {"id": session_id}).scalar_one_or_none())
-                    if through:
-                        _merge(conn, session_id, {
-                            SIDE_TOLD: max(through, meta.get(SIDE_TOLD) or ""), SIDE_TELLING: None})
-        except Exception:
-            log.warning("side chats not settled for a fresh start of %s", self.bot_id, exc_info=True)
+    user_id = getattr(llm_bawt, "user_id", None)
+    engine = None if (binding or {}).get("lane") else getattr(
+        getattr(service, "_turn_log_store", None), "engine", None)
+    if engine is None or not user_id:
+        return
+    params = {"bot": sanitize_table_name(bot_id)}
+    if seed is not None:
+        params["ids"] = [str(message["source_id"]) for message in seed if message.get("source_id")]
+    try:
+        with engine.begin() as conn:
+            for side in _sides(conn, bot_id, user_id):
+                if side["meta"].get(SIDE_ENDED_AT) and not side["meta"].get(SIDE_OWED):
+                    continue
+                session_id = str(side["id"])
+                through = conn.execute(text(f"""
+                    SELECT max(created_at) FROM messages
+                    WHERE bot_id=:bot AND session_id=:sid AND role IN ('user', 'assistant', 'summary')
+                      {'AND id = ANY(:ids)' if seed is not None else ''}
+                """), {**params, "sid": session_id}).scalar_one_or_none()
+                if through is None:
+                    continue
+                meta = metadata_of(conn.execute(
+                    text("SELECT session_metadata FROM sessions WHERE id=:id FOR UPDATE"),
+                    {"id": session_id}).scalar_one_or_none())
+                _merge(conn, session_id, {
+                    SIDE_TOLD: max(through.isoformat(), meta.get(SIDE_TOLD) or ""), SIDE_TELLING: None})
+    except Exception:
+        log.warning("side chats not settled for a fresh start of %s", bot_id, exc_info=True)
