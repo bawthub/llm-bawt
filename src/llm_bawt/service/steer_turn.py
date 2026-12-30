@@ -7,8 +7,10 @@ import json
 import time
 from copy import copy
 from typing import TYPE_CHECKING, Any, Literal
+from weakref import WeakValueDictionary
 
 from agent_bridge.steer_contract import (
+    JOIN_NONE,
     MAX_STEER_IMAGES,
     STEER_CAPABILITY_REFUSALS,
     STEER_IMAGES_UNSUPPORTED,
@@ -90,6 +92,9 @@ class ChatSteerRequest(BaseModel):
         description="TASK-774: uploaded media asset IDs (images) that ride this steer",
     )
 
+    join: str | None = Field(None, description="TASK-4901: the user's waiting message this one is shown as part of, "
+                             "or 'any'. It is added to that one if it still waits; otherwise it is its own message.")
+
     @model_validator(mode="after")
     def _text_or_images(self) -> "ChatSteerRequest":
         if not self.message.strip() and not self.attachment_ids:
@@ -122,6 +127,8 @@ class ChatSteerResponse(BaseModel):
     turn_id: str
     message_id: str
     persisted: bool = False
+    # TASK-4901: the waiting message this one was added to; null when it has its own row.
+    joined_to: str | None = None
     can_escalate: bool = False
     can_cancel: bool = False
     queued: bool = False
@@ -198,7 +205,21 @@ def _steer_framing(
     return {"framed_message": render_now(item, bot_id=bot_id)}
 
 
-async def steer_active_turn(
+# TASK-4901: one composer message at a time per turn. The bridge says which
+# waiting message a new one joined; its text must be saved after that one's.
+_COMPOSER_LOCKS: "WeakValueDictionary[str, asyncio.Lock]" = WeakValueDictionary()
+
+
+async def steer_active_turn(service, request: ChatSteerRequest, **options: Any) -> ChatSteerResponse:
+    """:func:`_steer_active_turn`, one composer message at a time per turn."""
+    if options.get("steer_request_id") is not None:
+        return await _steer_active_turn(service, request, **options)
+    lock = _COMPOSER_LOCKS.setdefault(request.turn_id, asyncio.Lock())
+    async with lock:
+        return await _steer_active_turn(service, request, **options)
+
+
+async def _steer_active_turn(
     service,
     request: ChatSteerRequest,
     *,
@@ -358,6 +379,11 @@ async def steer_active_turn(
     # Stop sweeps it before the history write below commits.
     readmit = ({"content": message, "session_id": session_id, "attachment_ids": asset_ids}
                if origin == "user" and request.priority == "next" else None)
+    from ..sessions.persistence import persistence_for_session
+
+    # TASK-4901: a private message has no saved row to add another to.
+    join = bool(readmit) and steer_request_id is None and not message.startswith("/") and not (
+        await asyncio.to_thread(persistence_for_session, session_id)).private
     try:
         for attempt in range(attempts):
             await asyncio.to_thread(
@@ -391,6 +417,7 @@ async def steer_active_turn(
                 origin=origin,
                 **({"attachments": images} if images else {}),
                 **({"readmit": readmit} if readmit else {}),
+                **({"join": request.join or JOIN_NONE} if join else {}),
                 **({"user_authored": True} if user_authored else {}),
                 **outbound_framing,
             )
@@ -411,15 +438,23 @@ async def steer_active_turn(
         # Composer steers and the user's own durable deliveries alike.
         await _dismiss_live_question_for_message(service, turn.id, bot_id, user_id)
 
-    from .steer_persistence import SteerDestination, persist_accepted_input
+    from .steer_persistence import SteerDestination, add_to_waiting_input, persist_accepted_input
 
     # Keep the pre-dispatch validated destination; never resolve it after RPC.
-    persisted = await persist_accepted_input(
+    destination = SteerDestination(
+        bot_id=bot_id, user_id=user_id, turn_id=turn.id,
+        source_message_id=turn.trigger_message_id, session_id=session_id,
+    )
+    joined_to, repeat = result.get("joined_to"), bool(result.get("duplicate"))
+    # A repeat of a message others have joined must not save over their text.
+    saved_in_row = join and (joined_to or repeat) and await add_to_waiting_input(
+        service, destination=destination, head_id=joined_to or request.message_id, message=message,
+        attachment_refs=attachment_refs, subscriber=subscriber, repeat=repeat,
+        joined_id=request.message_id if joined_to else None,
+    )
+    persisted = saved_in_row or await persist_accepted_input(
         service,
-        destination=SteerDestination(
-            bot_id=bot_id, user_id=user_id, turn_id=turn.id,
-            source_message_id=turn.trigger_message_id, session_id=session_id,
-        ),
+        destination=destination,
         message_id=request.message_id, message=message, author=author,
         subscriber=subscriber, persist_anchor=_persist_interrupt_anchor,
         content_offset=request.content_offset, attachment_refs=attachment_refs,
@@ -431,6 +466,7 @@ async def steer_active_turn(
         turn_id=turn.id,
         message_id=request.message_id,
         persisted=persisted,
+        joined_to=joined_to if saved_in_row else None,
         session_id=session_id,
         can_escalate=bool(result.get("can_escalate")) and request.priority == "next" and ESCALATE in caps,
         can_cancel=bool(result.get("can_cancel")) and request.priority == "next" and CANCEL_QUEUED in caps,

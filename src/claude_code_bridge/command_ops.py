@@ -12,6 +12,7 @@ from agent_bridge.steer_contract import (
     FRAMED_MESSAGE_FIELD,
     INTERRUPT_FRAME_FIELD,
     INTERRUPT_ITEM_FIELD,
+    JOIN_FIELD,
     READMIT_FIELD,
     USER_AUTHORED_FIELD,
 )
@@ -91,6 +92,7 @@ class ClaudeCommandMixin(BridgeShell):
                 raise RuntimeError("active_run_mismatch")
 
             message_id = (fields.get("message_id") or "").strip()
+            admission: dict = {}
             if escalate or cancel:
                 action = "escalation" if escalate else "cancellation"
                 if message:
@@ -113,7 +115,7 @@ class ClaudeCommandMixin(BridgeShell):
                 # a lifecycle event names the delivery generation it settles.
                 images = parse_steer_attachments(fields.get(ATTACHMENTS_FIELD))
                 readmit = fields.get(READMIT_FIELD) or None
-                await active_run.steer(
+                admission = await active_run.steer(
                     message, priority=priority, message_id=message_id or None,
                     origin=(fields.get("origin") or "system").strip().lower(),
                     framed_message=fields.get(FRAMED_MESSAGE_FIELD) or None,
@@ -122,7 +124,8 @@ class ClaudeCommandMixin(BridgeShell):
                     **({"images": images} if images else {}),
                     **({"readmit": readmit} if readmit else {}),
                     **({"user_authored": True} if fields.get(USER_AUTHORED_FIELD) == "1" else {}),
-                )
+                    **({"join": fields[JOIN_FIELD]} if fields.get(JOIN_FIELD) else {}),
+                ) or {}
                 detail = "steered"
             # A steer adds a separate user message to this run; it does not
             # change the originating turn's trigger. All run events (including
@@ -146,6 +149,7 @@ class ClaudeCommandMixin(BridgeShell):
                             and "interrupt_cancel_queued_v1" in getattr(active_run, "_cli_capabilities", set())
                         ),
                         "can_cancel": not escalate and not cancel and hasattr(active_run, "cancel_queued"),
+                        **admission,
                     },
                 )
         except Exception as exc:

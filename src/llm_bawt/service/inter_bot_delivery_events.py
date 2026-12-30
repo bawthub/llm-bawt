@@ -50,6 +50,14 @@ async def lifecycle_event(engine, record: DeliveryRecord, *, default_user: str |
     # The words go only to the user whose conversation the message is in.
     if held and held["user_id"] == event["user_id"]:
         event["held_message"] = held
+    if event.get("ordinary_chat") and record.status == QUEUED and record.metadata.get("joined_message_ids"):
+        # TASK-4901: the waiting message grew, so every window needs its new words.
+        from .shown_attachments import shown_attachments
+
+        view = record.to_api()
+        [attachments] = await asyncio.to_thread(shown_attachments, view["user_attachments"])
+        event["joined"] = {"message_ids": record.metadata["joined_message_ids"],
+                           "text": view["user_text"], "attachments": attachments}
     if record.status == FAILED:
         try:
             event["failed_after_start"] = await asyncio.to_thread(_target_got_message, engine, record)

@@ -26,6 +26,7 @@ from agent_bridge.events import AgentEventKind
 from agent_bridge.steer_contract import (
     ATTACHMENTS_FIELD,
     FRAMED_MESSAGE_FIELD,
+    JOIN_FIELD,
     LIFECYCLE_UNCERTAIN,
     STEER_PRIORITY_UNSUPPORTED,
     STEER_UNFRAMED,
@@ -307,6 +308,7 @@ class CodexAppServerMixin:
                 "origin": pending.origin if pending else None,
                 "steer_rpc_id": pending.steer_rpc_id if pending else None,
                 "run_request_id": run.request_id,
+                **({"joined_to": pending.joined_to} if pending and pending.joined_to else {}),
             },
         )
         return seq
@@ -342,15 +344,19 @@ class CodexAppServerMixin:
             # An unconfirmed steer is still ``ok``: it may be in the turn, so
             # the caller must not send it again. Its lifecycle settles it.
             images = parse_steer_attachments(fields.get(ATTACHMENTS_FIELD))
+            message_id = (fields.get("message_id") or "").strip()
             detail = await run.steer(
-                text, message_id=(fields.get("message_id") or "").strip() or None,
+                text, message_id=message_id or None,
                 origin=origin, steer_rpc_id=rpc_id or None,
+                **({"join": fields[JOIN_FIELD]} if origin == "user" and fields.get(JOIN_FIELD) else {}),
                 **({"images": images} if images else {}),
             )
             logger.info("chat.steer %s: session=%s active_request=%s chars=%d",
                         detail, session_key, active_request_id or "?", len(text))
+            pending = run.pending_steers.get(message_id)
             if rpc_id:
                 self._publisher.publish_rpc_result(rpc_id, {
+                    **({"joined_to": pending.joined_to} if pending and pending.joined_to else {}),
                     "ok": True, "detail": detail, "active_request_id": active_request_id or None,
                     "can_escalate": False, "can_cancel": False,
                 })

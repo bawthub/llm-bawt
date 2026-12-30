@@ -28,6 +28,7 @@ from .steer_contract import (
     FRAMED_MESSAGE_FIELD,
     INTERRUPT_FRAME_FIELD,
     INTERRUPT_ITEM_FIELD,
+    JOIN_FIELD,
     READMIT_FIELD,
     USER_AUTHORED_FIELD,
 )
@@ -172,6 +173,7 @@ class RedisSubscriber(CommandPublisherMixin):
         interrupt_frame: str | None = None,
         attachments: list[dict] | None = None,
         readmit: dict | None = None,
+        join: str = "",
         user_authored: bool = False,
     ) -> dict:
         """Steer, escalate, or cancel an active run message and await its RPC result.
@@ -217,6 +219,8 @@ class RedisSubscriber(CommandPublisherMixin):
             fields[READMIT_FIELD] = json.dumps(readmit, ensure_ascii=False)
         if user_authored:
             fields[USER_AUTHORED_FIELD] = "1"
+        if join:
+            fields[JOIN_FIELD] = join
 
         dedupe_key = f"agent:steer:request:{request_id}"
         flat_fields: list[str] = []

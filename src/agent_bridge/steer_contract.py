@@ -48,6 +48,16 @@ READMIT_FIELD = "readmit"
 # the user wrote, e.g. speech on a call. The delivery row still settles it, but
 # the user may interrupt for it or cancel it like a message they typed.
 USER_AUTHORED_FIELD = "user_authored"
+# TASK-4901: on a user's ``next`` steer that may share a message with their next
+# one. The value names their waiting message it was drawn as part of, or is
+# JOIN_ANY (whichever waits) or JOIN_NONE (drawn by itself; a later one may still
+# join it). The reply's ``joined_to`` names the message it joined (null when that
+# one isn't the newest waiting) and ``duplicate`` marks a repeat of an
+# id the run already has. A joined message's lifecycle events carry
+# ``joined_to`` too; the message it joined speaks for both.
+JOIN_FIELD = "join"
+JOIN_ANY = "any"
+JOIN_NONE = "none"
 
 # Bounds on steer images; the app refuses beyond them before any RPC.
 MAX_STEER_IMAGES = 8

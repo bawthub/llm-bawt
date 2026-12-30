@@ -123,6 +123,34 @@ class PostgreSQLMessageMixin:
                 result[row["id"]] = row.get("reasoning")
         return result
 
+    def add_to_message(self, message_id: str, text_added: str, attachments: list[dict] | None,
+                       *, repeat: bool = False) -> bool:
+        """Add a paragraph and its attachments to a saved user message (TASK-4901).
+
+        ``repeat`` is a retry of the same addition: one already saved is left
+        as it is. False when there is no such message.
+        """
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                text(f"SELECT content, attachments FROM {self._messages_table_name} "
+                     "WHERE id=:id AND role='user' FOR UPDATE"), {"id": message_id},
+            ).mappings().first()
+            if row is None:
+                return False
+            content = row["content"] or ""
+            kept = row["attachments"] if isinstance(row["attachments"], list) else []
+            have = {ref.get("asset_id") for ref in kept if isinstance(ref, dict)}
+            new = [ref for ref in attachments or [] if ref.get("asset_id") not in have]
+            if repeat and f"\n\n{text_added}" in f"\n\n{content}":
+                text_added = ""
+            conn.execute(
+                text(f"UPDATE {self._messages_table_name} SET content=:content, "
+                     "attachments=CAST(:attachments AS jsonb) WHERE id=:id"),
+                {"id": message_id, "content": "\n\n".join(part for part in (content, text_added) if part),
+                 "attachments": json.dumps([*kept, *new]) if kept or new else None},
+            )
+        return True
+
     def set_interrupt_anchor(
         self,
         message_id: str,

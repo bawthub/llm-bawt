@@ -97,3 +97,16 @@ def test_the_list_adds_it_only_when_asked(route_client, monkeypatch, named_autho
     row = client.get("/v1/inter-bot-deliveries", params={**query, "include_held": "true"}).json()["deliveries"][0]
     assert row["held_message"]["text"] == PAYLOAD["messages"][0]["content"]
     assert store.calls[-1]["exclude_prompt_origin"] is False
+
+
+@pytest.mark.parametrize("overrides, key", [
+    ({"task_id": None}, ":"),
+    ({"task_id": "task-1"}, "task-1:"),
+    ({"task_id": None, "payload_json": {**PAYLOAD, "session_id": "s9"}}, ":s9"),
+    ({"payload_json": {**PAYLOAD, "reply_mode": "waited"}}, None),
+    ({"session_policy": "fresh"}, None),
+    ({"next_retry_at": "2030-01-01T00:00:00+00:00"}, None),
+])
+def test_only_messages_the_bot_reads_together_share_a_bubble(overrides, key):
+    """TASK-4901."""
+    assert held_message(_waiting(**overrides), default_user="operator")["join_key"] == key
