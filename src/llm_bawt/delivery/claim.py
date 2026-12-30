@@ -185,7 +185,7 @@ class _Claim:
 
     def first_row(self) -> tuple[Mapping[str, Any] | None, str | None]:
         """The row to consider, and the hold it may pass."""
-        from .preclaim import load_claim_head, load_user_bypass
+        from .preclaim import load_claim_head, load_sent_into_turn, load_user_bypass
         from .turn_gates import live_gate_for_owner
         from .user_stop_hold import hold_owner
 
@@ -197,6 +197,8 @@ class _Claim:
                 return head, hold_owner(target)
         # TASK-1749: the user's Send now row passes the gates it names.
         head = load_user_bypass(conn, target, config, send_now=True)
+        if head is None:
+            head = load_sent_into_turn(conn, target, config)  # TASK-4824
         return (load_claim_head(conn, target, config) if head is None else head), None
 
     def may_run(self, head, exempt_owner: str | None, forced: frozenset) -> bool:

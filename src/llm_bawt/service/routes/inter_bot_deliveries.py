@@ -28,7 +28,7 @@ from ..dependencies import get_service
 from .bot_visibility import current_view
 from ..delivery_reply import DeliveryReplyMismatch, resolve_delivery_reply
 from ..delivery_wait_reason import annotate_rows
-from ..held_messages import held_messages
+from ..held_messages import held_messages, is_held_message
 from ..inter_bot_reply_view import ReplyViewMismatch, inter_bot_reply_view
 from ...statuses import DELIVERY_PENDING
 
@@ -273,10 +273,11 @@ class SendNowRequest(BaseModel):
 
 @router.post("/v1/inter-bot-deliveries/{delivery_id}/send-now", tags=["Inter-Bot Deliveries"])
 async def send_now_delivery(delivery_id: str, body: SendNowRequest):
-    """Force the user's own system-held chat message past the hold (TASK-1749).
+    """Send a message waiting in ``user_id``'s chat without waiting its turn.
 
-    Only a QUEUED ordinary-chat row ``user_id`` authored, held by a live gate.
-    A busy bot takes it as a ``now`` steer; an idle bot starts a turn the gate
+    Any of them may join the reply running now (TASK-3718, TASK-4824). Only a
+    QUEUED ordinary-chat row ``user_id`` authored also passes a live gate
+    (TASK-1749): a busy bot takes it as a ``now`` steer; an idle bot starts a turn the gate
     rosters, so a pending restart waits for it.
     """
 
@@ -285,9 +286,9 @@ async def send_now_delivery(delivery_id: str, body: SendNowRequest):
     dispatcher = _dispatcher()
     if (held := await asyncio.to_thread(dispatcher.store.get, delivery_id)) is not None:
         await asyncio.to_thread(_refuse_hidden, held)
-    # TASK-3718: the user's button also adds a turn-end wait to the running turn.
     result = await asyncio.to_thread(stamp_send_now, dispatcher.store.engine, delivery_id, body.user_id,
-                                     steer_turn_end_wait=True)
+                                     steer_turn_end_wait=True,
+                                     default_user=await asyncio.to_thread(default_user_id))
     dispatcher.wake(result["bot_id"])
     return result
 
@@ -298,7 +299,11 @@ async def cancel_delivery(delivery_id: str, user_id: OwnerUser = None):
     before = await asyncio.to_thread(dispatcher.store.get, delivery_id, user_id=user_id)
     # Prompt receipts belong exclusively to the owner-scoped scheduling API.
     # MCP inter-bot tools call this route too; never pass them to store.cancel.
-    if before is None or "prompt_schedule" in (before.metadata or {}):
+    # The one exception is a run the signed-in owner sees waiting in the chat
+    # (TASK-4824): the scheduler records it as cancelled from the row.
+    if before is None or ("prompt_schedule" in (before.metadata or {}) and not (
+            user_id and is_held_message(before)
+            and before.metadata["prompt_schedule"].get("owner_user_id") == user_id)):
         raise HTTPException(status_code=404, detail="Delivery not found")
     await asyncio.to_thread(_refuse_hidden, before)
     record = await asyncio.to_thread(dispatcher.store.cancel, delivery_id)
