@@ -375,12 +375,19 @@ class Narrator:
             elif self._over or _ASKS.search(reply):
                 say += ", and what it asks them or tells them to do must be in it"
         else:
-            parts.append("<steps>\n" + "\n".join(lines((self._steps[i] for i in steps), now)) + "\n</steps>")
+            told = "\n".join(lines((self._steps[i] for i in steps), now))
+            if self.listener:  # a title it would repeat word for word
+                told = re.sub(rf"\b{re.escape(self.listener)}\b", "the listener", told)
+            parts.append(f"<steps>\n{told}\n</steps>")
             say = f"SAY: {kind}, {_length(PROGRESS_WORDS)}"
         say += (f". {self.bot} is \"{self.pronoun}\" now, not \"{self.bot}\"" if self.named else
                 f". \"{self.bot}\" once, then \"{self.pronoun}\"")
-        if self.listener and re.search(rf"\b{re.escape(self.listener)}\b", "\n".join(parts)):
-            say += f". {self.listener} is the listener: \"you\""
+        if kind == REPLY and self._said and not self.may_be_told:
+            say += f". They know what they said: begin with what {self.bot} answers, not with <said>"
+        if kind == REPLY and self._lines and not self._said:
+            say += f". You just said \"{self._lines[-1][1]}\": nothing of that again"
+        if self.listener and re.search(rf"\b(?:{re.escape(self.listener)}|the listener)\b", "\n".join(parts)):
+            say += f". {self.listener} is who you talk to: say \"you\" and \"your\", never \"{self.listener}\" or \"the listener\""
         if re.search(r"(?i)\bnarrat", "\n".join(parts)):  # it takes that for itself
             say += ". The narrator they mean is \"the narrator\", never \"I\", \"me\" or \"my\""
         parts.append(say + (". Don't start with " + ", ".join(openers) if openers else ""))

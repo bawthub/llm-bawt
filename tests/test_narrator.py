@@ -157,7 +157,7 @@ def test_the_name_comes_once_and_then_the_pronoun() -> None:
     n.feed(UserSaid("is it up?"), 0.0)
     n.feed(TextDelta("I told Ann it is up. "), 0.1)
     said = n.poll(0.2).messages[-1]["content"]
-    assert '"Sam" once, then "she"' in said and 'Ann is the listener: "you"' in said
+    assert '"Sam" once, then "she"' in said and 'Ann is who you talk to: say "you"' in said
     n.spoke("Sam says it's up.", 0.2)
     n.feed(TextDelta("I'll watch it."), 0.3)
     n.feed(TurnEnded(), 0.4)
@@ -290,3 +290,21 @@ def test_a_closing_line_too_long_is_cut_at_a_sentence_unless_there_is_a_question
     narrator.feed(TurnEnded(), 1.0)
     assert narrator.poll(1.0) is not None
     assert narrator.words(line) == (said or line)
+
+
+def test_the_listeners_name_stays_out_of_steps_and_the_last_line_is_not_told_again():
+    narrator = Narrator(bot="Sam", listener="Kim")
+    narrator.feed(UserSaid("You just read Sam's words out."), 0.0)
+    narrator.feed(TextDelta("I'm checking the log.\n\n"), 1.0)
+    first = narrator.poll(1.0).messages[-1]["content"]
+    assert "begin with what Sam answers" in first and "You just said" not in first
+    narrator.spoke("Sam is checking the log.", 1.0)
+    narrator.feed(StepStarted("s1", "tasks_create", {"title": "Kim's first report"}), 1.0)
+    steps = narrator.poll(8.0)
+    assert steps.kind == PROGRESS
+    told = steps.messages[-1]["content"]
+    assert "the listener's first report" in told and "Kim's" not in told and "say \"you\"" in told
+    narrator.drop()
+    narrator.feed(TextDelta("It was the model."), 9.0)
+    narrator.feed(TurnEnded(), 9.0)
+    assert 'You just said "Sam is checking the log."' in narrator.poll(9.0).messages[-1]["content"]
