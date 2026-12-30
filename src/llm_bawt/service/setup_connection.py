@@ -190,7 +190,7 @@ def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None 
 
     ``accept_slow``: the person was warned that this model is slow, very small or both, and wants it anyway.
     """
-    from .model_discovery import ModelDiscoveryError, empty_hint
+    from .model_discovery import ModelDiscoveryError
 
     connection = CONNECTIONS.get(provider_id)
     if connection is None:
@@ -219,7 +219,7 @@ def check(config: Any, provider_id: str, *, check_id: str, model_id: str | None 
             rows = {**rows, model_id: {"id": model_id}}
     elif model_id is None:
         if not picks:
-            return _failure("no_models", connection, empty_hint(connection.listing))
+            return _failure("no_models", connection)
         model_id = picks[0].model_id
         candidates = [pick.model_id for pick in picks] if local else []
     elif model_id not in rows:

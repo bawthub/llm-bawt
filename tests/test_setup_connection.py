@@ -207,8 +207,8 @@ def test_an_empty_connection_and_unknown_choices(env):
     with pytest.raises(sc.UnknownChoice):
         check("openrouter", model_id="not/listed")
     env.listed.clear()
-    result = check("ollama")
-    assert result["status"] == "no_models" and "No models are installed" in result["detail"]
+    # The page says what to do; the add-model dialog's hint names a box setup doesn't have.
+    assert check("ollama") == {"status": "no_models", "provider_id": "ollama", "detail": None}
     env.reply.assert_not_called()
 
 
