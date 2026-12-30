@@ -687,9 +687,10 @@ async def update_task(
                       task. Explicitly unassigning while entering REVIEW is
                       rejected.
         coordinator_bot_id: The coordinator that checks the card when it
-                      reaches REVIEW; "" clears it. Defaults to the
-                      coordinator who hands the card out, else one is picked
-                      at REVIEW.
+                      reaches REVIEW. Leave it out unless the user or the
+                      card names one: the app gives the card to the
+                      coordinator with the fewest open cards when a bot is
+                      assigned, and it stays. "" picks again.
         bot_id: YOUR bot ID (the actor) for activity attribution. Never pass
                 another bot's id.
         associate_current_turn: Also link this trusted current chat turn to the
