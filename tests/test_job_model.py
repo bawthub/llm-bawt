@@ -22,7 +22,7 @@ ROUTES = {  # key: vendor, protocol, base_url, auth, engine
     "anthropic-api": ("anthropic", "anthropic-messages", "https://api.anthropic.example", "api-key", None),
     "my-server": ("custom", "chat-completions", "https://8.8.8.8/v1", "none", None),
 }
-MODELS = {"flash@router": "flash", "qwen@ollama": "qwen:27b", "qwen@ollama-messages": "qwen:27b",
+MODELS = {"flash@router": "deepseek/deepseek-v4.1-flash", "qwen@ollama": "qwen:27b", "qwen@ollama-messages": "qwen:27b",
           "tiny@ollama": "tiny:4b", "big@ollama": "big:cloud", "opus@anthropic-oauth": "opus",
           "haiku@anthropic-api": "haiku", "own@my-server": "own"}
 LOCAL_BOT = SimpleNamespace(slug="sam", name="Sam", default_model="qwen@ollama-messages", harness="claude-proxy")
@@ -171,6 +171,17 @@ def test_a_model_chosen_while_bawthub_was_picking_wins(world, monkeypatch):
 def test_a_private_bot_stays_with_the_company_that_has_its_chats(world):
     world.bots, world.private = [CLOUD_BOT, CLAUDE_BOT], {"kit"}
     assert world.serve(world.picked(), "kit") == jm.JobModel("haiku@anthropic-api", guarded=True)
+
+
+def test_a_claude_plan_with_an_openrouter_key_picks_deepseek_but_not_for_a_private_bot(world):
+    world.bots, world.private = [CLAUDE_BOT], set()
+    world.refs = ["opus@anthropic-oauth", "flash@router"]
+    ref = md.find_background_model(world.config)
+    assert ref == "flash@router"
+    assert world.serve(world.picked(ref), "kit") == jm.JobModel("flash@router")
+    world.private = {"kit"}
+    assert world.serve(world.setting(), "kit") == jm.JobModel(None, guarded=True)
+    assert "nothing was sent to another company" in world.rows()["job_model:kit"]
 
 
 def test_a_private_bot_may_use_a_local_model_or_nothing(world):

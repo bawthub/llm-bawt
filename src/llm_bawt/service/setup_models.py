@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..media.models import spaced_gpt
-from .maintenance_default import _NOT_CHAT, _cheapest_ids, _version_key
+from .maintenance_default import DEEPSEEK_FLASH, _NOT_CHAT, _cheapest_ids, _version_key
 
 GB = 1024 ** 3
 #: Room a local model needs beside its weights, for the conversation itself.
@@ -57,7 +57,7 @@ CONNECTIONS: Mapping[str, Connection] = {c.provider_id: c for c in (
     Connection("codex", "openai-oauth", "openai", "codex", "chatgpt-plan", *_CHATGPT_PLAN),
     Connection("chatgpt-app", "openai-chatgpt-app", "openai", "chatgpt-app", "chatgpt-plan", *_CHATGPT_PLAN),
     Connection("openrouter", "openrouter-chat", "openrouter", "openrouter", "openrouter",
-               Family(r"deepseek/deepseek-v[\d.]+-flash", "Good at everyday work, and a cent or less per reply in our test."),
+               Family(DEEPSEEK_FLASH, "Good at everyday work, and a cent or less per reply in our test."),
                Family(r"anthropic/claude-sonnet-[\d.]+", _HARDER)),
     Connection("anthropic-api", "anthropic-api", "anthropic", "anthropic", "key",
                Family(r"claude-sonnet-[\d-]+", _EVERYDAY), Family(r"claude-opus-[\d-]+", _HARDER)),
