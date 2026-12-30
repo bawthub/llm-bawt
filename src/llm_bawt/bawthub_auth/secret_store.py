@@ -246,8 +246,7 @@ class BawtHubAuthSecretStore:
             rows = conn.execute(
                 select(*_INFO).where(_secrets.c.name.like(BOT_PREFIX + "%")).order_by(_secrets.c.name)
             ).all()
-        return [_info(row) for row in rows
-                if is_bot_secret(row.name) and not _SHARED_NAME.fullmatch(row.name[len(BOT_PREFIX):])]
+        return [_info(row) for row in rows if is_bot_secret(row.name) and not _is_shared_copy(row)]
 
     def delete(self, name: str) -> bool:
         """Delete a bot secret. True when one was deleted."""
@@ -272,6 +271,12 @@ class BawtHubAuthSecretStore:
             **note.values(),
         ).on_conflict_do_nothing(index_elements=[_secrets.c.name])
         return conn.execute(statement).rowcount == 1
+
+
+def _is_shared_copy(row) -> bool:
+    """``share`` always sets an expiry and never says who saved it; anything else is listed whatever its name."""
+    return (_SHARED_NAME.fullmatch(row.name[len(BOT_PREFIX):]) is not None
+            and row.expires_at is not None and row.added_by is None)
 
 
 def _info(row) -> BotSecretInfo:

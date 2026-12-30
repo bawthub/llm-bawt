@@ -26,7 +26,7 @@ from agent_bridge import bawt_secret, bridge_token
 from agent_bridge.approval import ApprovalPolicy
 from llm_bawt import task_turn_context
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
-from llm_bawt.bawthub_auth.secret_store import BawtHubAuthSecretStore, is_bot_secret, valid_secret_name
+from llm_bawt.bawthub_auth.secret_store import BawtHubAuthSecretStore, SecretNote, is_bot_secret, valid_secret_name
 from llm_bawt.mcp_server import secret_tools
 from llm_bawt.service import bridge_gate
 from llm_bawt.providers import crypto
@@ -255,6 +255,10 @@ def test_copies_made_to_show_are_not_listed(client, store, clock):
     shared = store.share("v", clock.now + timedelta(hours=1))
     store.put("bot/show-room", "v")
     assert [i.name for i in store.list_bot()] == ["show-room"]
+    # One a person saved is listed even when its name looks like a copy's.
+    store.put("bot/show-0123456789abcdef", "v")
+    store.put("bot/show-fedcba9876543210", "v", clock.now + timedelta(hours=1), SecretNote(added_by="alice"))
+    assert [i.name for i in store.list_bot()] == ["show-0123456789abcdef", "show-fedcba9876543210", "show-room"]
     assert store.info(f"bot/{shared}") is not None
 
 
