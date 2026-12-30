@@ -114,7 +114,9 @@ def _from_chat(rows: Iterable[Any], bot_id: str, titles: dict[str, str]) -> list
             found.append((m.start(), Item(titles.get(m[0], "the Playground item"), _around(content, *m.span()),
                                           _artifact_path(m[0]))))
         for m in _TASK.finditer(content):
-            found.append((m.start(), Item(m[0].upper(), _around(content, *m.span()), task=m[0].upper())))
+            # Told only the number, the model doesn't take it for "that task card".
+            about = _plain(f"a task card. {_around(content, *m.span())}", 200)
+            found.append((m.start(), Item(m[0].upper(), about, task=m[0].upper())))
         message = _field(row, "id") or _field(row, "db_id")
         for m in _CARD.finditer(content):
             found.append((m.start(), Item(_plain(m[1]), "a card drawn in this chat",
@@ -137,7 +139,8 @@ def listed(rows: list[Any], *, bot_id: str, artifacts: list[dict[str, Any]], pag
     for page in pages:
         # Bare, these mean the page of the bot they are talking to, as for ui_navigate.
         path = f"{page['path']}/{bot_id}" if page["path"] in ("/chat", "/avatar") else page["path"]
-        items.append(Item(_plain(page["label"]), _plain(f"a page of the app. {page.get('description') or ''}", 200), path))
+        label = _plain(page["label"])
+        items.append(Item(label, _plain(f"the {label} page of the app. {page.get('description') or ''}", 200), path))
     items += [Item(f"{_plain(name or slug)}'s chat", "the chat with that bot", f"/chat/{slug}")
               for slug, name in sorted(bots.items())]
     first: dict[tuple[str, str], Item] = {}

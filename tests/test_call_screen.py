@@ -38,6 +38,13 @@ def test_the_latest_thing_in_the_chat_is_first_and_each_place_is_there_once():
     ]
 
 
+def test_a_card_and_a_page_say_what_they_are():
+    """Without it the model left "open that task card" and "go to the bots page" to the bot."""
+    card, _, models = items([row("assistant", "The work is on TASK-12.")], pages=PAGES)
+    assert card.about == "a task card. The work is on TASK-12."
+    assert models.about == "the Models page of the app. Defaults"
+
+
 def test_a_link_out_of_the_app_is_never_listed():
     assert items([row("assistant", "[a](//evil.example) [b](/api/x) [c](https://evil.example/tasks) [d](/tasks/../api)")]) == []
 
