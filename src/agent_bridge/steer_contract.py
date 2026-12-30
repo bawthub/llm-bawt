@@ -44,6 +44,9 @@ ATTACHMENTS_FIELD = "attachments"
 # ``stop_sweep`` cancellation, so the app can queue the message as the next
 # turn without waiting for its own history write.
 READMIT_FIELD = "readmit"
+# TASK-4901: on a cancel's reply. The whole message taken back, in the same form,
+# or null when the run doesn't have it.
+TAKEN_BACK_FIELD = "taken_back"
 # TASK-3806: "1" on a ``bot``-origin steer (a durable delivery) whose message
 # the user wrote, e.g. speech on a call. The delivery row still settles it, but
 # the user may interrupt for it or cancel it like a message they typed.

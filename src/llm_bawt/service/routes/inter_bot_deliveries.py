@@ -103,7 +103,9 @@ def get_delivery(delivery_id: str, user_id: OwnerUser = None):
     record = _dispatcher().store.get(delivery_id, user_id=user_id)
     if record is None or "prompt_schedule" in (record.metadata or {}):
         raise HTTPException(status_code=404, detail="Delivery not found")
-    return record.to_api()
+    view = record.to_api()
+    _resolve_user_attachments([view])
+    return view
 
 
 @router.get("/v1/inter-bot-deliveries/{delivery_id}/reply", tags=["Inter-Bot Deliveries"])
@@ -306,4 +308,6 @@ async def cancel_delivery(delivery_id: str, user_id: OwnerUser = None, notify: b
     if record is None or record.status != "CANCELLED":
         raise HTTPException(status_code=409, detail=f"Delivery in state {before.status} cannot be cancelled")
     await dispatcher._emit(record)
-    return record.to_api()
+    view = record.to_api()
+    await asyncio.to_thread(_resolve_user_attachments, [view])
+    return view

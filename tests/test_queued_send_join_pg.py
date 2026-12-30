@@ -138,15 +138,37 @@ def test_a_saved_message_gains_a_paragraph_once(private_app_pg):
     head = str(uuid.uuid4())
     store.add_message(head, "user", "one", 1.0)
 
-    def add(text, ref=None, repeat=False):
-        assert store.add_to_message(head, text, [{"asset_id": ref}] if ref else None, repeat=repeat)
+    def add(joined_id, text, ref=None):
+        assert store.add_to_message(head, joined_id, text, [{"asset_id": ref}] if ref else None)
 
-    add("two", "ma_1")
-    add("two", "ma_1", repeat=True)
-    add("three", "ma_2")
+    assert not store.has_joined_messages(head)
+    add("m-2", "two", "ma_1")
+    add("m-2", "two", "ma_1")
+    add("m-3", "three", "ma_2")
+    add("m-4", "two")  # the same words again are another message
+    add("m-4", "two")
+    assert store.has_joined_messages(head)
     with store.engine.connect() as conn:
         row = conn.execute(sa_text("SELECT content, attachments FROM messages WHERE id=:id"),
                            {"id": head}).mappings().one()
-    assert row["content"] == "one\n\ntwo\n\nthree"
+    assert row["content"] == "one\n\ntwo\n\nthree\n\ntwo"
     assert [ref["asset_id"] for ref in row["attachments"]] == ["ma_1", "ma_2"]
-    assert store.add_to_message(str(uuid.uuid4()), "nobody", None) is False
+    assert store.add_to_message(str(uuid.uuid4()), "m-5", "nobody", None) is False
+
+
+def test_a_message_saved_by_itself_is_not_added_on_a_retry(private_app_pg):
+    store = PostgreSQLMemoryBackend(private_app_pg, bot_id=f"testjoin{uuid.uuid4().hex}")
+    head, second = str(uuid.uuid4()), str(uuid.uuid4())
+    store.add_message(head, "user", "one", 1.0)
+    store.add_message(second, "user", "two", 2.0)  # adding it failed, so it got its own row
+    assert store.add_to_message(head, second, "two", None) is False
+    with store.engine.connect() as conn:
+        assert conn.execute(sa_text("SELECT content FROM messages WHERE id=:id"), {"id": head}).scalar() == "one"
+
+
+def test_a_cancelled_message_is_handed_back_whole(chat):
+    first = chat.send("one", join=None, assets=["ma_1"])
+    chat.send("two", assets=["ma_2"])
+    back = chat.deliveries.cancel(first.delivery_id).to_api()
+    assert back["status"] == "CANCELLED" and back["user_text"] == "one\n\ntwo"
+    assert back["user_attachments"] == [{"asset_id": "ma_1"}, {"asset_id": "ma_2"}]

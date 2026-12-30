@@ -206,16 +206,20 @@ def _steer_framing(
 
 
 # TASK-4901: one composer message at a time per turn. The bridge says which
-# waiting message a new one joined; its text must be saved after that one's.
+# waiting message a new one joined; its text must be saved after that one's, and
+# before a cancel hands the whole message back.
 _COMPOSER_LOCKS: "WeakValueDictionary[str, asyncio.Lock]" = WeakValueDictionary()
+
+
+def composer_lock(turn_id: str) -> asyncio.Lock:
+    return _COMPOSER_LOCKS.setdefault(turn_id, asyncio.Lock())
 
 
 async def steer_active_turn(service, request: ChatSteerRequest, **options: Any) -> ChatSteerResponse:
     """:func:`_steer_active_turn`, one composer message at a time per turn."""
     if options.get("steer_request_id") is not None:
         return await _steer_active_turn(service, request, **options)
-    lock = _COMPOSER_LOCKS.setdefault(request.turn_id, asyncio.Lock())
-    async with lock:
+    async with composer_lock(request.turn_id):
         return await _steer_active_turn(service, request, **options)
 
 
@@ -448,9 +452,8 @@ async def _steer_active_turn(
     joined_to, repeat = result.get("joined_to"), bool(result.get("duplicate"))
     # A repeat of a message others have joined must not save over their text.
     saved_in_row = join and (joined_to or repeat) and await add_to_waiting_input(
-        service, destination=destination, head_id=joined_to or request.message_id, message=message,
-        attachment_refs=attachment_refs, subscriber=subscriber, repeat=repeat,
-        joined_id=request.message_id if joined_to else None,
+        service, destination=destination, message_id=request.message_id, joined_to=joined_to,
+        message=message, attachment_refs=attachment_refs, subscriber=subscriber,
     )
     persisted = saved_in_row or await persist_accepted_input(
         service,

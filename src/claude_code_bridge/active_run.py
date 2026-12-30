@@ -298,6 +298,8 @@ class ClaudeActiveRun:
     _frame_progress: asyncio.Event = field(default_factory=asyncio.Event)
     _escalations: dict[str, str] = field(default_factory=dict)
     _cancellations: dict[str, str] = field(default_factory=dict)
+    # TASK-4901: cancelled message id -> everything taken back with it, as a re-admission.
+    _taken_back: dict[str, str | None] = field(default_factory=dict)
     # Replayed commands awaiting the replacement's completion, in send order.
     _escalated_pending: dict[str, None] = field(default_factory=dict)
     _cli_capabilities: set[str] = field(default_factory=set)
@@ -516,7 +518,11 @@ class ClaudeActiveRun:
                 for uuid in reversed(self._followers(head)):
                     await self._cancel_one_locked(uuid)
                     withdrawn.append(self._held[uuid])
-                return await self._cancel_one_locked(head)
+                state = await self._cancel_one_locked(head)
+                if head not in self._taken_back:
+                    readmits = [command.readmit for command in (self._held[head], *reversed(withdrawn))]
+                    self._taken_back[head] = _join_readmits(readmits) if all(readmits) else None
+                return state
             except BaseException:
                 # The bot may have the rest, so it must get these too.
                 for lost in reversed(withdrawn):
@@ -526,6 +532,11 @@ class ClaudeActiveRun:
                         readmit=lost.readmit, joined_to=head,
                     )
                 raise
+
+    def taken_back(self, message_id: str) -> str | None:
+        """The whole message a cancel of ``message_id`` withdrew, as its re-admission."""
+        held = self._held.get(message_id)
+        return self._taken_back.get((held.joined_to if held else None) or message_id)
 
     async def _cancel_one_locked(self, message_id: str) -> str:
         """Withdraw one CLI command; the caller must hold ``_steer_lock``."""

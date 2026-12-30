@@ -80,13 +80,17 @@ async def test_cancel_withdraws_the_whole_joined_message(clicked):
     events: list[dict] = []
     client, run, task = await _rig(events)
     client._query.receipt = {"cancelled": True}
-    await _say(run, "one", CMD, JOIN_NONE)
+    await _say(run, "one", CMD, JOIN_NONE, assets=["a"])
     await _say(run, "two", CMD2)
+    await _say(run, "three", CMD3, assets=["b"])
     events.clear()
 
-    assert await run.cancel_queued(clicked) == "cancelled"
-    assert sorted(_states(events)) == [(CMD, "cancelled"), (CMD2, "cancelled")]
-    assert {e["message_id"]: e.get("joined_to") for e in events} == {CMD: None, CMD2: CMD}
+    for _ in range(2):  # a repeat is told the same
+        assert await run.cancel_queued(clicked if not events else CMD) == "cancelled"
+        assert json.loads(run.taken_back(clicked)) == {
+            "content": "one\n\ntwo\n\nthree", "session_id": "s", "attachment_ids": ["a", "b"]}
+    assert sorted(_states(events)) == [(CMD, "cancelled"), (CMD2, "cancelled"), (CMD3, "cancelled")]
+    assert {e["message_id"]: e.get("joined_to") for e in events} == {CMD: None, CMD2: CMD, CMD3: CMD}
     await _finish(client, task)
 
 
@@ -109,6 +113,7 @@ async def test_a_cancel_that_comes_too_late_still_gives_the_bot_every_paragraph(
     assert [frame["message"]["content"] for frame in again] == ["NEXT[two]", "NEXT[three]"]
     assert not {frame["uuid"] for frame in again} & {CMD, CMD2, CMD3}
     assert {run._held[frame["uuid"]].joined_to for frame in again} == {CMD}
+    assert run.taken_back(CMD) is None
     await _finish(client, task)
 
 

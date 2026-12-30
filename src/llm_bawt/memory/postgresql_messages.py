@@ -123,33 +123,43 @@ class PostgreSQLMessageMixin:
                 result[row["id"]] = row.get("reasoning")
         return result
 
-    def add_to_message(self, message_id: str, text_added: str, attachments: list[dict] | None,
-                       *, repeat: bool = False) -> bool:
-        """Add a paragraph and its attachments to a saved user message (TASK-4901).
+    def add_to_message(self, message_id: str, joined_id: str, text_added: str,
+                       attachments: list[dict] | None) -> bool:
+        """Add the message ``joined_id`` to a saved user message (TASK-4901).
 
-        ``repeat`` is a retry of the same addition: one already saved is left
-        as it is. False when there is no such message.
+        Its text becomes a paragraph of that one. One already added is left as
+        it is. False when it must be saved by itself: there is no such message,
+        or an earlier attempt saved it by itself already.
         """
         with self.engine.begin() as conn:
             row = conn.execute(
-                text(f"SELECT content, attachments FROM {self._messages_table_name} "
-                     "WHERE id=:id AND role='user' FOR UPDATE"), {"id": message_id},
+                text("SELECT content, attachments, joined_message_ids, "
+                     f"EXISTS (SELECT 1 FROM {self._messages_table_name} WHERE id=:joined) AS has_own_row "
+                     f"FROM {self._messages_table_name} WHERE id=:id AND role='user' FOR UPDATE"),
+                {"id": message_id, "joined": joined_id},
             ).mappings().first()
-            if row is None:
+            if row is None or row["has_own_row"]:
                 return False
-            content = row["content"] or ""
-            kept = row["attachments"] if isinstance(row["attachments"], list) else []
-            have = {ref.get("asset_id") for ref in kept if isinstance(ref, dict)}
-            new = [ref for ref in attachments or [] if ref.get("asset_id") not in have]
-            if repeat and f"\n\n{text_added}" in f"\n\n{content}":
-                text_added = ""
+            joined = row["joined_message_ids"] or []
+            if joined_id in joined:
+                return True
+            kept = row["attachments"] or []
+            have = {ref.get("asset_id") for ref in kept}
             conn.execute(
                 text(f"UPDATE {self._messages_table_name} SET content=:content, "
-                     "attachments=CAST(:attachments AS jsonb) WHERE id=:id"),
-                {"id": message_id, "content": "\n\n".join(part for part in (content, text_added) if part),
-                 "attachments": json.dumps([*kept, *new]) if kept or new else None},
+                     "attachments=CAST(:attachments AS jsonb), joined_message_ids=CAST(:joined AS jsonb) WHERE id=:id"),
+                {"id": message_id, "content": "\n\n".join(part for part in (row["content"], text_added) if part),
+                 "attachments": json.dumps([*kept, *(r for r in attachments or [] if r.get("asset_id") not in have)]),
+                 "joined": json.dumps([*joined, joined_id])},
             )
         return True
+
+    def has_joined_messages(self, message_id: str) -> bool:
+        """Whether others were added to this message, so its own text is only its start."""
+        with self.engine.connect() as conn:
+            return bool(conn.execute(
+                text(f"SELECT joined_message_ids FROM {self._messages_table_name} WHERE id=:id"),
+                {"id": message_id}).scalar())
 
     def set_interrupt_anchor(
         self,

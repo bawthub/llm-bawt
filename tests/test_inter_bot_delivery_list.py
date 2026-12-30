@@ -20,6 +20,7 @@ from llm_bawt.delivery.record import DeliveryRecord
 from llm_bawt.mcp_server import server  # noqa: F401  # registers tools; import first
 from llm_bawt.mcp_server import inter_bot_tools  # noqa: E402
 from llm_bawt.service.routes import inter_bot_deliveries as routes
+from llm_bawt.sessions.private_prompts import PLACEHOLDER
 from llm_bawt.statuses import DELIVERY_PENDING
 
 NOW = datetime(2026, 10, 22, 22, 0, tzinfo=timezone.utc)
@@ -76,6 +77,9 @@ def test_full_row_carries_text_only_for_a_users_queued_chat_message():
     assert _record(**chat, status="DELIVERED").to_api()["user_text"] is None
     assert _record(**{**chat, "metadata_json": {}}).to_api()["user_text"] is None
     assert _record().to_api()["user_text"] is None  # bot-to-bot traffic
+    # Taken back to edit; a private message's placeholder isn't its words.
+    assert _record(**chat, status="CANCELLED").to_api()["user_text"] == "hi there"
+    assert _record(**{**chat, "message": PLACEHOLDER}, status="CANCELLED").to_api()["user_text"] is None
 
 
 def test_held_chat_send_carries_its_attachment_refs():

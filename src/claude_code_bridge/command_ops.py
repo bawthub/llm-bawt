@@ -14,6 +14,7 @@ from agent_bridge.steer_contract import (
     INTERRUPT_ITEM_FIELD,
     JOIN_FIELD,
     READMIT_FIELD,
+    TAKEN_BACK_FIELD,
     USER_AUTHORED_FIELD,
 )
 
@@ -110,6 +111,7 @@ class ClaudeCommandMixin(BridgeShell):
                     )
                 else:
                     detail = await active_run.cancel_queued(message_id)
+                    admission = {TAKEN_BACK_FIELD: active_run.taken_back(message_id)}
             else:
                 # TASK-1300: app-rendered registry text, plus this RPC's id so
                 # a lifecycle event names the delivery generation it settles.
