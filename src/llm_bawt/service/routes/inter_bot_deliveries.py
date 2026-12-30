@@ -28,7 +28,8 @@ from ..dependencies import get_service
 from .bot_visibility import current_view
 from ..delivery_reply import DeliveryReplyMismatch, resolve_delivery_reply
 from ..delivery_wait_reason import annotate_rows
-from ..held_messages import held_messages, is_held_message
+from ..held_messages import held_messages
+from ...delivery.held import is_held_message
 from ..inter_bot_reply_view import ReplyViewMismatch, inter_bot_reply_view
 from ...statuses import DELIVERY_PENDING
 

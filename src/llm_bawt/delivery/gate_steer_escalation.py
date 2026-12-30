@@ -227,7 +227,7 @@ def _row_user(row: Mapping[str, Any], default_user: str | None) -> str:
 
 def _waits_in_users_chat(row: Mapping[str, Any], user_id: str, default_user: str | None) -> bool:
     """A bot's or the system's message this user sees waiting in the target's chat."""
-    from ..service.held_messages import is_held_message
+    from .held import is_held_message
     from .record import DeliveryRecord
 
     return is_held_message(DeliveryRecord.from_mapping(row)) and _row_user(row, default_user).lower() == user_id
