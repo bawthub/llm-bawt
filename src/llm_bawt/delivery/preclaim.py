@@ -87,17 +87,19 @@ def head_candidate(conn, target: str):
 
 
 # Head priority (TASK-3257): claimed work, then the open turn's own requeued row
-# (TASK-3830), then a ready ops resume, then the user's ready chat, then the
-# rest. A delayed row keeps its plain place.
+# (TASK-3830), then a ready ops resume, then the user's ready chat, then what
+# their Send now let past a live call (TASK-4824), then the rest.
+# A delayed row keeps its plain place.
 _PRIORITY = f"""CASE
     WHEN d.status <> 'QUEUED' THEN 0
     WHEN {_HOLDS_OPEN_TURN} THEN 1
-    WHEN d.available_at > CURRENT_TIMESTAMP THEN 4
+    WHEN d.available_at > CURRENT_TIMESTAMP THEN 5
     WHEN d.message_kind = 'OPS_RESUME' THEN 2
     WHEN d.author_entity_type = 'user' AND d.metadata_json->'prompt_schedule' IS NULL
          AND (d.metadata_json->'ordinary_chat' IS NOT NULL
               OR d.metadata_json->'maintenance_user_queue' IS NOT NULL) THEN 3
-    ELSE 4 END"""
+    WHEN d.metadata_json->'passes_call' IS NOT NULL THEN 4
+    ELSE 5 END"""
 HEAD_ORDER = f"{_PRIORITY}, d.ordinal ASC"
 
 
@@ -181,13 +183,15 @@ def load_sent_into_turn(conn, target: str, config):
     TASK-4824: the user chose this message, so it passes whatever is queued
     before it, their own earlier messages included. Only for the turn they
     chose it for, and not once that run refused it: then it keeps its place.
-    A live call lets only the user's own words through (TASK-4807).
+    A live call lets only the user's own words (TASK-4807) and what they sent
+    on during it through.
     """
     if conn.dialect.name != "postgresql":
         return None
     from .live_call_hold import held
 
-    users_only = "AND d.author_entity_type='user'" if held(target) else ""
+    users_only = ("AND (d.author_entity_type='user' OR d.metadata_json->'passes_call' IS NOT NULL)"
+                  if held(target) else "")
     candidate = conn.execute(text(f"""
         SELECT d.* FROM inter_bot_deliveries d
         JOIN turn_logs t ON t.bot_id = d.target_bot_id AND t.ended_at IS NULL

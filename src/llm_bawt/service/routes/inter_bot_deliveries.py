@@ -272,7 +272,8 @@ class SendNowRequest(BaseModel):
 async def send_now_delivery(delivery_id: str, body: SendNowRequest):
     """Send a message waiting in ``user_id``'s chat without waiting its turn.
 
-    Any of them may join the reply running now (TASK-3718, TASK-4824). Only a
+    Any of them may join the reply running now (TASK-3718, TASK-4824), and
+    passes the user's live call, starting a turn if the bot is idle. Only a
     QUEUED ordinary-chat row ``user_id`` authored also passes a live gate
     (TASK-1749): a busy bot takes it as a ``now`` steer; an idle bot starts a turn the gate
     rosters, so a pending restart waits for it.

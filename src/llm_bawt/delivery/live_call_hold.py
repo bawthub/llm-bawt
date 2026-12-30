@@ -3,8 +3,9 @@
 The voice backend holds the bot from the first word the caller says until the
 call has gone quiet, renewing the hold as they talk. Meanwhile only the user's
 own chat and an ops resume run; everything else keeps its place and goes once
-the call is quiet. The holds live in the app process, the only one that claims
-deliveries. A lost voice backend or an app restart just lets the hold lapse.
+the call is quiet, unless the user presses Send now on it (TASK-4824). The
+holds live in the app process, the only one that claims deliveries. A lost
+voice backend or an app restart just lets the hold lapse.
 """
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ from typing import Any
 
 from .steer_only import is_interrupt, is_steer_only
 
+#: Metadata of a message the user sent on with Send now while a call held it.
+PASSES_CALL_KEY = "passes_call"
 WAITING_FOR_CALL = "Waiting for the live call to go quiet"
 #: The longest one request can hold for; the voice backend renews sooner.
 MAX_SECONDS = 120.0
@@ -43,10 +46,12 @@ def held(bot_id: str) -> bool:
 
 
 def waits_for_call(row: Mapping[str, Any]) -> bool:
-    """Whether a live call holds this queued row: new work that isn't the user's own chat."""
+    """Whether a live call holds this queued row: new work that isn't the user's own chat or choice."""
     if not held(row["target_bot_id"]):
         return False
     metadata, payload = row.get("metadata_json") or {}, row.get("payload_json") or {}
+    if metadata.get(PASSES_CALL_KEY):
+        return False
     if row.get("author_entity_type") == "user" and not metadata.get("prompt_schedule") and (
             metadata.get("ordinary_chat") or metadata.get("maintenance_user_queue")):
         return False

@@ -156,7 +156,7 @@ def stamp_send_now(engine, delivery_id: str, user_id: str, *,
 
     ``steer_turn_end_wait`` is the user's button: a row that only waits for the
     running turn joins it instead (TASK-3718). So may any other message shown
-    waiting in this user's chat (TASK-4824), though never past a gate.
+    waiting in this user's chat (TASK-4824), past a live call but never a gate.
 
     One transaction under ``lock_target``: the row must be QUEUED, the user's
     own ordinary chat, and held by at least one live gate. The stamp names
@@ -167,6 +167,7 @@ def stamp_send_now(engine, delivery_id: str, user_id: str, *,
     freeze) stamps just those generations; any other gate still holds the row.
     """
     from ..utils.bot_lock import lock_target
+    from .live_call_hold import waits_for_call
     from .turn_gates import GateActor
 
     user_id = (user_id or "").strip().lower()
@@ -187,7 +188,9 @@ def stamp_send_now(engine, delivery_id: str, user_id: str, *,
         if not _user_chat_row(row, user_id):
             if not steer_turn_end_wait or not _waits_in_users_chat(row, user_id, default_user):
                 raise SendNowRefused(403, "Send now is only for messages in your own chat")
-            _refuse_held(conn, row, bot)
+            _refuse_gated(conn, row, bot)
+            if waits_for_call(row):
+                return _pass_call(conn, row, bot, user=_row_user(row, default_user))
             return _steer_into_running_turn(conn, row, bot, user=_row_user(row, default_user), own=False)
         blocks = blocking_gates(conn, bot, GateActor("delivery_claim", row["turn_id"]))
         if only_gate_ids is not None:
@@ -233,13 +236,33 @@ def _waits_in_users_chat(row: Mapping[str, Any], user_id: str, default_user: str
     return is_held_message(DeliveryRecord.from_mapping(row)) and _row_user(row, default_user).lower() == user_id
 
 
-def _refuse_held(conn, row: Mapping[str, Any], bot: str) -> None:
-    """Refuse a message a gate, a Stop or a live call holds: only the user's own words pass those."""
-    from .live_call_hold import waits_for_call
+def _refuse_gated(conn, row: Mapping[str, Any], bot: str) -> None:
+    """Refuse a message a gate or a Stop holds: only the user's own words pass those."""
     from .turn_gates import GateActor, gate_blocks
 
-    if waits_for_call(row) or gate_blocks(conn, bot, GateActor("delivery_claim", row["turn_id"])) is not None:
+    if gate_blocks(conn, bot, GateActor("delivery_claim", row["turn_id"])) is not None:
         raise SendNowRefused(409, "system_held")
+
+
+def _pass_call(conn, row: Mapping[str, Any], bot: str, *, user: str) -> dict[str, Any]:
+    """Let a message the user chose past their live call (TASK-4824).
+
+    It joins the running turn, or is refused as it would be without a call.
+    With no turn to join it goes next, ahead of what the call still holds.
+    """
+    from .live_call_hold import PASSES_CALL_KEY
+    from .turn_admission import classify_target
+
+    result = {"ok": True, "delivery_id": row["id"], "bot_id": bot, "gate_ids": []}
+    if classify_target(conn, bot, exclude_turn_id=row["turn_id"]).executing is not None:
+        result = _steer_into_running_turn(conn, row, bot, user=user, own=False)
+    conn.execute(sa_text("""
+        UPDATE inter_bot_deliveries SET
+            metadata_json=COALESCE(metadata_json, '{}'::jsonb) || jsonb_build_object(CAST(:key AS text), true),
+            available_at=LEAST(available_at, now()), next_retry_at=NULL, last_error=NULL, updated_at=now()
+        WHERE id=:id
+    """), {"id": row["id"], "key": PASSES_CALL_KEY})
+    return result
 
 
 def _steer_into_running_turn(conn, row: Mapping[str, Any], bot: str, *, user: str, own: bool) -> dict[str, Any]:

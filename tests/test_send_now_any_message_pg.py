@@ -30,6 +30,13 @@ def chat(rig, monkeypatch):
     return rig
 
 
+@pytest.fixture
+def on_call(chat):
+    live_call_hold.hold(chat.bot, "call", 60)
+    yield
+    live_call_hold.hold(chat.bot, "call", 0)
+
+
 def _own(chat, message):
     _, sent = _voice_send(chat, chat.queue, message=message, tts_mode=False, after_turn=True)
     return sent.delivery_id
@@ -152,7 +159,7 @@ def test_what_the_reply_cannot_take_is_refused_and_stays_queued(chat):
 
 
 @pytest.mark.integration
-def test_a_bots_message_never_passes_a_hold_a_stop_or_a_live_call(chat):
+def test_a_bots_message_never_passes_a_hold_or_a_stop(chat, on_call):
     row = _from_bot(chat, "callback")
     owners = [f"job-{uuid.uuid4().hex}", hold_owner(chat.bot)]
     for owner in owners:
@@ -160,10 +167,52 @@ def test_a_bots_message_never_passes_a_hold_a_stop_or_a_live_call(chat):
         assert _refused(chat, row) == (409, "system_held")
         with chat.engine.begin() as conn:
             release_gates(conn, owner_id=owner)
-    live_call_hold.hold(chat.bot, "call", 60)
-    try:
-        assert _refused(chat, row) == (409, "system_held")
-    finally:
-        live_call_hold.hold(chat.bot, "call", 0)
     assert SENT_INTO_TURN_KEY not in chat.deliveries.payload(row)
     assert _send_now(chat, row)["steer"] is True
+
+
+@pytest.mark.integration
+def test_on_a_call_the_chosen_message_joins_the_reply_and_the_rest_wait(chat, on_call):
+    first, chosen = _from_bot(chat, "first"), _from_bot(chat, "chosen")
+    assert _claim(chat) is None
+
+    assert _send_now(chat, chosen)["steer"] is True
+    claimed = _claim(chat)
+
+    assert (claimed.id, claimed.status, claimed.target_turn_id) == (chosen, "STEERING", chat.turn_id)
+    assert _claim(chat) is None
+    assert chat.deliveries.get(first).status == "QUEUED"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("sender", [None, "system"])
+def test_on_a_call_the_chosen_message_starts_an_idle_bot_alone(chat, on_call, monkeypatch, sender):
+    monkeypatch.setattr("llm_bawt.delivery.batch.enabled", lambda conn, target: True)
+    first, chosen, last = _from_bot(chat, "first"), _from_bot(chat, "chosen", sender=sender), _from_bot(chat, "last")
+    _end_turn(chat)
+    assert _claim(chat) is None  # the call holds them all
+
+    _send_now(chat, chosen)
+    claimed = _claim(chat)
+
+    assert (claimed.id, claimed.status) == (chosen, "DISPATCHING")
+    assert {chat.deliveries.get(row).status for row in (first, last)} == {"QUEUED"}
+
+
+@pytest.mark.integration
+def test_on_a_call_a_reply_that_ended_first_does_not_lose_the_click(chat, on_call):
+    first, chosen = _from_bot(chat, "first"), _from_bot(chat, "chosen")
+    _send_now(chat, chosen)
+    _end_turn(chat)
+    claimed = _claim(chat)
+    assert (claimed.id, claimed.status) == (chosen, "DISPATCHING")
+    assert chat.deliveries.get(first).status == "QUEUED"
+
+
+@pytest.mark.integration
+def test_on_a_call_the_users_own_words_still_go_before_a_chosen_message(chat, on_call):
+    chosen = _from_bot(chat, "chosen")
+    _end_turn(chat)
+    _send_now(chat, chosen)
+    own = _own(chat, "mine")
+    assert _claim(chat).id == own
