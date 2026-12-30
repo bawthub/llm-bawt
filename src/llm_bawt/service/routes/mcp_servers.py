@@ -88,11 +88,11 @@ async def list_servers():
 
 @router.post("", dependencies=_SERVICE)
 async def create_server(request: Request, user_id: str | None = _USER):
-    body = await body_of(request, {"slug", "name", "url", "transport", "auth_kind", "bearer_token"})
+    body = await body_of(request, {"slug", "name", "url", "transport", "auth_kind", "bearer_token", "grants"})
     result = await call(servers().create, slug=_str(body, "slug", ""), name=_str(body, "name", ""),
                         url=_str(body, "url", ""), transport=_str(body, "transport", "streamable_http"),
                         auth_kind=_str(body, "auth_kind", "oauth"), bearer_token=_str(body, "bearer_token"),
-                        actor=user_id or None)
+                        grants=body.get("grants"), actor=user_id or None)
     return JSONResponse(result, status_code=201, headers=_NO_STORE)
 
 

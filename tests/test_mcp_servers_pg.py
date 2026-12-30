@@ -66,6 +66,16 @@ def test_grants_resolve_by_bot_and_by_tag(servers):
     assert servers.resolve_for_bot("fixture-three", ["other"]) == []
 
 
+def test_a_server_can_be_added_with_who_may_use_it(servers):
+    mine = [{"scope_type": "bot", "scope_id": "fixture-one"}]
+    assert add(servers, "alpha", bearer_token=None, grants=mine)["grants"] == mine
+    assert [s.slug for s in servers.resolve_for_bot("fixture-one", [])] == ["alpha"]
+    for bad in (["fixture-one"], [{"scope_type": "house", "scope_id": "x"}], "fixture-one"):
+        with pytest.raises(McpServerError, match="invalid_field"):
+            add(servers, "beta", bearer_token=None, grants=bad)
+    assert servers.store.get("beta") is None
+
+
 def test_disabled_server_and_missing_credentials_are_skipped(servers):
     add(servers, "alpha", bearer_token=None)
     add(servers, "oauthy", auth_kind="oauth", bearer_token=None)
