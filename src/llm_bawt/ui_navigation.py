@@ -16,6 +16,8 @@ addresses redirect (TASK-4663).
 While the user is on a live call with the bot (``on_call``), the window running
 that call moves whatever it shows, on a phone too, and windows on other devices
 stay out, so ``navigated`` means the device the user is talking to (TASK-4510).
+When the user typed the request (``message_id``), only the window that sent that
+message answers, on a call or not (TASK-4913).
 """
 from __future__ import annotations
 
@@ -105,7 +107,7 @@ def clean_path(raw: str) -> str | None:
 
 
 def new_event(*, bot_id: str, user_id: str, path: str, reason: str | None,
-              task: str | None = None, on_call: bool = False) -> dict:
+              task: str | None = None, on_call: bool = False, message_id: str | None = None) -> dict:
     return {
         "_type": EVENT_TYPE,
         "request_id": uuid.uuid4().hex,
@@ -115,6 +117,7 @@ def new_event(*, bot_id: str, user_id: str, path: str, reason: str | None,
         "task": task,
         "reason": reason,
         "on_call": on_call,
+        "message_id": message_id,
         "ts": time.time(),
         "expires_in": EVENT_TTL_SECONDS,
     }

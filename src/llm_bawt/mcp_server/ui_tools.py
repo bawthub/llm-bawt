@@ -13,7 +13,7 @@ from llm_bawt.bot_access import BotAccessError
 from llm_bawt.task_refs import task_ref
 
 from .bot_access_identity import signed_caller
-from .call_tools import on_call
+from .call_tools import asked_in, on_call
 from .registry import mcp
 from .tool_access import Access
 from ..redis_clients import connect_async, redis_url
@@ -80,9 +80,11 @@ async def ui_navigate(bot_id: str, path: str | None = None, reason: str | None =
         caller = signed_caller(bot_id)
     except BotAccessError as error:
         return {"error": error.code}
-    event = nav.new_event(bot_id=bot_id, user_id=caller.user_id, path=clean, reason=reason, task=ref,
-                          on_call=bool(caller.user_id) and await on_call(caller.user_id, bot_id))
     try:
+        live = bool(caller.user_id) and await on_call(caller.user_id, bot_id)
+        _, message_id = await asked_in(caller, live) if caller.user_id else (None, None)
+        event = nav.new_event(bot_id=bot_id, user_id=caller.user_id, path=clean, reason=reason, task=ref,
+                              on_call=live, message_id=message_id)
         outcome, page = await _publish(event)
     except Exception:
         log.warning("ui_navigate: live publish failed", exc_info=True)

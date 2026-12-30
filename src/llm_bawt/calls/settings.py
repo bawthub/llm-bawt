@@ -32,6 +32,8 @@ NO_CHAT_WINDOW = {"error": "The window the user wrote from did not answer, so no
                            "Tell them, and give them a link with ui_navigate (path=/chat/<bot> for a chat)."}
 UNCONFIRMED = {"error": "The device took the request but did not confirm it. Read the setting again before saying it changed."}
 
+UNCONFIRMED_ACTION = {"error": "The window received the request, but did not confirm whether it worked. Say so; don't say it was done."}
+
 
 def new_event(*, bot_id: str, user_id: str, setting: str | None, value: str | None) -> dict:
     return _event(EVENT_TYPE, bot_id, user_id, setting=setting, value=value)
@@ -79,7 +81,11 @@ async def ask(client, event: dict) -> dict:
     await client.delete(request)
     got.extend(await client.lrange(answers, 0, -1))
     await client.delete(answers)
-    return _answer(got) or (UNCONFIRMED if got else NO_CHAT_WINDOW if event.get("message_id") else NO_WINDOW)
+    if answer := _answer(got):
+        return answer
+    if got:
+        return UNCONFIRMED_ACTION if event["_type"] == ACTION_EVENT_TYPE else UNCONFIRMED
+    return NO_CHAT_WINDOW if event.get("message_id") else NO_WINDOW
 
 
 def _answer(got: list[str]) -> dict | None:

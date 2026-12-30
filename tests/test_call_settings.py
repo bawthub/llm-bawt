@@ -186,3 +186,9 @@ def test_a_closed_chat_window_says_so_and_offers_the_link(monkeypatch):
     monkeypatch.setattr(settings, "new_event", lambda bot_id, user_id, **_: settings.action_event(
         bot_id=bot_id, user_id=user_id, action="pin_chat", text=None, user_wrote=True, message_id="m1"))
     assert _ask(monkeypatch)[0] == settings.NO_CHAT_WINDOW
+
+
+def test_a_claimed_action_without_an_answer_is_not_called_a_setting(monkeypatch):
+    monkeypatch.setattr(settings, "new_event", lambda bot_id, user_id, **_: settings.action_event(
+        bot_id=bot_id, user_id=user_id, action="pin_chat", text=None, user_wrote=True, message_id="m1"))
+    assert _ask(monkeypatch, nav.CLAIMED)[0] == settings.UNCONFIRMED_ACTION

@@ -209,6 +209,16 @@ def _asked(bot_id: str, user_id: str) -> tuple[UserRequest | None, str | None]:
     return None, current_turn_trigger_message_id(bot_id, user_id) if turn_is_private(engine, turn_id) else None
 
 
+async def asked_in(caller, live: bool) -> tuple[UserRequest | None, str | None]:
+    """The user's own message in this turn, and the id of the one whose window should act.
+
+    The id is None when there is none, and on a call unless they typed it: then the
+    call's own window acts.
+    """
+    asked, message_id = await asyncio.to_thread(_asked, caller.bot_id, caller.user_id)
+    return asked, None if live and not (asked and asked.typed) else message_id
+
+
 #: About the call itself, so they need one.
 _ON_CALL_ONLY = frozenset({"hang_up", "stop_playback"})
 
@@ -242,11 +252,10 @@ async def call_action(
     if not live and (action in _ON_CALL_ONLY or not caller.user_id):
         return {"error": "No live call between you and the user was found, so nothing was done."}
     try:
-        asked, message_id = await asyncio.to_thread(_asked, caller.bot_id, caller.user_id)
-        # On a call, only a message they typed is about another window than the call's.
-        if live and (action in _ON_CALL_ONLY or not (asked and asked.typed)):
+        asked, message_id = await asked_in(caller, live)
+        if action in _ON_CALL_ONLY:
             message_id = None
-        elif not message_id:
+        elif not live and not message_id:
             return {"error": "The user did not ask for this in this turn, so nothing was done."}
         return await _ask_window(call_setting.action_event(
             bot_id=caller.bot_id, user_id=caller.user_id, action=action, text=words,
