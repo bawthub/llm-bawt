@@ -278,6 +278,15 @@ def test_what_most_outlets_carry_leads_and_nothing_old_undated_or_off_topic_gets
     assert second.story.title == "AI poem wins prize"
 
 
+def test_a_main_story_without_the_topics_words_needs_a_search_on_the_topic_to_find_it(look):
+    title = "Astronauts repair station cooling system"
+    fed = [story(title, source=source, url=f"https://{source}.example/1") for source in ("BBC", "Wired", "Third")]
+    assert told(look("ferrets", fed, Search([row("Ferret shows return")]))) == ["Ferret shows return"]
+    assert not look("ferrets", fed, Search([])).events
+    found = look("ferrets", fed, Search([row(title, source="Fourth")]))
+    assert [len(event.outlets) for event in found.events] == [4]
+
+
 def test_every_source_is_asked_and_a_failed_one_is_named(look):
     paid, free = Search(None, None, provider="brave"), Search([row("Ferret shows return")])
     found = look("ferrets", [], paid, free)

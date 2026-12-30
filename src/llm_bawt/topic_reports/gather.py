@@ -401,8 +401,11 @@ def _events(look: _Look, parts: tuple[tuple[str, ...], ...], now: datetime, cade
     if not listed or not on_topic:
         on_topic |= {story_key(story) for story in searched if about(story, rare, loosely=True)}
     pool = [*ours, *today, *by_name]
+    # A main story may use none of the topic's words, but then a search on the topic has to have found it.
+    from_search = {story_key(story) for story in searched}
     events = [event for event in merge([replace(story, name=named(story) or story.name) for story in pool], label)
-              if _publishers(event) >= MANY or any(story_key(story) in on_topic for story in event.stories)]
+              if any(story_key(story) in on_topic for story in event.stories)
+              or _publishers(event) >= MANY and any(story_key(story) in from_search for story in event.stories)]
     return _ordered(events, parts, label)
 
 
