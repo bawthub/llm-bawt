@@ -368,13 +368,14 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
     "task_chain_restart_operations": SettingDefinition(
         key="task_chain_restart_operations",
         type="string_list",
-        default=["*.restart-*", "container.restart", "*.deploy-*-image"],
+        default=["*.restart-*", "*.recreate-*", "container.restart", "*.deploy-*-image"],
         applies_to=(),  # GLOBAL-ONLY
         storage=STORAGE_RUNTIME_SETTING,
         group=GROUP_SYSTEM,
         label="Chain check: restart operations",
         help=(
-            "Operations that count as a restart, waking cards that are waiting on one."
+            "Operations that count as a restart, waking cards that are waiting on one. "
+            "A sequence counts by the operations it ran."
         ),
     ),
     "claude_code_disallowed_tools": SettingDefinition(

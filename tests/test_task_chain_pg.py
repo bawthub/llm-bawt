@@ -372,6 +372,27 @@ def test_a_release_event_wakes_each_card_waiting_on_releases_once(chain):
     assert {"event": restart, "woken": []} in result["events"]
 
 
+@pytest.mark.parametrize("slug, steps, state, wakes", [
+    ("svc.recreate-app", None, "succeeded", True),
+    ("svc.recreate-app", None, "failed", False),
+    ("svc.operation-sequence", ["svc.restart-app", "svc.recreate-bridge"], "succeeded", True),
+    ("svc.operation-sequence", ["svc.sync-config"], "succeeded", False),
+])
+def test_a_succeeded_restart_or_recreate_wakes_the_waiting_card_once(chain, slug, steps, state, wakes):
+    from llm_bawt.ops.models import OpsJob
+
+    chain.card(status="WAITING", waitingOn="RESTART", waitingReason="live after the next restart")
+    job, now = uuid.uuid4().hex, datetime.now(timezone.utc)
+    with Session(chain.engine) as session:
+        session.add(OpsJob(
+            id=job, operation_slug=slug, idempotency_key=job, state=state, submitted_at=now, finished_at=now,
+            sequence_json=steps and json.dumps({"steps": [{"op": op, "state": state} for op in steps]})))
+        session.commit()
+    chain.checker.run_pass()
+    chain.checker.run_pass()
+    assert [_event_ids(n) for n in chain.notices(chain.owner)] == ([[f"ops:{job}"]] if wakes else [])
+
+
 def _event(chain, kind="restart"):
     event = f"api:test-{uuid.uuid4().hex}"
     chain.sql("INSERT INTO task_chain_events (id, kind) VALUES (:id, :k)", id=event, k=kind)
