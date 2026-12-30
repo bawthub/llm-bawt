@@ -401,7 +401,7 @@ def maybe_build_session_seed(
     _explicit = bool(_binding.get("explicit_thread"))
     from agent_bridge.maintenance import is_new_command, parse_new_command
 
-    from .side_chat_carry import FreshMain
+    from .session_lifecycle.side_chat_carry import FreshMain
 
     _is_new = is_new_command(user_prompt)
     _command = parse_new_command(user_prompt)

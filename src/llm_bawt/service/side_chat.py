@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 #: ``sessions.session_metadata`` keys.
 SIDE_OF = "side_of"
 SIDE_ENDED_AT = "side_ended_at"
-#: Set at the end: main may still lack what was said (see ``side_chat_carry``).
+#: Set at the end: main may still lack what was said (see ``session_lifecycle.side_chat_carry``).
 SIDE_OWED = "side_owed"
 _PIN = "system_prompt_pin"
 
