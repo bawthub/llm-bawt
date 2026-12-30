@@ -112,16 +112,18 @@ class CheckLinkInput(TypedDict):
 
 
 class SpecArtifactInput(TypedDict):
-    """A Playground artifact that is the task's design spec (TASK-3558)."""
+    """Playground design spec. Attaching approves it as you; approved_by=user: they said yes."""
 
     id: Required[str]
     revision: NotRequired[int]
     caption: NotRequired[str]
+    approved_by: NotRequired[Literal["user"]]
 
 
 SPEC_ARTIFACTS_DOC = (
     "Playground artifacts that are the design spec: [{id \"pg_...\", revision?, caption?}]. "
-    "Shown on the card as links; the coder pulls each with bh-playground pull <id>."
+    "Shown on the card as links; the coder pulls each with bh-playground pull <id>. "
+    "Naming a revision approves it in your name; approved_by \"user\" only when the user said yes to it."
 )
 
 

@@ -250,6 +250,10 @@ def _summary(row: dict) -> dict:
            "sender_bot_id": view["sender_bot_id"], "kind": view["kind"],
            "date": view["updated_at"] or view["created_at"],
            "revised_by_bot_id": view["revised_by_bot_id"]}
+    # TASK-4946: a builder sees the yes is there, and whose, without asking again.
+    named = {entry["revision"]: entry for entry in view["approvals"]}
+    out["approvals"] = [{"revision": n, "approved_by": named[n]["by"], "at": named[n]["at"]} if n in named
+                        else {"revision": n, "approved_by": "not recorded"} for n in view["approved_revisions"]] or None
     return {key: value for key, value in out.items() if value is not None}
 
 
@@ -445,7 +449,8 @@ async def playground_read(
     see. ``picture`` shows the top of a page, document or text as the user sees
     it, ``width`` pixels wide (390 is a phone). To read a long one, pass ``part``:
     it comes as labelled parts, top to bottom, at most 8 a call from there on. PDFs, video and other files return their title and note.
-    ``next_offset`` continues a long text. Read-only: nothing is marked read
+    ``next_offset`` continues a long text. ``approvals`` says who approved which
+    revision: ``user``, or the bot that did. Read-only: nothing is marked read
     or changed.
     """
     try:

@@ -373,3 +373,17 @@ def test_side_by_side_links_stay_separate_words():
     assert html_text(nav)[0] == "Context Local models New 2"
     assert html_text("<p>un<b>real</b>istic</p>")[0] == "unrealistic"
     assert html_text("<pre><i>go</i><i>()</i></pre>")[0] == "go()"
+
+
+def test_reading_says_who_approved_which_revision(pg):
+    """TASK-4946: a builder sees the yes is there without asking again."""
+    row = _send(pg)
+    assert "approvals" not in _read(id=row["id"])
+    pg.store.approve(row["id"], USER, 1)
+    for n, by in ((2, "scout"), (3, "user")):
+        pg.revise(row["id"], user_id=USER, bot_id="scout", title="Notes", note=None,
+                  source=source_from_inline(f"v{n}", "markdown"))
+        pg.store.approve(row["id"], USER, n, by=by)
+    for item in (_read(id=row["id"]), _read()["items"][0]):
+        assert [(a["revision"], a["approved_by"]) for a in item["approvals"]] == [
+            (1, "not recorded"), (2, "scout"), (3, "user")]
