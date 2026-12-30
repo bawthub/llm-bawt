@@ -114,7 +114,7 @@ def test_drift_is_reconciled_at_the_same_image_and_values_stay_private(tmp_path)
     assert body["Image"] == REF and f"XAI_API_KEY={SECRET}" in body["Env"]
     assert "BAWTHUB_AUTH_SESSIONS=on" in body["Env"]
     assert body["Labels"]["com.docker.compose.config-hash"] == CONFIG_HASH
-    assert set(body["NetworkingConfig"]["EndpointsConfig"]) == {"bawthub_default", "bawthub_llm-bawt"}
+    assert set(api.by_name(NAME)["NetworkSettings"]["Networks"]) == {"bawthub_default", "bawthub_llm-bawt"}
     assert SECRET not in json.dumps(snap) and SECRET not in output
     assert not any("/images/create" in p for _, p in api.calls)
     assert api.by_name(NAME)["Id"] != api.old_id and not api.renderers_left()

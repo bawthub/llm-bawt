@@ -581,6 +581,46 @@ def test_overlap_failed_handoff_restores_old_then_removes_new(tmp_path):
     assert [c["Id"] for c in api.containers.values() if not c.get("_render")] == [api.old_id]
 
 
+# ── two networks (TASK-4888) ───────────────────────────────────────────────
+
+def _two_network_docker():
+    """The target on a second network that sorts first, so only NetworkMode can
+    say which one the create call should name."""
+    compose = compose_project(networks={"default": None, "atools": None})
+    compose["networks"]["atools"] = {"name": "atools"}
+    api = FakeDocker(compose=compose)
+    old = api.containers[api.old_id]
+    old["HostConfig"]["NetworkMode"] = "bawthub_default"
+    old["NetworkSettings"]["Networks"] = {"atools": {"Aliases": [NAME, "frontend-prod"]},
+                                          **old["NetworkSettings"]["Networks"]}
+    return api
+
+
+@pytest.mark.parametrize("spec", [SPEC, STOP_FIRST_SPEC], ids=["overlap", "stop_first"])
+def test_a_second_network_is_attached_after_create_and_before_start(tmp_path, spec):
+    """Docker before 25 refuses a create that names more than one network."""
+    api = _two_network_docker()
+    record = json.loads(_deployer(api, tmp_path, snapshot={"spec": spec, "release": _release()}).run())
+    assert list(api.create_bodies[0]["NetworkingConfig"]["EndpointsConfig"]) == ["bawthub_default"]
+    new_id = record["deployed"]["container_id"]
+    assert _index(api, "POST", "atools/connect") < _index(api, "POST", f"{new_id}/start")
+    live = api.by_name(NAME)
+    assert live["Id"] == new_id
+    assert {net: ep["Aliases"] for net, ep in live["NetworkSettings"]["Networks"].items()} == {
+        "bawthub_default": [NAME, "frontend-prod"], "atools": [NAME, "frontend-prod"]}
+
+
+@pytest.mark.parametrize("spec", [SPEC, STOP_FIRST_SPEC], ids=["overlap", "stop_first"])
+def test_a_second_network_that_will_not_attach_changes_nothing(tmp_path, spec):
+    api = _two_network_docker()
+    api.connect_fails = True
+    with pytest.raises(DeployFailed) as caught:
+        _deployer(api, tmp_path, snapshot={"spec": spec, "release": _release()}).run()
+    assert caught.value.outcome_known is True and "nothing changed" in str(caught.value)
+    assert api.by_name(NAME)["Id"] == api.old_id and api.by_name(NAME)["State"]["Running"]
+    assert [c["Id"] for c in api.containers.values() if not c.get("_render")] == [api.old_id]
+
+
 DB_DOWN = (22, {"status": "degraded", "db": {"status": "error", "latencyMs": None,
                                              "message": "hunter", "pin": 4931},
                 "release": {"version": "1.4.2", "sourceSha": SOURCE, "workflowRunId": "123456"}})

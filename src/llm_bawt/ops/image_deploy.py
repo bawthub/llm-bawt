@@ -361,7 +361,7 @@ class ImageDeployer:
         self._approved_image_id = new_image["Id"]
         body = self._create_body(old, old_image, new_image, ref)
         try:
-            new_id = self.api.request("POST", "/containers/create?" + urlencode({"name": temp}), body=body)["Id"]
+            new_id = self._create(temp, body)
         except Exception as exc:  # noqa: BLE001 - production untouched; never echo the body
             self._fail(f"create failed ({safe_error(exc)}); nothing changed", known=True)
         try:
@@ -393,6 +393,27 @@ class ImageDeployer:
             self._restore(Swap(old["Id"], new_id, prev), safe_error(exc))
         return Swap(old["Id"], new_id, prev)
 
+    def _create(self, name: str, body: dict) -> str:
+        """Create the container, unstarted, on every network in ``body``.
+
+        Docker Engine before 25 (API 1.44) refuses a create that names more
+        than one network, so the others are attached afterwards (TASK-4888)."""
+        endpoints = body["NetworkingConfig"]["EndpointsConfig"]
+        mode = body["HostConfig"].get("NetworkMode")
+        first = mode if mode in endpoints else next(iter(endpoints), None)
+        if first is not None:
+            body = {**body, "NetworkingConfig": {"EndpointsConfig": {first: endpoints[first]}}}
+        new_id = self.api.request("POST", "/containers/create?" + urlencode({"name": name}), body=body)["Id"]
+        try:
+            self._attach(new_id, {net: ep for net, ep in endpoints.items() if net != first})
+        except Exception:
+            try:
+                self.api.request("DELETE", f"/containers/{new_id}?force=1&v=0")
+            except Exception:  # noqa: BLE001 - reported by name; the attach failure is the one to raise
+                self.detail["warnings"].append(f"unstarted container {name} not removed")
+            raise
+        return new_id
+
     def _overlap(self) -> bool:
         return self.spec.get("cutover", CUTOVER_STOP_FIRST) == CUTOVER_OVERLAP
 
@@ -418,7 +439,7 @@ class ImageDeployer:
         for ep in endpoints.values():
             ep["Aliases"] = []
         try:
-            new_id = self.api.request("POST", "/containers/create?" + urlencode({"name": temp}), body=body)["Id"]
+            new_id = self._create(temp, body)
         except Exception as exc:  # noqa: BLE001 - production untouched; never echo the body
             self._fail(f"create failed ({safe_error(exc)}); nothing changed", known=True)
         self.detail["cutover"] = CUTOVER_OVERLAP
