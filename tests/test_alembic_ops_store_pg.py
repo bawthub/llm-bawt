@@ -23,7 +23,7 @@ from llm_bawt.utils import alembic_state, schema
 
 pytestmark = [pytest.mark.integration]
 
-HEAD = "0074_playground_saves"
+HEAD = "0075_drop_test_run_pin"
 
 OWNED_TABLES = ("ops_operations", "ops_jobs", "ops_operation_revisions", "ops_bell_outbox",
                 "ops_release_runs", "ops_release_events", "quiesce_run_sightings", "ops_host_access")
@@ -113,11 +113,6 @@ def test_the_previous_release_and_an_early_install_end_with_the_same_tables(make
     assert_same(owned(early, tables), expected)
 
 
-#: Columns no model maps any more, kept (nullable) while the previous release may come
-#: back and select them. See "Changing an ops or gate table" in ``migrations/README.md``.
-LEAVING = {"ops_jobs": {"test_run_pin_json": True}}  # TASK-4205
-
-
 def test_the_models_match_what_is_created(make_db):
     engine = make_db()
     alembic_state.upgrade_on_startup(engine)
@@ -126,7 +121,7 @@ def test_the_models_match_what_is_created(make_db):
         table = model.__table__
         columns = {column["name"]: column["nullable"] for column in found.get_columns(table.name)}
         mapped = {column.name: column.nullable for column in table.columns}
-        assert columns == mapped | LEAVING.get(table.name, {}), table.name
+        assert columns == mapped, table.name
         assert {index.name for index in table.indexes} <= {index["name"] for index in found.get_indexes(table.name)}
 
 
@@ -345,7 +340,6 @@ def _session_lock_timeout(dbapi, value):
 
 
 @pytest.mark.parametrize(("stamped", "column"), [
-    ("0007_playground_revisions", "test_run_pin_json"),  # TASK-2699, added by 0008
     ("0011_session_private", "progress_json"),  # TASK-3262, added by 0012
 ])
 def test_a_later_job_column_reaches_a_database_past_0002(make_db, stamped, column):
