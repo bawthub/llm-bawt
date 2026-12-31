@@ -4,8 +4,9 @@ A turn that has read a web page, an email or another bot's message may still sav
 what the person told the bot in it. The test is a word-for-word copy, not a
 judgement: outside content can't put words in the person's message, so the most it
 could get saved is something they said themselves. A copy that leaves out a word
-that turns its meaning ("not", "hate", "my wife") is refused, and so is a key that
-is neither a plain label nor in their words. The bot can always copy more.
+that turns its meaning ("not", "hate", "my wife") is refused, and so are part of a
+statement with a number in it and a key that is neither a plain label nor in their
+words. The bot can always copy more.
 """
 from __future__ import annotations
 
@@ -17,9 +18,9 @@ from ..profiles import AttributeCategory
 
 _WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 # Where one statement ends and the next begins: "allergic to nuts and I like tea".
-# A mark inside a number or a name ("1.5", "U.S.A") ends nothing.
-_BREAK = re.compile(
-    r"[.!?;]+(?=\s|$)|\n|(?:,|\b(?:and|but|so|or)\b)(?=\s+(?:i|i'm|im|i've|i'd|i'll|my)\b)")
+# Only where a new one about them plainly starts: "never more than approx. 5 mg" and a wrapped line are one statement.
+_BREAK = re.compile(r"(?:[.!?;\n]|\b(?:and|but|so|or)\b)(?=\s*\b(?:i|i'm|im|i've|i'd|i'll|my)\b)")
+_JOINS = frozenset(("and", "but", "so", "or"))
 # Marks a copy may leave off its end. Any other touching it is part of what they said: ".5", "-5", "5 mg/kg", "nuts?".
 _ENDS = ".,!;:"
 _SIGN_BEFORE = re.compile(r"[<>=~\u00ac\u00b1\u2248\u2260\u2264\u2265]\s+\Z")  # "< 5 mg"
@@ -74,6 +75,9 @@ def says_fact(said: str, key: str, value: str) -> bool:
         first, last = _statements(said, start, end)
         around = _WORD.findall(said[first:last])
         left_out = _WORD.findall(said[first:start]) + _WORD.findall(said[end:last])
+        # A number means little without the words round it: "less than 5 mg", "5 mg twice a day".
+        if re.search(r"\d", value) and not _JOINS.issuperset(left_out):
+            continue
         if (all(word in _LABELS or _related(word, around) for word in label)
                 and all(_related(word, label) for word in left_out if _TURNS.fullmatch(word))):
             return True

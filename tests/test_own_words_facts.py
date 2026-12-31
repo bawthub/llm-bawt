@@ -63,6 +63,15 @@ def test_a_copy_of_what_they_typed_is_their_fact(key, value):
     ("I take ~5 mg", "health", "I take 5 mg"),
     ("Am I allergic to nuts?", "allergy", "allergic to nuts"),
     ("I never take .5 mg", "health", ".5 mg"),                 # a decimal point ends no sentence
+    # Nor does an abbreviation, a wrapped line or a list.
+    ("I never take more than approx. 5 mg.", "health", "5 mg"),
+    ("I never drink Mt. Dew", "food", "Dew"),
+    ("I never eat\nnuts", "food", "nuts"),
+    ("Things I avoid; nuts, eggs", "food", "nuts"),
+    ("If I move, I live in Reno", "location", "Reno"),
+    # A number is saved with its whole statement.
+    ("I take less than 5 mg", "health", "5 mg"),
+    ("I take 5 mg twice a day", "health", "I take 5 mg"),
 ])
 def test_anything_else_is_not(said, key, value):
     assert not says_fact(said, key, value)
@@ -75,8 +84,10 @@ def test_anything_else_is_not(said, key, value):
     ("I don't smoke and I live in Ohio", "location", "Ohio"),
     ("I take .5 mg", "health", "I take .5 mg"),
     ("Hi! Sam here", "name", "Sam"),
-    ("I take .5 mg.", "health", ".5 mg"),
-    ("My lens is -5, thanks", "health", "-5"),
+    ("I never take more than approx. 5 mg.", "health", "I never take more than approx. 5 mg"),
+    ("I'm 34 and I live in Ohio. My lens is -5.", "age", "I'm 34"),
+    ("I'm 34 and I live in Ohio. My lens is -5.", "health", "My lens is -5"),
+    ("I don't smoke. I live in Ohio", "location", "Ohio"),
     ("I'm Sam\u2014nice to meet you!", "name", "Sam"),
     ("I live in Columbus,\nOhio", "location", "Columbus, Ohio"),
 ])
