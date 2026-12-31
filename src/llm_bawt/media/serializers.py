@@ -319,7 +319,7 @@ def build_agent_image_manifest(
         lines.append(f"   original: {_abs_url(urls['original'], origin)}")
         if is_image:
             lines.append(f"   full:     {_abs_url(urls['full'], origin)} (as it was sent, if a larger copy was kept)")
-            lines.append(f"   preview: {_abs_url(urls['preview'], origin)}")
+            lines.append(f"   preview:  {_abs_url(urls['preview'], origin)}")
             lines.append(f"   thumb:    {_abs_url(urls['thumb'], origin)}")
         pub = public_urls(att["asset_id"], att["kind"], public_origin_override)
         if pub.get("url"):

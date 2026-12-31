@@ -260,14 +260,14 @@
     {
       "agent": [
         {
-          "text": "{\"asset_id\":\"ma_01SAMPLE0000000000000000AA\",\"prompt\":\"A small square.\",\"provider\":\"grok\",\"model\":\"sample-image\",\"revised_prompt\":\"A small sample square.\",\"reference_asset_id\":null,\"urls\":{\"thumb\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/thumb\",\"preview\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/preview\",\"original\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA\"},\"hint\":\"The image is shown above. To refine it, call generate_image again with reference_asset_id='ma_01SAMPLE0000000000000000AA' and a prompt describing the change.\"}",
+          "text": "{\"asset_id\":\"ma_01SAMPLE0000000000000000AA\",\"prompt\":\"A small square.\",\"provider\":\"grok\",\"model\":\"sample-image\",\"revised_prompt\":\"A small sample square.\",\"reference_asset_id\":null,\"urls\":{\"thumb\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/thumb\",\"preview\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/preview\",\"original\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA\",\"full\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/full\"},\"hint\":\"The image is shown above. To refine it, call generate_image again with reference_asset_id='ma_01SAMPLE0000000000000000AA' and a prompt describing the change.\"}",
           "type": "text"
         }
       ],
       "args": {
         "prompt": "A small square."
       },
-      "chat": "{\"asset_id\":\"ma_01SAMPLE0000000000000000AA\",\"prompt\":\"A small square.\",\"provider\":\"grok\",\"model\":\"sample-image\",\"revised_prompt\":\"A small sample square.\",\"reference_asset_id\":null,\"urls\":{\"thumb\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/thumb\",\"preview\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/preview\",\"original\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA\"},\"hint\":\"The image is shown above. To refine it, call generate_image again with reference_asset_id='ma_01SAMPLE0000000000000000AA' and a prompt describing the change.\"}",
+      "chat": "{\"asset_id\":\"ma_01SAMPLE0000000000000000AA\",\"prompt\":\"A small square.\",\"provider\":\"grok\",\"model\":\"sample-image\",\"revised_prompt\":\"A small sample square.\",\"reference_asset_id\":null,\"urls\":{\"thumb\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/thumb\",\"preview\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/preview\",\"original\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA\",\"full\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/full\"},\"hint\":\"The image is shown above. To refine it, call generate_image again with reference_asset_id='ma_01SAMPLE0000000000000000AA' and a prompt describing the change.\"}",
       "tool": "generate_image"
     },
     {
