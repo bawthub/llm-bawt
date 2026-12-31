@@ -13,7 +13,7 @@ from sqlalchemy import text as sa_text
 
 from llm_bawt.delivery.preclaim import head_candidate, user_bypass_candidate
 from tests.test_delivery_claim_gate_pg import _enqueue
-from tests.test_steer_order_pg import _send
+from tests.test_steer_order_pg import _send, _steer_in
 from tests.support.gates import _open, gated  # noqa: F401  (gated is a fixture)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -132,8 +132,7 @@ def _refused_as_the_reply_ended(gated, bot, *, newer_user="operator"):
     """The older message is steered into a reply, refused, and waits for its retry; a newer one is ready."""
     turn = _open(gated.store, bot)
     deliveries, older = _send(gated, bot, "sent just as the reply ended")
-    claim = deliveries.claim_next(bot, claim_owner="worker", steer_capable=True)
-    assert claim.id == older and claim.status == "STEERING"
+    claim = _steer_in(deliveries, bot, older)
     _, newer = _send(gated, bot, "sent right after it", user=newer_user)
     with deliveries.engine.begin() as conn:
         conn.execute(sa_text("UPDATE turn_logs SET status='ok', ended_at=now() WHERE id=:id"), {"id": turn})

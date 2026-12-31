@@ -38,6 +38,16 @@ def _send(gated, bot, content, *, user="operator", session_id=None, voice=False)
     return deliveries, decision.delivery_id
 
 
+def _steer_in(deliveries, bot, delivery_id):
+    """Claim a typed send as a steer into the running turn, as for a run that is ready for it."""
+    with deliveries.engine.begin() as conn:  # the fixture's run has no session to match
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET payload_json=payload_json - 'user_text_steer'"
+                             " WHERE id=:id"), {"id": delivery_id})
+    claim = deliveries.claim_next(bot, claim_owner="worker", steer_capable=True)
+    assert claim is not None and claim.id == delivery_id and claim.status == "STEERING"
+    return claim
+
+
 def _ahead(gated, bot, *, user="operator", session_id="s-live"):
     return queued_send_ahead(gated.store.engine, bot_id=bot, user_id=user, session_id=session_id)
 
@@ -99,8 +109,7 @@ def test_a_send_still_being_steered_fences_until_the_run_takes_it(gated):
     bot = gated.bot()
     _open(gated.store, bot)
     deliveries, first = _send(gated, bot, "being steered in")
-    claim = deliveries.claim_next(bot, claim_owner="worker", steer_capable=True)
-    assert claim.id == first and claim.status == "STEERING"
+    claim = _steer_in(deliveries, bot, first)
     assert _ahead(gated, bot) == first
     assert deliveries.mark_transport_accepted(first, claim.claim_token)
     assert _ahead(gated, bot) is None
