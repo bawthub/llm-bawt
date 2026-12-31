@@ -10,7 +10,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from fastapi import APIRouter, Body, Depends, FastAPI, Request
+from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
@@ -22,6 +22,7 @@ from llm_bawt import runtime_settings
 from llm_bawt.api_auth.middleware import WEB_SERVER
 from llm_bawt.bot_tags import TagSnapshot
 from llm_bawt.campus_events import BOT_LOCATION_CHANGED
+from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.ops import live_jobs
 from llm_bawt.profiles import EntityProfile, EntityType, ProfileAttribute, ProfileManager
 from llm_bawt.service.routes import (
@@ -108,12 +109,6 @@ def reply(kind: str = "one"):
 @routes.get("/text")
 def text():
     return PlainTextResponse("secretive")
-
-
-@routes.get("/delivery/{sender}")
-def delivery(sender: str):
-    inter_bot_deliveries._refuse_hidden(SimpleNamespace(sender_bot_id=sender, target_bot_id="helper"))
-    return {"ok": True}
 
 
 # ── A request that names a bot ──
@@ -560,12 +555,43 @@ def test_a_person_messages_the_bots_they_can_see_without_naming_a_sender(monkeyp
 
 # ── Routes that act on something by another id ──
 
+USER, OTHER, HELPER = AuthorReference.user("bob"), AuthorReference.user("carol"), AuthorReference.bot("helper")
+
+
 @everyone
-def test_a_message_from_a_private_bot_is_one_they_never_got(caller):
-    asked = client(routes)
-    reply = asked.get("/delivery/secretive", headers=CALLERS[caller])
-    assert reply.status_code == (404 if caller == "member" else 200)
-    assert asked.get("/delivery/helper", headers=CALLERS[caller]).status_code == 200
+@pytest.mark.parametrize(("author", "sender", "target", "member_may"), [
+    (USER, "unknown", "helper", True),  # Message bots and Repos name no sender bot (TASK-5006)
+    (USER, "helper", "helper", True),  # ordinary chat
+    (HELPER, "helper", "helper", True),
+    (USER, "unknown", "secretive", False),
+    (USER, "secretive", "helper", False),
+    (HELPER, "secretive", "helper", False),
+    (OTHER, "unknown", "helper", False),
+    (AuthorReference.bot("unknown"), "unknown", "helper", False),
+])
+@pytest.mark.parametrize("act", ["cancel", "retry", "send-now"])
+def test_a_person_acts_on_their_own_message_but_not_a_private_bots(
+        monkeypatch, caller, act, author, sender, target, member_may):
+    record = SimpleNamespace(author=author, sender_bot_id=sender, target_bot_id=target, metadata={},
+                             message_kind="MESSAGE", status="DELIVERED")
+    store = SimpleNamespace(engine=object(), get=lambda *_, **__: record, cancel=lambda *_, **__: record)
+    monkeypatch.setattr(inter_bot_deliveries, "_dispatcher", lambda: SimpleNamespace(store=store, wake=lambda bot: None))
+    # Past the check each action is refused for its own reason, never as "not found".
+    monkeypatch.setattr(inter_bot_deliveries, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(inter_bot_deliveries, "BotManager", lambda config: SimpleNamespace(get_bot=lambda slug: None))
+    monkeypatch.setattr(inter_bot_deliveries, "default_user_id", lambda: "alice")
+
+    def refuse(*_, **__):
+        raise HTTPException(409, "Delivery is DELIVERED, not queued")
+
+    monkeypatch.setattr("llm_bawt.delivery.gate_steer_escalation.stamp_send_now", refuse)
+    reply = client(inter_bot_deliveries.router).post(
+        f"/v1/inter-bot-deliveries/d1/{act}", headers=CALLERS[caller],
+        json={"user_id": "bob"} if act == "send-now" else None)
+    if caller == "member" and not member_may:
+        assert (reply.status_code, reply.json()) == (404, {"detail": "Delivery not found"})
+    else:
+        assert reply.status_code == 409
 
 
 @everyone
