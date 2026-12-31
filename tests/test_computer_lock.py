@@ -2,6 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -271,6 +276,29 @@ def test_the_notice_names_the_request_tool_and_skips_commands():
     assert with_notice("hi", lock.LOCKED, backend="local") == "hi"  # it has no tools, so no workspace
     assert with_notice("/compact", lock.LOCKED) == "/compact"
     assert with_notice("hi", None) == "hi"
+
+
+def test_the_notices_command_hands_a_project_over(tmp_path):
+    """TASK-5078: another bot clones it with its history, and nobody can list where it is."""
+    command = re.search(r"`(git fetch [^`]+)`", prompt_text(access.NOTICE_KEY, None, FOLDER)).group(1)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def sh(script, cwd):
+        return subprocess.run(["bash", "-c", f"umask 002; {script}"], cwd=cwd, env=env, check=True,
+                              capture_output=True, text=True, timeout=30).stdout.strip()
+    commit = "git -c user.name=a -c user.email=a@example.test commit -q --allow-empty -m"
+    sh(f"git init -q -b main full && cd full && {commit} one && git switch -q -c feature && {commit} two", tmp_path)
+    # Bots often clone only the last commit, and a bundle of that alone can't be cloned.
+    sh(f"git clone -q --depth 1 file://{tmp_path}/full mine", tmp_path)
+    bundle = Path(sh(command, tmp_path / "mine"))
+    try:
+        assert bundle.parent.stat().st_mode & 0o777 == 0o711 and bundle.stat().st_mode & 0o004
+        sh(f"git clone -q {bundle} theirs", tmp_path)
+        log = "git log --format='%H %s'"
+        assert sh(log, tmp_path / "theirs") == sh(log, tmp_path / "full")
+        assert sh("git branch --show-current", tmp_path / "theirs") == "feature"
+    finally:
+        shutil.rmtree(bundle.parent)
 
 
 FOLDER = {"folder": "/workspace/bot-7/operator"}
