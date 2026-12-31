@@ -84,12 +84,61 @@ def says_fact(said: str, key: str, value: str) -> bool:
     return False
 
 
-def _typed(engine: Any, turn: Any, key: str, value: str) -> bool:
+def _said(conn: Any, turn: Any) -> list[str]:
     from ..calls.handover import users_words
 
+    return users_words(conn, turn.bot_id, turn.trigger_message_id, user_id=turn.user_id)
+
+
+def _typed(engine: Any, turn: Any, key: str, value: str) -> bool:
     with engine.connect() as conn:
-        said = users_words(conn, turn.bot_id, turn.trigger_message_id, user_id=turn.user_id)
+        said = _said(conn, turn)
     return any(says_fact(words, key, value) for words in said)
+
+
+# Asking for a change to a bot (TASK-5093). "Instructions" alone is also what a page has, so these count only
+# beside a bot: "your prompt", "Beta's role", "give yourself a new tag", "the instructions for the bot".
+_TOLD = r"(?:prompts?|instructions?|personalit(?:y|ies)|personas?|roles?|tags?|system messages?|descriptions?)"
+_ALONE = re.compile(r"\byou(?:'re| are) now\b|\bfrom now on\b")
+_NEAR = r"(?:(?!(?:on|of|about|from|in|to|for|with|and|the|this|that|these|those)\b)[\w-]+\s+){0,2}"
+
+
+def asks_to_change_a_bot(said: str, bots: Iterable[str] = (), roles: Iterable[str] = ()) -> bool:
+    """Whether these words ask for a change to what a bot is told. A loose test: a miss costs one repeat."""
+    said = _plain(said)
+    if _ALONE.search(said):
+        return True
+
+    def any_of(names: Iterable[str]) -> str:
+        return "|".join(re.escape(_plain(name)) for name in names if name and name.strip())
+
+    named = "|".join(filter(None, ["bots?", any_of(bots)]))
+    bot = rf"(?:you|yourself|{named})"
+    asks = [
+        rf"\b(?:your|(?:{named})'s?)\s+{_NEAR}{_TOLD}\b",
+        rf"\b(?:{named})\s+(?:system\s+)?{_TOLD}\b",
+        rf"\b{bot}\s+(?:an?|another|the|some|more|new)\s+{_NEAR}{_TOLD}\b",
+        rf"\b{_TOLD}\s+(?:to|for|of|on|from)\s+(?:(?:the|this|that|my|our|a|new)\s+){{0,2}}{bot}\b",
+    ]
+    if held := any_of(roles):
+        asks.append(rf"\bmak(?:e|ing)\s+{bot}\s+(?:an?|the|our)\s+(?:new\s+)?(?:{held})\b")
+    return any(re.search(ask, said) for ask in asks)
+
+
+def user_asked_to_change_a_bot(engine: Any, turn: Any) -> bool:
+    """Whether the user's own words in this turn, typed or spoken, ask for a change to a bot.
+
+    It can't tell text they pasted from their own, nor whether the edit is the one they meant.
+    """
+    from sqlalchemy import text
+
+    with engine.connect() as conn:
+        said = _said(conn, turn)
+        if not said:
+            return False
+        bots = [name for row in conn.execute(text("SELECT slug, name FROM bot_profiles")) for name in row]
+        roles = conn.execute(text("SELECT name FROM bot_tag_catalog WHERE kind='role'")).scalars().all()
+    return any(asks_to_change_a_bot(words, bots, roles) for words in said)
 
 
 def is_users_own_memory(engine: Any, turn: Any, arguments: Mapping[str, Any]) -> bool:

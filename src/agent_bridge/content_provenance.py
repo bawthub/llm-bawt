@@ -25,6 +25,9 @@ MCP_EXTERNAL_TOOLS = frozenset({
     "topic_report",
 })
 WORKING_MEMORY_MUTATORS = frozenset({"working_memory_create", "working_memory_update"})
+# Bot profile fields that end up in a prompt: its own, its roles' instructions, and the
+# description every other bot reads in the list of bots.
+INSTRUCTION_FIELDS = frozenset({"system_prompt", "prompt_override_id", "tags", "description"})
 
 
 def external_source(tool_name: str, *, native: bool = False) -> str | None:
@@ -78,6 +81,13 @@ def write_kind(tool_name: str, arguments: Mapping[str, Any]) -> str | None:
         return "call"
     if tool_name == "call_action" and action == "hang_up":
         return "call"  # TASK-4660: nor ends one
+    # TASK-5093: what a bot is told in every later chat. A model or voice switch is not that.
+    if tool_name == "bots_role_create" or (tool_name == "self_system_prompt" and action == "edit"):
+        return "instructions"
+    if tool_name == "bots_profile_patch":
+        changes = arguments.get("changes")
+        if isinstance(changes, Mapping) and not INSTRUCTION_FIELDS.isdisjoint(changes):
+            return "instructions"
     return None
 
 
