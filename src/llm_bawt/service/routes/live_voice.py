@@ -194,6 +194,8 @@ def _listed(scope: dict, rows: list, pages: list) -> list[screen.Item]:
 async def _to_show(scope: dict, rows: list, said: str) -> screen.Choice | None:
     """What they want on the screen, if that is what they ask."""
     rows = [row for row in rows if screen.from_the_bot(row)]
+    if choice := screen.plainly(said, rows):
+        return choice
     if not screen.may_ask(said, rows):
         return None
     items = screen.meant(said, rows, await run_in_threadpool(_listed, scope, rows, await screen.app_pages()))
