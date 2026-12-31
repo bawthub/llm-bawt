@@ -28,6 +28,10 @@ ARG BROWSER=
 RUN set -eu; [ -n "$BROWSER" ] || exit 0; apt-get update; \
     apt-get install -y --no-install-recommends "$BROWSER" fonts-liberation; rm -rf /var/lib/apt/lists/*; \
     ln -sf "$(command -v "$BROWSER")" /usr/bin/google-chrome; google-chrome --version
+# Test pages' form fields are otherwise looked up at Google's autofill service.
+RUN set -eu; [ -n "$BROWSER" ] || exit 0; mkdir -p /etc/chromium/policies/managed; \
+    echo '{"AutofillAddressEnabled":false,"AutofillCreditCardEnabled":false,"PasswordManagerEnabled":false,"ComponentUpdatesEnabled":false,"SigninAllowed":false,"BrowserSignin":0}' \
+      > /etc/chromium/policies/managed/no-lookups.json
 # The Windows installer's tests run its real steps in PowerShell, and stop their
 # stand-in programs with pgrep. Only a repo with a deploy/install.ps1 gets them.
 ARG POWERSHELL_VERSION=

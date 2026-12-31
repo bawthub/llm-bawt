@@ -82,7 +82,9 @@ WORK_TMPFS = "rw,exec,nosuid,nodev,size=8589934592,mode=1777"
 # variables are never inherited, so a recipe cannot be skipped (`-n`) silently.
 ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
        "HOME=/work/home", "TMPDIR=/tmp", "LC_ALL=C.UTF-8", "CI=true",
-       "XDG_CACHE_HOME=/work/cache"]
+       "XDG_CACHE_HOME=/work/cache",
+       # Prisma and Capacitor otherwise report each command to their makers.
+       "CHECKPOINT_DISABLE=1", "CAP_TELEMETRY_DISABLED=1"]
 
 
 def validate_job(job: object) -> dict:

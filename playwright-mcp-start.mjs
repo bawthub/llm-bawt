@@ -20,7 +20,10 @@ const gpu = process.env.PLAYWRIGHT_GPU_ENDPOINT ? new URL(process.env.PLAYWRIGHT
 const local = await chromium.launchServer({
   headless: true, channel: "chromium", host: "127.0.0.1", port: LOCAL_PORT, wsPath: WS_PATH,
   chromiumSandbox: false,
-  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+  // The dead-end address stops Chrome sending each page's form fields to Google's
+  // autofill service. An empty value doesn't: Chrome then uses the default.
+  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
+    "--autofill-server-url=http://127.0.0.1:9/"],
 });
 local.process().once("exit", () => { console.error("local browser exited"); process.exit(1); });
 

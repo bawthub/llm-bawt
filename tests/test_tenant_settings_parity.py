@@ -99,8 +99,9 @@ SETTINGS: dict[str, dict[str, tuple[str, ...]]] = {
             "LOCAL_ANTHROPIC_API_KEY_FILE", "LOCAL_ANTHROPIC_BASE_URL",
         ),
         "this host's own operations or development": (
-            "BAWT_WT_DEV_ROOT", "BRIDGE_VAULT_TOKEN_FILE", "PYTHONPYCACHEPREFIX", "UV_CACHE_DIR",
-            "UV_LINK_MODE",
+            "BAWT_WT_DEV_ROOT", "BRIDGE_VAULT_TOKEN_FILE", "CAP_TELEMETRY_DISABLED",
+            "CHECKPOINT_DISABLE", "PYTHONPYCACHEPREFIX", "UV_CACHE_DIR", "UV_LINK_MODE",
+            "WRANGLER_SEND_METRICS",
         ),
     },
 }

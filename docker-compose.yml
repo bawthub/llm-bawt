@@ -445,6 +445,10 @@ services:
       # -- From .env (TASK-1476) --
       - CLAUDE_CODE_CWD
       - CLAUDE_CODE_PERMISSION_MODE
+      # Usage reports of the developer tools bots run (Prisma, Capacitor, Wrangler).
+      - CHECKPOINT_DISABLE
+      - CAP_TELEMETRY_DISABLED
+      - WRANGLER_SEND_METRICS
       - LLM_BAWT_REDIS_URL_FILE=/run/secrets/LLM_BAWT_REDIS_URL
       # Credentials still read from env (PENDING_RETIREMENT).
       - ANTHROPIC_API_KEY_FILE=/run/secrets/ANTHROPIC_API_KEY
