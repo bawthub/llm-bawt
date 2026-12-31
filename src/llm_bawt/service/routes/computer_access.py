@@ -2,7 +2,7 @@
 
 ``GET /v1/admin/computer-access`` answers ``{allowed, changed_at,
 changed_by, decided, requests, host}``, with ``host`` the login bots get
-(:mod:`..computer_host`); ``PUT`` sets ``{allowed, actor}``; ``POST /dismiss``
+(:mod:`..user_requests.computer_host`); ``PUT`` sets ``{allowed, actor}``; ``POST /dismiss``
 turns down one request and adds ``dismissed``, whether there was one. Every open
 window gets the new state as ``computer_access_changed``.
 
@@ -25,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from ...task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError, open_task_turn_context
-from .. import computer_host
+from ..user_requests import computer_host
 from ..user_requests import computer_access as changes
 from .service_auth import NO_STORE, check_service_bearer, read_body
 

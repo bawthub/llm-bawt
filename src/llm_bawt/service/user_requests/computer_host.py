@@ -12,11 +12,11 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..agent_backends.installation_context import OWN_HOST
-from ..utils.config import Config
-from ..utils.db import get_shared_engine
-from .dependencies import get_ops_service, get_service
-from .first_run import install_facts
+from ...agent_backends.installation_context import OWN_HOST
+from ...utils.config import Config
+from ...utils.db import get_shared_engine
+from ..dependencies import get_ops_service, get_service
+from ..first_run import install_facts
 
 log = logging.getLogger(__name__)
 

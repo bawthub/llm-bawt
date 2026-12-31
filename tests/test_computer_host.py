@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.service import computer_host as host
+from llm_bawt.service.user_requests import computer_host as host
 
 
 @pytest.fixture
