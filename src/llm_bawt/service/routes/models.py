@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -155,23 +156,40 @@ def list_upstream_models(
 
 
 @router.get("/v1/models/ollama/library", tags=["Models"])
-async def search_ollama_library(q: str = Query("", max_length=200)):
-    """Models in Ollama's public library matching ``q`` (TASK-3715)."""
-    from ..ollama import library as ollama_library
+async def search_ollama_library(q: str = Query("", max_length=300), source: Literal["ollama", "huggingface"] = "ollama"):
+    """Models Ollama can run that match ``q``, in its own library (TASK-3715) or on Hugging Face (TASK-5064).
+
+    One source per request, so one that is slow or down never holds up the other.
+    """
+    from ..ollama import huggingface, library as ollama_library
 
     try:
-        return {"models": await ollama_library.search(q)}
+        return {"models": await (huggingface if source == "huggingface" else ollama_library).search(q)}
+    except ollama_library.OllamaPullError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ollama_library.LibraryUnavailable as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/v1/models/ollama/library/versions", tags=["Models"])
-async def list_ollama_library_versions(name: str = Query(..., max_length=300)):
-    """A library model's downloads with size and context window; 404 = no such model."""
-    from ..ollama import library as ollama_library
+async def list_ollama_library_versions(name: str = Query(..., max_length=500), access: str | None = None):
+    """A model's downloads with size, context window and whether each fits the graphics card.
+
+    ``name`` is an Ollama library name or a Hugging Face link; 404 says why it can't be used.
+    """
+    from ..first_run import install_facts
+    from ..ollama import huggingface, library as ollama_library
+    from ..ollama.bot_fit import mark_fits
+    from ...providers.ollama import ACCESS_PATH_KEY, OllamaAccessError, access_server
 
     try:
-        return await ollama_library.versions(name)
+        found = await (huggingface if ollama_library.hf_target(name) else ollama_library).versions(name)
+        config = get_service().config
+        try:
+            root, _headers = await asyncio.to_thread(access_server, config, access or ACCESS_PATH_KEY)
+        except OllamaAccessError:
+            return found
+        return {**found, "versions": mark_fits(found["versions"], root, await asyncio.to_thread(install_facts, config))}
     except ollama_library.OllamaPullError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ollama_library.LibraryNotFound as exc:

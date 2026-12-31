@@ -862,6 +862,7 @@ def picker_rows(provider: str, rows: list[dict[str, Any]]) -> list[dict[str, Any
     Each row gets a readable ``name``, and ``description`` stays only when it
     says more than the name.
     """
+    from .ollama.pull import readable_name
     from ..media.models import display_name, spaced_gpt
 
     provider_key = provider.strip().lower()
@@ -875,7 +876,9 @@ def picker_rows(provider: str, rows: list[dict[str, Any]]) -> list[dict[str, Any
         base = model_id.removesuffix(CLAUDE_CODE_1M_SUFFIX) if claude else model_id
         is_twin = base != model_id and base in listed_ids
         if local:
-            name = model_id
+            name = readable_name(model_id)
+            if name != model_id:  # two owners can offer the same model
+                blurb = " · ".join(filter(None, (blurb, f"{model_id.split('/')[1]} on Hugging Face")))
         elif claude:
             listed, blurb = blurb.split(" · ")[0].strip(), ""
             name = listed if listed and listed != base else display_name(base)

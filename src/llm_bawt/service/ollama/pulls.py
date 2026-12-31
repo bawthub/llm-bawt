@@ -14,11 +14,15 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass, fields
 from typing import Any
 
-from .library import download_size
-from .pull import OllamaPullFailed, pull_lines
+from . import huggingface
+from .bot_fit import disk_here
+from .hf_import import NoSpace, import_lines, missing_bytes, require_space
+from .library import LibraryNotFound, LibraryUnavailable, download_size
+from .pull import OllamaCantFollow, OllamaPullFailed, pull_lines, readable_name
 from ...providers.ollama import ACCESS_PATH_KEY, AGENT_ACCESS_PATH_KEY, OllamaAccessError, access_server
 
 log = logging.getLogger(__name__)
@@ -45,13 +49,15 @@ class Pull:
     completed: int = 0
     started_at: int = 0
     ended_at: int | None = None
+    #: The person was told the disk looks full, so trying again goes ahead.
+    space_checked: bool = False
 
     @property
     def percent(self) -> int:
         return min(100, int(self.completed * 100 / self.total)) if self.total else 0
 
     def view(self) -> dict[str, Any]:
-        return {**asdict(self), "percent": self.percent}
+        return {**asdict(self), "name": readable_name(self.model), "percent": self.percent}
 
 
 def _now() -> int:
@@ -101,12 +107,15 @@ class OllamaPulls:
 
     async def start(self, access: str, model: str, context_length: int | None = None) -> dict[str, Any]:
         """Start the download, or join the one already running; returns the snapshot."""
+        space_checked = False
         for pull in list(self._pulls.values()):
             if _same_server(pull.access, access) and _same_model(pull.model, model):
                 if pull.state == RUNNING:
                     return self.snapshot()
+                space_checked = pull.space_checked
                 del self._pulls[pull.id]
-        pull = Pull(id=uuid.uuid4().hex, access=access, model=model, context_length=context_length, started_at=_now())
+        pull = Pull(id=uuid.uuid4().hex, access=access, model=model, context_length=context_length, started_at=_now(),
+                    space_checked=space_checked)
         self._pulls[pull.id] = pull
         self._spawn(pull)
         await self._changed(save=True)
@@ -168,22 +177,47 @@ class OllamaPulls:
     async def _run(self, pull: Pull) -> None:
         try:
             await self._download(pull)
-        except (OllamaPullFailed, OllamaAccessError) as exc:
+        except (OllamaPullFailed, OllamaAccessError, LibraryNotFound, LibraryUnavailable) as exc:
             pull.state, pull.error = FAILED, str(exc)
+            pull.space_checked = pull.space_checked or isinstance(exc, NoSpace)
         except Exception:
             log.exception("ollama download %s failed", pull.model)
-            pull.state, pull.error = FAILED, f"Couldn't download {pull.model}. The app log has the details."
+            pull.state, pull.error = FAILED, f"Couldn't download {readable_name(pull.model)}. The app log has the details."
         else:
             pull.state, pull.completed = DONE, pull.total or pull.completed
         pull.ended_at = _now()
         await self._changed(save=True)
 
+    async def _source(self, pull: Pull, root: str, headers: dict[str, str]) -> tuple[int | None, AsyncIterator[dict[str, Any]]]:
+        """The model's size, and the progress lines of whichever way gets it onto the server."""
+        if huggingface.needs_import(pull.model):
+            return await self._import(pull, root, headers)
+        return await download_size(pull.model, transport=self._transport), self._pull_or_import(pull, root, headers)
+
+    async def _pull_or_import(self, pull: Pull, root: str, headers: dict[str, str]) -> AsyncIterator[dict[str, Any]]:
+        try:
+            async for line in pull_lines(root, headers, pull.model, transport=self._transport):
+                yield line
+        except OllamaCantFollow:
+            # Ollama keeps the parts it finished, so only the rest is sent.
+            log.info("ollama can't pull %s by name; importing its files", pull.model)
+            async for line in (await self._import(pull, root, headers))[1]:
+                yield line
+
+    async def _import(self, pull: Pull, root: str, headers: dict[str, str]) -> tuple[int, AsyncIterator[dict[str, Any]]]:
+        via = {"transport": self._transport}
+        plan = await huggingface.plan(pull.model, **via)
+        if disk_here(root) and not pull.space_checked:
+            require_space(await missing_bytes(root, headers, plan, **via))
+        return plan.version.size, import_lines(root, headers, pull.model, plan, **via)
+
     async def _download(self, pull: Pull) -> None:
         root, headers = await asyncio.to_thread(access_server, self._service.config, pull.access)
-        progress = Progress(await download_size(pull.model, transport=self._transport))
+        expected, lines = await self._source(pull, root, headers)
+        progress = Progress(expected)
         shown: tuple[int, int] | None = None
         sent = 0.0
-        async for line in pull_lines(root, headers, pull.model, transport=self._transport):
+        async for line in lines:
             numbers = progress.add(line)
             if numbers is None:
                 continue

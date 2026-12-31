@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 from agent_bridge.shared_tls import shared_tls
 
-from .pull import OllamaPullError, model_name
+from .pull import HF_HOST, OllamaPullError, hf_target, model_name
 
 _SITE = "https://ollama.com"
 _REGISTRY = "https://registry.ollama.ai"
@@ -57,10 +57,15 @@ def _tokens(label: str | None) -> int | None:
     return int(float(label.rstrip("KM")) * scale)
 
 
-def _bytes_label(size: int) -> str:
+def bytes_label(size: int) -> str:
     if size >= 1e9:
         return f"{size / 1e9:.1f}GB" if size < 1e10 else f"{size / 1e9:.0f}GB"
     return f"{max(1, round(size / 1e6))}MB"
+
+
+def _label_bytes(label: str) -> int | None:
+    match = re.match(r"([\d.]+)\s?([KMGT])B$", label)
+    return int(float(match[1]) * 1000 ** ("KMGT".index(match[2]) + 1)) if match else None
 
 
 def parse_search(page: str) -> list[dict[str, Any]]:
@@ -102,6 +107,7 @@ def parse_versions(page: str, name: str) -> list[dict[str, Any]]:
             "tags": [],
             # Cloud-only tags list a usage level where the size goes.
             "size": size if _SIZE.match(size) else None,
+            "size_bytes": _label_bytes(size),
             "context_length": _tokens(details["context"]),
             "input": details["input"],
         })
@@ -121,12 +127,12 @@ async def _get(client: httpx.AsyncClient, url: str, **kwargs: Any) -> httpx.Resp
     return response
 
 
-def _cached(key: tuple[str, str]) -> Any | None:
+def cached(key: tuple[str, str]) -> Any | None:
     hit = _cache.get(key)
     return hit[1] if hit and time.monotonic() - hit[0] < _CACHE_TTL_S else None
 
 
-def _remember(key: tuple[str, str], value: Any) -> Any:
+def remember(key: tuple[str, str], value: Any) -> Any:
     while len(_cache) >= _CACHE_MAX:
         _cache.pop(next(iter(_cache)))
     _cache.pop(key, None)
@@ -138,14 +144,14 @@ async def search(query: str, *, transport: httpx.AsyncBaseTransport | None = Non
     text = " ".join((query or "").split())[:100].lower()
     if not text:
         return []
-    cached = _cached(("search", text))
-    if cached is not None:
-        return cached
+    hit = cached(("search", text))
+    if hit is not None:
+        return hit
     async with httpx.AsyncClient(verify=shared_tls(), timeout=_TIMEOUT, transport=transport) as client:
         response = await _get(client, f"{_SITE}/search", params={"q": text})
     if response.status_code == 404:
         raise LibraryUnavailable("Ollama's library search moved.")
-    return _remember(("search", text), parse_search(response.text))
+    return remember(("search", text), parse_search(response.text))
 
 
 async def _manifest_version(client: httpx.AsyncClient, name: str, tag: str) -> dict[str, Any] | None:
@@ -158,16 +164,19 @@ async def _manifest_version(client: httpx.AsyncClient, name: str, tag: str) -> d
         size = sum(int(layer["size"]) for layer in response.json()["layers"])
     except (ValueError, KeyError, TypeError) as exc:
         raise LibraryUnavailable("Ollama's registry answered in a way that can't be read.") from exc
-    return {"tags": [tag], "size": _bytes_label(size), "context_length": None, "input": None}
+    return {"tags": [tag], "size": bytes_label(size), "size_bytes": size, "context_length": None, "input": None}
 
 
 async def download_size(raw: str, *, transport: httpx.AsyncBaseTransport | None = None) -> int | None:
     """Bytes the whole model takes, from the registry; None when it can't say."""
     name, _, tag = model_name(raw).partition(":")
-    path = name if "/" in name else f"library/{name}"
+    if name.startswith(f"{HF_HOST}/"):
+        registry, path = f"https://{HF_HOST}", name.removeprefix(f"{HF_HOST}/")
+    else:
+        registry, path = _REGISTRY, name if "/" in name else f"library/{name}"
     try:
         async with httpx.AsyncClient(verify=shared_tls(), timeout=_TIMEOUT, transport=transport) as client:
-            response = await _get(client, f"{_REGISTRY}/v2/{path}/manifests/{tag or 'latest'}", headers={"Accept": _MANIFEST})
+            response = await _get(client, f"{registry}/v2/{path}/manifests/{tag or 'latest'}", headers={"Accept": _MANIFEST})
         manifest = response.json()
         blobs = {str(blob["digest"]): int(blob["size"]) for blob in [manifest["config"], *manifest["layers"]]}
     except (LibraryUnavailable, ValueError, KeyError, TypeError):
@@ -185,14 +194,14 @@ async def versions(raw: str, *, transport: httpx.AsyncBaseTransport | None = Non
     """
     name, _, tag = model_name(raw).partition(":")
     async with httpx.AsyncClient(verify=shared_tls(), timeout=_TIMEOUT, transport=transport) as client:
-        listed = _cached(("versions", name))
+        listed = cached(("versions", name))
         if listed is None:
             path = name if "/" in name else f"library/{name}"
             try:
                 response = await _get(client, f"{_SITE}/{path}/tags")
                 if response.status_code == 404:
                     raise LibraryNotFound(f"Ollama's library has no model named {name}.")
-                listed = _remember(("versions", name), parse_versions(response.text, name))
+                listed = remember(("versions", name), parse_versions(response.text, name))
             except LibraryUnavailable:
                 # The page is out; the registry can still confirm this one name.
                 found = await _manifest_version(client, name, tag or "latest")
@@ -205,5 +214,6 @@ async def versions(raw: str, *, transport: httpx.AsyncBaseTransport | None = Non
 
 
 __all__ = [
-    "LibraryNotFound", "LibraryUnavailable", "OllamaPullError", "download_size", "parse_search", "parse_versions", "search", "versions",
+    "LibraryNotFound", "LibraryUnavailable", "OllamaPullError", "bytes_label", "cached", "download_size", "hf_target",
+    "parse_search", "parse_versions", "remember", "search", "versions",
 ]

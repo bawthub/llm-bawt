@@ -58,7 +58,7 @@ def test_versions_merge_tags_with_one_digest():
                    lambda r: httpx.Response(200, text=_page("tags.html")))
     assert (result["name"], result["tag"]) == ("qwen4", "35b-a3b")
     first = result["versions"][0]
-    assert first == {"tags": ["latest", "35b-a3b"], "size": "37GB", "context_length": 1048576, "input": "Text, Image"}
+    assert first == {"tags": ["latest", "35b-a3b"], "size": "37GB", "size_bytes": 37 * 10**9, "context_length": 1048576, "input": "Text, Image"}
     tags = [tag for version in result["versions"] for tag in version["tags"]]
     assert len(tags) == len(set(tags)) == 4
 
@@ -83,7 +83,7 @@ def test_registry_confirms_an_exact_name_when_the_page_is_unreadable():
         return httpx.Response(200, json={"layers": [{"size": 902822112}, {"size": 36078191648}]})
 
     result = _call(library.versions, "qwen4:35b-a3b", handler)
-    assert result["versions"] == [{"tags": ["35b-a3b"], "size": "37GB", "context_length": None, "input": None}]
+    assert result["versions"] == [{"tags": ["35b-a3b"], "size": "37GB", "size_bytes": 36981013760, "context_length": None, "input": None}]
 
     def missing(request):
         return httpx.Response(503 if request.url.host == "ollama.com" else 404)

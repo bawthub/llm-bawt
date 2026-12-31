@@ -17,7 +17,7 @@ from .maintenance_default import DEEPSEEK_FLASH, _NOT_CHAT, _cheapest_ids, _vers
 
 GB = 1024 ** 3
 #: Room a local model needs beside its weights, for the conversation itself.
-_WORKING_ROOM = 1.2
+WORKING_ROOM = 1.2
 
 
 @dataclass(frozen=True)
@@ -121,7 +121,7 @@ def _recommend_local(rows: Mapping[str, dict], facts: Mapping[str, Any]) -> list
     card = facts.get("graphics_memory_gb") if facts.get("graphics_usable") else None
     budget = card or (facts.get("memory_gb") or 0) / 2
     fits = [i for i in by_size
-            if usable[i].get("size_bytes") and usable[i]["size_bytes"] * _WORKING_ROOM <= budget * GB]
+            if usable[i].get("size_bytes") and usable[i]["size_bytes"] * WORKING_ROOM <= budget * GB]
     if not fits:
         return [Pick(by_size[0], "The smallest of your models, so it should answer soonest."),
                 Pick(by_size[1], "Larger and slower.")]
@@ -138,7 +138,9 @@ _BRANDS = {"gpt": "GPT", "glm": "GLM", "deepseek": "DeepSeek", "claude": "Claude
 def display_name(model_id: str, row: Mapping[str, Any] | None = None, *, local: bool = False) -> str:
     """A model's readable name: "Claude Opus 5.6", "GPT 6.3 Astra"."""
     if local:
-        return model_id
+        from .ollama.pull import readable_name
+
+        return readable_name(model_id)
     words = [w for w in re.split(r"[-_]", model_id.split("/")[-1].split("[")[0])
              if w and not (w.isdigit() and len(w) > 3)]  # release dates
     listed = str((row or {}).get("description") or "").split(" · ")[0]

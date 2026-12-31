@@ -18,7 +18,7 @@ from typing import Any
 import httpx
 
 from .context import set_size, sized_name, try_size, window_of
-from ..setup_models import GB, Connection, measured_limit
+from ..setup_models import GB, WORKING_ROOM, Connection, measured_limit
 
 #: The coordinator's instructions, tools and first message, as Ollama counted them (13-15k).
 FIRST_PROMPT_TOKENS = 15_000
@@ -81,13 +81,21 @@ def processor_room(memory_gb: float) -> float:
     return max(0.0, min(memory_gb / 2 * GB / _GROWTH, memory_gb * GB - _KEPT_CONVERSATIONS - _REST))
 
 
-def _memory_here() -> int | None:
-    """This computer's memory in GB, rounded as the installer does, for an install that never recorded it.
+def _in_virtual_machine() -> bool:
+    """Under Docker Desktop and WSL a container sees a virtual machine's share, and Ollama runs outside it."""
+    return any(name in os.uname().release.lower() for name in ("linuxkit", "microsoft"))
 
-    None under Docker Desktop and WSL: what a container sees there is a virtual
-    machine's share, and Ollama runs outside it.
-    """
-    if any(name in os.uname().release.lower() for name in ("linuxkit", "microsoft")):
+
+def disk_here(root: str) -> bool:
+    """Whether the free disk space BawtHub sees is likely the one the Ollama server at ``root`` saves to."""
+    from ..model_failure import on_this_computer
+
+    return on_this_computer(root) and not _in_virtual_machine()
+
+
+def _memory_here() -> int | None:
+    """This computer's memory in GB, rounded as the installer does, for an install that never recorded it."""
+    if _in_virtual_machine():
         return None
     try:
         return round(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / GB)
@@ -114,6 +122,24 @@ def card_runs_a_model(facts: Mapping[str, Any]) -> bool:
     """
     card = facts.get("graphics_memory_gb")
     return bool(facts.get("graphics_usable")) and (not card or card * GB >= USEFUL_BYTES)
+
+
+def mark_fits(versions: list[dict[str, Any]], root: str, facts: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Library versions with ``fits`` (this computer's graphics card) and ``suggested`` on the largest that does.
+
+    Unchanged when the card isn't known: Ollama doesn't say what another computer has.
+    """
+    from ..model_failure import on_this_computer
+
+    card = facts.get("graphics_memory_gb") if facts.get("graphics_usable") and on_this_computer(root) else None
+    if not card:
+        return versions
+    marked = [{**row, "fits": row["size_bytes"] * WORKING_ROOM <= card * GB} if row.get("size_bytes") else dict(row)
+              for row in versions]
+    best = max((row for row in marked if row.get("fits")), key=lambda row: row["size_bytes"], default=None)
+    if best is not None:
+        best["suggested"] = True
+    return marked
 
 
 def _require_size(row: Mapping[str, Any], accepted: bool) -> None:
