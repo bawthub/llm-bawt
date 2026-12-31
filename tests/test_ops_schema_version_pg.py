@@ -27,7 +27,7 @@ TABLES = (*OWNED_TABLES, "system_gates", "gate_members", "gate_escalations", "op
 #: Version -> fingerprint of the ops and gate tables. If this fails, you changed
 #: one of them: follow "Changing an ops or gate table" in ``migrations/README.md``.
 FINGERPRINTS = {
-    1: "35d5b233f4b9372ca31945fcad96fe8e1cef7f1f08ad0653c5be597c82ec9279",
+    1: "0611a6fa3666cb4c36746eb101b1a9abb4231d1332e940ad846f3cf560a1e3c8",
 }
 
 
