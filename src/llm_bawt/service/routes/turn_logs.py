@@ -684,7 +684,11 @@ async def bot_latest_activity(
     snap = await subscriber.latest_activity(bot_id, user_id)
     if snap is None:
         return {"bot_id": bot_id, "user_id": user_id, "active": False}
-    return {"active": True, **snap}
+    # What the turn is doing right now, such as waiting on a background command
+    # with its answer already written (TASK-5104).
+    phases = service._live_turn_phases
+    phase = phases.get(snap["turn_id"]) if phases is not None and snap["streaming"] else None
+    return {"active": True, **snap, "live_phase": phase}
 
 
 class EgressCaptureIn(BaseModel):

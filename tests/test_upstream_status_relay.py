@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 from llm_bawt.agent_backends.upstream_status import (
@@ -145,3 +146,30 @@ def test_a_page_opened_mid_turn_gets_the_users_unread_messages():
     assert [s["message_id"] for s in phases.waiting_steers("t1")] == ["m2"]
     phases.observe({"_type": "turn_complete", "turn_id": "t1"})
     assert phases.waiting_steers("t1") == []
+
+
+def test_latest_activity_says_when_a_finished_answer_waits_on_a_command(monkeypatch):
+    """TASK-5104: a client can show the answer before the command ends."""
+    from unittest.mock import AsyncMock
+
+    from llm_bawt.service.routes import turn_logs
+
+    phases = LiveTurnPhases()
+    phases.observe({
+        "_type": "upstream_status", "turn_id": "turn_1", "phase": "waiting_background",
+        "since": 1000.0, "text": "Waiting on npm run dev",
+    })
+    snap = {"turn_id": "turn_1", "streaming": True, "full_text": "It is up."}
+    service = SimpleNamespace(
+        _live_turn_phases=phases,
+        _redis_subscriber=SimpleNamespace(latest_activity=AsyncMock(side_effect=lambda *_: dict(snap))),
+    )
+    monkeypatch.setattr(turn_logs, "get_service", lambda: service)
+
+    def latest():
+        return asyncio.run(turn_logs.bot_latest_activity("caid", user_id="operator"))
+
+    assert latest()["live_phase"]["phase"] == "waiting_background"
+    assert latest()["live_phase"]["text"] == "Waiting on npm run dev"
+    snap["streaming"] = False
+    assert latest()["live_phase"] is None
