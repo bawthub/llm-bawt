@@ -656,21 +656,27 @@ async def delete_session(
     row = await _owned_session_or_404(
         session_id, effective_bot, user_id, allow_deleted=True
     )
+    await end_session(row, effective_bot, user_id)
+    return {"session_id": session_id, "status": "deleted", "deleted": True}
+
+
+async def end_session(row: dict, bot_id: str, user_id: str) -> None:
+    """Soft-delete an owned thread; a private one's messages go for good."""
     from ...sessions.persistence import end_private_session, is_private_session
+    from ...sessions.private_presence import PRIVATE_PRESENCE
+
+    session_id = str(row["id"])
     try:
         private = is_private_session(session_id)
     except Exception:  # noqa: BLE001 - still drop app memory below
         private = True
-    await asyncio.to_thread(end_private_session, session_id, effective_bot if private else None)
+    PRIVATE_PRESENCE.forget(session_id)
+    await asyncio.to_thread(end_private_session, session_id, bot_id if private else None)
     if row.get("status") != "deleted":
-        ok = await get_storage().sessions.set_session_status(
-            session_id, "deleted", bot_id=effective_bot
-        )
+        ok = await get_storage().sessions.set_session_status(session_id, "deleted", bot_id=bot_id)
         if not ok:
             raise HTTPException(status_code=500, detail="Delete failed")
-        await publish_session_updated(
-            effective_bot, user_id, {"id": session_id, "status": "deleted"})
-    return {"session_id": session_id, "status": "deleted", "deleted": True}
+        await publish_session_updated(bot_id, user_id, {"id": session_id, "status": "deleted"})
 
 
 @router.put(

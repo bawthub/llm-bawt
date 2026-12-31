@@ -54,6 +54,7 @@ from .setup_presets import router as setup_presets_router
 from .sessions import router as sessions_router
 from .skills import router as skills_router
 from .session_continuity import router as session_continuity_router
+from .session_presence import router as session_presence_router
 from .approval_policies import router as approval_policies_router
 from .content_provenance import router as content_provenance_router
 from .ops import router as ops_router
@@ -145,6 +146,7 @@ all_routers = [
     setup_presets_router,
     sessions_router,
     session_continuity_router,
+    session_presence_router,
     config_router,
     approval_policies_router,
     content_provenance_router,
