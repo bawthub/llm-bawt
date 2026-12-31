@@ -12,7 +12,8 @@ strategy object:
 ``ImageAssetKind`` (``kind='image'``)
     Strip metadata, cap at 1568px (a long picture keeps its size, TASK-4662),
     encode WebP Q85, derive ``thumb`` (256) + ``preview`` (1024). sha256 is
-    computed on the *normalised* original so identical screenshots dedup.
+    computed on the *normalised* original so identical screenshots dedup, and
+    on the ``full`` copy as well where one is kept.
     "original" is therefore the size models read. A picture a person sent, or
     a bot made, also keeps a ``full`` copy: its own pixels, minus the metadata
     (TASK-5127).
@@ -64,6 +65,10 @@ MAX_LONG_EDGE = 1568
 
 #: Longest edge WebP can hold: the only cap on a picture kept at full size.
 WEBP_MAX_EDGE = 16383
+
+#: Most bytes a tall picture may take at the size models read; a heavier one is
+#: shrunk until it fits, as the browser did before upload (``tallPicture.ts``).
+TALL_MAX_BYTES = 10 * 1024 * 1024
 
 #: Largest picture decoded, in pixels: about 200 MB of memory at 4 bytes each.
 MAX_DECODED_PIXELS = 50_000_000
@@ -249,6 +254,22 @@ def _decode_picture(raw_bytes: bytes, max_edge: int = MAX_LONG_EDGE) -> Image.Im
     return Image.frombytes(mode, src.size, src.tobytes())
 
 
+def _webp(image: Image.Image, quality: int, method: int = WEBP_METHOD) -> bytes:
+    buf = io.BytesIO()
+    image.save(buf, format="WEBP", quality=quality, method=method, exif=b"", icc_profile=None)
+    return buf.getvalue()
+
+
+def _tall_within_limit(image: Image.Image) -> Image.Image:
+    """``image``, or a smaller copy of it that takes at most ``TALL_MAX_BYTES``."""
+    fitted, scale = image, 1.0
+    while scale > 0.25 and len(_webp(fitted, ORIGINAL_WEBP_QUALITY, FULL_SIZE_WEBP_METHOD)) > TALL_MAX_BYTES:
+        scale *= 0.75
+        fitted = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+                              Image.Resampling.LANCZOS)
+    return fitted
+
+
 def _normalize_to_original(raw_bytes: bytes, *, full_size: bool = False) -> tuple[bytes, Image.Image, int, int]:
     """Run the full image normalization pipeline on raw bytes.
 
@@ -268,16 +289,8 @@ def _normalize_to_original(raw_bytes: bytes, *, full_size: bool = False) -> tupl
 
     # Encode WebP. Single frame — animated GIFs collapse to their
     # first frame (intentional).
-    buf = io.BytesIO()
-    normalized.save(
-        buf,
-        format="WEBP",
-        quality=FULL_SIZE_WEBP_QUALITY if full_size else ORIGINAL_WEBP_QUALITY,
-        method=FULL_SIZE_WEBP_METHOD if full_size else WEBP_METHOD,
-        exif=b"",
-        icc_profile=None,
-    )
-    original_bytes = buf.getvalue()
+    original_bytes = (_webp(normalized, FULL_SIZE_WEBP_QUALITY, FULL_SIZE_WEBP_METHOD) if full_size
+                      else _webp(normalized, ORIGINAL_WEBP_QUALITY))
     return original_bytes, normalized, normalized.size[0], normalized.size[1]
 
 
@@ -315,16 +328,7 @@ def _encode_variant(normalized: Image.Image, max_size: tuple[int, int], quality:
     """Derive a fit-inside WebP variant from the already-normalized image."""
     img = normalized.copy()
     img.thumbnail(max_size, Image.LANCZOS)
-    buf = io.BytesIO()
-    img.save(
-        buf,
-        format="WEBP",
-        quality=quality,
-        method=WEBP_METHOD,
-        exif=b"",
-        icc_profile=None,
-    )
-    return buf.getvalue()
+    return _webp(img, quality)
 
 
 # ---------------------------------------------------------------------------
@@ -362,7 +366,11 @@ class AssetKind(ABC):
         keyed by the bot as well: it never joins, or lends its privacy to, the
         same bytes stored by anyone else, and deleting one leaves the other.
         """
-        sha = hashlib.sha256(f"private:{bot_id}:{prepared.sha256}".encode()).hexdigest()
+        return self._keyed(prepared, f"private:{bot_id}:{prepared.sha256}")
+
+    def _keyed(self, prepared: PreparedAsset, identity: str) -> PreparedAsset:
+        """The same asset under a sha made from ``identity``."""
+        sha = hashlib.sha256(identity.encode()).hexdigest()
         blobs = tuple(replace(blob, key=self.blob_key(blob.variant, sha)) for blob in prepared.blobs)
         return replace(prepared, sha256=sha, blobs=blobs)
 
@@ -408,11 +416,19 @@ class ImageAssetKind(AssetKind):
             return prepared
         mime = f"image/{image_format(data)}"
         blob = PreparedBlob("full", self.blob_key("full", prepared.sha256), data, mime)
-        return replace(prepared, blobs=(*prepared.blobs, blob))
+        # Two pictures can shrink to one small copy (GIFs that start alike), so
+        # the full one is part of what makes them the same asset.
+        return self._keyed(replace(prepared, blobs=(*prepared.blobs, blob)),
+                           f"full:{prepared.sha256}:{hashlib.sha256(data).hexdigest()}")
 
     def prepare(self, raw: bytes, declared_mime: str) -> PreparedAsset:
-        original_bytes, normalized, width, height = _normalize_to_original(
-            raw, full_size=self.full_size or self._keeps_size(raw))
+        tall = not self.full_size and self._keeps_size(raw)
+        original_bytes, normalized, width, height = _normalize_to_original(raw, full_size=self.full_size or tall)
+        if tall and len(raw) > TALL_MAX_BYTES:
+            fitted = _tall_within_limit(normalized)
+            if fitted is not normalized:
+                normalized, (width, height) = fitted, fitted.size
+                original_bytes = _webp(fitted, FULL_SIZE_WEBP_QUALITY, FULL_SIZE_WEBP_METHOD)
         sha256_hex = hashlib.sha256(original_bytes).hexdigest()
         # Variants derive from the same normalized buffer (NOT re-decoding
         # the WebP we just produced — that would stack lossy compression).

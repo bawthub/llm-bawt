@@ -11,7 +11,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image, ImageCms, PngImagePlugin
 
+from llm_bawt.media import asset_kinds
 from llm_bawt.media.asset_kinds import IMAGE_KIND, full_picture, picture_shape
+from llm_bawt.media.color_profile import plain_profile
 from llm_bawt.media.store import MediaStore
 from llm_bawt.service.routes import uploads
 from tests.test_media_library_upload import LibraryFakeDB
@@ -59,7 +61,58 @@ def png_chunk(name, data):
     return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
 
 
-ICC = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+def icc_with(profile, extra):
+    """``profile`` with more tags: {name: data}."""
+    count = struct.unpack_from(">I", profile, 128)[0]
+    added = 12 * len(extra)
+    entries = [struct.unpack_from(">4sII", profile, 132 + 12 * i) for i in range(count)]
+    table = b"".join(struct.pack(">4sII", name, at + added, size) for name, at, size in entries)
+    body = profile[132 + 12 * count:]
+    for name, data in extra.items():
+        table += struct.pack(">4sII", name, 132 + 12 * count + added + len(body), len(data))
+        body += data + b"\x00" * (-len(data) % 4)
+    head = profile[:48] + b"MINE" + profile[52:84] + SECRET[:16] + profile[100:128]
+    whole = head + struct.pack(">I", count + len(extra)) + table + body
+    return struct.pack(">I", len(whole)) + whole[4:]
+
+
+SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+#: As a calibrated screen writes it: its owner in the description, its serial number in a private tag.
+ICC = icc_with(SRGB, {b"dmdd": b"desc\x00\x00\x00\x00" + SECRET, b"mmod": b"mmod\x00\x00\x00\x00" + SECRET})
+PLAIN_ICC = plain_profile(ICC)
+
+
+def through(profile, image):
+    """What the picture looks like on an sRGB screen that honours ``profile``."""
+    source = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+    return ImageCms.profileToProfile(image, source, ImageCms.createProfile("sRGB")).tobytes()
+
+
+def test_a_colour_profile_keeps_its_colours_and_loses_its_text():
+    assert SECRET in ICC and SECRET not in PLAIN_ICC and SECRET[:16] not in PLAIN_ICC and b"MINE" not in PLAIN_ICC
+    image = pixels((60, 60))
+    assert through(PLAIN_ICC, image) == through(ICC, image)
+    assert plain_profile(PLAIN_ICC) == PLAIN_ICC
+    # A description may not hide in a tag that should hold numbers, nor numbers carry a tail.
+    where = ICC.index(b"rXYZ", 132)
+    at, size = struct.unpack_from(">II", ICC, where + 4)
+    text = ICC[:at] + b"text\x00\x00\x00\x00" + SECRET[:12] + ICC[at + size:]
+    assert SECRET[:12] not in plain_profile(text)
+    assert plain_profile(b"") == plain_profile(SECRET * 20) == b""
+
+
+def test_a_profile_too_big_for_one_jpeg_segment_survives():
+    lut = b"mft2\x00\x00\x00\x00" + random.Random(3).randbytes(150_000)
+    raw = saved(pixels((60, 60)), "JPEG", icc_profile=icc_with(SRGB, {b"A2B0": lut}))
+    assert lut in opened(full_picture(raw)).info["icc_profile"]
+
+
+def test_a_picture_with_an_unreadable_profile_is_kept_without_it():
+    for fmt in ("JPEG", "PNG", "WEBP"):
+        raw = saved(pixels((60, 60)), fmt, icc_profile=SECRET * 20)
+        full = full_picture(raw)
+        assert opened(full).format == fmt and "icc_profile" not in opened(full).info
+        assert SECRET not in full and same_pixels(raw, full)
 
 
 @pytest.mark.parametrize("progressive", [False, True])
@@ -72,7 +125,7 @@ def test_a_jpeg_loses_its_metadata_and_nothing_else(progressive):
     assert SECRET in raw and SECRET not in full
     image = opened(full)
     assert (image.format, image.size) == ("JPEG", (1290, 2796))
-    assert not dict(image.getexif()) and image.info["icc_profile"] == ICC
+    assert not dict(image.getexif()) and image.info["icc_profile"] == PLAIN_ICC
     assert same_pixels(raw, full)
 
 
@@ -102,7 +155,7 @@ def test_a_png_loses_its_text_and_whatever_follows_it():
     raw = raw[:33] + png_chunk(b"prVt", SECRET) + raw[33:] + SECRET
     full = full_picture(raw)
     assert SECRET not in full and not dict(opened(full).getexif())
-    assert opened(full).info["icc_profile"] == ICC
+    assert opened(full).info["icc_profile"] == PLAIN_ICC
     assert (opened(full).format, opened(full).size) == ("PNG", (1290, 2796))
     assert same_pixels(raw, full)
 
@@ -112,7 +165,7 @@ def test_a_webp_loses_its_metadata(lossless):
     raw = saved(pixels((301, 200), "RGBA"), "WEBP", lossless=lossless, exif=gps_exif(), xmp=SECRET, icc_profile=ICC)
     full = full_picture(raw)
     assert SECRET in raw and SECRET not in full
-    assert "exif" not in opened(full).info and opened(full).info["icc_profile"] == ICC
+    assert "exif" not in opened(full).info and opened(full).info["icc_profile"] == PLAIN_ICC
     assert same_pixels(raw, full)
 
 
@@ -129,6 +182,32 @@ def test_an_animation_keeps_moving(fmt):
         before.seek(frame)
         after.seek(frame)
         assert before.convert("RGB").tobytes() == after.convert("RGB").tobytes()
+
+
+def test_a_gif_keeps_no_text_beside_its_loop_count():
+    frames = [Image.new("RGB", (50, 40), color) for color in ("red", "green")]
+    raw = saved(frames[0], "GIF", save_all=True, append_images=frames[1:], duration=80, loop=5)
+    block = bytes([len(SECRET)]) + SECRET
+    loop = raw.index(b"NETSCAPE2.0") + 11 + 4
+    text = b"\x21\x01" + block + b"\x00"
+    crafted = raw[:loop] + block + raw[loop:loop + 1] + text + raw[loop + 1:]
+    full = full_picture(crafted)
+    assert SECRET in crafted and full == full_picture(raw)
+    assert Image.open(io.BytesIO(full)).info["loop"] == 5
+
+
+def test_a_webp_frame_keeps_no_unknown_parts():
+    frames = [pixels((50, 40)), pixels((50, 40)).rotate(180)]
+    raw = saved(frames[0], "WEBP", save_all=True, append_images=frames[1:], duration=80)
+    at = raw.index(b"ANMF")
+    size = struct.unpack_from("<I", raw, at + 4)[0]
+    end = at + 8 + size + size % 2
+    hidden = b"note" + struct.pack("<I", len(SECRET)) + SECRET + b"\x00" * (len(SECRET) % 2)
+    frame = raw[at + 8:end] + hidden
+    crafted = raw[:at + 4] + struct.pack("<I", len(frame)) + frame + raw[end:]
+    crafted = crafted[:4] + struct.pack("<I", len(crafted) - 8) + crafted[8:]
+    full = full_picture(crafted)
+    assert SECRET in crafted and SECRET not in full and Image.open(io.BytesIO(full)).n_frames == 2
 
 
 def test_a_picture_that_cannot_be_rebuilt_becomes_a_png_without_loss():
@@ -171,7 +250,7 @@ def test_the_full_picture_comes_back_and_the_model_size_has_not_changed(client, 
     asset = send(client, raw)
     # What models read is exactly what it was before full copies existed.
     small = IMAGE_KIND.prepare(raw, "image/png")
-    assert (asset["width"], asset["height"], asset["sha256"]) == (small.width, small.height, small.sha256)
+    assert (asset["width"], asset["height"], asset["size_bytes"]) == (small.width, small.height, small.size_bytes)
     for blob in small.blobs:
         assert store.read_variant(asset["asset_id"], blob.variant) == (blob.data, "image/webp")
     assert max(opened(client.get(asset["urls"]["original"]).content).size) == 1568
@@ -206,12 +285,39 @@ def test_a_picture_without_a_full_copy_answers_with_the_one_it_has(client, store
     assert reply.content == client.get(asset["urls"]["original"]).content
     assert reply.headers["cache-control"] == "no-store" and "etag" not in reply.headers
     assert reply.headers["content-type"] == "image/webp" and "shot.webp" in reply.headers["content-disposition"]
-    # Sent again by a person, the same picture gains one, on the same row.
-    assert send(client, raw)["asset_id"] == asset["asset_id"]
-    assert opened(client.get(asset["urls"]["full"]).content).size == (2000, 1000)
-    # A bot's own copy of it afterwards takes nothing away.
+    # Sent by a person, the same picture is its own asset, with one.
+    sent = send(client, raw)
+    assert sent["asset_id"] != asset["asset_id"]
+    assert opened(client.get(sent["urls"]["full"]).content).size == (2000, 1000)
+    assert send(client, raw)["asset_id"] == sent["asset_id"]
     assert send(client, raw, source="agent_attachment")["asset_id"] == asset["asset_id"]
-    assert opened(client.get(asset["urls"]["full"]).content).size == (2000, 1000)
+    store.delete(asset["asset_id"])
+    assert opened(client.get(sent["urls"]["full"]).content).size == (2000, 1000)
+
+
+def test_pictures_that_only_look_alike_when_small_stay_apart(client):
+    def animation(last):
+        frames = [Image.new("RGB", (50, 40), color) for color in ("red", last)]
+        return saved(frames[0], "GIF", save_all=True, append_images=frames[1:], duration=80, loop=0)
+
+    first, second = (send(client, animation(last), "image/gif", "a.gif") for last in ("green", "blue"))
+    assert first["asset_id"] != second["asset_id"]
+    for asset, last in ((first, "green"), (second, "blue")):
+        assert client.get(asset["urls"]["full"]).content == full_picture(animation(last))
+    assert send(client, animation("green"), "image/gif", "b.gif")["asset_id"] == first["asset_id"]
+
+
+def test_a_heavy_tall_picture_is_shrunk_for_models_and_kept_whole(client, monkeypatch):
+    raw = saved(pixels((600, 3000)), "PNG")
+    whole = send(client, raw)
+    assert (whole["width"], whole["height"]) == (600, 3000)  # tall: its text needs its own size
+    limit = len(asset_kinds._webp(opened(raw), 85, 4)) - 1
+    assert len(raw) > limit
+    monkeypatch.setattr(asset_kinds, "TALL_MAX_BYTES", limit)
+    asset = send(client, raw)
+    assert (asset["width"], asset["height"]) == (450, 2250)
+    assert opened(client.get(asset["urls"]["original"]).content).size == (450, 2250)
+    assert opened(client.get(asset["urls"]["full"]).content).size == (600, 3000)
 
 
 @pytest.mark.parametrize("library", [False, True])

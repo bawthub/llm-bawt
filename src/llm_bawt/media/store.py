@@ -19,7 +19,8 @@ kind-agnostic and only orchestrates dedup → blob writes → DB row.
     4. If ``max(w, h) > 1568``: ``image.thumbnail((1568, 1568), LANCZOS)``.
     5. Encode WebP, ``quality=85``, ``method=6`` → the stored "original".
     6. ``sha256(stored_original_bytes)`` — computed **after** normalization,
-       so two upload paths that produce the same normalized buffer dedup.
+       so two upload paths that produce the same normalized buffer dedup. With
+       a ``full`` copy (below) its hash counts too.
 
     From the same normalized buffer: ``thumb_256`` (fit 256, Q80) and
     ``preview_1024`` (fit 1024, Q82 — the vision-model feed size).
@@ -47,7 +48,7 @@ Storage layout
     originals/<aa>/<bb>/<sha256>.webp
     thumb_256/<aa>/<bb>/<sha256>.webp
     preview_1024/<aa>/<bb>/<sha256>.webp
-    full/<aa>/<bb>/<sha256>                 (the sha of the original above)
+    full/<aa>/<bb>/<sha256>                 (the same sha as its original)
     files/<aa>/<bb>/<sha256>
 
 The ``<aa>/<bb>`` shard prefix keeps any single directory from growing past
