@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 from ...bot_types import NATIVE_TURN, durable_agent_backend
 from ...delivery.notice import announcer, send_system_notice
 from ...statuses import TURN_STOPPED, TURN_SUCCEEDED
-from ...topic_reports import reply, sources, store
+from ...topic_reports import history, reply, sources, store
 from ...topic_reports.gather import FEED_WINDOW, MAX_OFFERED, Gathered, gather
 from ...topic_reports.match import Event
 from ...topic_reports.packet import link_key, same_story
@@ -87,8 +87,22 @@ def publish(engine, bot_id: str, user_id: str):
         shown = view(conn, bot_id, user_id)
     if shown is not None:
         publish_topic_report(bot_id, user_id, shown)
-    coming_up.publish(engine, user_id.lower())
+    if shown is not None and shown["report"]:
+        publish_saved(engine, user_id, shown["report"]["id"])
+    else:
+        coming_up.publish(engine, user_id.lower())
     return shown
+
+
+def publish_saved(engine, user_id: str, report_id: str) -> None:
+    """Send open pages a finished report as the week of reports lists it, and what the homepage says of it."""
+    from ...redis_clients import publish_ui_event
+
+    with engine.connect() as conn:
+        saved = history.week(conn, user_id, now=datetime.now(UTC), report_id=report_id)
+    if saved:
+        publish_ui_event(None, user_id.lower(), {"_type": "topic_report_saved", "user_id": user_id.lower(), "report": saved[0]})
+    coming_up.publish(engine, user_id.lower())
 
 
 # ---- the stories ---------------------------------------------------------------

@@ -220,6 +220,41 @@ async def test_another_bot_can_read_todays_report_and_say_what_it_cost(signed, r
     assert (await tool.topic_report(about="space news"))["report"]["day"] == read["today"]
 
 
+def test_a_new_report_is_listed_until_it_is_opened(client, private_app_pg, reports, monkeypatch):  # noqa: F811
+    sent = []
+    monkeypatch.setattr("llm_bawt.redis_clients.publish_ui_event", lambda bot, user, event: sent.append(event) or True)
+    monkeypatch.setattr(coming_up, "_last_sent", {})
+    engine = get_shared_engine(private_app_pg)
+
+    def new(user="sam"):
+        return [(item["report_id"], item["title"], item["status"]) for item in coming_up.read(engine, user)["items"]
+                if item["kind"] == "new_report"]
+
+    both = [("private-0", "AI report", "written"), ("reporter-0", "Space report", "written")]
+    assert sorted(new()) == both and new("alex") == [], "only the latest of each"
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE topic_reports SET status = 'nothing_new' WHERE id = 'private-0'"))
+        conn.execute(text("UPDATE topic_reports SET status = 'writing' WHERE id = 'reporter-0'"))
+    assert sorted(new()) == [("private-0", "AI report", "nothing_new"), ("reporter-1", "Space report", "written")]
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE topic_reports SET status = 'written' WHERE id = 'reporter-0'"))
+    client.put(URL, params=SAM, json={"state": "stopped"})
+    assert len(new()) == 2, "stopping leaves the report that already came"
+
+    sent.clear()
+    opened = f"{URL}/opened/reporter-0"
+    assert client.post(opened, params={"user_id": "alex"}).status_code == 204 and sent == []
+    assert client.post(opened, params=SAM).status_code == 204
+    assert [report[0] for report in new()] == ["private-0"]
+    saved, home = sent
+    assert (saved["_type"], saved["report"]["id"], saved["report"]["opened"]) == ("topic_report_saved", "reporter-0", True)
+    everything = client.get("/v1/topic-reports/reports/recent", params=SAM).json()["reports"]
+    assert saved["report"] in everything, "the event carries the row the page would read"
+    assert home["_type"] == "coming_up_changed" and home["items"] == coming_up.read(engine, "sam")["items"]
+    client.post(opened, params=SAM)
+    assert len(sent) == 2, "opening it again changes nothing"
+
+
 @pytest.mark.anyio
 async def test_a_private_bots_report_is_only_read_by_itself(client, signed, reports):
     signed.bot_id = "helper"

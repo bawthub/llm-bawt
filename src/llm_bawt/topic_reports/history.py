@@ -25,15 +25,16 @@ _REPORTS = """
     LEFT JOIN bot_profiles b ON b.slug = w.bot_id
     LEFT JOIN turn_logs t ON t.id = r.turn_id
     WHERE w.user_id = :user AND r.slot >= :since AND (CAST(:bots AS text[]) IS NULL OR w.bot_id = ANY(:bots))
-      AND r.status NOT IN ('collecting', 'writing')
+      AND (CAST(:id AS text) IS NULL OR r.id = :id) AND r.status NOT IN ('collecting', 'writing')
     ORDER BY r.slot DESC
 """
 
 
-def week(conn, user_id: str, *, now: datetime, bots: Collection[str] | None = None) -> list[dict[str, Any]]:
-    """The finished reports of the last days, newest first; ``bots`` limits whose."""
+def week(conn, user_id: str, *, now: datetime, bots: Collection[str] | None = None,
+         report_id: str | None = None) -> list[dict[str, Any]]:
+    """The finished reports of the last days, newest first; ``bots`` limits whose, ``report_id`` to one."""
     rows = conn.execute(text(_REPORTS), {
-        "user": user_id, "since": now - timedelta(days=KEPT_DAYS),
+        "user": user_id, "id": report_id, "since": now - timedelta(days=KEPT_DAYS),
         "bots": None if bots is None else sorted(bots)}).mappings().all()
     return [_report({**row, "reply": _message(conn, row) if row["turn_id"] is None else row["reply"]}) for row in rows]
 

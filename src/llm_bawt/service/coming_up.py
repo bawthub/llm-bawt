@@ -1,7 +1,8 @@
 """What a person has coming up: their reminders and topic reports (TASK-4086).
 
 The homepage panel shows only what the person asked for: schedules marked
-``for_user``, ones they made by hand (no creator bot) and their topic reports.
+``for_user``, ones they made by hand (no creator bot) and their topic reports,
+each with its latest finished one until they open it.
 A bot's own wake-ups never appear. A reminder whose latest run didn't go off
 stays listed until the person dismisses it or a later run succeeds.
 
@@ -31,6 +32,9 @@ EVENT_TYPE = "coming_up_changed"
 MISSED_FOR = timedelta(days=7)
 #: Why it didn't, for the page to put into words.
 MISSED = {"failed": "failed", "skipped": "late", "unknown": "unknown"}
+
+#: What is listed before everything else, in order.
+_FIRST = {"missed": 0, "new_report": 1}
 
 _last_sent: dict[str, Any] = {}
 _sending = threading.Lock()
@@ -82,8 +86,26 @@ def _reports(session: Session, user: str, now: datetime) -> list[dict]:
              "local_time": row["local_time"], "timezone": row["timezone"]} for row in rows]
 
 
+def _new_reports(session: Session, user: str, now: datetime) -> list[dict]:
+    """Each watch's latest finished report, until the person opens it."""
+    from ..topic_reports.sources import resolve
+    from ..topic_reports.store import KEPT_DAYS
+
+    done = "status NOT IN ('collecting', 'writing')"
+    rows = session.connection().execute(text(
+        "SELECT r.id, r.topic, r.status, r.updated_at, w.bot_id FROM topic_reports r"
+        " JOIN topic_watches w ON w.id = r.watch_id"
+        f" WHERE lower(w.user_id) = :user AND r.opened_at IS NULL AND r.slot >= :since AND r.{done}"
+        f" AND NOT EXISTS (SELECT 1 FROM topic_reports n WHERE n.watch_id = r.watch_id AND n.slot > r.slot AND n.{done})"
+        " ORDER BY r.updated_at DESC, r.id"),
+        {"user": user, "since": now - timedelta(days=KEPT_DAYS)}).mappings()
+    return [{"id": f"new-report:{row['id']}", "kind": "new_report", "title": f"{resolve(row['topic']).label} report",
+             "bot_id": row["bot_id"], "at": _iso(row["updated_at"]), "report_id": row["id"], "status": row["status"]}
+            for row in rows]
+
+
 def read(engine, user: str, now: datetime | None = None) -> dict[str, Any]:
-    """``{at, items, reminded}``: what didn't go off first, then by next time.
+    """``{at, items, reminded}``: what didn't go off first, then new reports (newest first), then by next time.
 
     ``reminded``: whether the person ever had a reminder, so the page stops
     offering examples.
@@ -91,8 +113,9 @@ def read(engine, user: str, now: datetime | None = None) -> dict[str, Any]:
     now, as_of = now or datetime.now(UTC), int(time.time() * 1000)
     with Session(engine) as session:
         reminders, reminded = _reminders(session, user, now)
-        items = reminders + _reports(session, user, now)
-    items.sort(key=lambda item: (item["kind"] != "missed", item["at"], item["id"]))
+        items = sorted(reminders + _reports(session, user, now), key=lambda item: (item["at"], item["id"]))
+        items += _new_reports(session, user, now)
+    items.sort(key=lambda item: _FIRST.get(item["kind"], len(_FIRST)))
     return {"at": as_of, "items": items, "reminded": reminded}
 
 

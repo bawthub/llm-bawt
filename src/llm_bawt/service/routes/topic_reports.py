@@ -21,7 +21,7 @@ from ...topic_reports.sources import resolve
 from ...user_time_zone import user_time_zone
 from ...utils.db import get_shared_engine
 from ..dependencies import get_service
-from ..jobs.topic_reports import find_stories, publish, run_soon, view
+from ..jobs.topic_reports import find_stories, publish, publish_saved, run_soon, view
 
 router = APIRouter(prefix="/v1/topic-reports", tags=["Topic reports"])
 Bot = Annotated[str, Path(min_length=1, max_length=64)]
@@ -151,8 +151,11 @@ def retry(bot_id: Bot, user_id: User) -> dict:
 
 @router.post("/{bot_id}/opened/{report_id}", status_code=204)
 def opened(bot_id: Bot, report_id: Annotated[str, Path(max_length=36)], user_id: User) -> None:
-    with get_shared_engine(get_service().config).begin() as conn:
-        store.mark_opened(conn, bot_id, user_id, report_id)
+    engine = get_shared_engine(get_service().config)
+    with engine.begin() as conn:
+        first = store.mark_opened(conn, bot_id, user_id, report_id)
+    if first:
+        publish_saved(engine, user_id, report_id)
 
 
 @router.put("/{bot_id}/phone-offer")

@@ -39,6 +39,7 @@ def engine(sent):
     create_scheduler_tables(engine)
     with engine.begin() as conn:  # reports are PostgreSQL only: test_topic_report_routes_pg.py
         conn.execute(text("CREATE TABLE topic_watches (id, bot_id, user_id, topic, state, cadence, local_time, timezone, due_at, updated_at)"))
+        conn.execute(text("CREATE TABLE topic_reports (id, watch_id, topic, status, slot, updated_at, opened_at)"))
     yield engine
     engine.dispose()
 

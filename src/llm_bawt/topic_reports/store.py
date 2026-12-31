@@ -163,11 +163,12 @@ def set_phone_declined(conn, bot_id: str, user_id: str, declined: bool) -> None:
         " WHERE bot_id = :bot AND user_id = :user"), {"declined": declined, "bot": bot_id, "user": user_id})
 
 
-def mark_opened(conn, bot_id: str, user_id: str, report_id: str) -> None:
-    conn.execute(text(
+def mark_opened(conn, bot_id: str, user_id: str, report_id: str) -> bool:
+    """True the first time this person's report is opened."""
+    return conn.execute(text(
         "UPDATE topic_reports r SET opened_at = now() FROM topic_watches w WHERE r.id = :id"
         " AND r.watch_id = w.id AND w.bot_id = :bot AND w.user_id = :user AND r.opened_at IS NULL"),
-        {"id": report_id, "bot": bot_id, "user": user_id})
+        {"id": report_id, "bot": bot_id, "user": user_id}).rowcount == 1
 
 
 # ---- running -------------------------------------------------------------------
