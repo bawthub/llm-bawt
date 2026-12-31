@@ -468,13 +468,22 @@ class Supervisor:
                 task.cancel()
 
 
+async def _address_of(host: str) -> str | None:
+    """None while it has no address: Docker only names a running container."""
+    try:
+        return await asyncio.to_thread(socket.gethostbyname, host)
+    except OSError:
+        return None
+
+
 async def _main() -> None:
     env = os.environ
     host = env["BAWT_WORKSPACE_BRIDGE"]
     secret = Path(env["BAWT_WORKSPACE_SECRET_FILE"])
     while not secret.exists():  # the bridge makes it on its first start
         await asyncio.sleep(1)
-    door = await asyncio.to_thread(socket.gethostbyname, host)
+    while (door := await _address_of(host)) is None:
+        await asyncio.sleep(1)
     fence = Fence()
     fence.raise_up(door=door, port=int(env["BAWT_WORKSPACE_DOOR_PORT"]))
     refused = frozenset(part for part in env.get("BAWT_WORKSPACE_REFUSED", "").replace(",", " ").split())
@@ -493,7 +502,7 @@ async def _main() -> None:
         await asyncio.sleep(1)
         # A new bridge container can have a new address. The rules name the old one,
         # so end here; the restarted workspace begins with clean rules.
-        if await asyncio.to_thread(socket.gethostbyname, host) != door:
+        if await _address_of(host) not in (door, None):
             log.warning("the bridge moved; restarting")
             return
     watching.result()

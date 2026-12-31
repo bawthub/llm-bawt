@@ -19,6 +19,7 @@ SERVICE_NAMES = {
     "app": "chat server (llm-bawt)",
     "claude-code-bridge": _AGENTS,
     "agent-bridge": _AGENTS,
+    "workspace": "bots' workspace",
     "codex-bridge": "Codex bots",
     "local-model-bridge": "local models",
     "redis": "bot message relay (Redis)",
