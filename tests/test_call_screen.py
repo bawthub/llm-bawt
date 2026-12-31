@@ -99,6 +99,27 @@ def test_only_words_that_may_ask_for_the_screen_cost_a_models_time(said, asks):
     assert screen.may_ask(said, [row("assistant", "Which do you want?", at=time.time())]) is asks
 
 
+@pytest.mark.parametrize(("said", "do"), [
+    *((said, "back") for said in (
+        "Go back.", "Just go back.", "Okay, go back.", "Can you go back please?", "Let's go back.", "Let’s go back",
+        "Take me back", "go back a page", "Go back to where I was.", "Go to the previous page.", "Go back now, thanks")),
+    *((said, "close") for said in ("Close that.", "Just close it", "Can you close that popup please?", "close the window")),
+    *((said, None) for said in (
+        "Go back to the first version of that heading.", "go back and redo step 3", "Go back to what you were doing",
+        "Take me back to our chat", "Don't go back", "I'll go back", "Close that card as done", "Close that card",
+        "Close the window on the left and restart it", "Did you go back?", "close", "thanks", "")),
+])
+def test_go_back_and_close_that_alone_need_no_model(said, do):
+    """TASK-5012: the model left "just go back" to a busy bot, depending on the bot's name."""
+    choice = screen.plainly(said, [row("assistant", "It's open.", at=time.time())])
+    assert (choice and choice.do) == do
+
+
+def test_go_back_may_answer_what_the_bot_just_asked():
+    asked = lambda ago: [row("assistant", "Keep this heading, or go back?", at=time.time() - ago)]  # noqa: E731
+    assert screen.plainly("go back", asked(5)) is None and screen.plainly("go back", asked(600)).do == "back"
+
+
 def test_the_answer_to_our_own_question_is_looked_at_for_a_while():
     asked = lambda ago: [row("assistant", "Which one, A, or B?", "lv-app-" + "0" * 28, time.time() - ago)]  # noqa: E731
     assert screen.may_ask("the first one", asked(5)) and not screen.may_ask("the first one", asked(600))
