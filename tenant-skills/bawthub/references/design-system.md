@@ -84,7 +84,7 @@ dominant color** — no two whitish documents side by side.
 
 **Home must mirror `AppMainNav`.** Home tiles are the launcher for the same
 destinations as `NAV_ITEMS`; when a route is added to the nav, add a tile too
-(this drifted once — Repos and Studio were nav-only and invisible on home).
+(this drifted once — Repos and Media were nav-only and invisible on home).
 Rows are `3 / 3 / 2` via a single `NavTileCard` with a `TILE_SIZES` variant —
 add to an existing array rather than copying markup for a new row.
 

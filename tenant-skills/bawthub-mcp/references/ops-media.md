@@ -121,7 +121,7 @@ the optional converter service is off on this install: tell the user.
 ## Playground
 
 `<mcp>playground_send(bot_id, title, note=None, asset_id=None | content=..., format="html"|"markdown"|"text", replaces=None)`
-sends the user one artifact for Bots → Playground (`/bots/playground`): an existing `ma_…` asset (any
+sends the user one artifact for Media → Playground (`/media/playground`): an existing `ma_…` asset (any
 media; bytes are copied) or inline content up to 1 MB. It stays in the user's
 Playground until they delete it. Signed caller only, sent as that bot. A bell entry
 links to the page. Use it for something worth looking at, not routine results.
@@ -134,7 +134,8 @@ sender. With `id` it returns up to 8,000 characters of text; pass `next_offset` 
 its scripts draw, and pictures inside it are not shown. A picture item (JPEG, PNG, GIF or
 WebP) comes back as the picture itself, scaled down, with its title and note; a model that
 can't read images gets a notice instead. SVGs, PDFs, video and other files return only
-their title and note. It never marks an item read. A private bot's items are visible only to that bot. To edit
+their title and note. It never marks an item read. `approvals` lists who approved which revision and when: `user`, a bot's
+slug, or `not recorded` for older ones. A private bot's items are visible only to that bot. To edit
 an item, use `bh-playground pull` below.
 
 Look once at any page you send before telling the user it's ready: add `picture=true`
@@ -166,6 +167,26 @@ of an `<img>`, `<video>`, `<audio>` or `<source>`:
 `<video controls src="/api/chat/uploads/ma_…"></video>` (`/thumb` or `/preview` for
 image variants). The viewer loads those for the frame, up to 256 MB each, on any host
 the user opens it from. Uploads set from your own script, CSS `url()` or links don't load.
+
+**A page that remembers things** (ticks, scores, a list) uses plain `localStorage`. In the
+Playground it is saved with the item, on the server, so it is there after closing and on
+the user's other devices. Nothing to set up:
+
+- Use one key per thing (`tick:ella:dishes`), not one big JSON string. If two devices
+  change the same key, the last change wins.
+- To follow changes from another device while the page is open, update on the `storage`
+  event. Otherwise they show the next time it opens. Change the existing controls; don't
+  rebuild them. Never redraw on `focus` or a short timer: the first tap gives the page
+  focus, so a rebuild then replaces the button under the finger and the tap is lost.
+- A revision (`replaces`) keeps the data; a new send starts empty. Keep reading the keys
+  you wrote before.
+- Up to 1,000,000 characters per item, then `setItem` throws. `sessionStorage` lasts only
+  while the page is open. Cookies and IndexedDB don't work. Pages in a chat html-card
+  don't save, and an earlier version opened from history shows the data but can't change it.
+- Test it in the Playground, not from a file or your own server: open
+  `/bots/playground?open=pg_…` (sign in with `<mcp>browser_check_session`), change
+  something, close, reopen, then put the data back as it was. The picture from
+  `<mcp>playground_read` always starts empty. If you can't open it, say saving is untested.
 
 A mockup of BawtHub UI opts into the app's own CSS with
 `<meta name="bawthub-styles" content="app">` in its HTML: the viewer and the chat card
@@ -369,19 +390,23 @@ without a source includes X is the installation's choice in Search settings.
 
 When a BawtHub deployment has sign-in sessions on, a bot's Playwright
 browser or `curl` gets the sign-in page or a 401. `<mcp>browser_check_session`
-(no arguments) mints a session for the reserved, non-admin
-`browser-check` account on your behalf:
-- The bot is taken from your trusted turn and recorded on the session.
-- The session lasts at most 1h and never renews. Call the tool again for a fresh one.
+(no arguments) returns `{signInUrl, linkExpiresAt, origin, entityId, use}`. The
+browser that opens `signInUrl` is signed in as the reserved, non-admin
+`browser-check` account:
+- The link works once, within 5 minutes. Used or expired, it answers 400: call the tool again.
+- The session lasts at most 1h, never renews, and is recorded under your bot.
 - It is non-admin. Admin-only pages need the operator.
 
-It returns `{origin, entityId, expiresAt, cookies}`. The cookies are
-already in Playwright's `addCookies` shape:
-- **Playwright:** `browser_run_code_unsafe` with `await page.context().addCookies(<cookies>)`, then navigate to `origin`.
-- **curl:** send them as one header, `-H "Cookie: name1=value1; name2=value2"`.
+Open the link first, then the page you want:
+- **Playwright MCP:** `browser_navigate` to `signInUrl`, then to `origin` plus your path.
+- **A node or python script:** `await context.request.get(signInUrl)` (python: the same call)
+  signs in every page of that context. A second context or a later run needs its own link, or the
+  first one's session: `context.storageState({ path })` into your scratch folder, then
+  `newContext({ storageState: path })`. Delete the file afterwards.
+- **curl:** `curl -s -c jar "$signInUrl"`, then `-b jar`.
 
-The cookie values are a bearer. Never echo them in chat, task fields or
-files. If the tool says it isn't configured because sign-in sessions are off,
+What a tool prints goes to your model provider, so never print the cookies (`context.cookies()`,
+the saved file, `curl -v`). If the tool says it isn't configured because sign-in sessions are off,
 that deployment needs no session: open the UI directly as the selected picker
 user (a sign-in mode of `enroll` with no verified identity is normal there, not
 a blocker). Treat only a real 401/403 on the action you are testing as a
@@ -439,7 +464,7 @@ screenshots for them or describe the page. For one page's text with no steps, `w
   End your turn; you are told how it ended, and the page stays open for you once it is cleared.
 - No buying, posting, sending or changing settings unless they asked for exactly that.
 
-To test our own UI, use the Playwright tools: they have scripts, sizes and sign-in cookies.
+To test our own UI, use the Playwright tools: they have scripts, sizes and sign-in.
 
 ## The user's computer (`<mcp>computer_use`)
 

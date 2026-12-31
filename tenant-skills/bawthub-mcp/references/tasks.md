@@ -133,7 +133,7 @@ re-capture with Playwright.
 ### Acceptance screenshots
 
 - On a device or install bots can reach, verify with its logs, its API or DB and in-container tests.
-- Dev requires sign-in: first call `<mcp>browser_check_session` and add its cookies
+- Dev requires sign-in: first call `<mcp>browser_check_session` and open its link
   ([how](ops-media.md)).
 - Take them with `browser_take_screenshot` and no `filename`, or no `asset_id` comes back.
   Attach each `asset_id` with `add_image_urls`, `image_role="result"` and a caption: what,
@@ -149,8 +149,11 @@ curl -sF file=@<path> -H "X-LLM-Bawt-Task-Turn-Context: $LLM_BAWT_TASK_TURN_CONT
 ## Design spec
 
 An approved mockup, or one whose hour is up, goes on the build card with
-`<mcp>tasks_update(add_spec_artifacts=[{id, revision, caption}])`; `revision` is the one they
-approved or were last sent. The builder pulls that exact file with `bh-playground pull`.
+`<mcp>tasks_update(add_spec_artifacts=[{id, revision, caption}])`; `revision` is the one
+approved or last sent. Attaching a revision records it as approved by you; add
+`approved_by: "user"` only when they said yes to it themselves, in chat or on a call.
+`<mcp>playground_read` shows who approved which revision: check there before asking for a yes.
+The builder pulls that exact file with `bh-playground pull`.
 
 ## Links for the operator
 
@@ -158,7 +161,7 @@ Any link for them (`check_links`, Look-at, `<mcp>ui_navigate`) opens the exact t
 
 - A card: its popup, `<mcp>ui_navigate(task="TASK-N")` with no path. It opens over whatever page
   they are on; not `/tasks/tasks/TASK-N`.
-- A Playground item: `/bots/playground?open=pg_…`, e.g. a mockup sent with `<mcp>playground_send`.
+- A Playground item: `/media/playground?open=pg_…`, e.g. a mockup sent with `<mcp>playground_send`.
   Pass `task_id` there when it belongs to a card, so their replies name it.
 - A message: `/chat/<bot>?message=<message_id>`, never a bare `/chat/<bot>`.
 - Any other page: `<mcp>ui_navigate(path=...)`.
