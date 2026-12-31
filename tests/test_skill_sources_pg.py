@@ -77,6 +77,56 @@ def test_fresh_store_serves_bundle(world) -> None:
     assert service.list() == {"sources": [], "pending_removals": [], "bundled": ["alpha", "base"]}
 
 
+@pytest.mark.parametrize("with_source", [False, True])
+def test_app_update_brings_the_new_bundled_skills(world, with_source) -> None:
+    service, remote, tmp = world
+    if with_source:
+        skill(tmp / "a1", "alpha", "a-v1")
+        remote.set(URL_A, tmp / "a1", REV["a"])
+        service.add(label="A", url=URL_A, ref=None, subdir=None)
+    service.ensure_current()
+
+    built = service.store.current.resolve()
+    service.ensure_current()  # an unchanged bundle is not rebuilt at every start
+    assert service.store.current.resolve() == built
+
+    shutil.rmtree(tmp / "bundle")
+    skill(tmp / "bundle", "alpha", "bundled-v2")
+    skill(tmp / "bundle", "base", "bundled-v2")
+    skill(tmp / "bundle", "setup", "bundled-v2")
+    service.ensure_current()
+    assert "bundled-v2" in body(service, "base") and "bundled-v2" in body(service, "setup")
+    assert ("a-v1" if with_source else "bundled-v2") in body(service, "alpha")
+
+    # A tree from before bundles were recorded is rebuilt once.
+    (service.store.current / ".bundle.json").unlink()
+    (service.store.current / "setup" / "SKILL.md").unlink()
+    service.ensure_current()
+    built = service.store.current.resolve()
+    assert "bundled-v2" in body(service, "setup")
+    service.ensure_current()
+    assert service.store.current.resolve() == built
+
+    # An image without a bundle leaves the skills bots have.
+    shutil.rmtree(tmp / "bundle")
+    service.ensure_current()
+    assert service.store.current.resolve() == built
+
+
+def test_changed_bundle_does_not_block_updating_a_source_with_missing_files(world) -> None:
+    service, remote, tmp = world
+    skill(tmp / "a1", "alpha", "a-v1")
+    skill(tmp / "a2", "alpha", "a-v2")
+    remote.set(URL_A, tmp / "a1", REV["a"])
+    service.add(label="A", url=URL_A, ref=None, subdir=None)
+    remote.set(URL_A, tmp / "a2", REV["b"])
+    service.check("a")
+    shutil.rmtree(service.store.revision_dir("a", REV["a"]))
+    skill(tmp / "bundle", "base", "bundled-v2")
+    service.update("a", revision=REV["b"])
+    assert "a-v2" in body(service, "alpha") and "bundled-v2" in body(service, "base")
+
+
 def test_two_sources_update_independently_with_rollback(world) -> None:
     service, remote, tmp = world
     a1 = tmp / "a1"

@@ -249,19 +249,25 @@ class SkillSourceService:
                               "The change is saved but not applied yet; it applies on restart or the next source change.") from exc
         return result
 
-    def _reconcile_locked(self) -> None:
+    def _reconcile_locked(self, *, bundle: bool = False) -> None:
         with self.engine.connect() as conn:
             rows = self._rows(conn)
         layers = self._layers(rows)
-        if not self.store.current.exists() or self.store.layers() != layer_map(layers):
+        if (not self.store.current.exists() or self.store.layers() != layer_map(layers)
+                or (bundle and self.store.bundle_changed())):
             self.store.build(layers)
 
     def ensure_current(self) -> None:
-        """Make the effective tree match the committed sources (fresh volume, interrupted write)."""
+        """Make the effective tree match the committed sources and this image's bundled skills.
+
+        Runs at app start: covers a fresh volume, an interrupted write and an
+        app update that ships new built-in skills. Source writes rebuild the
+        whole tree themselves, so only this checks the bundle.
+        """
         if not self.store.available():
             return
         with self.store.locked():
-            self._reconcile_locked()
+            self._reconcile_locked(bundle=True)
 
     def rebuild(self) -> dict[str, str]:
         self._require_store()

@@ -56,6 +56,7 @@ MAX_FILES = 5_000
 KEEP_GENERATIONS = 4
 OWNERS_FILE = ".sources.json"
 LAYERS_FILE = ".layers.json"
+BUNDLE_FILE = ".bundle.json"
 FETCH_TIMEOUT = 180.0
 MAX_ARCHIVE_BYTES = 30_000_000
 MAX_EXPANDED_BYTES = 2 * MAX_TOTAL_BYTES
@@ -183,6 +184,15 @@ def _skill_digest(skill_dir: Path) -> str:
         digest.update(path.read_bytes())
         digest.update(b"\0")
     return digest.hexdigest()
+
+
+def _offered(tree: Path) -> Iterator[Path]:
+    """The skill folders a layer contributes to a generation, in name order."""
+    if not tree.is_dir():
+        return
+    for child in sorted(tree.iterdir()):
+        if REF.fullmatch(child.name) and not child.is_symlink() and (child / SKILL_FILE).is_file():
+            yield child
 
 
 def scan_skills(tree: Path) -> dict[str, str]:
@@ -546,19 +556,16 @@ class SourceStore:
                                       f"The files for source {layer.source_id} are missing; check it for updates again.")
             all_layers = [*layers, *(Layer("bundled", path) for path in self.fallback)]
             for layer in all_layers:
-                if not layer.path.is_dir():
-                    continue
-                for child in sorted(layer.path.iterdir()):
+                for child in _offered(layer.path):
                     name = child.name
-                    if name in owners or not REF.fullmatch(name) or child.is_symlink():
-                        continue
-                    if not (child / SKILL_FILE).is_file():
+                    if name in owners:
                         continue
                     shutil.copytree(child, new / name, symlinks=True)
                     owners[name] = layer.source_id
             # Dot files are not skills; the catalog reads this for attribution.
             (new / OWNERS_FILE).write_text(json.dumps(owners, sort_keys=True))
             (new / LAYERS_FILE).write_text(json.dumps(layer_map(layers), sort_keys=True))
+            (new / BUNDLE_FILE).write_text(json.dumps({"digest": self.bundle_digest()}))
             new.chmod(0o755)
         except BaseException:
             shutil.rmtree(new, ignore_errors=True)
@@ -593,6 +600,26 @@ class SourceStore:
         except (OSError, ValueError):
             return None
         return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else None
+
+    def bundle_digest(self) -> str | None:
+        """Identity of the image's bundled skills, by content; None when it has none."""
+        skills = [[child.name, _skill_digest(child)] for path in self.fallback for child in _offered(path)]
+        return hashlib.sha256(json.dumps(skills).encode()).hexdigest() if skills else None
+
+    def bundle_changed(self) -> bool:
+        """Whether the image now bundles other skills than the active tree was built with.
+
+        A tree that recorded no bundle counts as changed. An image without a
+        bundle never does, so a missing one cannot take skills away.
+        """
+        digest = self.bundle_digest()
+        if digest is None:
+            return False
+        try:
+            data = json.loads((self.current / BUNDLE_FILE).read_text())
+        except (OSError, ValueError):
+            return True
+        return not isinstance(data, dict) or data.get("digest") != digest
 
     def owners(self) -> dict[str, str]:
         """``{skill: source_id}`` of the active tree; empty when there is none."""
