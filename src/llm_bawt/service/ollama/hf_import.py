@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 
 import httpx
@@ -107,7 +107,7 @@ async def _require_version(client: httpx.AsyncClient, root: str, name: str) -> N
 
 
 async def import_lines(root: str, headers: dict[str, str], name: str, plan: Plan, *,
-                       transport: httpx.AsyncBaseTransport | None = None) -> AsyncIterator[dict[str, Any]]:
+                       transport: httpx.AsyncBaseTransport | None = None) -> AsyncGenerator[dict[str, Any], None]:
     """The same progress lines :func:`.pull.pull_lines` yields, until ``name`` is on the server."""
     version = plan.version
     try:

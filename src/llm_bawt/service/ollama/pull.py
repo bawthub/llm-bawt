@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Any, NamedTuple
 
 import httpx
@@ -47,6 +47,8 @@ class HfTarget(NamedTuple):
     repo: str | None
     #: A version's name, or the file a link points at (with its folder).
     tag: str | None
+    #: The branch or commit a link points at, unless it is the current files.
+    revision: str | None = None
 
 
 def hf_target(raw: str) -> HfTarget | None:
@@ -60,7 +62,14 @@ def hf_target(raw: str) -> HfTarget | None:
         raise OllamaPullError("That Hugging Face link isn't to a model or its owner.")
     if len(rest) > 3 and rest[1] in ("blob", "resolve") and rest[-1].lower().endswith(".gguf"):
         tag = "/".join(rest[3:])
-    return HfTarget(owner, repo or None, tag or None)
+    revision = rest[2] if len(rest) > 2 and rest[1] in ("blob", "resolve", "tree") and rest[2] != "main" else None
+    return HfTarget(owner, repo or None, tag or None, revision)
+
+
+def other_revision(target: HfTarget) -> str:
+    """Ollama only downloads a model's current files, so a link to others can't be followed."""
+    return ("That link is to an older or separate copy of this model, and only the current one can be installed."
+            f" To see it, paste https://huggingface.co/{target.owner}/{target.repo}")
 
 
 def readable_name(model: str) -> str:
@@ -88,6 +97,8 @@ def model_name(raw: str) -> str:
         tag = (target.tag or "").rsplit("/", 1)[-1]
         if not target.repo or len(text) > 300 or (tag and not re.match(r"^\w[\w.-]{0,79}$", tag, re.A)):
             raise OllamaPullError(f"'{text[:80]}' is not a Hugging Face model")
+        if target.revision:
+            raise OllamaPullError(other_revision(target))
         return f"{HF_HOST}/{target.owner}/{target.repo}{f':{tag}' if tag else ''}"
     match = _LIBRARY_URL.match(text)
     if match:
@@ -125,7 +136,7 @@ async def pull_lines(
     name: str,
     *,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> AsyncIterator[dict[str, Any]]:
+) -> AsyncGenerator[dict[str, Any], None]:
     """Ollama's progress lines until it reports success; ``OllamaPullFailed`` otherwise."""
     timeout = httpx.Timeout(30.0, read=600.0)
     try:

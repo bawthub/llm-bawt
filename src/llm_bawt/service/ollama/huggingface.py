@@ -20,7 +20,7 @@ import httpx
 from agent_bridge.shared_tls import shared_tls
 
 from .library import LibraryNotFound, LibraryUnavailable, bytes_label, cached, remember
-from .pull import HF_ADD_KEY, HF_HOST,OllamaPullError, hf_target, model_name
+from .pull import HF_ADD_KEY, HF_HOST, OllamaPullError, hf_target, model_name, other_revision
 
 SITE = "https://huggingface.co"
 _TIMEOUT = httpx.Timeout(10.0)
@@ -130,7 +130,7 @@ async def search(query: str, *, transport: httpx.AsyncBaseTransport | None = Non
     models = []
     for row in rows or []:
         files = [str(item.get("rfilename")) for item in row.get("siblings") or []]
-        if not _can_chat(row) or not any(_is_gguf(path) and not _HELPER.search(path) for path in files):
+        if not _can_chat(row) or _name_too_long(str(row["id"])) or not _complete(files):
             continue
         parameters = (row.get("gguf") or {}).get("total")
         sees = any(_PROJECTOR.search(path) for path in files)
@@ -149,6 +149,21 @@ async def search(query: str, *, transport: httpx.AsyncBaseTransport | None = Non
 def _count(parameters: int) -> str:
     size, unit = (parameters / 1e9, "B") if parameters >= 1e9 else (parameters / 1e6, "M")
     return f"{size:.0f}{unit}" if size >= 10 else f"{size:.1f}".removesuffix(".0") + unit
+
+
+def _name_too_long(repo: str) -> bool:
+    return any(len(part) > _NAME_MAX for part in repo.split("/"))
+
+
+def _complete(paths: list[str]) -> list[tuple[str, list[str]]]:
+    """Each model that is all there: its file name without the ending or part number, and its files."""
+    found: dict[tuple[str, int], list[str]] = {}
+    for path in sorted(paths):
+        if _is_gguf(path) and not _HELPER.search(path):
+            split = _PART.match(path)
+            key = (split["stem"], int(split["count"])) if split else (path[:-len(".gguf")], 1)
+            found.setdefault(key, []).append(path)
+    return [(stem, members) for (stem, count), members in found.items() if len(members) == count]
 
 
 def _files(details: dict[str, Any]) -> list[File]:
@@ -185,21 +200,16 @@ def group(repo: str, details: dict[str, Any]) -> list[Version]:
     """One version per whole model in the repository, smallest first."""
     files = _files(details)
     parameters = (details.get("gguf") or {}).get("total") or 0
-    parts: dict[tuple[str, int], list[File]] = {}
-    for file in files:
-        if not _HELPER.search(file.path):
-            split = _PART.match(file.path)
-            key = (split["stem"], int(split["count"])) if split else (file.path[:-len(".gguf")], 1)
-            parts.setdefault(key, []).append(file)
+    by_path = {file.path: file for file in files}
     versions: list[Version] = []
     used: set[str] = set()
-    for (stem, count), members in parts.items():
-        members.sort(key=lambda file: file.path)
-        if len(members) != count or sum(file.size for file in members) < parameters * _WHOLE_MODEL:
+    for stem, paths in _complete(list(by_path)):
+        members = [by_path[path] for path in paths]
+        if sum(file.size for file in members) < parameters * _WHOLE_MODEL:
             continue
         label = _label(repo, stem)
         only = members[0]
-        if count == 1 and "/" not in only.path and len(only.name) <= _TAG_MAX and _TAG.match(only.name):
+        if len(members) == 1 and "/" not in only.path and len(only.name) <= _TAG_MAX and _TAG.match(only.name):
             tag = only.name
         else:
             tag = re.sub(r"[^A-Za-z0-9._-]+", "-", label).lstrip("-.")[:_TAG_MAX] or only.sha256[:12]
@@ -236,7 +246,7 @@ def _why_not(repo: str, details: dict[str, Any], versions: list[Version]) -> str
         return f"{repo} isn't made for chatting, so your bots can't use it."
     if not versions:
         return f"{repo} only has add-ons for another model, not a whole model that can chat."
-    if any(len(part) > _NAME_MAX for part in repo.split("/")):
+    if _name_too_long(repo):
         return f"{repo} has a longer name than Ollama allows."
     return None
 
@@ -248,6 +258,8 @@ async def versions(raw: str, *, transport: httpx.AsyncBaseTransport | None = Non
         raise OllamaPullError(f"'{raw.strip()[:80]}' is not a Hugging Face model")
     repo = f"{target.owner}/{target.repo}"
     details = await _details(repo, transport)
+    if target.revision and target.revision != details.get("sha"):
+        raise LibraryNotFound(other_revision(target))
     found = group(target.repo, details)
     reason = _why_not(repo, details, found)
     if reason:

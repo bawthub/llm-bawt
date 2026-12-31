@@ -49,7 +49,21 @@ def _call(action, value, answer):
     ("qwen4:35b", None), ("maker/tiny", None),
 ])
 def test_links(raw, expected):
-    assert hf_target(raw) == expected
+    found = hf_target(raw)
+    assert (found and found[:3]) == expected
+    assert not found or found.revision is None
+
+
+def test_a_link_to_other_than_the_current_files_is_refused():
+    repo = _repo(_file("a.gguf", 4 * GB))
+    for path in ("blob/0ld/a.gguf", "resolve/0ld/a.gguf", "tree/0ld"):
+        link = f"https://huggingface.co/Maker/Tiny/{path}"
+        with pytest.raises(library.LibraryNotFound, match="only the current one.*paste https://huggingface.co/Maker/Tiny$"):
+            _call(huggingface.versions, link, repo)
+        with pytest.raises(OllamaPullError, match="only the current one"):
+            model_name(link)
+    # "abc" is the commit the current files are at.
+    assert _call(huggingface.versions, "https://huggingface.co/Maker/Tiny/blob/abc/a.gguf", repo)["tag"] == "a.gguf"
 
 
 def test_links_to_other_things_are_refused():
@@ -88,11 +102,14 @@ def test_search_keeps_only_models_that_can_chat():
             {**row, "id": "Maker/Paint", "pipeline_tag": "text-to-image"},
             {**row, "id": "Maker/Embed", "tags": ["gguf"]},
             {**row, "id": "Maker/Draft", "siblings": [{"rfilename": "a-DFlash.Q8_0.gguf"}]},
+            {**row, "id": "Maker/Half", "siblings": [{"rfilename": "a-00001-of-00002.gguf"}]},
+            {**row, "id": f"Maker/{'x' * 81}"},
             {**row, "id": "Maker/Closed", "gated": "auto"},
+            {**row, "id": "Maker/Split", "siblings": [{"rfilename": f"a-0000{part}-of-00002.gguf"} for part in (1, 2)]},
         ])
 
     models = _call(huggingface.search, "tiny", handler)
-    assert [model["name"] for model in models] == ["Maker/Tiny", "Maker/Closed"]
+    assert [model["name"] for model in models] == ["Maker/Tiny", "Maker/Closed", "Maker/Split"]
     assert models[0]["badges"] == ["7B parameters", "pictures"]
     assert "needs a Hugging Face login" in models[1]["badges"]
     _call(huggingface.search, "https://huggingface.co/Maker", handler)
@@ -304,6 +321,45 @@ def test_a_model_ollama_cant_pull_by_name_is_imported(monkeypatch):
     [state] = _download(monkeypatch, servers, "hf.co/Maker/Tiny-GGUF:Tiny-Q4.gguf")
     assert (state["state"], state["completed"]) == ("done", 100_000)
     assert servers.created["model"] == "hf.co/Maker/Tiny-GGUF:Tiny-Q4.gguf"
+
+
+@pytest.mark.parametrize("model", ["hf.co/Maker/Tiny-GGUF:F16", "hf.co/Maker/Tiny-GGUF:Tiny-F16.gguf"])
+def test_cancel_while_progress_is_going_out_stops_the_upload_first(monkeypatch, model):
+    """The second name goes through Ollama's own download before the import."""
+    monkeypatch.setattr(ollama_pulls, "access_server", lambda *_: ("http://ollama.test", {}))
+    monkeypatch.setattr(hf_import, "_REPORT_SECONDS", 0.01)
+    servers = Servers()
+    if model.endswith(".gguf"):
+        servers.parts = {"Tiny-F16.gguf": b"x" * 100_000}
+
+    async def run():
+        uploading, publishing, stopped = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        answers = servers.transport().handler
+
+        async def handler(request):
+            if request.method == "POST" and "/api/blobs/" in request.url.path:
+                uploading.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    stopped.set()
+            return await answers(request)
+
+        async def publish(event):
+            if uploading.is_set() and event["pulls"]:
+                publishing.set()
+                await asyncio.Event().wait()
+
+        manager = ollama_pulls.OllamaPulls(
+            SimpleNamespace(config=None, _redis_subscriber=SimpleNamespace(publish_global_config_event=publish)),
+            store=SimpleNamespace(set_value=lambda *_: None), transport=httpx.MockTransport(handler))
+        started = await manager.start("ollama", model)
+        await asyncio.wait_for(publishing.wait(), 5)
+        assert not stopped.is_set()
+        await manager.remove(started["pulls"][0]["id"])
+        assert stopped.is_set()
+
+    asyncio.run(run())
 
 
 def test_a_full_disk_stops_first_and_try_again_goes_on(monkeypatch):

@@ -14,7 +14,8 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from dataclasses import asdict, dataclass, fields
 from typing import Any
 
@@ -188,23 +189,25 @@ class OllamaPulls:
         pull.ended_at = _now()
         await self._changed(save=True)
 
-    async def _source(self, pull: Pull, root: str, headers: dict[str, str]) -> tuple[int | None, AsyncIterator[dict[str, Any]]]:
+    async def _source(self, pull: Pull, root: str, headers: dict[str, str]) -> tuple[int | None, AsyncGenerator[dict[str, Any], None]]:
         """The model's size, and the progress lines of whichever way gets it onto the server."""
         if huggingface.needs_import(pull.model):
             return await self._import(pull, root, headers)
         return await download_size(pull.model, transport=self._transport), self._pull_or_import(pull, root, headers)
 
-    async def _pull_or_import(self, pull: Pull, root: str, headers: dict[str, str]) -> AsyncIterator[dict[str, Any]]:
+    async def _pull_or_import(self, pull: Pull, root: str, headers: dict[str, str]) -> AsyncGenerator[dict[str, Any], None]:
         try:
-            async for line in pull_lines(root, headers, pull.model, transport=self._transport):
-                yield line
+            async with aclosing(pull_lines(root, headers, pull.model, transport=self._transport)) as lines:
+                async for line in lines:
+                    yield line
         except OllamaCantFollow:
             # Ollama keeps the parts it finished, so only the rest is sent.
             log.info("ollama can't pull %s by name; importing its files", pull.model)
-            async for line in (await self._import(pull, root, headers))[1]:
-                yield line
+            async with aclosing((await self._import(pull, root, headers))[1]) as lines:
+                async for line in lines:
+                    yield line
 
-    async def _import(self, pull: Pull, root: str, headers: dict[str, str]) -> tuple[int, AsyncIterator[dict[str, Any]]]:
+    async def _import(self, pull: Pull, root: str, headers: dict[str, str]) -> tuple[int, AsyncGenerator[dict[str, Any], None]]:
         via = {"transport": self._transport}
         plan = await huggingface.plan(pull.model, **via)
         if disk_here(root) and not pull.space_checked:
@@ -217,16 +220,18 @@ class OllamaPulls:
         progress = Progress(expected)
         shown: tuple[int, int] | None = None
         sent = 0.0
-        async for line in lines:
-            numbers = progress.add(line)
-            if numbers is None:
-                continue
-            pull.completed, pull.total = numbers
-            view = (pull.percent, pull.completed // 100_000_000)
-            finishing = pull.completed == pull.total
-            if view != shown and (finishing or time.monotonic() - sent >= PROGRESS_SECONDS):
-                shown, sent = view, time.monotonic()
-                await self._changed()
+        # Closing the lines stops the transfer itself, so a cancel is over when this task is.
+        async with aclosing(lines):
+            async for line in lines:
+                numbers = progress.add(line)
+                if numbers is None:
+                    continue
+                pull.completed, pull.total = numbers
+                view = (pull.percent, pull.completed // 100_000_000)
+                finishing = pull.completed == pull.total
+                if view != shown and (finishing or time.monotonic() - sent >= PROGRESS_SECONDS):
+                    shown, sent = view, time.monotonic()
+                    await self._changed()
 
     async def _changed(self, *, save: bool = False) -> None:
         self._prune()
