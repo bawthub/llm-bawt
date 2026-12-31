@@ -173,7 +173,7 @@ def test_disconnect_stops_app_tokens_until_the_user_connects_again(adapter, app_
     assert adapter.disconnect() is True
     record = adapter.store.load("github")
     assert record.status == "disconnected" and record.secret == {} and record.meta == {}
-    assert adapter.health()["status"] == "unconfigured"
+    assert adapter.health()["state"] == "unconfigured"
     for ask in (lambda: adapter.git_credential_token(repository="Other/Project"), adapter.public_read_token):
         with pytest.raises(github.GitHubNotConnectedError):
             ask()
