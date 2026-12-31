@@ -20,7 +20,8 @@ from claude_code_bridge.turn_phase import stopped_commands_note
 from claude_code_bridge.turn_watchdog import TurnWatchdog
 from tests import virtual_clock
 from tests.test_claude_active_run_background_tasks import NOTE, _killed, _notified, _started
-from tests.test_claude_active_run_next_steer import _FakeClient, _result, _run
+from tests.test_claude_active_run_next_steer import CMD, _FakeClient, _next, _result, _results, _run
+from tests.test_claude_active_run_finishing import _consume_until_result
 from tests.test_claude_code_send_boundaries import _SDKStream, _SendHarness
 
 IDLE_S = 300.0
@@ -134,6 +135,55 @@ def test_a_model_that_hangs_after_running_again_is_still_a_failure(monkeypatch, 
         monkeypatch, INIT, _started("first"), _server(), _text(ANSWER), _result(ANSWER), running_again)
     ended = _ending(events)
     assert ended[-1].kind == AgentEventKind.ERROR
+
+
+async def _held_with_a_message(state: str):
+    """An answer held for a command, and a message accepted meanwhile."""
+    client = _FakeClient()
+    run = _run(client, background_tasks=True)
+    for frame in (_server(), _result(ANSWER)):
+        client._query.frames.put_nowait(frame)
+    consumer = asyncio.create_task(_consume_until_result(run))
+    await asyncio.sleep(1)
+    await _next(run, "one more thing", CMD)
+    run.note_lifecycle(CMD, state)
+    return client, run, consumer
+
+
+@pytest.mark.parametrize("state", ["queued", "started"])
+def test_a_message_accepted_late_in_the_wait_is_answered_first(state):
+    async def go():
+        client, run, consumer = await _held_with_a_message("queued")
+        loop = asyncio.get_running_loop()
+        run._background_since = loop.time() - DEFAULT_BACKGROUND_WAIT_MAX_S - 1
+        run.background_wait_ceiling_s = 0.0
+        run.note_lifecycle(CMD, state)
+        # Neither the bound nor the ceiling may end the turn on the old answer.
+        assert run.background_wait_remaining() == DEFAULT_BACKGROUND_WAIT_MAX_S
+        assert run.end_idle_background_wait() is None
+        for frame in (INIT, {"type": "command_lifecycle", "command_uuid": CMD, "state": "completed"},
+                      _killed("server"), _result("Second answer.")):
+            client._query.frames.put_nowait(frame)
+        assert _results(await consumer) == ["Second answer."]
+        run.mark_completed()
+
+    virtual_clock.run_timing(go())
+
+
+def test_a_message_the_cli_never_answers_still_runs_out():
+    async def go():
+        _, run, consumer = await _held_with_a_message("queued")
+        assert run.background_wait_remaining() == DEFAULT_BACKGROUND_WAIT_MAX_S
+        await asyncio.sleep(DEFAULT_BACKGROUND_WAIT_MAX_S + 1)
+        assert run.background_wait_remaining() < 0
+        assert run.end_idle_background_wait() is None  # a real failure, not the old answer
+        run.note_lifecycle(CMD, "completed")
+        assert run.end_idle_background_wait()[0].result == ANSWER
+        consumer.cancel()
+        await asyncio.gather(consumer, return_exceptions=True)
+        run.mark_completed()
+
+    virtual_clock.run_timing(go())
 
 
 @pytest.mark.anyio

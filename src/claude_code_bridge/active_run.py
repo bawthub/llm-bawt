@@ -279,6 +279,7 @@ class ClaudeActiveRun:
     background_wait_max_s: float = DEFAULT_BACKGROUND_WAIT_MAX_S
     background_wait_ceiling_s: float = DEFAULT_BACKGROUND_WAIT_CEILING_S
     _background_since: float | None = None
+    _unanswered_since: float | None = None
     # A steer accepted while subagents run means someone wants this turn to
     # end with a reply (a user correction, an ops quiesce): later results stop
     # waiting for background work (TASK-595).
@@ -1193,8 +1194,11 @@ class ClaudeActiveRun:
         )
 
     def _check_background_deadline(self) -> None:
-        """Stop the wait once background work outlives the hard ceiling."""
-        if self._background_result is None or self._background_since is None:
+        """Stop the wait once background work outlives the hard ceiling. Only a
+        wait: a model that is running, or a message not answered yet, goes on
+        under the ordinary rules and the next idle hold is checked again."""
+        if (not self._idle_background_wait() or self._background_since is None
+                or not self._terminal_ready()):
             return
         waited = asyncio.get_running_loop().time() - self._background_since
         if waited > self.background_wait_ceiling_s:
@@ -1213,8 +1217,15 @@ class ClaudeActiveRun:
         if (not self._idle_background_wait() or not self._active_tasks
                 or self._background_since is None):
             return None
-        waited = asyncio.get_running_loop().time() - self._background_since
-        return self.background_wait_max_s - waited
+        now = asyncio.get_running_loop().time()
+        if self._terminal_ready():
+            self._unanswered_since = None
+            return self.background_wait_max_s - (now - self._background_since)
+        # An accepted message has yet to start its query: it gets its own
+        # full wait, or the bound running out would cut it off.
+        if self._unanswered_since is None:
+            self._unanswered_since = now
+        return self.background_wait_max_s - (now - self._unanswered_since)
 
     def _idle_background_wait(self) -> bool:
         """A parent result is held for background tasks and no notification
@@ -1225,9 +1236,10 @@ class ClaudeActiveRun:
     def end_idle_background_wait(self) -> tuple[Any, list[str]] | None:
         """The wait ran out: the held answer, now the run's terminal result,
         and one description per command still running ("" when unnamed).
-        None when no finished answer is held or the model is running again:
-        then the silence is a real failure (TASK-5104)."""
-        if not self._idle_background_wait():
+        None when no finished answer is held, the model is running again or
+        an accepted message was never answered: then the silence is a real
+        failure (TASK-5104)."""
+        if not self._idle_background_wait() or not self._terminal_ready():
             return None
         running = [self._task_descriptions.get(task, "") for task in sorted(self._active_tasks)]
         return self._finish(self._take_background_result()), running
