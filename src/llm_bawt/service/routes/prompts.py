@@ -17,6 +17,7 @@ from ...prompts.registry import (
 )
 from ...prompts.template_text import render_template
 from ..dependencies import get_service
+from .instruction_guard import WRITES_INSTRUCTIONS
 from .service_auth import LimitedTo, refuse_non_admin
 from ..schemas import (
     PersonaCreateRequest,
@@ -402,8 +403,8 @@ def get_prompt(
     return _resolved_to_response(resolved)
 
 
-@router.put("/v1/prompts/{key}", response_model=PromptTemplateResponse, tags=["Admin"])
-@router.patch("/v1/prompts/{key}", response_model=PromptTemplateResponse, tags=["Admin"])
+@router.put("/v1/prompts/{key}", dependencies=WRITES_INSTRUCTIONS, response_model=PromptTemplateResponse, tags=["Admin"])
+@router.patch("/v1/prompts/{key}", dependencies=WRITES_INSTRUCTIONS, response_model=PromptTemplateResponse, tags=["Admin"])
 def upsert_prompt(key: str, request: PromptTemplateUpsertRequest):
     """Create or update one prompt template override."""
     _refuse_deprecated_write(key)
@@ -531,7 +532,7 @@ def preview_prompt(
     )
 
 
-@router.post("/v1/prompts/{key}/reset", response_model=PromptTemplateResponse, tags=["Admin"])
+@router.post("/v1/prompts/{key}/reset", dependencies=WRITES_INSTRUCTIONS, response_model=PromptTemplateResponse, tags=["Admin"])
 def reset_prompt(
     key: str,
     scope_type: str = Query("global", description="Scope type: global or bot"),
@@ -588,7 +589,7 @@ def list_personas():
     return {"personas": [_persona_to_response(r) for r in store.list_personas()]}
 
 
-@router.post("/v1/personas", tags=["System"])
+@router.post("/v1/personas", dependencies=WRITES_INSTRUCTIONS, tags=["System"])
 def create_persona(request: PersonaCreateRequest):
     """Create a new global persona."""
     store = _persona_store()
@@ -614,8 +615,8 @@ def get_persona(persona_id: int):
     return _persona_to_response(row)
 
 
-@router.put("/v1/personas/{persona_id}", tags=["System"])
-@router.patch("/v1/personas/{persona_id}", tags=["System"])
+@router.put("/v1/personas/{persona_id}", dependencies=WRITES_INSTRUCTIONS, tags=["System"])
+@router.patch("/v1/personas/{persona_id}", dependencies=WRITES_INSTRUCTIONS, tags=["System"])
 def update_persona(persona_id: int, request: PersonaUpdateRequest):
     """Edit a persona (creates a new version). Shared: affects every bot using it."""
     store = _persona_store()
@@ -632,7 +633,7 @@ def update_persona(persona_id: int, request: PersonaUpdateRequest):
     return _persona_to_response(row)
 
 
-@router.delete("/v1/personas/{persona_id}", tags=["System"])
+@router.delete("/v1/personas/{persona_id}", dependencies=WRITES_INSTRUCTIONS, tags=["System"])
 def delete_persona(persona_id: int):
     """Delete a persona. Does not clear it from bots still referencing it."""
     store = _persona_store()

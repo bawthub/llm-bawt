@@ -77,6 +77,7 @@ from ..schemas import (
 )
 from ..viewer.projection import CHAT_BOT_SETTINGS, chat_settings
 from .bot_visibility import EVERY_BOT, SeenBots, current_view
+from .instruction_guard import refuse_profile_edit_after_outside_content
 from .service_auth import LimitedTo, require_service_token
 from .bot_profile_validation import (
     _humanize_bot_constraint_error,
@@ -1199,6 +1200,7 @@ def get_bot_profile(slug: str):
 async def upsert_bot_profile(slug: str, request: BotProfileUpsertRequest, http_request: Request,
                              user_id: str | None = _USER_ID_QUERY):
     """Update an existing bot personality profile; POST owns creation."""
+    await refuse_profile_edit_after_outside_content(http_request, request.model_fields_set)
     payload = _stamp_actor(_request_to_profile_payload(slug, request),
                            profile_actor(http_request, user_id))
     return await _persist_bot_profile(payload, create_only=False, require_existing=True)
@@ -1213,6 +1215,7 @@ async def patch_bot_profile(slug: str, request: BotProfilePatchRequest, http_req
     was read from: if another write lands in between, the store refuses and the
     merge is redone on the fresh row (TASK-1521), up to ``_PATCH_ATTEMPTS``.
     """
+    await refuse_profile_edit_after_outside_content(http_request, request.model_fields_set)
     service = get_service()
     store = get_bot_profile_store(service.config)
     if store.engine is None:

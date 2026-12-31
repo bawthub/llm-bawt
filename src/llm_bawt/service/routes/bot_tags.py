@@ -18,6 +18,7 @@ from ...bot_tags.store import BotTagStore, CatalogTag
 from ...prompts.registry import PromptChanged
 from ..dependencies import get_bot_profile_store, get_service
 from . import settings as profile_routes
+from .instruction_guard import WRITES_INSTRUCTIONS
 from ..schemas import (
     BotTagAssignmentRemovedResponse,
     BotTagCatalogResponse,
@@ -81,7 +82,8 @@ def _capabilities() -> list[dict]:
     return registry(settings)
 
 
-@router.post("/v1/bot-tags", response_model=BotTagResponse, status_code=201, tags=["System"])
+@router.post("/v1/bot-tags", dependencies=WRITES_INSTRUCTIONS, response_model=BotTagResponse, status_code=201,
+             tags=["System"])
 async def create_bot_tag(request: BotTagCreateRequest):
     """Create a role tag, with its instructions when given. 409 when the slug exists (behaviour slugs always do)."""
     store = bot_tag_store()
@@ -99,7 +101,7 @@ async def _announce_assignments_changed(tag: CatalogTag) -> None:
         await profile_routes._publish_bot_profile_changed(service, use.bot)
 
 
-@router.patch("/v1/bot-tags/{slug}", response_model=BotTagResponse, tags=["System"])
+@router.patch("/v1/bot-tags/{slug}", dependencies=WRITES_INSTRUCTIONS, response_model=BotTagResponse, tags=["System"])
 async def patch_bot_tag(slug: str, request: BotTagPatchRequest):
     """Edit a role tag; a new ``slug`` renames it with its assignments. System rows → 409."""
     store = bot_tag_store()
@@ -110,7 +112,8 @@ async def patch_bot_tag(slug: str, request: BotTagPatchRequest):
     return _response(tag)
 
 
-@router.put("/v1/bot-tags/{slug}/instructions", response_model=BotTagResponse, tags=["System"])
+@router.put("/v1/bot-tags/{slug}/instructions", dependencies=WRITES_INSTRUCTIONS, response_model=BotTagResponse,
+            tags=["System"])
 async def put_bot_tag_instructions(slug: str, request: BotTagInstructionsRequest):
     """Save a role tag's instructions as a versioned global prompt.
 
@@ -121,7 +124,7 @@ async def put_bot_tag_instructions(slug: str, request: BotTagInstructionsRequest
                                 request.expected_body))
 
 
-@router.delete("/v1/bot-tags/{slug}/instructions", response_model=BotTagResponse,
+@router.delete("/v1/bot-tags/{slug}/instructions", dependencies=WRITES_INSTRUCTIONS, response_model=BotTagResponse,
                tags=["System"])
 async def delete_bot_tag_instructions(slug: str):
     """Detach a role tag's instructions; the registry prompt and its history stay."""
@@ -129,7 +132,7 @@ async def delete_bot_tag_instructions(slug: str):
     return _response(await _run(store.clear_instructions, slug))
 
 
-@router.delete("/v1/bot-tags/{slug}", tags=["System"])
+@router.delete("/v1/bot-tags/{slug}", dependencies=WRITES_INSTRUCTIONS, tags=["System"])
 async def delete_bot_tag(slug: str):
     """Delete an unassigned role tag. 409 for a system tag or one still assigned."""
     store = bot_tag_store()
@@ -137,7 +140,7 @@ async def delete_bot_tag(slug: str):
     return {"deleted": slug}
 
 
-@router.delete("/v1/bot-tags/{slug}/assignments/{bot}",
+@router.delete("/v1/bot-tags/{slug}/assignments/{bot}", dependencies=WRITES_INSTRUCTIONS,
                response_model=BotTagAssignmentRemovedResponse, tags=["System"])
 async def delete_bot_tag_assignment(slug: str, bot: str):
     """Remove one assignment; works for a bot whose profile row is gone (BOT_TAGS.md §6)."""
