@@ -37,10 +37,20 @@ PHONE_FOLLOWUP_KEY = "setup.phone_followup"
 _PHONE = re.compile(r"\b(?:(?:smart|cell)?phones?|iphones?|android|mobile)\b", re.IGNORECASE)
 #: A reply that sent them to the page. A small model often names it and drops the link.
 _PHONE_PAGE = re.compile(r"/settings/phone-app|\bphone app page\b", re.IGNORECASE)
-#: The whole message asks for the tour, give or take a few words before it ("okay, can you ...") and after it.
+#: What people add after asking for the tour: where, when, how fast, and manners. Phrases, not any words, so
+#: "the tour dates" and "the tour of Rome" stay ordinary messages.
+_TOUR_EXTRAS = (
+    r"(?:of )?(?:bawthub|(?:the|this) (?:app|place)|everything)|here|again|now|today|first|then|and|but|so|just|please|thanks|thank you"
+    r"|for me|from the (?:start|beginning|top)|(?:from )?where we left off|in order"
+    r"|(?:(?:just|only) )?(?:one|a) (?:single )?(?:stop|step|thing|part|bit|piece|page) at a time"
+    r"|(?:stop by stop|step by step|bit by bit|one by one)|(?:nice and )?(?:slowly|quickly)"
+    r"|(?:take|go|do) (?:it|them) (?:slow|easy)|(?:keep|make) it (?:short|quick|brief|simple)"
+    r"|(?:when(?:ever)?|if) you(?:['’]re| are) ready|if you (?:can|could|don['’]t mind)|i(?:['’]m| am) (?:ready|new(?: here)?)")
+#: The whole message asks for the tour, give or take a few words before it ("okay, can you ...") and those after it.
 _TOUR = re.compile(
-    r"/tour|(?:[\w']+[,.!]?\s+){0,4}(?:show me around|(?:give me|start|take|do|continue|resume|(?:carry|go) on with) (?:a|the) tour)"
-    r"(?:,?\s+(?:bawthub|the app|here|again|now|please|from the start|where we left off))*[\s.!?]*", re.IGNORECASE)
+    r"/tour|(?!(?:please )?(?:don['’]?t|do not|never|stop)\b)(?:[\w'’]+[,.!]?\s+){0,4}"
+    r"(?:show me around|(?:give me|start|take|do|continue|resume|(?:carry|go) on with) (?:a|the) tour)"
+    rf"(?:[\s,.;:!()–—-]+(?:{_TOUR_EXTRAS}))*[\s.!?…)]*", re.IGNORECASE)
 #: What each local model's server said, so its week of chats doesn't ask on every message.
 _SMALL: dict[tuple[str, str], bool] = {}
 WEEK = timedelta(days=7)

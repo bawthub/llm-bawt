@@ -140,6 +140,12 @@ def test_the_tour_follows_the_message_that_asks_and_stays_while_a_bot_without_a_
 @pytest.mark.parametrize("message, asks", [
     ("Show me around", True), ("okay, can you show me around BawtHub please?", True), ("Nova, show me around!", True),
     ("Carry on with the tour", True), ("start the tour again", True), ("Take the tour now.", True), ("/tour", True),
+    ("Give me the tour, one stop at a time", True), ("Give me the tour - one step at a time, please. I’m new here!", True),
+    ("start the tour from the beginning and take it slow", True), ("Show me around, step by step", True),
+    ("Give me the tour of the app when you're ready", True),
+    ("Give me the tour dates for Taylor Swift", False), ("What does the tour do?", False), ("Give me the tour of Rome", False),
+    ("Start the tour page with a photo, one step at a time", False), ("Don’t give me the tour again", False),
+    ("Did you give me the tour, or was that Nova?", False), ("Give me the tour, one stop at a timer", False),
     ("Show me around the castle", False), ("Write a page called show me around for my hotel", False),
     ("Plan a tour of Rome", False), ("", False)])
 def test_only_a_message_that_asks_for_the_tour_gets_it(monkeypatch, message, asks):
