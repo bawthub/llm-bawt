@@ -58,7 +58,7 @@ Compose sets the ones marked "Compose"; set any other in a Compose override.
 | `CLAUDE_CODE_BRIDGE_LOG_LEVEL` | `INFO` | Bridge logging (Compose) |
 | `CLAUDE_CODE_BRIDGE_HEALTH_PORT` | `8681` | `/health` TCP listener |
 | `CLAUDE_CODE_REQUEST_TIMEOUT` | `300` | Seconds a turn may go without output; running tools extend it |
-| `CLAUDE_CODE_CWD` | `/app` | SDK working directory (Compose) |
+| `CLAUDE_CODE_CWD` | `/home/bridge/dev` | The folder bots start in (Compose). On a volume, so what they save there survives an update; `/app` doesn't |
 | `CLAUDE_CODE_PERMISSION_MODE` | `bypassPermissions` | SDK permission mode (Compose) |
 | `CLAUDE_CODE_ADD_DIRS` | unset | Extra Claude `--add-dir` paths |
 | `CLAUDE_CODE_BACKEND_NAME` | `claude-code` | Redis backend filter |
