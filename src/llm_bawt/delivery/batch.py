@@ -19,6 +19,7 @@ different user or a non-text message. The head is always admitted.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +39,9 @@ SETTING_KEY = "inbox_batch"
 # about 8 more messages behind, well under MAX_CHARS.
 MAX_ROWS = 20
 MAX_CHARS = 24_000
+# The line above each message in a combined prompt. A saved message that has one
+# holds several senders' text, whoever its author is (TASK-5061).
+MEMBER_LINE = re.compile(r"^--- \d+/\d+ · delivery \S+ ---$", re.MULTILINE)
 
 # Metadata keys that mark a row as needing its own turn.
 _SOLO_METADATA = (

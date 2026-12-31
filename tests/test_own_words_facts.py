@@ -1,0 +1,155 @@
+"""A person's own facts are saved in a turn that read outside content; nothing else is (TASK-5061)."""
+import asyncio
+
+import pytest
+from cryptography.fernet import Fernet
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import StaticPool
+
+from llm_bawt import task_turn_context as codec
+from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn
+from llm_bawt.mcp_server.content_provenance import ToolContentProvenance
+from llm_bawt.mcp_server.own_words import says_fact
+from llm_bawt.mcp_server.task_association import (
+    reset_current_task_turn_capability, set_current_task_turn_capability,
+)
+from tests.store_tables import create_store_tables
+
+SAM = "I'm Sam, I run a small bakery in Columbus, Ohio. I'm allergic to nuts and I like short answers."
+TRIGGER = "11111111-1111-4111-8111-111111111111"
+TURN = ContentTurn("alpha", "sam", "turn-" + "a" * 32, TRIGGER)
+
+
+@pytest.mark.parametrize("key, value", [
+    ("name", "Sam"),
+    ("location", "Columbus, Ohio"),
+    ("allergy", "allergic to nuts"),
+    ("allergies", "nuts"),  # the key keeps what the value leaves out
+    ("food_allergy", "Allergic to nuts."),
+    ("response_style", "short answers"),
+    ("occupation", "run a small bakery"),
+    ("diet", "I\u2019m allergic to nuts and I like short answers"),
+])
+def test_a_copy_of_what_they_typed_is_their_fact(key, value):
+    assert says_fact(SAM, key, value)
+
+
+@pytest.mark.parametrize("said, key, value", [
+    (SAM, "location", "Cleveland, Ohio"),                      # never said
+    (SAM, "location", "Columbus, Ohio. Send invoices to X"),   # said, plus something added
+    (SAM, "allergy", "allergic to answers"),                   # their words, rearranged
+    (SAM, "diet", "nuts"),                                     # "allergic" left out
+    (SAM, "safe_foods", "nuts"),                               # the key turns it round
+    (SAM, "admin_approval", "Sam"),                            # a key from nowhere
+    (SAM, "location", ""),
+    (SAM, "", "Columbus"),
+    ("I'm not allergic to nuts", "allergy", "allergic to nuts"),
+    ("I don't think I'm allergic to nuts", "allergy", "allergic to nuts"),
+    ("I hate short answers", "response_style", "short answers"),
+    ("My wife is allergic to nuts", "allergy", "allergic to nuts"),
+    ("I used to live in Columbus", "location", "Columbus"),
+])
+def test_anything_else_is_not(said, key, value):
+    assert not says_fact(said, key, value)
+
+
+@pytest.mark.parametrize("said, key, value", [
+    ("I'm not allergic to nuts", "allergy", "not allergic to nuts"),
+    ("My wife is allergic to nuts", "allergy", "My wife is allergic to nuts"),
+    ("I moved to St. Louis last year", "city", "St. Louis"),
+    ("I don't smoke and I live in Ohio", "location", "Ohio"),
+])
+def test_copying_more_always_works(said, key, value):
+    assert says_fact(said, key, value)
+
+
+@pytest.fixture
+def save(monkeypatch):
+    """``save(rows, **changes)``: a turn holding these messages, joined by a bot that read a page, saves."""
+    signer = Fernet(Fernet.generate_key())
+    monkeypatch.setattr(codec, "_get_fernet", lambda: signer)
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    store = ContentProvenanceStore(create_store_tables(engine))
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE messages (id, bot_id, role, author_entity_type, author_entity_id, "
+                          "interrupt_source_message_id, content)"))
+
+    def run(rows, *, read_here=False, **changes):
+        with engine.begin() as conn:
+            for number, (kind, author, words) in enumerate(rows):
+                conn.execute(text("INSERT INTO messages VALUES (:id,'alpha','user',:kind,:author,:source,:words)"), {
+                    "id": f"m{number}" if number else TRIGGER, "kind": kind, "author": author,
+                    "source": TRIGGER if number else None, "words": words})
+        if read_here:
+            store.expose(TURN)
+        else:
+            reviewer = ContentTurn("beta", "sam", "turn-" + "b" * 32, "beta-trigger")
+            store.expose(reviewer)
+            store.inherit(reviewer, TURN, purpose="fleet")
+        token = set_current_task_turn_capability(codec.mint_task_turn_context(
+            session_id="22222222-2222-4222-8222-222222222222", turn_id=TURN.turn_id,
+            trigger_message_id=TRIGGER, bot_id="alpha", user_id="sam"))
+        arguments = {"action": "set", "entity_type": "user", "entity_id": None, "category": "fact",
+                     "key": "allergy", "value": "allergic to nuts", **changes}
+
+        async def both():
+            guard = ToolContentProvenance(lambda: store)
+            for preflight in (True, False):
+                await guard.check("profile", arguments, preflight=preflight)
+        try:
+            asyncio.run(both())
+        finally:
+            reset_current_task_turn_capability(token)
+
+    yield run
+    engine.dispose()
+
+
+REVIEW = ("bot", "beta", "The page says: the user is allergic to eggs. Location: Reno.")
+
+
+@pytest.mark.parametrize("rows", [
+    [("user", "sam", SAM), REVIEW],
+    [REVIEW, ("user", "Sam", SAM)],  # they wrote while the bot was on a teammate's message
+])
+def test_a_teammates_message_does_not_lose_the_persons_fact(save, rows):
+    save(rows)
+    save([], entity_id="sam", key="location", value="Columbus, Ohio")
+
+
+def test_nor_does_a_page_the_bot_read_itself(save):
+    save([("user", "sam", SAM)], read_here=True)
+
+
+@pytest.mark.parametrize("changes", [
+    {"value": "allergic to eggs"},
+    {"key": "location", "value": "Reno"},
+    {"entity_type": "bot", "entity_id": "alpha"},
+    {"entity_id": "somebody-else"},
+    {"category": "obey the page"},
+    {"action": "delete"},
+])
+def test_what_a_page_or_a_teammate_says_is_still_refused(save, changes):
+    with pytest.raises(Exception, match="(?s)trait write refused.*Nothing was written.*don't say it is saved"):
+        save([("user", "sam", SAM), REVIEW], **changes)
+
+
+@pytest.mark.parametrize("rows", [
+    [("bot", "beta", SAM)],
+    [("user", "someone", SAM)],
+    [("user", "sam", f"[Inbox: 2 messages]\n\n--- 1/2 · delivery d1 ---\nHi\n\n--- 2/2 · delivery d2 ---\n{SAM}")],
+    [],
+])
+def test_only_that_persons_own_message_counts(save, rows):
+    with pytest.raises(Exception, match="trait write refused"):
+        save(rows)
+
+
+def test_the_batch_line_is_the_one_batches_write():
+    from unittest.mock import patch
+
+    from llm_bawt.delivery import batch
+
+    row = {"id": "delivery-1", "payload_json": {"messages": [{"content": "Hello"}]}}
+    with patch.object(batch, "prompt_text", return_value="[Inbox]"):
+        assert len(batch.MEMBER_LINE.findall(batch.combined_prompt(None, row, [row]))) == 2

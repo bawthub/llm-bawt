@@ -167,17 +167,24 @@ def names_bot(said: str, slug: str, names: Mapping[str, str | None]) -> bool:
     return any(not name.isascii() and name in _spoken(said) for name in wanted)
 
 
-def _users_words(conn: Any, bot_id: str, trigger: str) -> list[str]:
-    """What the user themselves said in this turn."""
+def users_words(conn: Any, bot_id: str, trigger: str, *, user_id: str | None = None) -> list[str]:
+    """What the user themselves said in this turn; with ``user_id``, only that person.
+
+    A saved batch of queued messages is left out: it can hold another bot's text.
+    """
     from sqlalchemy import text
 
+    from ..delivery.batch import MEMBER_LINE
     from ..utils.bot_partition import sanitize_table_name
 
-    return list(conn.execute(text(
+    only = " AND lower(author_entity_id)=:user" if user_id else ""
+    rows = conn.execute(text(
         "SELECT content FROM messages WHERE bot_id=:bot "
         "AND (id=:trigger OR interrupt_source_message_id=:trigger) "
-        "AND role='user' AND author_entity_type='user'"),
-        {"bot": sanitize_table_name(bot_id), "trigger": trigger}).scalars())
+        f"AND role='user' AND author_entity_type='user'{only}"),
+        {"bot": sanitize_table_name(bot_id), "trigger": trigger,
+         **({"user": user_id.strip().lower()} if user_id else {})}).scalars()
+    return [words for words in rows if words and not MEMBER_LINE.search(words)]
 
 
 _NOT_UP = re.compile(r"\b(?:don't|dont|do not|never|not|without)\s+(?:\w+\s+){0,2}?(?:hang\w*|end\w*|disconnect\w*)\b")
@@ -195,7 +202,7 @@ def says_hang_up(said: str) -> bool:
 
 def user_asked_to_hang_up(engine: Any, bot_id: str, trigger: str) -> bool:
     with engine.connect() as conn:
-        return any(says_hang_up(words) for words in _users_words(conn, bot_id, trigger))
+        return any(says_hang_up(words) for words in users_words(conn, bot_id, trigger))
 
 
 def user_asked_for(engine: Any, bot_id: str, trigger: str, to_bot: str) -> bool:
@@ -207,7 +214,7 @@ def user_asked_for(engine: Any, bot_id: str, trigger: str, to_bot: str) -> bool:
 
     with engine.connect() as conn:
         names = {slug: name for slug, name in conn.execute(text("SELECT slug, name FROM bot_profiles"))}
-        said = _users_words(conn, bot_id, trigger)
+        said = users_words(conn, bot_id, trigger)
     targets = match_bot(to_bot, names)
     return not targets or any(names_bot(words, slug, names) for words in said for slug in targets)
 

@@ -7,8 +7,8 @@ output can carry prompt injection, so in a tainted turn:
 - results from those tools are labelled as untrusted data;
 - physical-security actions (locks, doors, covers, garage, alarms) are held
   until the user confirms in their own next message;
-- bot-initiated memory and trait writes are refused before mutation; the
-  configured provenance ledger retains a data-minimal admission receipt.
+- bot-initiated memory and trait writes are refused before mutation, except a
+  fact copied from the user's own message (mcp_server/own_words.py); the configured provenance ledger retains a data-minimal admission receipt.
 
 A direct user request with no external content in the turn is unaffected.
 """

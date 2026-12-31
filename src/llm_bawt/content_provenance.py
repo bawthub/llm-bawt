@@ -162,7 +162,8 @@ class ContentProvenanceStore:
             exposed = self._seen(conn, key, write_kind=write_kind)
             # TASK-3004: working memory is the bot's own visible scratchpad, so
             # exposure is recorded on the receipt but never holds the write.
-            # TASK-4658: nor does it hold a call the user's own words asked to move.
+            # TASK-4658: nor does it hold a call the user's own words asked to move,
+            # or (TASK-5061) a fact copied word for word from what they typed.
             held = exposed and write_kind != "working_memory" and not user_asked
             conn.execute(_writes.insert().values(
                 id=receipt_id, source_turn=turn.turn_id, bot_id=turn.bot_id,
