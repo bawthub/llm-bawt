@@ -21,7 +21,7 @@ class Service:
     def __init__(self, image: bytes):
         self.image, self.parts, self.largest = base64.b64encode(image).decode(), {}, 0
 
-    async def run(self, code: str) -> str:
+    async def run(self, code: str) -> tuple[str, bool]:
         if ".push(slice)" in code:
             name, part = json.loads(re.search(r'\["[^\]]*\]', code)[0])
             self.parts[name] = self.parts.get(name, "") + part
@@ -33,9 +33,9 @@ class Service:
             found = {"slice": self.image[start:end]}
         else:
             found = {"ready": True}
-        answer = f"### Result\n{json.dumps(found)}\n### Ran Playwright code\n{code}"
+        answer = f"### Result\n{json.dumps({'value': found})}\n### Ran Playwright code\n{code}"
         self.largest = max(self.largest, len(json.dumps(answer)))
-        return answer
+        return answer, False
 
 
 @pytest.mark.parametrize("size", [10, 3_000_000])
@@ -46,7 +46,7 @@ def test_a_large_page_and_its_picture_stay_under_the_message_limit(monkeypatch, 
     async def idle(self):
         await asyncio.Event().wait()
     monkeypatch.setattr(HiddenBrowser, "_serve", idle)
-    monkeypatch.setattr(HiddenBrowser, "_run", lambda self, code: service.run(code))
+    monkeypatch.setattr(HiddenBrowser, "_answer", lambda self, code: service.run(code))
     monkeypatch.setattr(HiddenBrowser, "close", lambda self: asyncio.sleep(0, self._task.cancel()))
 
     made = asyncio.run(picture.draw_page("html", text, lambda *_: None))

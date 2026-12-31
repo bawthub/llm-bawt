@@ -366,7 +366,7 @@ def test_the_hidden_page_gets_the_users_input_and_its_size_back(monkeypatch):
         async def run(code):
             ran.append(code)
             if "hunter2" not in code:
-                return "### Result", False
+                return '### Result\n{}', False
             if len(ran) > 1:
                 return "### Error\nError: keyboard.type: hunter2", True
             seen = {"facts": CHECK | {"boxes": []}, "frame": 3, "picture": base64.b64encode(b"jpg").decode()}
