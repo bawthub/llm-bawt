@@ -116,6 +116,16 @@ def test_batch_drops_vague_and_out_of_range_items_and_retries_non_json(resolver)
     assert "response_format" in first.kwargs and "response_format" not in retry.kwargs
 
 
+@pytest.mark.parametrize("count,model_max,expected", [(1, 4096, 900), (3, 4096, 1920), (5, 2000, 2000)])
+def test_batch_reply_limit_grows_with_sessions_up_to_the_models_own(resolver, count, model_max, expected):
+    client = MagicMock()
+    client.query.return_value = ""
+    summarize_sessions_with_client(
+        [session()] * count, client, SimpleNamespace(get_model_max_tokens=lambda alias: model_max),
+        bot_id="scoped-bot", model_alias="fixture-model", max_prompt_tokens=20000)
+    assert client.query.call_args.kwargs["max_tokens"] == expected
+
+
 def test_scoped_listing_author_versions_and_reset_leave_global_untouched(resolver):
     key = "history.summarization.single"
     seed(resolver)

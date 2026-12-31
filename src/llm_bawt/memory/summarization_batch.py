@@ -24,6 +24,10 @@ from .summarization import (
 
 logger = logging.getLogger(__name__)
 
+# Reply room per session. Real summaries ran to about 490 tokens each (TASK-4924);
+# a reply that is cut off loses the sessions at its end.
+_REPLY_TOKENS_PER_SESSION = 640
+
 
 def _batch_messages(sessions: list[Session], config: Any, bot_id: str) -> list[Message]:
     blob = "\n\n".join(
@@ -78,7 +82,7 @@ def summarize_sessions_with_client(
 
         model_max_tokens = int(config.get_model_max_tokens(model_alias) or 4096)
         limits = {
-            "max_tokens": max(900, min(model_max_tokens, 320 * len(sessions))),
+            "max_tokens": max(900, min(model_max_tokens, _REPLY_TOKENS_PER_SESSION * len(sessions))),
             "plaintext_output": True, "stream": False,
         }
         # json_object is the most widely supported JSON mode; retry once without it.
