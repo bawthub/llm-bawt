@@ -8,7 +8,7 @@ from agent_bridge.terminal_publish import (
     TerminalPublishResult, TerminalPublishStatus, publish_terminal, terminal_publication_key,
 )
 
-from .turn_terminal_history import cut_reply_to_heard, project_terminal_history
+from .turn_terminal_history import cut_reply_to_heard, project_terminal_history, save_terminal_reply
 from .turn_terminal_protocol import TurnTerminalProtocol
 
 log = logging.getLogger(__name__)
@@ -59,9 +59,9 @@ async def project_committed_terminal(
             )
             if rows.engine is not protocol.engine:
                 raise ValueError("terminal history and protocol must share the canonical engine")
-            await asyncio.to_thread(project_terminal_history, snapshot, rows)
+            saved = await asyncio.to_thread(save_terminal_reply, snapshot, rows)
             try:
-                await asyncio.to_thread(cut_reply_to_heard, snapshot, rows)
+                await asyncio.to_thread(cut_reply_to_heard, saved, rows)
             except Exception:
                 # The whole reply is saved; a lost cut must not block its delivery.
                 log.warning("Heard cut failed for turn %s", turn_id, exc_info=True)

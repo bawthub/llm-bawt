@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import logging
+import uuid
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from ..memory.dreams import without_told
+from ..memory.message_store import TerminalMessageConflict
 from ..message_authorship import reply_author
 from ..sessions.turn_log_schema import TurnLog
-from .turn_terminal_protocol import FollowerFenceLost
+from .turn_terminal_protocol import FollowerFenceLost, terminal_tools_message_id
 from ..statuses import TURN_UNSUCCESSFUL
 
 log = logging.getLogger(__name__)
@@ -63,6 +65,40 @@ def project_terminal_history(snapshot: dict, rows) -> None:
             )
 
 
+def save_terminal_reply(snapshot: dict, rows) -> dict:
+    """Project the reply; return the snapshot under the ids it is saved with.
+
+    A taken id stays taken, so repeating that save could never succeed. If the
+    row there is this very reply, changed since, it is already saved. If it is
+    another message (a caller sent one reply id twice), this reply gets ids of
+    its own, the same on every retry, and its turn points at them.
+    """
+    try:
+        project_terminal_history(snapshot, rows)
+        return snapshot
+    except TerminalMessageConflict:
+        ids = [snapshot["assistant_message_id"], snapshot["tools_message_id"]]
+        table, timestamp = rows.table, snapshot["history_timestamp"]
+        with rows.engine.connect() as connection:
+            already_saved = connection.execute(select(table.c.id).where(
+                table.c.id.in_(ids), table.c.session_id == snapshot["history_session_id"],
+                table.c.timestamp.in_([timestamp, timestamp - 0.000001]),
+            )).first() is not None
+    turn_id = snapshot["turn_id"]
+    if already_saved:
+        log.warning("Reply of turn %s was already saved and has changed since; keeping it", turn_id)
+        return snapshot
+    reply_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"reply-of:{turn_id}"))
+    if ids[0] == reply_id:
+        raise TerminalMessageConflict(f"terminal message identity collision: {reply_id}")
+    log.error("Reply id %s of turn %s belongs to another message; saving it as %s", ids[0], turn_id, reply_id)
+    snapshot = {**snapshot, "assistant_message_id": reply_id, "tools_message_id": terminal_tools_message_id(reply_id)}
+    # The turn first: a wipe finds the rows by the id on their turn.
+    with rows.engine.begin() as connection:
+        connection.execute(update(TurnLog).where(TurnLog.id == turn_id).values(assistant_message_id=reply_id))
+    return save_terminal_reply(snapshot, rows)
+
+
 def cut_reply_to_heard(snapshot: dict, rows) -> None:
     """Apply a voice interruption that arrived before the reply was saved.
 
@@ -72,8 +108,6 @@ def cut_reply_to_heard(snapshot: dict, rows) -> None:
     ``keep_full_reply`` does, so a cut can never land on top of its own undo.
     The turn log keeps the whole reply, which is what an undo restores.
     """
-    from sqlalchemy import update
-
     from ..memory.heard_cut import apply_pending_cut, heard_segments
     from ..sessions.session_events import publish_reply_heard
 

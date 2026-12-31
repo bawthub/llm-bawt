@@ -170,6 +170,58 @@ def test_crash_after_history_before_db_receipt_retries_without_duplicate_rows(pr
     assert json.loads(read(protocol.engine, turn).terminal_snapshot_json) == frozen
 
 
+def test_a_reply_id_used_twice_saves_both_replies_and_ends_the_retries(projection_case, monkeypatch):
+    """TASK-5084: the second save failed every 30 s, and its reply was never in the history."""
+    protocol, rows, turn, frozen, stream, run = projection_case
+    first = [("[Tool Results]\nfirst tools", "system", "tools_message_id"),
+             ("first answer", "assistant", "assistant_message_id")]
+    for content, role, key in first:
+        rows.insert_terminal(message_id=frozen[key], role=role, content=content, timestamp=100.0,
+                             session_id=frozen["history_session_id"])
+
+    async def scenario(client):
+        with monkeypatch.context() as patch:
+            patch.setattr(protocol, "mark_history_projected", Mock(side_effect=ConnectionError("lost DB write")))
+            with pytest.raises(ConnectionError, match="lost DB write"):
+                await project_committed_terminal(protocol, turn, client, rows_for_bot=lambda bot: rows)
+        expire(protocol.engine, turn)
+        result = await project_committed_terminal(protocol, turn, client, rows_for_bot=lambda bot: rows)
+        assert result.status is TerminalPublishStatus.PUBLISHED
+
+    run(scenario)
+    stored = history_rows(rows)
+    assert sorted(row["content"] for row in stored) == sorted([
+        "[Tool Results]\nfirst tools", "first answer",
+        "[Tool Results]\n[Read]\nimmutable tool result", "immutable final answer",
+    ])
+    row = read(protocol.engine, turn)
+    assert row.assistant_message_id == next(r["id"] for r in stored if r["content"] == "immutable final answer")
+    assert row.assistant_message_id != frozen["assistant_message_id"]
+    assert row.terminal_protocol_state == "published" and turn not in protocol.recoverable_ids()
+
+
+def test_a_saved_reply_changed_before_its_receipt_is_kept_and_ends_the_retries(projection_case, monkeypatch):
+    protocol, rows, turn, frozen, stream, run = projection_case
+
+    async def scenario(client):
+        with monkeypatch.context() as patch:
+            patch.setattr(protocol, "mark_history_projected", Mock(side_effect=ConnectionError("lost DB write")))
+            with pytest.raises(ConnectionError, match="lost DB write"):
+                await project_committed_terminal(protocol, turn, client, rows_for_bot=lambda bot: rows)
+        with rows.engine.begin() as connection:
+            connection.execute(update(rows.table).where(
+                rows.table.c.id == frozen["assistant_message_id"]).values(content="edited since"))
+        expire(protocol.engine, turn)
+        await project_committed_terminal(protocol, turn, client, rows_for_bot=lambda bot: rows)
+
+    run(scenario)
+    assert [row["content"] for row in history_rows(rows)] == [
+        "[Tool Results]\n[Read]\nimmutable tool result", "edited since"]
+    row = read(protocol.engine, turn)
+    assert row.assistant_message_id == frozen["assistant_message_id"]
+    assert row.terminal_protocol_state == "published" and turn not in protocol.recoverable_ids()
+
+
 def test_crash_after_redis_before_db_ack_reuses_original_receipt(projection_case, monkeypatch):
     protocol, rows, turn, frozen, stream, run = projection_case
 
@@ -347,13 +399,13 @@ def test_a_wipe_before_the_save_is_not_undone(projection_case, monkeypatch):
     from llm_bawt.service.turn_wipe import wipe_turn
 
     protocol, rows, turn, _, _, run = projection_case
-    save = turn_terminal_projection.project_terminal_history
+    save = turn_terminal_projection.save_terminal_reply
 
     def wiped_first(snapshot, target):
         wipe_turn(protocol.engine, turn)
-        save(snapshot, target)
+        return save(snapshot, target)
 
-    monkeypatch.setattr(turn_terminal_projection, "project_terminal_history", wiped_first)
+    monkeypatch.setattr(turn_terminal_projection, "save_terminal_reply", wiped_first)
     with pytest.raises(FollowerFenceLost, match="wiped"):
         run(lambda client: project_committed_terminal(protocol, turn, client))
     assert history_rows(rows) == []
@@ -390,13 +442,14 @@ def test_interruption_during_the_save_is_not_lost(projection_case, heard_events,
     from llm_bawt.service import turn_terminal_projection
 
     protocol, rows, turn, frozen, stream, run = projection_case
-    save = turn_terminal_projection.project_terminal_history
+    save = turn_terminal_projection.save_terminal_reply
 
     def interrupted_save(snapshot, target):
-        save(snapshot, target)
+        saved = save(snapshot, target)
         PENDING_CUTS.put(frozen["assistant_message_id"], len("immutable"))
+        return saved
 
-    monkeypatch.setattr(turn_terminal_projection, "project_terminal_history", interrupted_save)
+    monkeypatch.setattr(turn_terminal_projection, "save_terminal_reply", interrupted_save)
     run(lambda client: project_committed_terminal(protocol, turn, client))
     assert history_rows(rows)[-1]["content"] == f"immutable{INTERRUPTION_MARK}"
     assert len(heard_events) == 1
