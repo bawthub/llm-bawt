@@ -48,6 +48,21 @@ def test_a_copy_of_what_they_typed_is_their_fact(key, value):
     ("I hate short answers", "response_style", "short answers"),
     ("My wife is allergic to nuts", "allergy", "allergic to nuts"),
     ("I used to live in Columbus", "location", "Columbus"),
+    # A mark that changes the meaning is left out or changed.
+    ("I take .5 mg", "health", "I take 5 mg"),
+    ("I take .5 mg", "health", "5 mg"),
+    ("I take 1.5 mg", "health", "5 mg"),
+    ("I take 1.5 mg", "health", "I take 1"),
+    ("I take 1.5 mg", "health", "I take 15 mg"),
+    ("I take 1.5 mg", "health", "I take 1 5 mg"),
+    ("I take 5 mg/kg", "health", "I take 5 mg"),
+    ("I take <5 mg", "health", "5 mg"),
+    ("I take < 5 mg", "health", "5 mg"),
+    ("My lens is -5", "health", "5"),
+    ("I earn 5,000 a month", "work", "I earn 5"),
+    ("I take ~5 mg", "health", "I take 5 mg"),
+    ("Am I allergic to nuts?", "allergy", "allergic to nuts"),
+    ("I never take .5 mg", "health", ".5 mg"),                 # a decimal point ends no sentence
 ])
 def test_anything_else_is_not(said, key, value):
     assert not says_fact(said, key, value)
@@ -58,6 +73,12 @@ def test_anything_else_is_not(said, key, value):
     ("My wife is allergic to nuts", "allergy", "My wife is allergic to nuts"),
     ("I moved to St. Louis last year", "city", "St. Louis"),
     ("I don't smoke and I live in Ohio", "location", "Ohio"),
+    ("I take .5 mg", "health", "I take .5 mg"),
+    ("Hi! Sam here", "name", "Sam"),
+    ("I take .5 mg.", "health", ".5 mg"),
+    ("My lens is -5, thanks", "health", "-5"),
+    ("I'm Sam\u2014nice to meet you!", "name", "Sam"),
+    ("I live in Columbus,\nOhio", "location", "Columbus, Ohio"),
 ])
 def test_copying_more_always_works(said, key, value):
     assert says_fact(said, key, value)

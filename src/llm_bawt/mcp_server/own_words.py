@@ -17,8 +17,12 @@ from ..profiles import AttributeCategory
 
 _WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 # Where one statement ends and the next begins: "allergic to nuts and I like tea".
+# A mark inside a number or a name ("1.5", "U.S.A") ends nothing.
 _BREAK = re.compile(
-    r"[.!?;\n]+|(?:,|\b(?:and|but|so|or)\b)(?=\s+(?:i|i'm|im|i've|i'd|i'll|my)\b)")
+    r"[.!?;]+(?=\s|$)|\n|(?:,|\b(?:and|but|so|or)\b)(?=\s+(?:i|i'm|im|i've|i'd|i'll|my)\b)")
+# Marks a copy may leave off its end. Any other touching it is part of what they said: ".5", "-5", "5 mg/kg", "nuts?".
+_ENDS = ".,!;:"
+_SIGN_BEFORE = re.compile(r"[<>=~\u00ac\u00b1\u2248\u2260\u2264\u2265]\s+\Z")  # "< 5 mg"
 # Words that turn a statement round, or make it about somebody else.
 _TURNS = re.compile(
     r".+n't|dont|doesnt|didnt|isnt|arent|wasnt|cant|wont|cannot|no|not|never|none|nor|neither|without|except|unless"
@@ -41,10 +45,19 @@ def _plain(said: str) -> str:
     return said.casefold().replace("\u2019", "'")
 
 
-def _statements(said: str) -> list[list[str]]:
-    # The joining word stays, so a copy of the whole sentence still matches.
-    marked = _BREAK.sub(lambda end: f"{end.group()}\n", _plain(said))
-    return [words for part in marked.split("\n") if (words := _WORD.findall(part))]
+def _copies(said: str, value: str) -> Iterable[tuple[int, int]]:
+    """Where ``value`` stands in ``said``, character for character apart from case and spacing."""
+    copy = r"\s+".join(map(re.escape, value.rstrip(_ENDS + " \n\t").split()))
+    for found in re.finditer(rf"(?<![^\s\u2014]){copy}(?=[{_ENDS}]*(?:[\s\u2014]|$))", said):
+        if not _SIGN_BEFORE.search(said, 0, found.start()):
+            yield found.span()
+
+
+def _statements(said: str, start: int, end: int) -> tuple[int, int]:
+    """The bounds of the whole statements that ``said[start:end]`` touches."""
+    breaks = [found.end() for found in _BREAK.finditer(said)]
+    return (max((at for at in breaks if at <= start), default=0),
+            min((at for at in breaks if at >= end), default=len(said)))
 
 
 def _related(word: str, others: Iterable[str]) -> bool:
@@ -54,20 +67,13 @@ def _related(word: str, others: Iterable[str]) -> bool:
 
 def says_fact(said: str, key: str, value: str) -> bool:
     """Whether ``value`` is a run of the person's own words that keeps their meaning, under a fair key."""
-    wanted, label = _WORD.findall(_plain(value)), _WORD.findall(_plain(key))
-    if not wanted or not label:
+    said, value, label = _plain(said), _plain(value), _WORD.findall(_plain(key))
+    if not _WORD.search(value) or not label:
         return False
-    # Each word with the number of the statement it is in: a copy may span several.
-    heard = [(word, number) for number, words in enumerate(_statements(said)) for word in words]
-    for start in range(len(heard) - len(wanted) + 1):
-        span = heard[start:start + len(wanted)]
-        if [word for word, _ in span] != wanted:
-            continue
-        inside = {number for _, number in span}
-        around = [word for word, number in heard if number in inside]
-        left_out = list(around)
-        for word in wanted:
-            left_out.remove(word)
+    for start, end in _copies(said, value):
+        first, last = _statements(said, start, end)
+        around = _WORD.findall(said[first:last])
+        left_out = _WORD.findall(said[first:start]) + _WORD.findall(said[end:last])
         if (all(word in _LABELS or _related(word, around) for word in label)
                 and all(_related(word, label) for word in left_out if _TURNS.fullmatch(word))):
             return True
