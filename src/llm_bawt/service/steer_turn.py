@@ -391,15 +391,20 @@ async def _steer_active_turn(
     join = bool(readmit) and steer_request_id is None and not message.startswith("/") and not (
         await asyncio.to_thread(persistence_for_session, session_id)).private
     if control is None:
-        # TASK-4904: what an ended side chat said, for the model only. Last, so
-        # nothing below refuses the message before the bridge has it.
+        # For the model only: the note a turn of the user's own would start with
+        # (TASK-5043), and what an ended side chat said (TASK-4904). That one is
+        # last, so nothing below refuses the message before the bridge has it.
+        from .first_run import message_note
         from .session_lifecycle.side_chat_carry import carry_into_running_turn
 
+        note = await asyncio.to_thread(
+            message_note, service.config, bot_id, user_id, message, session_id=session_id,
+        ) if framing_origin == "user" else None
         side_chats = await asyncio.to_thread(
             carry_into_running_turn, service, bot_id=bot_id, user_id=user_id, session_id=session_id,
             turn_id=turn.id, message_id=request.message_id)
-        if side_chats:
-            wire_message = "\n\n".join(filter(None, [wire_message, side_chats]))
+        if note or side_chats:
+            wire_message = "\n\n".join(filter(None, [wire_message, note, side_chats]))
             framing = await asyncio.to_thread(
                 _steer_framing, wire_message, origin=framing_origin, priority=request.priority,
                 bot_id=bot_id, user_id=user_id, spoken=spoken,

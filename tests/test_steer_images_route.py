@@ -143,3 +143,23 @@ def test_a_bot_delivery_steer_cannot_carry_images(monkeypatch, store_factory, me
         _steer(chat, service, steer_request_id="steer_delivery_x", author=AuthorReference.bot("helper"))
     assert raised.value.detail == STEER_IMAGES_UNSUPPORTED
     subscriber.send_steer.assert_not_awaited()
+
+
+@pytest.mark.parametrize("author, noted", [(None, True), (AuthorReference.user("operator"), True),
+                                           (AuthorReference(entity_type="bot", entity_id="helper"), False)])
+def test_a_persons_steer_carries_the_note_a_turn_of_its_own_would_and_never_saves_it(
+        monkeypatch, store_factory, author, noted):
+    """TASK-5043: a phone or tour question asked while the bot is still writing."""
+    from llm_bawt.service import first_run
+
+    monkeypatch.setattr(first_run, "message_note", lambda config, bot, user, message, *, session_id: f"NOTE[{message}]")
+    chat, service, subscriber = _harness(
+        monkeypatch, store_factory, _turn(agent_backend="claude-code", agent_steer_caps="next,now"))
+    memory = MagicMock()
+    service.get_memory_client = lambda *args: memory
+    _steer(chat, service, ids=(), author=author, **({} if author is None else {"steer_request_id": "steer-1"}))
+    kwargs = subscriber.send_steer.await_args.kwargs
+    said = "what is this?"
+    assert kwargs["message"] == (f"{said}\n\nNOTE[{said}]" if noted else said)
+    assert ("NOTE[" in kwargs["framed_message"]) is noted and ("NOTE[" in kwargs["interrupt_item"]) is noted
+    assert "NOTE[" not in str(kwargs.get("readmit")) and "NOTE[" not in str(memory.mock_calls)

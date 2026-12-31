@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from agent_bridge.context_limits import short_on_room
 
 from ..integrations.home_audio import voice_on
+from ..models.message import Message
 from ..prompts.text import prompt_text
 from ..topic_reports import store as reports
 from ..user_time_zone import save_user_time_zone
@@ -309,6 +310,25 @@ def week_prompt(config, *, bot_id: str, user_id: str) -> str | None:
         # Guidance is optional; a missing or unreadable store must not block chat.
         log.warning("Could not read the first week's guidance (%s)", type(exc).__name__)
         return None
+
+
+def message_note(config, bot_id: str, user_id: str, message: str, *, session_id: str | None = None,
+                 first_week: bool | None = None, earlier=()) -> str | None:
+    """What a bot is told right after a person's message, whether it starts a turn or joins one already running.
+
+    ``first_week`` is looked up when the caller doesn't know it; that week's prompt holds the tour already.
+    ``earlier`` is the chat so far, for a bot whose chat is sent again each turn.
+    """
+    if first_week is None:
+        try:
+            settings = get_runtime_settings_store(config)
+            first_week = settings.engine is not None and in_first_week(settings, bot_id, user_id)
+        except (SQLAlchemyError, KeyError, ValueError, TypeError, RuntimeError) as exc:
+            log.warning("Could not read the first week (%s)", type(exc).__name__)
+            return None
+    if first_week:
+        return phone_note(config, bot_id, user_id, message, session_id=session_id)
+    return tour_note(config, bot_id, user_id, [*earlier, Message(role="user", content=message)])
 
 
 def phone_note(config, bot_id: str, user_id: str, message: str, *, session_id: str | None = None) -> str | None:

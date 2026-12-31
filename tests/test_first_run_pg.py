@@ -185,6 +185,19 @@ def test_a_local_model_is_sent_to_the_phone_page_when_a_message_mentions_a_phone
     assert first_run.phone_note(env.config, "other", USER, "Help me get BawtHub on my phone") is None  # no local model
 
 
+def test_a_message_gets_the_phone_note_in_the_first_week_and_the_tour_after_it(env, on_small_model):
+    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
+    phone, tour = "Help me get BawtHub on my phone", "Show me around"
+
+    def note(message):
+        return first_run.message_note(env.config, BOT, USER, message)
+
+    assert note(phone) == first_run.phone_note(env.config, BOT, USER, phone)
+    assert note(tour) is None  # that week's prompt holds it
+    env.age(timedelta(days=8))
+    assert note(phone) is None and note(tour) == first_run.tour(env.config, BOT, USER)
+
+
 def test_a_reply_to_the_phone_page_gets_the_follow_up_note_without_mentioning_a_phone(env, on_small_model):
     with env.engine.begin() as conn:
         ensure_bot_partitions(conn, BOT)
