@@ -6,6 +6,7 @@ from typing import Any
 
 from ..memory.model_catalog_migration import ensure_model_catalog
 from ..model_catalog import ModelCatalogStore
+from ..utils.health_changes import publish
 from .dependencies import get_model_catalog_engine, get_service
 
 
@@ -28,6 +29,7 @@ def reload_model_catalog() -> dict[str, Any]:
 
     service._load_available_models()
     cleared = service.invalidate_model_catalog()
+    publish("model catalog")  # BawtHub reads again which companies' AI is in use.
 
     return {
         "ok": True,

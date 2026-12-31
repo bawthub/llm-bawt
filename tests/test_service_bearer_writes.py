@@ -154,6 +154,7 @@ OPEN_WRITES = {
     "POST /v1/events/project-changed",
     "POST /v1/events/health-changed",
     "POST /v1/events/services-changed",
+    "POST /v1/events/outside-ai-changed",
     "POST /v1/events/auth-settings-changed",
     "POST /v1/events/notification-changed",
     "POST /v1/events/bot-colors-changed",

@@ -234,6 +234,33 @@ class ServicesChangedEvent(BaseModel):
         return {"_type": "services_changed", "services": self.services}
 
 
+class OutsideAiChangedEvent(BaseModel):
+    """``{"_type": "outside_ai_changed", "companies": [...]}`` (TASK-4766).
+
+    BawtHub sends it when the list at ``GET /v1/outside-ai`` changes, with the
+    whole list. It names no private bot, so every window may have it.
+    """
+
+    model_config = _CLOSED
+
+    type: Literal["outside_ai_changed"] = Field(alias="_type")
+    companies: list[dict] = Field(max_length=MAX_IDS)
+
+    @field_validator("companies")
+    @classmethod
+    def _bounded(cls, value: list[dict]) -> list[dict]:
+        return _bounded_snapshot(value, "companies")  # type: ignore[return-value]
+
+    def to_event(self) -> dict:
+        return {"_type": "outside_ai_changed", "companies": self.companies}
+
+
+@router.post("/v1/events/outside-ai-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
+async def publish_outside_ai_changed(event: OutsideAiChangedEvent):
+    """Send open UIs the changed list of outside AI companies. Best-effort, like task-changed."""
+    return await _publish(event.to_event(), "outside AI")
+
+
 @router.post("/v1/events/services-changed", status_code=status.HTTP_202_ACCEPTED, tags=["Events"])
 async def publish_services_changed(event: ServicesChangedEvent):
     """Send open UIs the changed service inventory. Best-effort, like task-changed."""

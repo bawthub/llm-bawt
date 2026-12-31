@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 from llm_bawt.integrations.connections import IntegrationError, IntegrationStore, RowSnapshot
 from llm_bawt.providers.base import STATUS_CONNECTED, STATUS_DISCONNECTED, ConnectionRecord
+from llm_bawt.utils.health_changes import publish
 
 AUTH_METHOD = "credentials"
 MAX_VALUE_LENGTH = 4096
@@ -360,6 +361,7 @@ class CredentialIntegrations:
                 check(record)
                 record.connected_at = None  # connected anew: stamped with the time of this save
             if self.store.replace(integration_id, snapshot, record):
+                publish("integration connected")
                 return self.descriptor(integration_id)
         raise IntegrationError("conflict")
 
@@ -377,6 +379,7 @@ class CredentialIntegrations:
             else:
                 written = self.store.remove(integration_id, snapshot)
             if written:
+                publish("integration disconnected")
                 return True
         raise IntegrationError("conflict")
 

@@ -132,6 +132,8 @@ def test_there_is_no_generic_publish_route() -> None:
         "/v1/events/notification-changed", "/v1/events/bot-colors-changed",
         # TASK-3210: the Services inventory snapshot.
         "/v1/events/services-changed",
+        # TASK-4766: the outside AI companies.
+        "/v1/events/outside-ai-changed",
         # TASK-3335: the homepage "Look at" list snapshot.
         "/v1/events/look-at-changed",
         # TASK-3646: row-carrying avatar and feedback events.
@@ -196,6 +198,13 @@ def test_services_changed_refuses_other_shapes(monkeypatch: pytest.MonkeyPatch, 
     subscriber = _subscriber()
     assert _client(monkeypatch, subscriber).post("/v1/events/services-changed", json=body).status_code == 422
     subscriber.publish_global_config_event.assert_not_awaited()
+
+
+def test_outside_ai_changed_carries_the_companies(monkeypatch: pytest.MonkeyPatch) -> None:
+    subscriber = _subscriber()
+    body = {"_type": "outside_ai_changed", "companies": [{"id": "xai", "name": "xAI", "bots": [], "uses": []}]}
+    assert _client(monkeypatch, subscriber).post("/v1/events/outside-ai-changed", json=body).status_code == 202
+    subscriber.publish_global_config_event.assert_awaited_once_with(body)
 
 
 def test_auth_settings_changed_publishes_no_content(monkeypatch: pytest.MonkeyPatch) -> None:
