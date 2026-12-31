@@ -2,6 +2,7 @@
 
 from .admin_gates import router as admin_gates_router
 from .auth_observations import router as auth_observations_router
+from .backup_key import router as backup_key_router
 from .bawthub_auth_secrets import list_router as bot_secrets_list_router
 from .bawthub_auth_secrets import read_router as bot_secrets_read_router
 from .bawthub_auth_secrets import router as bawthub_auth_secrets_router
@@ -165,6 +166,7 @@ all_routers = [
     computer_control_router,
     page_handoffs_router,
     guidance_router,
+    backup_key_router,
     bawthub_auth_secrets_router,
     bot_secrets_list_router,
     bot_secrets_read_router,
