@@ -134,6 +134,16 @@ class ContentProvenanceStore:
             )
         """), {"id": key}).scalar_one())
 
+    @classmethod
+    def replies_after_outside_content(cls, conn, bot_id: str, message_ids: list[str]) -> frozenset[str]:
+        """Which of a bot's saved replies ``message_ids`` came from a turn that had read outside content."""
+        turns = conn.execute(text("""
+            SELECT l.assistant_message_id AS reply, t.id FROM turn_logs l
+            JOIN agent_content_turns t ON t.turn_id = l.id AND t.bot_id = l.bot_id
+            WHERE l.bot_id = :bot AND l.assistant_message_id = ANY(:ids)
+        """), {"bot": bot_id, "ids": message_ids}).all()
+        return frozenset(row.reply for row in turns if cls._seen(conn, row.id))
+
     def seen(self, turn: ContentTurn) -> bool:
         with self.engine.begin() as conn:
             return self._seen(conn, self._turn(conn, turn))

@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
+from ..content_provenance import ContentProvenanceStore
 from ..prompts.text import prompt_text
 from ..utils.bot_partition import sanitize_table_name
 from . import companion_memories as memories
@@ -76,6 +77,8 @@ class Stretch:
     zone: str
     #: ``(message id, who, text)``, oldest first.
     lines: list[tuple[str, str, str]]
+    #: The bot's replies that may repeat a page, an email or a file it had read. No memory rests on these alone.
+    outside: frozenset[str] = frozenset()
 
     @property
     def messages(self) -> int:
@@ -194,30 +197,41 @@ def next_stretch(conn, bot_id: str, user_id: str, *, until: float, zone: str,
         f"SELECT m.id, m.role, m.content, m.timestamp AS at FROM messages m WHERE {_in_scope()}"
         f" AND {_READ} ORDER BY m.timestamp, m.id"),
         {"b": bot_id, "u": user_id, "partition": sanitize_table_name(bot_id), "after": after, "until": end}).all()
+    outside = ContentProvenanceStore.replies_after_outside_content(
+        conn, bot_id, [row.id for row in rows if row.role == "assistant"])
     lines, size = [], 0
     for n, row in enumerate(rows):
-        said = _as_said(as_model_reads(row.role, row.content or ""))
+        said = _as_said(as_model_reads(row.role, row.content or ""), outside=row.id in outside)
         size += len(said)
         if lines and size > max_chars and row.at > rows[n - 1].at:
             end = rows[n - 1].at
             break
         if said:
             lines.append((row.id, row.role, said))
-    return Stretch(after, end, day, zone, lines)
+    return Stretch(after, end, day, zone, lines, outside)
 
 
 _FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
 _QUOTE = re.compile(r"(?:^[ \t]*>.*(?:\n|\Z))+", re.MULTILINE)
 
 
-def _as_said(content: str) -> str:
-    """A message with what it quotes marked as somebody else's words, cut to a readable length."""
+def _as_said(content: str, *, outside: bool = False) -> str:
+    """A message with what it quotes marked as somebody else's words, cut to a readable length.
+
+    ``outside`` marks all of it: the reply may repeat something the bot had read (TASK-5106).
+    """
     def mark(match: re.Match[str]) -> str:
         quoted = re.sub(r"^[ \t]*>[ \t]?", "", match.group().strip().strip("`"), flags=re.MULTILINE).strip()
         return f"[quoted, not their own words: {quoted}]\n" if quoted else ""
 
-    said = _QUOTE.sub(mark, _FENCE.sub(mark, content)).strip()
-    return said if len(said) <= MAX_MESSAGE_CHARS else said[:MAX_MESSAGE_CHARS].rstrip() + " [cut short]"
+    def cut(said: str) -> str:
+        return said if len(said) <= MAX_MESSAGE_CHARS else said[:MAX_MESSAGE_CHARS].rstrip() + " [cut short]"
+
+    if outside:
+        # Its own brackets could end the mark early, or pass for the next numbered message.
+        said = cut(content.strip().replace("[", "(").replace("]", ")"))
+        return f"[quoted, not their own words: {said}]" if said else ""
+    return cut(_QUOTE.sub(mark, _FENCE.sub(mark, content)).strip())
 
 
 # ------------------------------------------------------------- claim and retry
@@ -322,8 +336,10 @@ def _number(value: Any) -> int | None:
 
 
 def _cited(value: Any, stretch: Stretch) -> set[int]:
+    """The messages a memory comes from. A reply that may repeat a page or an email is no source for one."""
     listed = value if isinstance(value, list) else [value]
-    return {n for n in map(_number, listed) if n is not None and 1 <= n <= len(stretch.lines)}
+    return {n for n in map(_number, listed) if n is not None and 1 <= n <= len(stretch.lines)
+            and stretch.lines[n - 1][0] not in stretch.outside}
 
 
 def _importance(value: Any, default: int) -> int:
