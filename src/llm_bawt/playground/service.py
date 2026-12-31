@@ -18,6 +18,7 @@ from typing import Any
 
 from ..media.asset_kinds import normalize_mime
 from ..media.object_store import BlobBackend, BlobNotFound, BlobRange
+from .bell import BellCleaner
 from .store import (
     KINDS,
     PlaygroundStore,
@@ -118,6 +119,7 @@ class Playground:
     def __init__(self, store: PlaygroundStore, backend: BlobBackend):
         self.store = store
         self.backend = backend
+        self.bells = BellCleaner(store)
 
     def send(self, *, user_id: str, bot_id: str, title: str, note: str | None,
              source: Source, task_id: str | None = None) -> dict[str, Any]:
@@ -258,6 +260,7 @@ class Playground:
                 continue
             self.store.forget_retired(blob_key)
             retired += 1
+        self.bells.run()
         return {"purged": purged, "blobs_deleted": deleted, "retired_blobs_deleted": retired,
                 "blob_delete_failures": failed}
 

@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import text, update
 
 from llm_bawt.media.object_store import FsBlobBackend
+from llm_bawt.playground.bell import BellCleaner
 from llm_bawt.playground.service import Playground, Source
 from llm_bawt.playground.store import PlaygroundStore, artifacts, public_view
 from llm_bawt.utils.db import get_shared_engine
@@ -17,7 +18,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")
 
 
 @pytest.fixture
-def pg(tmp_path):
+def pg(tmp_path, monkeypatch):
+    monkeypatch.setattr(BellCleaner, "run", lambda self: None)
     store = PlaygroundStore(get_shared_engine(require_test_db_config()))
     with store.engine.begin() as conn:
         conn.execute(text("DELETE FROM playground_artifacts"))

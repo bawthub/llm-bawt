@@ -18,7 +18,7 @@ import logging
 from datetime import datetime
 from urllib.parse import quote
 
-from fastapi import APIRouter, Body, Header, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Body, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from ...playground.service import get_playground, trash_days
@@ -292,6 +292,7 @@ def close_artifact(artifact_id: str, user: str | None = Query(None)):
 
 @router.post("/batch")
 def batch(
+    background: BackgroundTasks,
     view: str = Body(...),
     action: str = Body(...),
     ids: list[str] = Body(..., min_length=1),
@@ -304,22 +305,29 @@ def batch(
     }
     if action not in allowed.get(view, ()) or len(set(ids)) != len(ids):
         raise HTTPException(status_code=400, detail="invalid_selection")
-    if not _playground().batch(_resolve_user(user), view, ids, action):
+    playground = _playground()
+    if not playground.batch(_resolve_user(user), view, ids, action):
         raise HTTPException(status_code=409, detail="selection_changed")
+    if action == "trash":
+        background.add_task(playground.bells.run)
     return {"count": len(ids)}
 
 
 @router.post("/{artifact_id}/state")
 def set_state(
     artifact_id: str,
+    background: BackgroundTasks,
     action: str = Body(..., embed=True, pattern="^(read|unread|archive|unarchive|trash|restore)$"),
     user: str | None = Query(None),
 ):
     """Mailbox actions: read/unread, archive/unarchive, trash/restore."""
     user_id = _resolve_user(user)
-    row = _playground().store.set_state(artifact_id, user_id, action)
+    playground = _playground()
+    row = playground.store.set_state(artifact_id, user_id, action)
     if row is None:
         raise HTTPException(status_code=404, detail="not_found")
+    if action == "trash":  # the only way to a deletion, so its bell entry goes here
+        background.add_task(playground.bells.run)
     return public_view(row)
 
 

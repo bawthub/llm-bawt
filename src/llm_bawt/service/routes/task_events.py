@@ -316,6 +316,8 @@ class NotificationChangedEvent(BaseModel):
     read: NotificationReadScope | None = None
     # {botId: {INFO|WARNING|CRITICAL: count}}: the full unread aggregate.
     unread_by_bot: dict[str, dict[str, int]]
+    # Entries that were deleted, by id.
+    removed: list[RowId] = Field(default_factory=list, max_length=MAX_NOTIFICATION_ITEMS)
     # A changed row this event can't carry (BawtHub stores longer text than the
     # caps above): windows reload the bell instead of losing it.
     reload: bool = False

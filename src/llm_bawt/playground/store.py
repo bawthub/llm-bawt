@@ -602,6 +602,15 @@ class PlaygroundStore:
             ).all()
         return [r[0] for r in rows]
 
+    def gone(self) -> dict[str, str]:
+        """Artifacts in Trash or deleted forever, each with its user."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(artifacts.c.id, artifacts.c.user_id)
+                .where(or_(artifacts.c.trashed_at.is_not(None), artifacts.c.expired_at.is_not(None)))
+            ).all()
+        return {artifact_id: user_id for artifact_id, user_id in rows}
+
     def pending_blob_deletes(self, limit: int = 500) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:
             rows = conn.execute(

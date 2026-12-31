@@ -46,7 +46,14 @@ def test_notification_rows_go_only_to_the_owning_users_stream(monkeypatch):
     subscriber.publish_global_config_event.assert_not_awaited()
     user_id, event = subscriber.publish_user_rows_event.await_args.args
     assert user_id == "user-a"
-    assert event == {**NOTIFICATION, "read": None, "reload": False}
+    assert event == {**NOTIFICATION, "read": None, "removed": [], "reload": False}
+
+
+def test_deleted_entries_are_named_by_id(monkeypatch):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="3-3"))
+    body = {**NOTIFICATION, "items": [], "removed": [ROW["id"]]}
+    assert _client(monkeypatch, subscriber).post("/v1/events/notification-changed", json=body).status_code == 202
+    assert subscriber.publish_user_rows_event.await_args.args[1]["removed"] == [ROW["id"]]
 
 
 def test_a_row_too_long_to_carry_is_sent_as_a_reload(monkeypatch):
