@@ -248,7 +248,7 @@ class ClaudeToolHooksMixin:
                 # so a tree's start snapshot precedes the command's effects.
                 # Attribution must never change whether a tool runs.
                 try:
-                    if not workspace:  # its files are over there
+                    if not computer_locked:  # a locked turn's files are in the workspace
                         await self._observe_tool_for_turn_snapshot(request_id, session_key, input_data)
                 except Exception:
                     logger.debug("turn snapshot observe failed", exc_info=True)

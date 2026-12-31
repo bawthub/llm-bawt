@@ -140,10 +140,11 @@ def test_history_for_a_workspace_session_stays_out_of_the_bridges_own(tmp_path, 
     assert not (tmp_path / ".claude" / "projects").exists()
 
 
-@pytest.mark.parametrize("tool, refused", [
-    ("Read", False), ("mcp__bawthub__ops_run", True), ("mcp__other__thing", True),
+@pytest.mark.parametrize("locked, tool, refused, watches", [
+    (True, "Read", False, False), (True, "mcp__bawthub__ops_run", True, False),
+    (True, "mcp__other__thing", True, False), (False, "Read", False, True),
 ])
-def test_what_a_locked_turn_may_call(monkeypatch, tool, refused):
+def test_what_a_turn_may_call_and_whose_files_are_watched(locked, tool, refused, watches):
     class Bridge(ClaudeToolHooksMixin):
         _app_api_url = ""
         watched: list = []
@@ -155,6 +156,6 @@ def test_what_a_locked_turn_may_call(monkeypatch, tool, refused):
             self.watched.append(tool)
 
     hook = Bridge()._make_pre_tool_use_hook(
-        request_id="r", session_key=KEY, seq_holder=[0], computer_locked=True)
+        request_id="r", session_key=KEY, seq_holder=[0], computer_locked=locked)
     answer = asyncio.run(hook({"tool_name": tool, "tool_input": {}}, "t", None))
-    assert (answer != {}) is refused and Bridge.watched == []
+    assert (answer != {}) is refused and bool(Bridge.watched) is watches
