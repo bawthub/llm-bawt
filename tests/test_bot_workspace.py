@@ -291,10 +291,10 @@ def test_an_ended_private_session_leaves_nothing_there(running, tmp_path, monkey
 
 
 def test_homes_are_apart_and_fit_in_a_search_path():
-    keys = ("ada:sam", "ada:sam:side", "ada:s:am", "ada%3Asam:x")
+    keys = ("ada:sam", "ada:sam:side", "ada:s:am", "ada%3Asam:x", "ada=3Asam:x")
     homes = {str(home_of(key)) for key in keys}
     assert len(homes) == len(keys)
-    assert not any(":" in home or home.count("/") != 5 for home in homes)
+    assert not any(":" in home or "%" in home or home.count("/") != 5 for home in homes)
 
 
 def test_a_stop_signal_reaches_the_program(running):

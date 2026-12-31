@@ -62,11 +62,14 @@ def private_digest(session_key: str) -> str | None:
 
 
 def home_of(session_key: str, state: Path = STATE) -> Path:
-    """The home of a key's user. No two keys share one, and none holds a ``/`` or ``:``."""
+    """The home of a key's user. No two keys share one, and none holds a ``/`` or ``:``.
+
+    Nor a ``%``: ssh reads one in a home's name as a pattern and gives up.
+    """
     pair_of(session_key)
     if digest := private_digest(session_key):
         return PRIVATE / digest / "home"
-    return state / "homes" / quote(session_key, safe="")
+    return state / "homes" / quote(session_key, safe="").replace("%", "=")
 
 
 def project_of(session_key: str, projects: Path = PROJECTS) -> Path:
