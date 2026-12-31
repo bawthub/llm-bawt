@@ -161,6 +161,10 @@ in place, live in an open viewer, with no new bell. The card names who revised i
 and earlier versions stay recoverable: `bh-playground versions pg_…`, then
 `pull --revision N`. Without `--replaces` the push becomes a new artifact.
 
+For the iPhone and Android apps, don't add Print or Download buttons inside a page.
+The embedded browser may ignore them. Send the printable PDF or downloadable file
+as its own Playground item instead. Do the same if you don't know the device.
+
 HTML runs in a sandboxed frame with no sign-in, so it can't fetch the user's
 uploads itself. To embed one, put its path in a static `src` or `poster` attribute
 of an `<img>`, `<video>`, `<audio>` or `<source>`:
@@ -454,6 +458,9 @@ screenshots for them or describe the page. For one page's text with no steps, `w
   `read`, `look` only when the text isn't enough.
 - **Pointing:** `target` is the words on the link or button, or a box's label. If it isn't
   found, use `x` and `y` from your last picture (`look` if you have none). `enter=true` submits after typing.
+- **A pop-up message** ("Are you sure?") comes back as `popup` and holds the page until you answer:
+  `click` with target `OK` or `Cancel`, or `type` when it asks for words. You then get the result
+  of the step it interrupted. `signed_in` shows it in the picture instead: click it with `x` and `y`.
 - **Each `open` chooses the browser.** Without `signed_in` it is a private one with no accounts, closed
   after 5 minutes without a step. `signed_in=true` is the user's own browser, only when what
   they asked needs their account: one bot at a time, it ends when they touch the mouse, and

@@ -13,6 +13,8 @@ Installed tenants: updating BawtHub updates the bundled skills (installer `updat
 
 ## Development
 
+This section is for changing BawtHub itself, when the user asks for that. An app, site or tool they want for themselves is never built in this checkout: make it a [Playground page](../bawthub-mcp/references/ops-media.md#playground), which can save what they enter, or a [project of its own](../bawthub-setup/SKILL.md), and say which in any brief you hand on.
+
 Use the BawtHub checkout configured for your environment. Canonical branch `main`.
 
 Workflow: [git-commits](../git-commits/SKILL.md), [agent-system](../agent-system/SKILL.md), [bawthub-ops](../bawthub-ops/SKILL.md).

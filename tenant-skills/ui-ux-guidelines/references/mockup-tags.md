@@ -33,3 +33,10 @@ In a Playground HTML page with `<meta name="bawthub-styles" content="app">`, `<b
 - A mistyped tag or value shows a red note in its place.
 - Drawings are still pictures: `<bh-select>` shows the closed control, not its menu, and the desktop frame leaves room for the bot rail without drawing it. `<bh-message>` replies have less space under the bot's name and fewer actions and details below than real ones, so don't judge that layout from them.
 - Something used often has no tag? Add it in `frontend/src/app/mockupTags/tags.tsx`, by mapping attributes onto the real component.
+
+## Avatars and whole screens
+
+There is no avatar tag: an avatar is a picture taken from the real viewer. Never write a renderer or lighting for one, and never build your own test setup. Use the installation's own ready-made pictures (not included in this install) if it has them; otherwise open the app's own avatar page in a browser and use a screenshot of it.
+
+- The picture works anywhere in the page, inside `<bh-page>` too. Keep the picture's own width, or add `max-width:100%`.
+- For the right picture in each `<bh-page>` frame, put the phone one in `<div class="relative sm:hidden">` and the desktop one in `<div class="relative hidden sm:block">`. This pair is fine for pictures. Add your new control to each, placed with `absolute`.

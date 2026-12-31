@@ -132,7 +132,7 @@ override `call()` directly.
 
 | Var | Default | Purpose |
 |-----|---------|---------|
-| `CLAUDE_CODE_BRIDGE_PROXY_PORT` | `0` (ephemeral) | Pin a fixed port for curl-testing |
+| `CLAUDE_CODE_BRIDGE_PROXY_PORT` | `0` (ephemeral) | Pin a fixed port. A model call without a running turn's pass gets 403, so curl-test from inside a turn at its own `$ANTHROPIC_BASE_URL` (it holds the pass: never print it); that reaches only the turn's own account |
 | `CLAUDE_CODE_BRIDGE_PROXY_DISABLED` | unset | Set `1`/`true` to skip starting the proxy |
 | `LLM_BAWT_API_URL` | deployment-configured | App token broker; replaces the retired proxy `CODEX_AUTH_PATH` file wiring |
 | `OPENAI_BASE_URL` | `https://chatgpt.com/backend-api/codex` | Override the upstream Responses host (the `openai` client appends `/responses`) |
