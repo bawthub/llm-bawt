@@ -23,19 +23,25 @@ def items(rows=(), **given):
 
 def test_the_latest_thing_in_the_chat_is_first_and_each_place_is_there_once():
     found = items([
-        row("assistant", f"[Header](/bots/playground?open={HEADER}) for TASK-12"),
+        row("assistant", f"[Header](/media/playground?open={HEADER}) for TASK-12"),
         row("assistant", f"Here it is: {PALETTE}", "m2"),
         row("assistant", '```html-card title="Before and after" styles="app"\n<p>\n```', "m3"),
     ], artifacts=[{"id": PALETTE, "title": "Palette [options]", "note": None}], pages=PAGES, bots={"sam": "Sam"})
     assert [(i.label, i.path or i.task) for i in found] == [
         ("Before and after", "/chat/rowan?message=m3"),
-        ("Palette options", f"/bots/playground?open={PALETTE}"),
-        ("Header", f"/bots/playground?open={HEADER}"),
+        ("Palette options", f"/media/playground?open={PALETTE}"),
+        ("Header", f"/media/playground?open={HEADER}"),
         ("TASK-12", "TASK-12"),
         ("Chat", "/chat/rowan"),
         ("Models", "/settings/models"),
         ("Sam's chat", "/chat/sam"),
     ]
+
+
+def test_an_older_link_to_a_playground_item_is_the_same_place():
+    found = items([row("assistant", f"[Palette](/bots/playground?open={PALETTE})")],
+                  artifacts=[{"id": PALETTE, "title": "Palette", "note": None}])
+    assert [i.path for i in found] == [f"/media/playground?open={PALETTE}"]
 
 
 def test_a_card_and_a_page_say_what_they_are():

@@ -154,7 +154,7 @@ RULES: tuple[Rule, ...] = (
     _rule("DELETE", "/v1/history", "Delete all chat messages with {bot_id}", scope="bot", user_in="query",
           loss=Loss("Delete messages", "Your whole chat with {bot_id}",
                     "Every message and summary in it is deleted for good. If {bot_id} is private, "
-                    "the pictures it made for you also leave Studio.")),
+                    "the pictures it made for you also leave Media.")),
     _rule("DELETE", f"/v1/history/{SEG}", "Delete one chat message with {bot_id}", scope="bot", user_in="query"),
     _rule("POST", "/v1/memory/forget", "Make {bot_id} forget messages", scope="bot", user_in="body"),
     _rule("POST", "/v1/memory/restore", "Bring back messages {bot_id} forgot", scope="bot", user_in="query"),

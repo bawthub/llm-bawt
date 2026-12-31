@@ -101,7 +101,7 @@ class VideoJobs:
             if not models.status()["worker_ready"]:
                 raise HTTPException(status_code=503, detail="GPU video worker is not installed yet")
             if not models.installed():
-                raise HTTPException(status_code=409, detail="Install Wan 2.2 weights in Studio before generating")
+                raise HTTPException(status_code=409, detail="Install Wan 2.2 weights in Media before generating")
             if self._blocked or self.worker.uncertain:
                 raise HTTPException(status_code=409, detail="Wan worker requires manual reconciliation")
             if self.queue.qsize() >= MAX_PENDING_VIDEO_JOBS:
