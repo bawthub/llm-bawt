@@ -387,11 +387,13 @@ def load_steer_jumper(conn, held_head, config):
     earlier rows (a reset, a scheduled prompt, a delayed steer), and no row
     passes while a steer or an unaccepted dispatch is in flight, so one pass
     happens at a time. While the user is on a live call only their own rows
-    may pass (TASK-4807).
+    and what they sent on during it may pass (TASK-4807, TASK-4824).
+    A head the open run refused to take is passed the same way (TASK-4933).
     """
     from .live_call_hold import held
 
-    users_only = "AND d.author_entity_type='user'" if held(held_head["target_bot_id"]) else ""
+    users_only = ("AND (d.author_entity_type='user' OR d.metadata_json->'passes_call' IS NOT NULL)"
+                  if held(held_head["target_bot_id"]) else "")
     candidate = conn.execute(text(f"""
         SELECT d.* FROM inter_bot_deliveries d
         WHERE d.target_bot_id=:target AND d.lane='normal' AND d.status='QUEUED'
@@ -399,6 +401,9 @@ def load_steer_jumper(conn, held_head, config):
           AND COALESCE(d.session_policy, 'continue') = 'continue'
           AND d.metadata_json->'prompt_schedule' IS NULL
           AND COALESCE(d.payload_json->>'prefer_steer', 'true') <> 'false'
+          -- The open run already refused this one; a later sender's may still go.
+          AND NOT (d.delivery_mode IS NOT DISTINCT FROM 'steer_rejected' AND EXISTS (
+              SELECT 1 FROM turn_logs t WHERE t.id=d.target_turn_id AND t.ended_at IS NULL))
           -- Causal boundary: never pass an earlier row of the same author,
           -- except its wait-for-turn-end rows (TASK-1803).
           AND NOT EXISTS (

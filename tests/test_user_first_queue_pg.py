@@ -165,6 +165,31 @@ def test_a_retry_holds_only_its_own_authors_messages(gated):
     assert _head(deliveries.engine, bot) == other
 
 
+def test_a_refused_message_holds_no_other_sender_while_that_reply_runs(gated):
+    bot = gated.bot()
+    turn = _open(gated.store, bot)
+    deliveries, refused = _send(gated, bot, "the run can't take this")
+    _, newer = _send(gated, bot, "sent right after it")
+    _, first_bot = _enqueue(gated, bot, "a bot's steer")
+    _, second_bot = _enqueue(gated, bot, "another bot's steer")
+
+    def refuse(row):
+        claim = _steer_in(deliveries, bot, row)
+        assert claim.target_turn_id == turn
+        deliveries.requeue(row, claim.claim_token, "steer_not_supported", delay_seconds=0,
+                           reject_steer_target=True, refund_attempt=True)
+
+    refuse(refused)
+    refuse(first_bot.id)  # passes the refused message, not the user's newer one
+    refuse(second_bot.id)  # and a second refusal holds nobody either
+    assert deliveries.claim_next(bot, claim_owner="worker", steer_capable=True) is None
+    assert deliveries.get(newer).status == "QUEUED"
+
+    with deliveries.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status='ok', ended_at=now() WHERE id=:id"), {"id": turn})
+    assert deliveries.claim_next(bot, claim_owner="worker", steer_capable=True).id == refused
+
+
 def test_a_bots_earlier_message_still_runs_during_the_retry(gated):
     bot = gated.bot()
     deliveries, earlier_bot = _enqueue(gated, bot, "bot delivery")

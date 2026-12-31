@@ -316,8 +316,9 @@ class _Claim:
             # This exact active row definitively rejected the deterministic
             # steer RPC. Wait for it to end rather than hot-looping or
             # starting an overlapping fallback turn. A newer active row
-            # may still be steered on the next claim.
-            return None
+            # may still be steered on the next claim. Another sender's
+            # steer needn't wait with it (TASK-4933).
+            return _PASS_HEAD if can_steer and not jumped else None
         interrupt = is_interrupt(message.payload)
         if can_steer and prefer_steer:
             return self.steer(head, target.active["id"],
