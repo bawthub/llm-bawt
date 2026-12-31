@@ -29,13 +29,13 @@ SLICE = 700_000
 #: Most bytes of uploads passed in for one page; the rest count as missing.
 MAX_UPLOADS = 24_000_000
 
-_UPLOAD = r"/api/chat/uploads/(ma_[0-9A-Za-z]{10,40})(?:/(thumb|preview))?(?![0-9A-Za-z/])"
+_UPLOAD = r"/api/chat/uploads/(ma_[0-9A-Za-z]{10,40})(?:/(thumb|preview|full))?(?![0-9A-Za-z/])"
 #: The viewer hands a web page only the uploads its src and poster name
 #: (`withMediaBridge`); a document's own links load as they are.
 _SHOWN = {"html": re.compile(r"""\s(?:src|poster)\s*=\s*["'](?:https?://[^"'\s/]+)?""" + _UPLOAD, re.IGNORECASE),
           "markdown": re.compile(_UPLOAD)}
 
-#: Reads an upload by id and variant ("original", "thumb", "preview"): its bytes and type, or None.
+#: Reads an upload by id and variant ("original", "thumb", "preview", "full"): its bytes and type, or None.
 ReadUpload = Callable[[str, str], "tuple[bytes, str] | None"]
 
 _OPEN = r"""async (page) => {

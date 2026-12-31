@@ -86,7 +86,7 @@ def test_it_never_shares_a_copy_with_a_chat_attachment(client, store):
     assert store.stat(kept).storage_key == f"library/{kept}"
 
     assert client.delete(f"/v1/uploads/{kept}", headers={"X-Entity-Id": "operator"}).status_code == 204
-    assert len(files(store)) == chat_files  # all three of its files are gone, the chat's are not
+    assert len(files(store)) == chat_files  # all four of its files are gone, the chat's are not
     assert client.get(f"/v1/uploads/{chat}").status_code == 200
 
 

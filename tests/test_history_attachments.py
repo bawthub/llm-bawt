@@ -251,6 +251,7 @@ def test_message_with_attachment_returns_full_url_block(app_factory):
         "thumb": "/v1/uploads/ma_AAA/thumb",
         "preview": "/v1/uploads/ma_AAA/preview",
         "original": "/v1/uploads/ma_AAA",
+        "full": "/v1/uploads/ma_AAA/full",
     }
     # The serializer batched the single id into one call.
     assert store.get_many_calls == [["ma_AAA"]]

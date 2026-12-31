@@ -13,6 +13,9 @@ strategy object:
     Strip metadata, cap at 1568px (a long picture keeps its size, TASK-4662),
     encode WebP Q85, derive ``thumb`` (256) + ``preview`` (1024). sha256 is
     computed on the *normalised* original so identical screenshots dedup.
+    "original" is therefore the size models read. A picture a person sent, or
+    a bot made, also keeps a ``full`` copy: its own pixels, minus the metadata
+    (TASK-5127).
 
 ``FileAssetKind`` (``kind='file'``)
     Opaque bytes stored verbatim under ``files/<aa>/<bb>/<sha>`` with the
@@ -44,6 +47,8 @@ from dataclasses import dataclass, replace
 from typing import ClassVar
 
 from PIL import Image, ImageOps
+
+from .strip_metadata import strip_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +97,10 @@ VARIANT_DIRS: dict[str, str] = {
 }
 
 VARIANT_MIME = "image/webp"
+
+#: Subdirectory for full-size copies. They keep their own format, so their keys
+#: have no extension and their type is read from the bytes.
+FULL_DIR = "full"
 
 #: Subdirectory for opaque (non-image) files.
 FILES_DIR = "files"
@@ -279,6 +288,29 @@ def model_image(raw_bytes: bytes) -> bytes:
     return _normalize_to_original(raw_bytes)[0]
 
 
+def full_picture(raw_bytes: bytes) -> bytes:
+    """The picture at its own size with its metadata removed (TASK-5127).
+
+    The pixels are left as they were sent, except in a file that can't be
+    rebuilt that way: that one becomes a PNG, which loses nothing either.
+    """
+    width, height, mime = picture_shape(raw_bytes)
+    try:
+        with Image.open(io.BytesIO(raw_bytes), formats=READABLE_FORMATS) as src:
+            orientation = src.getexif().get(0x0112, 1)
+        if orientation not in range(1, 9):
+            orientation = 1
+        full = strip_metadata(raw_bytes, image_format(raw_bytes), orientation)
+        if picture_shape(full) == (width, height, mime):
+            return full
+        logger.warning("full-size %s changed shape without its metadata; re-encoding", mime)
+    except ValueError as error:
+        logger.info("full-size %s is re-encoded: %s", mime, error)
+    buf = io.BytesIO()
+    _decode_picture(raw_bytes, max(width, height)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def _encode_variant(normalized: Image.Image, max_size: tuple[int, int], quality: int) -> bytes:
     """Derive a fit-inside WebP variant from the already-normalized image."""
     img = normalized.copy()
@@ -319,6 +351,10 @@ class AssetKind(ABC):
         :raises UnsupportedVariant: if this kind has no such variant.
         """
 
+    def with_full(self, prepared: PreparedAsset, raw: bytes) -> PreparedAsset:
+        """The same asset, also keeping ``raw`` at full size where ``prepare`` shrank it."""
+        return prepared
+
     def owned_by(self, prepared: PreparedAsset, bot_id: str) -> PreparedAsset:
         """The same picture as this private bot's own copy.
 
@@ -345,7 +381,7 @@ class ImageAssetKind(AssetKind):
     """Normalised WebP + thumb/preview — the original MediaStore contract."""
 
     name = "image"
-    variants = ("original", "thumb", "preview")
+    variants = ("original", "thumb", "preview", "full")
 
     def __init__(self, *, full_size: bool = False) -> None:
         self.full_size = full_size
@@ -360,7 +396,19 @@ class ImageAssetKind(AssetKind):
 
     def blob_key(self, variant: str, sha256_hex: str) -> str:
         self.require_variant(variant)
+        if variant == "full":
+            return shard_key(FULL_DIR, sha256_hex)
         return shard_key(VARIANT_DIRS[variant], sha256_hex, ".webp")
+
+    def with_full(self, prepared: PreparedAsset, raw: bytes) -> PreparedAsset:
+        try:
+            data = full_picture(raw)
+        except Exception as error:  # the model-size copy is already made, so the upload still works
+            logger.warning("no full-size copy kept: %s: %s", type(error).__name__, error)
+            return prepared
+        mime = f"image/{image_format(data)}"
+        blob = PreparedBlob("full", self.blob_key("full", prepared.sha256), data, mime)
+        return replace(prepared, blobs=(*prepared.blobs, blob))
 
     def prepare(self, raw: bytes, declared_mime: str) -> PreparedAsset:
         original_bytes, normalized, width, height = _normalize_to_original(

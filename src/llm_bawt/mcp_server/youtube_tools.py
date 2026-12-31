@@ -50,7 +50,7 @@ def _media(asset_id: str) -> tuple[bytes, str]:
     if not ref.startswith("ma_"):
         raise IntegrationError("youtube_invalid_asset")
     try:
-        data, mime = get_media_store().read_variant(ref, "original")
+        data, mime, _ = get_media_store().read_full(ref)
     except MediaRegistryUnavailable as exc:
         raise IntegrationError(str(exc)) from None
     except Exception:  # noqa: BLE001 - missing or unreadable asset

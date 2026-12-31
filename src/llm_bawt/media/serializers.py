@@ -58,7 +58,8 @@ def public_origin() -> str:
 def variant_urls(asset_id: str, kind: str = "image") -> dict[str, str]:
     """Relative ``/v1/uploads`` URLs for an asset.
 
-    Images keep the pre-TASK-847 ``thumb`` / ``preview`` / ``original`` trio.
+    Images have ``thumb`` / ``preview`` / ``original`` (at most 1568px, the
+    size models read) and ``full``, the picture as it was sent (TASK-5127).
     Files expose ``original`` (inline) plus ``download`` (forces
     ``Content-Disposition: attachment``) — there is no thumb/preview to
     point at, and emitting broken URLs would only confuse renderers.
@@ -69,6 +70,7 @@ def variant_urls(asset_id: str, kind: str = "image") -> dict[str, str]:
             "thumb": f"{base}/thumb",
             "preview": f"{base}/preview",
             "original": base,
+            "full": f"{base}/full",
         }
     return {
         "original": base,
@@ -316,7 +318,8 @@ def build_agent_image_manifest(
             lines.append(f"   caption:  {att['caption']}")
         lines.append(f"   original: {_abs_url(urls['original'], origin)}")
         if is_image:
-            lines.append(f"   preview:  {_abs_url(urls['preview'], origin)}")
+            lines.append(f"   full:     {_abs_url(urls['full'], origin)} (as it was sent, if a larger copy was kept)")
+            lines.append(f"   preview: {_abs_url(urls['preview'], origin)}")
             lines.append(f"   thumb:    {_abs_url(urls['thumb'], origin)}")
         pub = public_urls(att["asset_id"], att["kind"], public_origin_override)
         if pub.get("url"):

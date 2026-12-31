@@ -314,7 +314,10 @@ def _may_show(owners: frozenset[str], asset_id: str) -> bool:
 def _read_upload(owners: frozenset[str], asset_id: str, variant: str) -> tuple[bytes, str] | None:
     """An upload a page shows, or None when it can't be shown."""
     try:
-        return get_media_store().read_variant(asset_id, variant) if _may_show(owners, asset_id) else None
+        if not _may_show(owners, asset_id):
+            return None
+        store = get_media_store()
+        return store.read_full(asset_id)[:2] if variant == "full" else store.read_variant(asset_id, variant)
     except (LookupError, FileNotFoundError, UnsupportedVariant):
         return None
 

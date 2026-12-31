@@ -19,6 +19,12 @@ Endpoints
                                                  (WebP for images, verbatim
                                                  for files; ?download=1 forces
                                                  Content-Disposition: attachment)
+                                                 Images are at most 1568px: the
+                                                 size models read.
+    GET    /v1/uploads/{asset_id}/full[?download=1]
+                                               -> the picture as it was sent, in its
+                                                 own size and format, metadata removed;
+                                                 the original when none was kept
     GET    /v1/uploads/{asset_id}/thumb        -> 256px variant (images only)
     GET    /v1/uploads/{asset_id}/preview      -> 1024px variant (images only)
     DELETE /v1/uploads/{asset_id}              -> owner-only delete
@@ -41,9 +47,8 @@ Auth model
 Limits
 ------
 
-- Images (``image/jpeg`` / ``png`` / ``gif`` / ``webp``): 15 MB max raw —
-  the store normalises down to a 1568px-cap WebP, so anything bigger is
-  misuse.
+- Images (``image/jpeg`` / ``png`` / ``gif`` / ``webp``): 40 MB max raw, enough
+  for a phone's largest photo or a full-page screenshot, which are kept as sent.
 - Every other MIME (TASK-847) is stored verbatim as a ``file`` asset, capped
   by ``LLM_BAWT_MAX_FILE_UPLOAD_BYTES`` (default 100 MB). There is no MIME
   upload allowlist: arbitrary files may still be stored. Only explicit inert
@@ -104,9 +109,9 @@ router = APIRouter(tags=["Uploads"], route_class=capped_route(_max_request_bytes
 # Constants
 # ---------------------------------------------------------------------------
 
-#: Hard cap on raw *image* upload size. We normalise down to ~200-400 KB
-#: WebP, so anything above this is either a misuse of the API or an attack.
-MAX_RAW_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
+#: Hard cap on raw *image* upload size. The composer sends a smaller copy of
+#: anything over it (``MAX_ORIGINAL_BYTES`` in ``useImageAttachments.ts``).
+MAX_RAW_UPLOAD_BYTES = 40 * 1024 * 1024  # 40 MB
 
 
 #: MIME types routed through the image pipeline. Kept under the historic
@@ -309,9 +314,12 @@ def _display_filename(asset, mime: str, variant: str) -> str:
     stored = getattr(asset, "filename", None) if asset is not None else None
     asset_id = getattr(asset, "id", None) or "asset"
     if getattr(asset, "kind", "image") == "image":
-        # Images are always re-encoded to WebP; the stored filename (if any)
-        # describes the *source*, so swap the extension and tag the variant.
+        # The stored filename (if any) describes the *source*, so swap in the
+        # extension of what is served and tag the smaller variants.
         stem = stored.rsplit(".", 1)[0] if stored else asset_id
+        if variant == "full":
+            subtype = mime.rsplit("/", 1)[-1]
+            return f"{stem}.{'jpg' if subtype == 'jpeg' else subtype}"
         suffix = "" if variant == "original" else f"-{variant}"
         return f"{stem}{suffix}.webp"
     if stored:
@@ -516,11 +524,16 @@ def _serve_variant(
     # we fall through to ``read_variant`` for a consistent 404 path.
     asset = store.stat(asset_id)
     etag = f'"{asset.sha256}"' if asset is not None else None
+    if etag and variant == "full":
+        etag = f'"{asset.sha256}-full"'
 
     # A private session's file must not outlive it in the browser's cache.
     uncached = asset is not None and (is_mutable(asset.storage_key) or is_private(asset.storage_key))
     cache_control = "no-store" if uncached else CACHE_CONTROL
     if not uncached and etag and _etag_matches(if_none_match, etag):
+        if variant == "full":
+            # Its type is only known from its bytes; the browser's copy has the headers.
+            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": CACHE_CONTROL})
         mime = _response_mime(asset.mime_type if variant == "original" else RESPONSE_MIME)
         disposition = "attachment" if download or normalize_mime(mime) not in INLINE_MIME_TYPES else "inline"
         return Response(
@@ -534,7 +547,14 @@ def _serve_variant(
         )
 
     try:
-        data, mime = store.read_variant(asset_id, variant)  # type: ignore[arg-type]
+        if variant == "full":
+            data, mime, is_full = store.read_full(asset_id)
+            if not is_full:
+                # Sending the same picture again can add its full copy, so the
+                # stand-in must not be cached under this address.
+                variant, uncached, cache_control = "original", True, "no-store"
+        else:
+            data, mime = store.read_variant(asset_id, variant)  # type: ignore[arg-type]
     except MediaAssetNotFound:
         raise HTTPException(status_code=404, detail=f"Asset {asset_id!r} not found")
     except FileNotFoundError:
@@ -620,6 +640,16 @@ def get_original(
 ) -> Response:
     """Return the original: 1568px-cap WebP for images, verbatim bytes for files."""
     return _serve_variant(asset_id, "original", if_none_match, download=download)
+
+
+@router.get("/v1/uploads/{asset_id}/full")
+def get_full(
+    asset_id: str,
+    if_none_match: Optional[str] = Header(default=None, alias="If-None-Match"),
+    download: bool = Query(default=False, description="Save it instead of opening it"),
+) -> Response:
+    """Return the picture as it was sent; the original when no full copy was kept."""
+    return _serve_variant(asset_id, "full", if_none_match, download=download)
 
 
 @router.get("/v1/uploads/{asset_id}/thumb")

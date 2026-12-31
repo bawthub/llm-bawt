@@ -241,10 +241,9 @@ class FakeMediaStore:
             return None
         return SimpleNamespace(size_bytes=len(self.data), filename=self.filename)
 
-    def read_variant(self, asset_id, variant):
-        assert variant == "original"
+    def read_full(self, asset_id):
         self.reads += 1
-        return self.data, self.mime
+        return self.data, self.mime, False
 
 
 def test_asset_source_copies_bytes_and_leaves_the_source_alone(pg):
@@ -878,7 +877,7 @@ def test_tool_warns_about_a_made_up_mockup_and_still_sends_it(tool, pg, monkeypa
     data = made_up.encode()
     media = SimpleNamespace(
         stat=lambda _: SimpleNamespace(size_bytes=len(data), filename="mockup.html"),
-        read_variant=lambda *_: (data, "text/html"))
+        read_full=lambda *_: (data, "text/html", False))
     monkeypatch.setattr("llm_bawt.media.get_media_store", lambda: media)
     pushed = _run(bot_id="vex", title="Mockup", asset_id="ma_1", replaces=sent["id"])
     assert pushed["revision"] == 3 and "warning" in pushed

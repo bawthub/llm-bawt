@@ -44,6 +44,7 @@ from llm_bawt.media.bot_portraits import portrait_store
 from llm_bawt.media.clients import provider_reason
 from llm_bawt.media.db import MediaGenerationStore
 from llm_bawt.media.generation_service import MediaGenerationService
+from llm_bawt.media.serializers import variant_urls
 from llm_bawt.media.step_pictures import store_picture
 from llm_bawt.utils import usage_call
 from llm_bawt.utils.config import Config
@@ -253,11 +254,7 @@ async def generate_image(
         "model": generated.model,
         "revised_prompt": result.revised_prompt,
         "reference_asset_id": reference_asset_id,
-        "urls": {
-            "thumb": f"/v1/uploads/{asset.id}/thumb",
-            "preview": f"/v1/uploads/{asset.id}/preview",
-            "original": f"/v1/uploads/{asset.id}",
-        },
+        "urls": variant_urls(asset.id),
         "hint": (
             "The image is shown above. To refine it, call generate_image again "
             f"with reference_asset_id='{asset.id}' and a prompt describing the change."

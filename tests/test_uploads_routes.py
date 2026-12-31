@@ -264,10 +264,10 @@ def test_post_non_pillow_image_mime_stored_as_file(client: TestClient) -> None:
 
 
 def test_post_rejects_oversized_raw_bytes(client: TestClient) -> None:
-    """A payload over the 15MB raw cap returns 413."""
-    # 16 MB of incompressible-ish bytes (we never get to Pillow — the
+    """A payload over the 40MB raw cap returns 413."""
+    # 41 MB of incompressible-ish bytes (we never get to Pillow — the
     # size check fires first, so a valid image isn't required).
-    big = b"\x89PNG\r\n\x1a\n" + b"A" * (16 * 1024 * 1024)
+    big = b"\x89PNG\r\n\x1a\n" + b"A" * (41 * 1024 * 1024)
     resp = client.post(
         "/v1/uploads",
         headers={"X-Entity-Id": "user-1"},
@@ -590,7 +590,7 @@ def test_post_octet_stream_png_extension_takes_image_pipeline(client: TestClient
     body = resp.json()
     assert body["kind"] == "image"
     assert body["mime_type"] == "image/webp"
-    assert set(body["urls"]) == {"thumb", "preview", "original"}
+    assert set(body["urls"]) == {"thumb", "preview", "original", "full"}
 
 
 def test_unknown_binary_forced_to_attachment(client: TestClient) -> None:

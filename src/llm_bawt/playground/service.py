@@ -97,14 +97,16 @@ def source_from_inline(content: str, fmt: str) -> Source:
 
 
 def source_from_asset(media_store, asset_id: str, max_bytes: int) -> Source:
-    """Copy an existing ``ma_…`` asset's original bytes."""
+    """Copy an existing ``ma_…`` asset, a picture at full size when that fits."""
     asset = media_store.stat(asset_id)
     if asset is None:
         raise PlaygroundError(f"unknown asset_id: {asset_id}")
     if asset.size_bytes and asset.size_bytes > max_bytes:
         raise PlaygroundError(f"asset is over the {max_bytes}-byte limit")
     try:
-        data, mime = media_store.read_variant(asset_id, "original")
+        data, mime, is_full = media_store.read_full(asset_id)
+        if is_full and len(data) > max_bytes:
+            data, mime = media_store.read_variant(asset_id, "original")
     except (LookupError, FileNotFoundError) as exc:
         raise PlaygroundError(f"asset {asset_id} has no stored bytes") from exc
     if len(data) > max_bytes:

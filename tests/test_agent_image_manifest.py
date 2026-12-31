@@ -67,6 +67,7 @@ def test_manifest_with_absolute_urls_and_metadata():
     assert "1568x882" in out
     assert "125.5 KB" in out  # 128500 / 1024
     assert "original: http://app:8642/v1/uploads/ma_AAA" in out
+    assert "full:     http://app:8642/v1/uploads/ma_AAA/full " in out
     assert "preview:  http://app:8642/v1/uploads/ma_AAA/preview" in out
     assert "thumb:    http://app:8642/v1/uploads/ma_AAA/thumb" in out
 

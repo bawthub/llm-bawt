@@ -29,6 +29,11 @@ kind-agnostic and only orchestrates dedup → blob writes → DB row.
     Measured on real 4K screenshots: ~8 MB PNG → ~200–400 KB WebP, ~2,500–
     3,000 → ~1,200 vision tokens, no visible quality loss.
 
+    That makes "original" the size models read. For the sources in
+    ``KEEP_FULL_SOURCES`` a ``full`` copy is kept beside it: the picture as it
+    was sent, metadata removed, pixels untouched (TASK-5127). People open and
+    download that one, through :meth:`MediaStore.read_full`.
+
 ``file`` (everything else)
     Stored verbatim — bytes, MIME, and the caller's filename are preserved.
     ``sha256(raw_bytes)`` keys dedup. One ``original`` variant; ``thumb`` /
@@ -42,6 +47,7 @@ Storage layout
     originals/<aa>/<bb>/<sha256>.webp
     thumb_256/<aa>/<bb>/<sha256>.webp
     preview_1024/<aa>/<bb>/<sha256>.webp
+    full/<aa>/<bb>/<sha256>                 (the sha of the original above)
     files/<aa>/<bb>/<sha256>
 
 The ``<aa>/<bb>`` shard prefix keeps any single directory from growing past
@@ -87,9 +93,11 @@ from .asset_kinds import (  # noqa: F401  (constants re-exported for back-compat
     VARIANT_MIME,
     WEBP_METHOD,
     AssetKind,
+    PreparedAsset,
     UnsupportedVariant,
     _encode_variant,
     _normalize_to_original,
+    image_format,
     kind_by_name,
     kind_for_mime,
     kind_for_row,
@@ -131,7 +139,12 @@ logger = logging.getLogger(__name__)
 # Must match the media_assets source CHECK constraint (media/assets.py).
 ALLOWED_SOURCES = ("chat_upload", "tool_generated", "agent_attachment", "tts_response")
 
-Variant = Literal["original", "thumb", "preview"]
+#: Pictures kept at full size as well: the ones people send and bots make for
+#: them. Not ``agent_attachment``: those are the thousands of screenshots bots
+#: take while working, and full-size copies of them would fill a disk.
+KEEP_FULL_SOURCES = frozenset({"chat_upload", "tool_generated"})
+
+Variant = Literal["original", "thumb", "preview", "full"]
 
 
 # ---------------------------------------------------------------------------
@@ -293,9 +306,7 @@ class MediaStore:
                 raise ValueError("A private session's file can't fill a named slot")
             if self.db is None:
                 raise MediaRegistryUnavailable()
-            prepared = strategy.prepare(raw_bytes, original_mime)
-            if private_bot_id:
-                prepared = strategy.owned_by(prepared, private_bot_id)
+            prepared = self._prepare(strategy, raw_bytes, original_mime, source, private_bot_id)
             existing = self.db.private_copy(private_session, prepared.sha256)
             if existing is not None:
                 return _row_to_asset(existing)
@@ -326,9 +337,7 @@ class MediaStore:
 
         # Step 1: prepare. For images this is the only place we hold the
         # full decoded image; everything else just shuffles bytes around.
-        prepared = strategy.prepare(raw_bytes, original_mime)
-        if private_bot_id:
-            prepared = strategy.owned_by(prepared, private_bot_id)
+        prepared = self._prepare(strategy, raw_bytes, original_mime, source, private_bot_id)
         sha256_hex = prepared.sha256
 
         # Step 2: dedup hit? Return early before touching the backend.
@@ -428,7 +437,8 @@ class MediaStore:
         if self.db is None:
             raise MediaRegistryUnavailable()
         kind = kind_for_mime(mime_type)
-        prepared = (FULL_SIZE_IMAGE_KIND if kind is IMAGE_KIND else kind).prepare(raw_bytes, mime_type)
+        prepared = self._prepare(FULL_SIZE_IMAGE_KIND if kind is IMAGE_KIND else kind, raw_bytes, mime_type,
+                                 "chat_upload")
         return self._store_own_copy(prepared, kind, mime_type, LIBRARY_PREFIX,
                                     source="chat_upload", owner_user_id=owner_user_id, filename=filename)
 
@@ -520,6 +530,19 @@ class MediaStore:
         # for hand-built test fakes.
         return data, row.get("mime_type") or VARIANT_MIME
 
+    def read_full(self, asset_id: str) -> tuple[bytes, str, bool]:
+        """``(bytes, mime_type, is_full)``: the picture as it was sent, in its own format.
+
+        For people and for jobs that need every pixel; models get "original".
+        Falls back to "original" (``is_full`` False) for a file, and for a
+        picture stored without a full copy. Raises like :meth:`read_variant`.
+        """
+        try:
+            data, _ = self.read_variant(asset_id, "full")
+            return data, f"image/{image_format(data)}", True
+        except (FileNotFoundError, UnsupportedVariant):
+            return *self.read_variant(asset_id, "original"), False
+
     def read_original_as_data_url(self, asset_id: str) -> str:
         """Return the original variant as a ``data:<mime>;base64,...`` URL.
 
@@ -587,6 +610,16 @@ class MediaStore:
     # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _prepare(
+        strategy: AssetKind, raw: bytes, mime: str, source: str, private_bot_id: str | None = None,
+    ) -> PreparedAsset:
+        """Every blob this upload stores, under the keys of whoever owns it."""
+        prepared = strategy.prepare(raw, mime)
+        if source in KEEP_FULL_SOURCES:
+            prepared = strategy.with_full(prepared, raw)
+        return strategy.owned_by(prepared, private_bot_id) if private_bot_id else prepared
 
     @staticmethod
     def _resolve_kind(kind: AssetKind | str | None, mime: str) -> AssetKind:
