@@ -105,6 +105,8 @@ _ONE_SENTENCE = re.compile(r"(?s).{12,}?(?:[.!?…](?=\s|$)|$)|.+")
 #: What :func:`plain` puts in place of things for the eye; nothing to say by themselves.
 _STAND_INS = ("the command on screen", "the link", "the file", "the path on screen", "the task", "the commit")
 _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?")
+#: The model is told to "answer with - alone" when nothing is left, and sometimes writes that word too (TASK-5008).
+_QUIET_WORD = re.compile(r"(?i)[\W_]*alone[\W_]*")
 
 
 @dataclass(frozen=True)
@@ -205,6 +207,8 @@ class Narrator:
         assert ask is not None
         if ask.line is not None:
             return ask.line
+        if _QUIET_WORD.fullmatch(answer):
+            answer = QUIET
         whole = ask.kind == REPLY and _ASKS.search(self._reply[:ask.reply_chars])  # a question always comes across
         closing = ask.kind == REPLY and self._over
         line = spoken_line(answer, one_sentence=not whole and not closing)

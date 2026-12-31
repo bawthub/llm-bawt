@@ -429,6 +429,22 @@ def test_asked_what_it_does_the_running_step_goes_before_what_is_left_to_tell() 
     assert ask.kind == REPLY and n.words("Sam says the backup file is missing.") == QUIET
 
 
+@pytest.mark.parametrize("answer, said", [
+    ("- alone", QUIET), ("alone", QUIET), ('"-" alone.', QUIET),
+    ("Done.", "Done."), ("All set.", "All set."), ("- Done.", "Done."), ("He's alone.", "He's alone."),
+])
+def test_the_word_after_the_dash_it_was_told_to_answer_with_is_not_said(answer: str, said: str) -> None:
+    """A call spoke "alone" by itself (TASK-5008): "answer with - alone" had been taken at its word."""
+    n = Narrator("Sam", "he", named=True)
+    n.feed(UserSaid("What are you doing right now?", asks=DOING), 10.0)
+    n.feed(TextDelta("This is step 3 of 7, which is meant to fail. ", earlier=True), 10.0)
+    n.feed(StepStarted("3", "Bash", {"description": "Run step 3"}), 9.0)
+    assert n.poll(10.0).kind == PROGRESS
+    n.spoke(n.words("He's running step 3 now, the one meant to fail."), 10.5)
+    ask = _until_ask(n, 10.5, 40.0)[1]
+    assert ask.kind == REPLY and n.words(answer) == said
+
+
 def test_what_was_heard_is_not_told_again_unless_it_answers_them_or_has_news() -> None:
     def told(line: str, earlier: bool) -> str | None:
         n = Narrator("Sam", "he", named=True, lines=[(0.0, "The backup file is missing.")])
