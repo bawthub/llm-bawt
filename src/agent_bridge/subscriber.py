@@ -829,7 +829,7 @@ class RedisSubscriber(CommandPublisherMixin):
         """Continuously drain tool events from ALL unified streams.
 
         Uses a dedicated consumer group so persistence is independent
-        of UI consumers. Calls ``callback(event_data)`` for each tool event.
+        of UI consumers. Calls ``callback(event_data)`` for every event.
 
         Finding the streams scans every Redis key, so it happens at most once
         per ``STREAM_DISCOVERY_SECONDS``. A stream first seen then is read from
@@ -873,29 +873,20 @@ class RedisSubscriber(CommandPublisherMixin):
                             await self._redis.xack(stream_key, consumer_group, msg_id)
                             continue
 
-                        # Persist tool events (tool_start/tool_end) and, for
-                        # agent turns, coalesced assistant text deltas — both
-                        # need a durable path independent of the HTTP connection
-                        # (TASK-286). turn_complete lets the sink release its
-                        # per-turn text buffer. reasoning_delta (TASK-360/P4) is
-                        # persisted the same way so a cold reload mid-turn
-                        # recovers already-produced reasoning. upstream_status
-                        # feeds the in-memory live phase (TASK-1074), never storage.
-                        if data.get("_type") in (
-                            "tool_event", "text_delta", "reasoning_delta",
-                            "turn_complete", "upstream_status",
-                        ):
-                            try:
-                                # An async callback is awaited before the next
-                                # message, so persistence stays in stream order
-                                # while its DB work runs off the loop (TASK-2787).
-                                result = callback(data)
-                                if inspect.isawaitable(result):
-                                    await result
-                                unsaved = False
-                            except Exception as exc:
-                                unsaved = True
-                                health.failed(exc)
+                        # Every event goes through: the callback picks the types it
+                        # uses. A second list here silently dropped the ones it
+                        # didn't name (TASK-5042).
+                        try:
+                            # An async callback is awaited before the next
+                            # message, so persistence stays in stream order
+                            # while its DB work runs off the loop (TASK-2787).
+                            result = callback(data)
+                            if inspect.isawaitable(result):
+                                await result
+                            unsaved = False
+                        except Exception as exc:
+                            unsaved = True
+                            health.failed(exc)
                         await self._redis.xack(stream_key, consumer_group, msg_id)
                 if not unsaved:
                     health.succeeded()

@@ -7,10 +7,13 @@ import asyncio
 import json
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from agent_bridge.subscriber import RedisSubscriber
+from llm_bawt.agent_backends.upstream_status import LiveTurnPhases
+from llm_bawt.service.tool_event_drain import ToolEventDrain
 
 
 class _FakeRedis:
@@ -85,3 +88,33 @@ async def test_async_sink_runs_blocking_writes_off_loop_in_order():
     # the loop it keeps running throughout.
     assert ticks >= 20
     assert sub._redis.acked == [m[0] for m in messages]
+
+
+@pytest.mark.asyncio
+async def test_a_running_turns_sender_and_waiting_messages_reach_the_live_state():
+    """TASK-5042: from the stream itself, as the app receives them."""
+    author = {"entity_type": "user", "entity_id": "sam"}
+    events = [
+        {"_type": "turn_start", "turn_id": "t1", "author": author},
+        {"_type": "steer_lifecycle", "turn_id": "t1", "message_id": "m1", "state": "queued",
+         "origin": "user", "user_authored": True, "can_escalate": True, "can_cancel": True},
+        {"_type": "something_new", "turn_id": "t1"},
+    ]
+    messages = [(f"{i}-0", {"payload": json.dumps(e)}) for i, e in enumerate(events)]
+    sub = RedisSubscriber.__new__(RedisSubscriber)
+    sub._redis = _FakeRedis(messages)
+
+    async def _streams():
+        return ["stream:a"]
+
+    sub.list_unified_streams = _streams
+    phases = LiveTurnPhases()
+    service = SimpleNamespace(_live_turn_phases=phases, _turn_log_store=None)
+    drain = asyncio.create_task(sub.drain_tool_events(ToolEventDrain(service).receive))
+    async with asyncio.timeout(5):
+        while len(sub._redis.acked) < len(messages):
+            await asyncio.sleep(0.01)
+    drain.cancel()
+
+    assert phases.author("t1") == author
+    assert [s["message_id"] for s in phases.waiting_steers("t1")] == ["m1"]
