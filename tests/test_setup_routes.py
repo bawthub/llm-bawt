@@ -288,6 +288,34 @@ def test_custom_bot_on_an_existing_install_gets_no_role():
     assert "tags" not in env.persist.call_args.args[0]
 
 
+_COMPANION = {"endpoint_id": 7, "slug": "luna", "name": "Luna", "companion": {"about": "Dry humor. Likes {braces}."},
+              "first_job": {"timezone": "UTC"}}
+
+
+@pytest.mark.parametrize("chat_endpoint", [9, None])
+def test_a_companion_is_a_chat_bot_where_the_connection_runs_one_and_never_a_coordinator(chat_endpoint):
+    team = SetupCoordinators(required=True, local_roles=frozenset({"coordinator"}))
+    persist = AsyncMock(return_value={"slug": "luna"})
+    down = BridgeReadiness(ready=False, backend="claude-code", instance=None, detail="no reply")
+    with _first_bot_env(persist=persist, team=team, runtime=_READY if chat_endpoint is None else down), \
+            patch.object(setup_routes.setup_connection, "chat_endpoint", return_value=chat_endpoint), \
+            patch.object(setup_routes.first_run, "start") as start:
+        response = _client().post("/v1/setup/first-bot?user_id=setup-owner", json=_COMPANION)
+    assert response.status_code == 200, response.text
+    payload, options = persist.call_args.args[0], persist.call_args.kwargs
+    assert "tags" not in payload and payload["requires_memory"] and payload["uses_tools"]
+    assert "You are Luna." in payload["system_prompt"] and "Dry humor. Likes {braces}." in payload["system_prompt"]
+    style = shipped_body("companion.base")
+    if chat_endpoint:  # needs no agent runtime
+        assert (payload["bot_type"], payload["harness"], payload["endpoint_id"]) == ("chat", "chat", 9)
+        assert "agent_backend" not in payload and style not in payload["system_prompt"]
+        assert options["runtime_settings"] == {"companion_style": True}
+    else:
+        assert (payload["bot_type"], payload["agent_backend"], payload["endpoint_id"]) == ("agent", "claude-code", 7)
+        assert style in payload["system_prompt"] and "runtime_settings" not in options
+    assert start.call_args.kwargs["companion"] is True
+
+
 @pytest.mark.parametrize("topic", ["space", None])
 @pytest.mark.parametrize("already_there", [False, True])
 def test_the_first_job_starts_for_the_signed_in_person(topic, already_there):

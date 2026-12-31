@@ -1513,6 +1513,23 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "Its lines repeat what that page says, so change them together."
         )},
     ),
+    "setup.companion_prompt": PromptDefinition(
+        key="setup.companion_prompt",
+        title="Setup: A Companion's Starting Prompt",
+        category="setup",
+        required_vars=("name", "about"),
+        metadata={"notes": (
+            "The system prompt of a companion made in setup. about is what the person typed under "
+            "\"What are they like?\". How a companion talks is companion.base; on a plan sign-in, where that "
+            "isn't added to each chat, it is saved below this text."
+        )},
+    ),
+    "setup.companion_hello": PromptDefinition(
+        key="setup.companion_hello",
+        title="Setup: A Companion's First Hello",
+        category="setup",
+        metadata={"notes": "Asks a companion made in setup for its first message, in place of setup.first_hello."},
+    ),
     "setup.first_hello": PromptDefinition(
         key="setup.first_hello",
         title="Setup: First Hello",

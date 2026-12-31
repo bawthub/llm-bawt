@@ -33,6 +33,7 @@ HELLO_PROMPT_KEY = "setup.first_hello"
 HELLO_SMALL_KEY = "setup.first_hello_small"
 TOUR_KEY = "setup.tour"
 TOUR_SMALL_KEY = "setup.tour_small"
+COMPANION_HELLO_KEY = "setup.companion_hello"
 PHONE_PROMPT_KEY = "setup.phone_note"
 PHONE_FOLLOWUP_KEY = "setup.phone_followup"
 _PHONE = re.compile(r"\b(?:(?:smart|cell)?phones?|iphones?|android|mobile)\b", re.IGNORECASE)
@@ -106,14 +107,15 @@ class InstallFacts(BaseModel):
     account: str | None = Field(default=None, max_length=64, pattern=r"^[\w.@-]+$")
 
 
-def record(conn, bot_id: str, *, user_id: str, job: FirstJob, now: datetime) -> bool:
+def record(conn, bot_id: str, *, user_id: str, job: FirstJob, now: datetime, companion: bool = False) -> bool:
     """Keep setup's choice once. False when this install already made it."""
     saved = conn.execute(text("""
         INSERT INTO runtime_settings (scope_type, scope_id, key, value_json, updated_at)
         VALUES ('global', '*', :key, :value, CURRENT_TIMESTAMP)
         ON CONFLICT (scope_type, scope_id, key) DO NOTHING
     """), {"key": SETTING_KEY, "value": json.dumps({
-        "bot_id": bot_id, "user_id": user_id, "topic": job.topic, "at": now.isoformat()})})
+        "bot_id": bot_id, "user_id": user_id, "topic": job.topic, "at": now.isoformat(),
+        **({"companion": True} if companion else {})})})
     if not saved.rowcount:
         return False
     if job.topic is not None:
@@ -122,19 +124,22 @@ def record(conn, bot_id: str, *, user_id: str, job: FirstJob, now: datetime) -> 
     return True
 
 
-def start(service, bot_id: str, *, user_id: str, job: FirstJob) -> None:
-    """Begin the first job for the bot setup opens. Safe to repeat: only the first call acts."""
+def start(service, bot_id: str, *, user_id: str, job: FirstJob, companion: bool = False) -> None:
+    """Begin the first job for the bot setup opens. Safe to repeat: only the first call acts.
+
+    A ``companion`` only says hello: the first week's guidance and tour are a coordinator's.
+    """
     from ..utils.db import get_shared_engine
     from .jobs.topic_reports import run_soon
 
     with get_shared_engine(service.config).begin() as conn:
-        if not record(conn, bot_id, user_id=user_id, job=job, now=datetime.now(UTC)):
+        if not record(conn, bot_id, user_id=user_id, job=job, now=datetime.now(UTC), companion=companion):
             return
     save_user_time_zone(service.config, user_id, job.timezone)
     if job.topic is not None:
         run_soon(service, bot_id, user_id)
     else:
-        say_hello(service, bot_id, user_id)
+        say_hello(service, bot_id, user_id, companion=companion)
 
 
 _COST = "Looking uses a little of your plan or credit, and I won't install anything without asking."
@@ -203,7 +208,7 @@ def tour_note(config, bot_id: str, user_id: str, messages: list) -> str | None:
 def in_first_week(settings, bot_id: str, user_id: str) -> bool:
     """Whether setup introduced this bot and person to each other in the last week."""
     chosen = settings.get_value("global", "*", SETTING_KEY)
-    return (isinstance(chosen, dict) and (chosen.get("bot_id"), chosen.get("user_id")) == (bot_id, user_id)
+    return (isinstance(chosen, dict) and not chosen.get("companion") and (chosen.get("bot_id"), chosen.get("user_id")) == (bot_id, user_id)
             and datetime.now(UTC) - datetime.fromisoformat(chosen["at"]) <= WEEK)
 
 
@@ -257,8 +262,8 @@ def owes_hello(config, bot_id: str, user_id: str) -> bool:
             {"bot": bot_id, "user": user_id}).first() is None
 
 
-def say_hello(service, bot_id: str, user_id: str) -> None:
-    """Ask the coordinator to say hello when no report was picked."""
+def say_hello(service, bot_id: str, user_id: str, *, companion: bool = False) -> None:
+    """Ask a companion, or the coordinator when no report was picked, to say hello."""
     from ..bot_types import NATIVE_TURN, durable_agent_backend
     from ..bots import BotManager
     from ..delivery.notice import announcer, send_system_notice
@@ -266,18 +271,23 @@ def say_hello(service, bot_id: str, user_id: str) -> None:
     bot = BotManager(service.config).get_bot(bot_id)
     if bot is None:
         return
+    ask = (prompt_text(COMPANION_HELLO_KEY, bot_id, config=service.config) if companion
+           else hello(service.config, bot_id, user_id, report=False))
     send_system_notice(
-        service.dispatcher.store, bot_id, f"[First hello]\n{hello(service.config, bot_id, user_id, report=False)}",
+        service.dispatcher.store, bot_id, f"[First hello]\n{ask}",
         key=f"first-hello:{user_id}", kind="FIRST_HELLO", user=user_id,
         metadata={"first_hello": True, **({} if durable_agent_backend(bot) else {NATIVE_TURN: True})},
         announce=announcer(service.dispatcher))
 
 
 def view(config) -> dict[str, Any]:
-    """What the start page needs besides the report, which has its own route."""
+    """What the start page needs besides the report, which has its own route.
+
+    ``started`` is None after setup with a companion: that page's examples are a coordinator's.
+    """
     chosen = get_runtime_settings_store(config).get_value("global", "*", SETTING_KEY)
     started = ({key: chosen.get(key) for key in ("bot_id", "user_id", "topic", "at")}
-               if isinstance(chosen, dict) else None)
+               if isinstance(chosen, dict) and not chosen.get("companion") else None)
     return {"started": started, "facts": install_facts(config)}
 
 

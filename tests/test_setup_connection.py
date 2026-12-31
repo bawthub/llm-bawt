@@ -57,6 +57,30 @@ def test_the_newest_of_the_right_family_is_picked(provider, listed, expected):
     assert picked(provider, rows(*listed)) == expected
 
 
+@pytest.mark.parametrize("provider", sorted(CONNECTIONS))
+@pytest.mark.parametrize("twin", [None, (20, "ollama")])
+def test_a_companion_chats_over_the_connection_setup_chose_unless_only_agents_can(monkeypatch, provider, twin):
+    seed = next(s for s in STANDARD_ACCESS_PATHS if s.key == CONNECTIONS[provider].access_key)
+    path = AccessPath(id=1, key=seed.key, vendor=seed.vendor, protocol=seed.protocol,
+                      base_url=seed.base_url, auth_mechanism=seed.auth_mechanism)
+    model = SimpleNamespace(key="m", display_name="M", default_context_window=1000)
+    config = SimpleNamespace(ensure_model_catalog=lambda: SimpleNamespace(
+        endpoints=lambda: [SimpleNamespace(id=7, access_path=path, model=model)]))
+    register = MagicMock(return_value={"endpoint_id": 30})
+    monkeypatch.setattr("llm_bawt.seeding.engine.TenantSeeder", lambda _c: SimpleNamespace(register_model=register))
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", MagicMock())
+    monkeypatch.setattr("llm_bawt.service.ollama.routes.twin_of", lambda _conn, _id: twin if provider == "ollama" else None)
+    monkeypatch.setattr(sc, "_reload_catalog", lambda _c: None)
+    agents_only = {"claude", "claude-setup-token", "codex", "chatgpt-app", "openai-api"}
+    expected = (None if provider in agents_only else 30 if provider == "xai"
+                else 20 if provider == "ollama" and twin else 7)
+    assert sc.chat_endpoint(config, 7) == expected
+    if provider == "xai":
+        assert register.call_args.kwargs["access_path_key"] == "xai-chat"
+    with pytest.raises(sc.UnknownChoice):
+        sc.chat_endpoint(config, 8)
+
+
 def test_a_list_with_prices_offers_its_cheapest_as_the_alternative():
     listed = rows("grok-4.7", "grok-4.6", "grok-4.20-0309-non-reasoning", "grok-4.3", **{
         "grok-4.7": {"text_price": 80000}, "grok-4.6": {"text_price": 80000},

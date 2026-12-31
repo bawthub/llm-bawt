@@ -19,7 +19,9 @@ the admin surface has no equivalent for. Flow the wizard drives:
    create a ``claude-code`` agent on the chosen endpoint through the admin
    bot-profile writer, which resolves the endpoint and derives the harness.
 
-Chat bots stay creatable from Settings; the wizard creates agents only.
+With ``companion`` step 6 makes someone to talk to instead (TASK-4498): a chat
+bot where the connection can run one, and the same bot on the agent runtime
+where it can't, as on a plan sign-in. Neither gets a role.
 """
 
 from __future__ import annotations
@@ -31,14 +33,14 @@ from functools import partial
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import text
 
 from ...prompts.text import prompt_text
 from ...seeding import FIRST_BOT_AGENT_BACKEND, seed_tenant
 from ..agent_runtime import check_agent_runtime
 from ...seeding.setup_role_dependencies import install_missing_roles
-from .. import first_run
+from .. import first_run, setup_connection
 from ..setup_coordinator import read_coordinators
 from ...utils.bot_identity import optional_default_bot_id
 from ...utils.bot_partition import NEW_BOT_SLUG_PATTERN
@@ -50,6 +52,7 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 FIRST_AGENT_PROMPT_KEY = "setup.first_agent_prompt"
+COMPANION_PROMPT_KEY = "setup.companion_prompt"
 
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
@@ -75,6 +78,12 @@ class TenantSeedRequest(TenantPreferences):
     """Infrastructure-only seed (installer / operator fallback)."""
 
 
+class Companion(BaseModel):
+    """Someone to talk to. ``about`` is what the person wrote about them."""
+
+    about: str = Field(default="", max_length=280)
+
+
 class FirstBotRequest(TenantPreferences):
     """Create the tenant's first agent on an existing catalog endpoint.
 
@@ -86,13 +95,20 @@ class FirstBotRequest(TenantPreferences):
     slug: str = Field(pattern=NEW_BOT_SLUG_PATTERN)
     name: str = Field(min_length=1, max_length=255)
     description: str = Field(default="", max_length=2000)
-    system_prompt: str = Field(min_length=1)
+    system_prompt: str = ""  # a companion's is written here
+    companion: Companion | None = None
     # Optional identity chosen in the wizard; omitted keeps the automatic look.
     # Same shape as the admin bot-profile create (palette key / avatar ref).
     color: str | None = Field(default=None, max_length=64)
     avatar: str | None = Field(default=None, max_length=2048)
     voice_enabled: bool = False  # this bot speaks its replies
     first_job: first_run.FirstJob | None = None
+
+    @model_validator(mode="after")
+    def has_a_prompt(self) -> "FirstBotRequest":
+        if self.companion is None and not self.system_prompt:
+            raise ValueError("system_prompt is required")
+        return self
 
 
 def _setup_preferences(body: TenantPreferences | None) -> dict[str, object]:
@@ -168,6 +184,27 @@ def _first_agent_prompt(service) -> str:
     return prompt_text(FIRST_AGENT_PROMPT_KEY, config=service.config)
 
 
+def _bot_kind(config, body: FirstBotRequest) -> tuple[bool, dict[str, object]]:
+    """Whether this bot needs the agent runtime, and the profile fields that follow from it."""
+    agent = {
+        "bot_type": "agent",
+        "agent_backend": FIRST_BOT_AGENT_BACKEND,
+        # The writer heals this to ``claude-proxy`` for non-Anthropic endpoints.
+        "harness": FIRST_BOT_AGENT_BACKEND,
+        "endpoint_id": body.endpoint_id,
+        "system_prompt": body.system_prompt,
+    }
+    if body.companion is None:
+        return True, agent
+    prompt = prompt_text(COMPANION_PROMPT_KEY, variables={
+        "name": body.name, "about": body.companion.about.strip() or "Good company."}, config=config)
+    chat = setup_connection.chat_endpoint(config, body.endpoint_id)
+    if chat is not None:
+        return False, {"bot_type": "chat", "harness": "chat", "endpoint_id": chat, "system_prompt": prompt}
+    # Only a chat bot gets the companion style with each message, so an agent keeps it in its own prompt.
+    return True, {**agent, "system_prompt": f"{prompt}\n\n{prompt_text('companion.base', config=config)}"}
+
+
 def _http_error(exc: Exception, *, what: str) -> HTTPException:
     if isinstance(exc, HTTPException):
         return exc
@@ -223,27 +260,29 @@ async def get_first_bot_defaults():
 @router.post("/v1/setup/first-bot", tags=["Setup"])
 async def create_first_bot(body: FirstBotRequest, http_request: Request,
                            user_id: str | None = _USER_ID_QUERY):
-    """Create the tenant's first agent.
+    """Create the tenant's first bot.
 
-    Refuses with 503 unless the agent runtime answers a ping. Then the admin
+    Refuses an agent with 503 unless the agent runtime answers a ping. Then the admin
     bot-profile writer validates and creates the bot: 409 if the slug exists,
     422 if the endpoint is unknown or can't run a ``claude-code`` agent.
     Preferences and the default are committed with the profile and welcome.
     """
     service = get_service()
     try:
-        runtime = await check_agent_runtime(service.config)
-        if not runtime.ready:
+        on_agent_runtime, kind = await run_in_threadpool(_bot_kind, service.config, body)
+        runtime = await check_agent_runtime(service.config) if on_agent_runtime else None
+        if runtime and not runtime.ready:
             raise HTTPException(status_code=503, detail=f"Agent runtime not ready: {runtime.detail}")
+        companion = body.companion is not None
         actor = profile_actor(http_request, user_id)
         audience = user_id.strip() if user_id and actor == user_id.strip() else None
         job = body.first_job
         if job and (not audience or actor.startswith("bot:")):
             raise HTTPException(status_code=403, detail="Choose an administrator before the first job")
         preferences = _setup_preferences(body)
-        # A new install's only bot is its coordinator (TASK-4069).
-        team = await run_in_threadpool(read_coordinators, service.config)
-        role, missing_roles = team.custom_bot_role() if team.required else (None, ())
+        # A new install's only bot is its coordinator (TASK-4069), unless it's someone to talk to.
+        team = None if companion else await run_in_threadpool(read_coordinators, service.config)
+        role, missing_roles = team.custom_bot_role() if team and team.required else (None, ())
 
         def finish_create(conn, profile):
             _write_first_bot_settings(conn, service.config, profile.slug, preferences)
@@ -253,7 +292,6 @@ async def create_first_bot(body: FirstBotRequest, http_request: Request,
                     "slug": body.slug,
                     "name": body.name,
                     "description": body.description,
-                    "system_prompt": body.system_prompt,
                     "requires_memory": True,
                     "voice_optimized": False,
                     # Speech installed: the first bot speaks its replies (TASK-3012).
@@ -263,18 +301,15 @@ async def create_first_bot(body: FirstBotRequest, http_request: Request,
                     "uses_tools": True,
                     "uses_search": True,
                     "uses_home_assistant": False,
-                    "bot_type": "agent",
-                    "agent_backend": FIRST_BOT_AGENT_BACKEND,
-                    # The writer heals this to ``claude-proxy`` for non-Anthropic endpoints.
-                    "harness": FIRST_BOT_AGENT_BACKEND,
-                    "endpoint_id": body.endpoint_id,
+                    **kind,
                     **{key: value for key, value in (("color", body.color), ("avatar", body.avatar))
                        if value},
                     **({"tags": [role], "tags_assigned_by": actor} if role else {}),
                     profile_changes.CHANGED_BY: actor,
                 }, create_only=True, on_create=finish_create,
                 **({"before_create": partial(install_missing_roles, roles=missing_roles)}
-                   if missing_roles else {}))
+                   if missing_roles else {}),
+                **({"runtime_settings": {"companion_style": True}} if not on_agent_runtime else {}))
         except HTTPException as exc:
             # Retry after a partial setup (bot saved, default write failed):
             # the wizard resumes on this 409, so finish the default here first.
@@ -282,16 +317,16 @@ async def create_first_bot(body: FirstBotRequest, http_request: Request,
             if exc.status_code == 409:
                 await run_in_threadpool(_record_first_default_bot, service, body.slug)
                 if job and await run_in_threadpool(get_bot_profile_store(service.config).get, body.slug):
-                    await run_in_threadpool(first_run.start, service, body.slug, user_id=audience, job=job)
+                    await run_in_threadpool(first_run.start, service, body.slug, user_id=audience, job=job, companion=companion)
             raise
         if job:
-            await run_in_threadpool(first_run.start, service, body.slug, user_id=audience, job=job)
+            await run_in_threadpool(first_run.start, service, body.slug, user_id=audience, job=job, companion=companion)
     except Exception as exc:  # noqa: BLE001 — mapped to HTTP below
         raise _http_error(exc, what="First bot setup") from exc
 
     return {
         "ok": True,
         "bot": bot,
-        "runtime": runtime.to_dict(),
+        "runtime": runtime.to_dict() if runtime else None,
         "preferences": preferences,
     }

@@ -16,7 +16,7 @@ from sqlalchemy import text
 
 from ..agent_backends.bridge_command import route_config
 from ..agent_backends.bridge_run_events import AgentTurnError
-from ..model_catalog import resolve_model_config
+from ..model_catalog import ProtocolCompatibility, resolve_model_config
 from ..seeding import FIRST_BOT_AGENT_BACKEND
 from . import first_run
 from .dependencies import get_runtime_settings_store
@@ -117,6 +117,39 @@ def _agent_route(config: Any, endpoint_id: int):
     if harness is None:
         raise UnknownChoice("That model can't run a bot on this install.")
     return endpoint, harness
+
+
+#: The chat route behind the same key as setup's own route.
+_CHAT_ACCESS = {"xai-responses": "xai-chat"}
+
+
+def chat_endpoint(config: Any, endpoint_id: int) -> int | None:
+    """The endpoint a chat bot runs this model on, over the same connection, or None when it has none.
+
+    A plan sign-in only runs agents. So does an OpenAI key here: its newest models haven't been
+    tried with tools over the chat route.
+    """
+    from ..seeding.engine import TenantSeeder
+    from ..utils.db import get_shared_engine
+    from .ollama.routes import ACCESS_PATH_KEY, twin_of
+
+    catalog = config.ensure_model_catalog()
+    endpoint = next((e for e in catalog.endpoints() if e.id == endpoint_id), None) if catalog else None
+    if endpoint is None:
+        raise UnknownChoice("That model isn't in the library any more.")
+    path = endpoint.access_path
+    if path.key in _CHAT_ACCESS:
+        found = TenantSeeder(config).register_model(
+            vendor=path.vendor, model_id=endpoint.model.key, access_path_key=_CHAT_ACCESS[path.key],
+            display_name=endpoint.model.display_name,
+            context_window=endpoint.model.default_context_window or _DEFAULT_CONTEXT_WINDOW)["endpoint_id"]
+        _reload_catalog(config)
+        return int(found)
+    with get_shared_engine(config).connect() as conn:
+        twin = twin_of(conn, endpoint_id)
+    if twin and twin[1] == ACCESS_PATH_KEY:
+        return twin[0]
+    return endpoint_id if ProtocolCompatibility.is_compatible("chat", path) else None
 
 
 def test_reply(config: Any, endpoint_id: int, *, local: bool) -> None:
