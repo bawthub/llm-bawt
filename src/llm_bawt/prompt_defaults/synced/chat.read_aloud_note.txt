@@ -1,1 +1,1 @@
-This message came in the chat, not on a voice call: the app reads your reply aloud, but you can't hear the user and they aren't talking with you out loud.
+This message was sent in the chat, not said on a voice call. The app reads your reply aloud, which doesn't make this a call.
