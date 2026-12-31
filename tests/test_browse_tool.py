@@ -21,6 +21,7 @@ from llm_bawt.mcp_server.browse_tools import build_step, key_name, page_part
 
 ASSET = "ma_01ABCDEFGHJKMNPQRSTVWXYZ01"
 JPEG = b"\xff\xd8\xff\xe0picture"
+ANSWER = HiddenBrowser._answer  # the ``web`` fixture replaces it
 
 
 def _page(url="https://a.example/", text="Hello", **more):
@@ -116,6 +117,125 @@ def test_a_step_is_done_once_whatever_the_service_says(monkeypatch, answers, sai
             asyncio.run(scenario())
         assert said in str(error.value)
     assert not left and ["hit.click" in code for code in ran] == [True] + [False] * (len(ran) - 1)
+
+
+class PopUps:
+    """The Playwright service with pop-ups open: ``states`` are what each call finds, a page once the run is over."""
+
+    def __init__(self, *states):
+        self.states, self.did = list(states), []
+
+    async def tool(self, name, arguments):
+        code = arguments.get("code", "")
+        self.did.append(("run" if "run = held.run = {" in code else "ask") if code else (name, arguments))
+        if not code and not str(self.states[0]).startswith("- ["):
+            return "### Page", False  # it says nothing of the run
+        state = self.states.pop(0)
+        if isinstance(state, str):
+            refused = "### Error\nThe tool does not handle the modal state.\n" if state.startswith("!") else ""
+            return refused + "### Modal state\n" + state.lstrip("!") + ": can be handled by a tool", bool(refused)
+        return "### Result\n" + json.dumps(state), False
+
+
+ASKS = '- ["confirm" dialog with message "Delete it?\nFor good."]'
+NAME = '- ["prompt" dialog with message "Your name?"]'
+SAYS = '- ["alert" dialog with message "Saved"]'
+FILE = "- [File chooser]"
+DELETE = {"action": "click", "target": "Delete"}
+
+
+@pytest.fixture
+def popups(web, monkeypatch):
+    def start(*states):
+        chat, service = web(), PopUps(*states)
+        monkeypatch.setattr(HiddenBrowser, "_answer", ANSWER)
+        monkeypatch.setattr(HiddenBrowser, "_tool", lambda self, name, arguments: service.tool(name, arguments))
+        first = {"action": "open", "url": "https://a.example/"}
+        service.states.insert(0, {"value": _page()})
+
+        def run(*calls):
+            answers = chat.run(first, *calls)[1:]
+            assert not service.states
+            return [json.loads(answer[0]) for answer in answers]
+        return SimpleNamespace(run=run, did=service.did)
+    return start
+
+
+def _closed(accept, **more):
+    return "browser_handle_dialog", {"accept": accept, **more}
+
+
+@pytest.mark.parametrize("state, answer, closed", [
+    (ASKS, {"action": "click", "target": "OK"}, _closed(True)),
+    (ASKS, {"action": "click", "target": "Cancel"}, _closed(False)),
+    (NAME, {"action": "type", "text": "Al"}, _closed(True, promptText="Al")),
+    (NAME, {"action": "click", "target": "Cancel"}, _closed(False)),
+    (SAYS, {"action": "click", "target": "ok"}, _closed(True)),
+])
+def test_the_bot_answers_a_pop_up_and_gets_the_steps_own_result(popups, state, answer, closed):
+    chat = popups(state, {"value": _page(text="Hello\nDone")})
+    told, after = chat.run(DELETE, answer)
+    assert told["popup"] in state and "asset_id" not in told
+    assert after["asset_id"] == ASSET and "popup" not in after
+    assert chat.did == ["run", "run", closed, "ask"]  # the click itself was done once
+
+
+def test_only_ok_says_yes(popups):
+    chat = popups(ASKS, {"value": _page()})
+    others = [{"action": "read"}, DELETE, {"action": "click", "target": "Delete it?"}, {"action": "key", "text": "Enter"},
+              {"action": "type", "text": "OK"}, {"action": "open", "url": "https://b.example/"}]
+    told = chat.run(DELETE, *others, {"action": "click", "target": "Cancel"})
+    assert all(one["popup"] == "Delete it?\nFor good." and "not done" in one["note"] for one in told[1:-1])
+    assert chat.did == ["run", "run", _closed(False), "ask"]
+
+
+def test_ok_is_no_answer_to_a_question_that_wants_words(popups):
+    told = popups(NAME, {"value": _page()}).run(
+        {"action": "click", "target": "Join"}, {"action": "click", "target": "OK"}, {"action": "click", "target": "Cancel"})
+    assert told[1]["popup"] == "Your name?" and "type" in told[1]["note"]
+
+
+def test_a_pop_up_nobody_was_told_of_is_shown_before_ok_counts(popups):
+    """It opened after the last step, so this click on the page's own OK was never meant for it."""
+    chat = popups("!" + ASKS, {"unknown": True}, {"value": _page()})
+    told, _after = chat.run({"action": "click", "target": "OK"}, {"action": "click", "target": "OK"})
+    assert told["popup"] and "was not done" in told["note"]
+    assert chat.did == ["run", "run", _closed(True), "ask", "run"]  # the last run only looks
+
+
+def test_one_pop_up_after_another_is_asked_each_time(popups):
+    chat = popups(SAYS, ASKS, {"value": _page(cut=True)})
+    first, second, after = chat.run(DELETE, {"action": "click", "target": "OK"}, {"action": "click", "target": "Cancel"})
+    assert first["popup"] == "Saved" and second["popup"].startswith("Delete it?") and "interrupted" in after["note"]
+
+
+def test_a_file_chooser_is_cancelled_and_said(popups):
+    chat = popups(FILE, {"value": _page()})
+    assert "asked for a file" in chat.run({"action": "click", "target": "Upload"})[0]["note"]
+    assert ("browser_file_upload", {}) in chat.did
+
+
+def test_another_windows_pop_up_is_cancelled_and_said(popups):
+    """The service still lists it as open, so it is cleared there too, and the bot isn't asked."""
+    chat = popups({"tab": 1, "stale": 1}, ASKS, {"value": _page(cancelled=["Hi"])})
+    after, = chat.run({"action": "click", "target": "Window"})
+    assert '"Hi"' in after["note"] and "popup" not in after
+    assert chat.did[2:] == [("browser_tabs", {"action": "select", "index": 1}), _closed(False), "ask"]
+
+
+def test_other_uses_of_the_page_never_say_yes(popups, monkeypatch):
+    service = PopUps(ASKS, SAYS, {"value": 7})
+    monkeypatch.setattr(HiddenBrowser, "_tool", lambda self, name, arguments: service.tool(name, arguments))
+    monkeypatch.setattr(HiddenBrowser, "_answer", ANSWER)
+    assert asyncio.run(object.__new__(HiddenBrowser).value("async () => 7")) == 7
+    assert service.did == ["run", _closed(False), _closed(False), "ask"]
+
+
+def test_a_page_that_never_stops_asking_is_given_up(monkeypatch):
+    service = PopUps(*[SAYS] * (browsing.MAX_POPUPS + 1))
+    monkeypatch.setattr(HiddenBrowser, "_tool", lambda self, name, arguments: service.tool(name, arguments))
+    with pytest.raises(BrowseError, match="keeps opening"):
+        asyncio.run(object.__new__(HiddenBrowser).value("async () => 7"))
 
 
 def test_long_pages_come_in_parts():
