@@ -18,10 +18,10 @@ import tempfile
 from pathlib import Path
 
 from ._bridge_helpers import _session_transcript_path
+from .workspace_sessions import REASONING as SIDECAR_SUFFIX
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
-SIDECAR_SUFFIX = ".reasoning.json"
 # A compacted session drops its old ids from the transcript tail; this cap only
 # bounds a pathological never-compacted session's sidecar file.
 MAX_ENTRIES = 20_000

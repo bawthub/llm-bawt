@@ -21,6 +21,8 @@ from claude_agent_sdk.types import SessionKey, SessionStore, SessionStoreEntry
 
 #: The suffix of the file beside a session with the name of the bot it belongs to.
 _OWNER = ".owner"
+#: The one with its thinking-token counts (:mod:`.reasoning_ledger`).
+REASONING = ".reasoning.json"
 _FOLDER_NAME = re.compile(r"[A-Za-z0-9._-]{1,255}")
 #: Held to write a copy and to delete copies, so none is written after its bot's are deleted.
 _copies = threading.Lock()
@@ -79,6 +81,7 @@ def forget_bots(names: frozenset[str]) -> None:
                         _file(session, ".jsonl").unlink(missing_ok=True)
                         if session.exists():
                             shutil.rmtree(session)
+                        _file(session, REASONING).unlink(missing_ok=True)
                         _file(session, _OWNER).unlink(missing_ok=True)
                 if not any(copies.iterdir()):
                     copies.rmdir()

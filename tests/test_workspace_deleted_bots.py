@@ -158,7 +158,11 @@ def test_the_bridge_drops_a_deleted_bots_copies_and_takes_no_more(tmp_path, copi
     copies.say("ada:lee-kim", "s3")
     copies.say("ada-lee:kim", "s4")  # another bot, in the same folder as s3
     copies.say("bot-2:sam", "s5")
+    for session in ("ada-sam/s1", "bot-2-sam/s5"):
+        (tmp_path / f"copies/-workspace-{session}.reasoning.json").write_text("{}")
     bridge.told()
+    assert [path.stem for path in tmp_path.rglob("*.reasoning.json")] == ["s5.reasoning"]
+    assert not (tmp_path / "copies/-workspace-ada-sam").exists()
     assert gone.read(tmp_path / "gone") == {"ada"}
     left = ["-workspace-ada-lee-kim/s4.jsonl", "-workspace-bot-2-sam/s5.jsonl"]
     assert copies.kept() == left
