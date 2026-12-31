@@ -25,6 +25,7 @@ def retained_identity(conn, slug: str, storage_id: str, *, ignore: tuple[str, ..
     storage lock before any write (a purge holds the same lock). ``ignore``
     names inventory entries the caller judges itself.
     """
+    reason = f"An earlier bot used the ID '{slug}' and its data is still here. Choose a different name."
     tables = set(inspect(conn).get_table_names())
     identities = (
         ("bot_profile_tags", "bot_slug", None),
@@ -42,13 +43,13 @@ def retained_identity(conn, slug: str, storage_id: str, *, ignore: tuple[str, ..
         if conn.execute(text(
             f"SELECT EXISTS (SELECT 1 FROM {table} WHERE {where}{storage_id_sql(column)}=:storage)"
         ), {"storage": storage_id}).scalar_one():
-            return "Bot slug has an existing or retained storage identity"
+            return reason
     params = {"slug": slug, "storage": storage_id}
     for spec in BLOCKS_REUSE:
         if spec.key not in ignore and spec.present(tables) and conn.execute(text(
             f"SELECT EXISTS (SELECT 1 FROM {spec.table} WHERE {spec.predicate})"
         ), params).scalar_one():
-            return "Bot slug has retained data; choose a fresh slug"
+            return reason
     return None
 
 
@@ -66,12 +67,21 @@ class BotCreateTransaction:
             raise HTTPException(status_code=503, detail="Bot profiles DB unavailable")
         self.store = store
 
+    @classmethod
+    def refuse_unusable_name(cls, conn, slug: str) -> None:
+        """Every reason a create refuses this ID. Reads only, so a plan can ask the same question."""
+        # The store checks this too; here it answers before the vaguer
+        # retained-data refusals.
+        require_usable_new_slug(conn, slug)
+        cls._refuse_retained_identity(conn, slug, sanitize_table_name(slug))
+
     @staticmethod
     def _refuse_retained_identity(conn, slug: str, storage_id: str) -> None:
         """A create may not take a retired name, or inherit a deleted bot's data."""
         from . import bot_slug_aliases
         if bot_slug_aliases.storage_id_reserved(conn, storage_id):
-            raise HTTPException(status_code=409, detail="Bot slug is reserved as a retired name of another bot")
+            raise HTTPException(status_code=409, detail=(
+                f"The ID '{slug}' is an earlier name of another bot. Choose a different name."))
         if reason := retained_identity(conn, slug, storage_id):
             raise HTTPException(status_code=409, detail=reason)
 
@@ -88,12 +98,8 @@ class BotCreateTransaction:
         with Session(self.store.engine, expire_on_commit=False) as session:
             conn = session.connection()
             slug = str(payload["slug"]).strip().lower()
-            storage_id = sanitize_table_name(slug)
-            lock_bot_storage(conn, storage_id)
-            # The store checks this too; here it answers before the vaguer
-            # retained-data refusals.
-            require_usable_new_slug(conn, slug)
-            self._refuse_retained_identity(conn, slug, storage_id)
+            lock_bot_storage(conn, sanitize_table_name(slug))
+            self.refuse_unusable_name(conn, slug)
             profile = self.store.upsert(
                 payload, guard=guard, session=session, create_only=True,
                 **({"before_create": before_create} if before_create is not None else {}),

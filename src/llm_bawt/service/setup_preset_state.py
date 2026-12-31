@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from fastapi import HTTPException
 from sqlalchemy import text
 
+from ..bot_create_transaction import BotCreateTransaction
 from ..seeding import FIRST_BOT_AGENT_BACKEND, bot_presets as presets
 from .backend_harness import harness_for_agent_backend
 from .dependencies import get_bot_profile_store, get_runtime_settings_store
 from ..providers.registry import access_path_connections, route_eligibility
 from .setup_connection import chosen_endpoint_id
 from .setup_coordinator import read_coordinators
+from ..utils.bot_partition import BotSlugRefused
 
 
 def _settings(config):
@@ -60,6 +63,21 @@ def _known_tags(store) -> set[str] | None:
         return None
 
 
+def _name_refusals(store, slugs: list[str]) -> dict[str, str]:
+    """The IDs a create would refuse, each with why (TASK-5054): a deleted bot's data still holds its ID."""
+    refused = {}
+    if slugs:
+        with store.engine.connect() as conn:
+            for slug in slugs:
+                try:
+                    BotCreateTransaction.refuse_unusable_name(conn, slug)
+                except BotSlugRefused as exc:
+                    refused[slug] = str(exc)
+                except HTTPException as exc:
+                    refused[slug] = str(exc.detail)
+    return refused
+
+
 def load_state(config, selection: list[str] | None = None,
                endpoints: dict[str, int] | None = None, *, allow_retired: bool = False,
                identities: dict | None = None) -> dict:
@@ -91,7 +109,10 @@ def load_state(config, selection: list[str] | None = None,
     if required:
         selection = presets.with_coordinator(selection, known, coordinators, existing)
     rows = presets.plan(selection, known, usable_endpoints(config), existing, tags, endpoints)
+    refused = _name_refusals(profiles, [row["slug"] for row in rows if row["action"] == "create"])
     for row in rows:
+        if row["slug"] in refused:
+            row.update(action="blocked", code="name_taken", reason=refused[row["slug"]])
         if required and row["ref"] in coordinators and row["action"] == "skip":
             # That bot isn't a coordinator, or none would be required.
             row.update(action="blocked", code="name_taken", reason=(

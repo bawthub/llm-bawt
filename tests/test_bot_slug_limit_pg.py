@@ -71,12 +71,27 @@ def test_a_new_bot_cannot_take_over_any_row_a_purge_would_delete(store):
     with store.engine.begin() as conn:
         conn.execute(text("INSERT INTO agent_content_turns (id, bot_id, user_id, turn_id, trigger_message_id,"
                           " untrusted_seen) VALUES (:id, :slug, 'u', 't', 'm', false)"), {"id": slug, "slug": slug})
-    with pytest.raises(HTTPException, match="retained data") as refused:
+    with pytest.raises(HTTPException, match="its data is still here") as refused:
         by_create(store, slug)
     assert refused.value.status_code == 409 and not saved(store, slug)
     with store.engine.begin() as conn:
         conn.execute(text("DELETE FROM agent_content_turns WHERE id=:id"), {"id": slug})
     assert by_create(store, slug).slug == slug
+
+
+def test_a_deleted_bots_id_is_refused_by_the_preset_plan_as_by_the_create(store):
+    """TASK-5054: the plan said "create" for a deleted preset bot, then the create refused it."""
+    from llm_bawt.service.setup_preset_state import _name_refusals
+
+    slug, free = unique(20), unique(20)
+    store.upsert({"slug": slug})
+    assert store.delete(slug, drop_privacy_tags=False)
+    refused = _name_refusals(store, [slug, free])
+    assert list(refused) == [slug] and "its data is still here" in refused[slug]
+    with pytest.raises(HTTPException) as raised:
+        by_create(store, slug)
+    assert raised.value.detail == refused[slug]
+    assert by_create(store, free).slug == free
 
 
 def test_a_bad_bot_saved_earlier_can_be_edited_and_does_not_stop_the_others(store):

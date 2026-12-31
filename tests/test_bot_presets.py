@@ -201,7 +201,7 @@ _USABLE = [bp.EndpointChoice(7, "m@anthropic", "anthropic")]
 
 @contextmanager
 def _fakes(settings=None, profiles=None, usable=None, ready=True, refuse=(), required=False, coordinators=(),
-           voice=False):
+           voice=False, retained=()):
     settings = settings if settings is not None else _Settings()
     profiles = profiles if profiles is not None else _Profiles()
     created = []
@@ -235,6 +235,8 @@ def _fakes(settings=None, profiles=None, usable=None, ready=True, refuse=(), req
         patch.object(setup_preset_state, "usable_endpoints", return_value=list(_USABLE if usable is None else usable)),
         patch.object(setup_preset_state, "_known_tags", return_value={"coder", "reviewer"}),
         patch.object(setup_preset_state, "read_coordinators", side_effect=team),
+        patch.object(setup_preset_state, "_name_refusals",
+                     side_effect=lambda _store, slugs: {s: "Its data is still here." for s in slugs if s in retained}),
         patch.object(routes, "check_agent_runtime", AsyncMock(return_value=runtime)),
         patch.object(routes, "voice_on", return_value=voice),
         patch.object(routes, "_persist_bot_profile", side_effect=persist),
@@ -686,6 +688,20 @@ def test_another_bot_on_the_coordinators_id_asks_for_a_new_name(lineup_catalog):
         renamed = client.post("/v1/setup/bot-presets", json={
             "selection": _TEAM, "identities": {"stock/zed": {"name": "Max"}}}).json()
     assert renamed["open_bot"] == "max"
+
+
+def test_a_deleted_bots_id_is_blocked_in_the_plan_and_a_new_name_creates_it(crew_catalog):
+    """TASK-5054"""
+    with _fakes(retained={"critic"}) as f:
+        client = _client()
+        [planned] = client.put("/v1/setup/bot-presets", json={"selection": ["stock/critic"]}).json()["plan"]
+        assert (planned["action"], planned["code"]) == ("blocked", "name_taken")
+        assert planned["reason"] == "Its data is still here."
+        [refused] = client.post("/v1/setup/bot-presets").json()["results"]
+        assert refused["action"] == "blocked" and f.created == []
+        client.post("/v1/setup/bot-presets", json={
+            "selection": ["stock/critic"], "identities": {"stock/critic": {"name": "Max"}}})
+    assert [p["slug"] for p in f.created] == ["max"]
 
 
 def test_shipped_catalog_always_offers_a_coordinator():
