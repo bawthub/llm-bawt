@@ -316,7 +316,7 @@ async def lifespan(app):
     service.dispatcher.start()
     start_loop("commit-wake-listener", run_commit_wake_listener(service, model_engine))
     # TASK-2109: one loop turns commit wakes into browser `state_changed` events.
-    from .state_events import MAINTENANCE_JOBS, mark as mark_state, run_state_watcher
+    from .state_events import BUG_REPORTS, MAINTENANCE_JOBS, mark as mark_state, run_state_watcher
     start_loop("state-watcher", run_state_watcher(service, model_engine))
     # TASK-1183: opted-in operations' start/finish entries into the BawtHub bell.
     from .dependencies import get_ops_store
@@ -334,7 +334,8 @@ async def lifespan(app):
     start_loop("remote-mail-poller", run_remote_mail_poller(config))
     # TASK-4919: bug reports people sent, on the install an admin set up to review them.
     from .jobs.bug_reports import run_bug_report_collector
-    start_loop("bug-report-collector", run_bug_report_collector(model_engine))
+    start_loop("bug-report-collector", run_bug_report_collector(
+        model_engine, lambda: mark_state(service, BUG_REPORTS)))
     # And what became of the reports sent from here.
     from .jobs.bug_report_drafts import run_bug_report_checks
     start_loop("bug-report-checks", run_bug_report_checks(model_engine))

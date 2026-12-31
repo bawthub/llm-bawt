@@ -67,7 +67,10 @@ async def send(receipt: Receipt, request: Request) -> dict:
     def work() -> dict:
         with engine.connect() as conn:
             cleaner = clean.cleaner(conn, installation_origin())
-        return {"state": drafts.send(engine, cleaner, receipt, user, body)}
+        try:
+            return {"state": drafts.send(engine, cleaner, receipt, user, body)}
+        finally:
+            drafts.announce(engine, receipt)
 
     return await _run(work)
 
@@ -79,6 +82,7 @@ async def decline(receipt: Receipt, request: Request) -> dict:
     def work() -> dict:
         with engine.begin() as conn:
             drafts.decline(conn, receipt, user)
+        drafts.announce(engine, receipt)
         return {"state": "declined"}
 
     return await _run(work)

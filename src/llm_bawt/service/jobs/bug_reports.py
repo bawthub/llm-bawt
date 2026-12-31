@@ -69,7 +69,8 @@ def _answer(raw: str, count: int) -> int | str | None:
     return int(said) if re.fullmatch(r"[0-9]{1,3}", said) and 1 <= int(said) <= count else None
 
 
-def sort_new(engine, ask: Ask = _ask) -> None:
+def sort_new(engine, ask: Ask = _ask) -> bool:
+    """Whether any report was waiting to be sorted."""
     with engine.connect() as conn:
         waiting = store.unsorted(conn, MAX_SORTED)
     unusable: list[str] = []
@@ -96,6 +97,7 @@ def sort_new(engine, ask: Ask = _ask) -> None:
     if answered:  # the model works, so what still fails is the report's own doing
         with engine.begin() as conn:
             store.give_up(conn, unusable)
+    return bool(waiting)
 
 
 def tell(engine, where: Connection) -> None:
@@ -110,7 +112,8 @@ def tell(engine, where: Connection) -> None:
             store.told(conn, rows)
 
 
-def run_once(engine, ask: Ask = _ask) -> None:
+def run_once(engine, ask: Ask = _ask, moved: Callable[[], None] = lambda: None) -> None:
+    """One pass. ``moved`` tells open windows that the reports to review changed."""
     with engine.begin() as conn:
         store.tidy(conn)
     where = connection(engine)
@@ -120,16 +123,18 @@ def run_once(engine, ask: Ask = _ask) -> None:
         count = collect(engine, where)
         if count:
             log.info("bug reports: collected %d", count)
+            moved()
         tell(engine, where)
     except ServiceError as error:
         log.warning("bug reports: the service didn't answer as expected (%s)", error.code)
-    sort_new(engine, ask)
+    if sort_new(engine, ask):
+        moved()
 
 
-async def run_bug_report_collector(engine) -> None:
+async def run_bug_report_collector(engine, moved: Callable[[], None]) -> None:
     while True:
         try:
-            await asyncio.to_thread(run_once, engine)
+            await asyncio.to_thread(run_once, engine, moved=moved)
         except Exception as error:  # noqa: BLE001 - the next pass tries again
             log.warning("bug reports: pass failed (%s)", type(error).__name__)
         await asyncio.sleep(EVERY_SECONDS)

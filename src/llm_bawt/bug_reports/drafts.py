@@ -84,6 +84,17 @@ def read(conn, receipt: str, user_id: str) -> dict[str, Any]:
     return dict(row)
 
 
+def announce(engine, receipt: str, *, new: bool = False) -> None:
+    """Show this person's open windows where the report is now. ``new`` opens its popup."""
+    from ..redis_clients import publish_ui_event
+
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT user_id, bot_id, title, state FROM bug_report_drafts WHERE receipt = :r"),
+                           {"r": receipt}).mappings().first()
+    if row:
+        publish_ui_event(None, row["user_id"], {"_type": "bug_report_changed", "receipt": receipt, **row, "new": new})
+
+
 def decline(conn, receipt: str, user_id: str) -> None:
     if not conn.execute(text("""
             UPDATE bug_report_drafts SET state = 'declined' WHERE receipt = :r AND user_id = :user
@@ -178,7 +189,9 @@ def check(engine, receipt: str, attempt: int) -> None:
     settle this one, which may still arrive: it can be sent again, and is asked about again (``due``).
     """
     status, answer = service.public(engine, "GET", f"/v1/reports/{receipt}")
+    now = text("SELECT state FROM bug_report_drafts WHERE receipt = :r FOR UPDATE")
     with engine.begin() as conn:
+        before = conn.execute(now, {"r": receipt}).scalar()
         if status == 200 and answer.get("state") in ("received", "reproduced", "planned", "fixed", "closed"):
             fixed_in = answer.get("fixed_in")
             conn.execute(text("""
@@ -191,6 +204,9 @@ def check(engine, receipt: str, attempt: int) -> None:
             conn.execute(text("""
                 UPDATE bug_report_drafts SET checked_at = now(), state = CASE state WHEN 'unsure' THEN 'draft' ELSE state END
                 WHERE receipt = :r AND attempt = :n"""), {"r": receipt, "n": attempt})
+        moved = conn.execute(now, {"r": receipt}).scalar() != before
+    if moved:
+        announce(engine, receipt)
 
 
 def settled(engine, receipt: str, user_id: str) -> dict[str, Any]:

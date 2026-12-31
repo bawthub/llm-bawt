@@ -45,7 +45,8 @@ def _draft(user_id: str, bot_id: str, texts: dict[str, str], user_asked: bool) -
     from ..utils.config import Config
     from ..utils.db import get_shared_engine
 
-    with get_shared_engine(Config()).begin() as conn:
+    engine = get_shared_engine(Config())
+    with engine.begin() as conn:
         cleaner = clean.cleaner(conn, installation_origin())
         cleaned = {name: cleaner.field(name, value) for name, value in texts.items()}
         before = None if user_asked else drafts.earlier(conn, user_id, cleaned)
@@ -57,6 +58,7 @@ def _draft(user_id: str, bot_id: str, texts: dict[str, str], user_asked: bool) -
             receipt = drafts.draft(conn, cleaner, user_id=user_id, bot_id=bot_id, texts=cleaned)
         except drafts.DraftError:
             return {"error": "A report needs a title and what happened."}
+    drafts.announce(engine, receipt, new=True)
     return {"status": "drafted", "receipt": receipt, "message":
             "The user now has it in a popup to edit, send or refuse. It is not sent. Say so in a sentence and carry on; don't ask again."}
 

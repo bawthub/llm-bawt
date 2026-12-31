@@ -228,7 +228,15 @@ def test_junk_and_old_reports_are_deleted_on_time(engine, reports):
 
 
 @pytest.fixture
-def client(engine, reports, monkeypatch, private_app_pg):  # noqa: F811
+def marked(monkeypatch):
+    """The state topics open windows are told moved."""
+    topics = []
+    monkeypatch.setattr("llm_bawt.service.state_events.mark", lambda service, *moved: topics.extend(moved))
+    return topics
+
+
+@pytest.fixture
+def client(engine, reports, marked, monkeypatch, private_app_pg):  # noqa: F811
     monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=private_app_pg))
     app = FastAPI()
     app.include_router(route.router)
@@ -240,7 +248,15 @@ def client(engine, reports, monkeypatch, private_app_pg):  # noqa: F811
 URL = "/v1/admin/bug-reports"
 
 
-def test_reviewing(client, engine, reports, monkeypatch):
+def test_open_windows_hear_when_reports_arrive_or_are_sorted(engine, reports):
+    heard = []
+    reports.held = [waiting(1)]
+    for _ in range(2):
+        collector.run_once(engine, answers("new"), lambda: heard.append(1))
+    assert len(heard) == 2  # it arrived, then it was sorted; the second pass moved nothing
+
+
+def test_reviewing(client, engine, reports, marked, monkeypatch):
     assert client.get(URL).json() == {"connected": False, "url": service.DEFAULT_URL, "bugs": [], "intake": None, "problem": None}
     assert client.put(f"{URL}/open", json={"open": True}).status_code == 409
     monkeypatch.setattr(service, "connection", lambda engine: WHERE)
@@ -252,7 +268,7 @@ def test_reviewing(client, engine, reports, monkeypatch):
     bug = f"{URL}/bugs/{shown['bugs'][0]['id']}"
     assert client.get(bug).json()["reports"][0]["body"] == waiting(1)["text"]
     assert client.patch(bug, json={"state": "planned", "task_ref": "TASK-12"}).status_code == 200
-    assert client.get(URL).json()["bugs"][0]["task_ref"] == "TASK-12"
+    assert client.get(URL).json()["bugs"][0]["task_ref"] == "TASK-12" and marked == ["bug_reports"]
     for bad in ({}, {"state": None}, {"state": "gone"}, {"title": "x"}, {"task_ref": "do this"}):
         assert client.patch(bug, json=bad).status_code == 422, bad
     assert client.patch(f"{URL}/bugs/b_{'0' * 12}", json={"junk": True}).status_code == 404

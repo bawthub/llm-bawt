@@ -72,13 +72,15 @@ VOICE_CLONING = "voice_cloning"
 #: TASK-2532: BawtHub's release check found a new result (and possibly stored
 #: a bell entry). Marked over HTTP by the BawtHub server, the only writer.
 RELEASE_UPDATES = "release_updates"
+#: TASK-4919: bug reports arrived, were sorted or reviewed. Topic only: they are an admin's to read.
+BUG_REPORTS = "bug_reports"
 
 #: Every topic a browser may receive. Closed: the client ignores anything else.
 TOPICS = frozenset({OPS_JOBS, GPU, QUEUE_HOLD, APPROVAL_POLICIES, MEDIA, SCHEDULES,
                     MAINTENANCE_JOBS, DELIVERIES, NOTIFICATIONS, FREEZE, OPS_CATALOG,
                     OPS_CATALOG_PROPOSALS, PLAYGROUND,
                     UTILITY_USAGE, NEXTCLOUD_TALK, GUIDANCE, PROFILE_SUMMARY,
-                    VOICE_CLONING, RELEASE_UPDATES})
+                    VOICE_CLONING, RELEASE_UPDATES, BUG_REPORTS})
 
 #: Bursts of commits inside this window produce one fingerprint pass.
 MIN_INTERVAL_SECONDS = 1.0

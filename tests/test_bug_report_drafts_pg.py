@@ -84,6 +84,20 @@ def out(monkeypatch):
 
 
 @pytest.fixture
+def heard(monkeypatch):
+    """What sam's open windows are told: (state, new)."""
+    events = []
+
+    def publish(bot_id, user_id, event):
+        assert (bot_id, event["_type"], event["user_id"]) == (None, "bug_report_changed", user_id)
+        if user_id == "sam":
+            events.append((event["state"], event["new"]))
+
+    monkeypatch.setattr("llm_bawt.redis_clients.publish_ui_event", publish)
+    return events
+
+
+@pytest.fixture
 def client(engine):
     app = FastAPI()
     app.include_router(route.router)
@@ -110,7 +124,7 @@ def shown(row: dict, **edits) -> str:
 
 
 @pytest.fixture
-def draft(engine, out, client, monkeypatch):
+def draft(engine, out, client, heard, monkeypatch):
     as_bot(monkeypatch)
     made = report(**BUG)
     assert made["status"] == "drafted" and out.calls == []
@@ -130,6 +144,18 @@ def test_what_is_sent_is_exactly_what_was_shown(client, draft, out):
     assert client.post(url(draft, "/send"), json={"body": body}).json()["detail"]["code"] == "already_sent"
     assert client.post(url(draft, "/decline")).json()["detail"]["code"] == "already_sent"
     assert len(out.calls) == 1
+
+
+def test_open_windows_follow_a_report(client, engine, draft, out, heard):
+    assert heard == [("draft", True)]
+    client.post(url(draft, "/decline"))
+    out.answer = service.ServiceError("unreachable")
+    client.post(url(draft, "/send"), json={"body": shown(draft)})
+    assert heard[1:] == [("declined", False), ("unsure", False)]
+    out.answer = (200, {"ok": True, "state": "received"})
+    job.run_once(engine)
+    job.run_once(engine)
+    assert heard[3:] == [("sent", False)]
 
 
 def test_something_private_typed_into_the_popup_never_leaves(client, draft, out):

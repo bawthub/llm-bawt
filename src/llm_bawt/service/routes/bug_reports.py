@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ...bug_reports import service, store
 from ...utils.db import get_shared_engine
+from .. import state_events
 from ..dependencies import get_service
 from ..jobs.bug_reports import run_once
 from .service_auth import NO_STORE, read_body, require_service_token
@@ -56,11 +57,18 @@ def _engine():
     return get_shared_engine(get_service().config)
 
 
+def _moved() -> None:
+    state_events.mark(get_service(), state_events.BUG_REPORTS)
+
+
 async def _service(work):
+    """A change made at the service, shown in every open window."""
     try:
-        return await run_in_threadpool(work)
+        done = await run_in_threadpool(work)
     except service.ServiceError as error:
         raise HTTPException(_STATUS[error.code], error.code, headers=NO_STORE) from None
+    _moved()
+    return done
 
 
 @router.get("")
@@ -110,6 +118,7 @@ async def change(bug_id: Bug, request: Request) -> dict:
 
     if not await run_in_threadpool(write):
         raise HTTPException(404, "not_found", headers=NO_STORE)
+    _moved()
     return {"ok": True}
 
 
@@ -117,7 +126,7 @@ async def change(bug_id: Bug, request: Request) -> dict:
 async def connect(request: Request, after: BackgroundTasks) -> dict:
     body, engine = await read_body(request, ConnectionWrite), _engine()
     await _service(lambda: service.connect(engine, body.url, body.token))
-    after.add_task(run_once, engine)
+    after.add_task(run_once, engine, moved=_moved)
     return {"ok": True}
 
 
