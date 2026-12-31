@@ -636,7 +636,8 @@ async def update_task(
     Common patterns:
     - Start work: status="IN_PROGRESS", model_id="claude-opus-4-6"
     - Finished work: status="REVIEW", with review (Tier 0: self-check),
-      attributable pushed commit and test/live check in response. BawtHub
+      attributable commit (pushed only if the work calls for it) and
+      test/live check in response. BawtHub
       tells the card's coordinator, who verifies them and closes
       status="COMPLETED"; don't message the coordinator too.
     - Only the user can take the next step: status="NEEDS_USER",
