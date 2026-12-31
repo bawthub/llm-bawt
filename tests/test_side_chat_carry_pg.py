@@ -78,6 +78,17 @@ class Chat:
         self.finish(turn_id, status, reply)
         return sent[-1].content
 
+    def into(self, turn_id, *, session=None, message=None):
+        """``(message id, what a message sent into the running turn also carries)``."""
+        message = message or str(uuid.uuid4())
+        return message, side_chat_carry.carry_into_running_turn(
+            self.service, bot_id=self.rig.bot, user_id=self.rig.user, turn_id=turn_id,
+            session_id=session or self.rig.session_id, message_id=message)
+
+    def settle(self, message, *, started):
+        side_chat_carry.settle_running_message(
+            self.engine, bot_id=self.rig.bot, user_id=self.rig.user, message_id=message, started=started)
+
     def fresh_start(self, *seeded, clean=False):
         side_chat_carry.started_fresh(self.service, self.llm, self.rig.bot, {},
                                       None if clean else [{"source_id": i} for i in seeded])
@@ -117,6 +128,64 @@ def test_only_a_turn_that_never_took_its_input_repeats_the_block(chat):
     assert "side words" in chat.main(status="error", reply="")
     assert "side words" in chat.main(status="aborted", reply="I was saying")
     assert "side words" not in chat.main()
+
+
+def test_a_message_into_the_running_turn_carries_it_once(chat):
+    running = chat.turn()
+    assert chat.into(running)[1] is None  # still open
+    chat.say("user", "side words")
+    chat.end()
+    message, carried = chat.into(running)
+    assert carried.startswith("[System notice: a side chat") and "User: side words" in carried
+    assert chat.into(running)[1] is None  # the one still waiting has it
+    chat.settle(message, started=True)
+    assert chat.into(running)[1] is None
+    chat.settle(message, started=True)  # ``completed`` follows ``started``
+    chat.finish(running)
+    assert chat.main() == "and now?" == chat.main()
+
+
+@pytest.mark.parametrize("fate", ["never heard of again", "cancelled"])
+def test_a_message_the_running_turn_never_took_leaves_it_to_the_next(chat, fate):
+    running = chat.turn()
+    chat.say("user", "side words")
+    chat.end()
+    message, carried = chat.into(running)
+    assert "side words" in carried
+    if fate == "cancelled":
+        chat.settle(message, started=False)
+        message, carried = chat.into(running)  # the next message into the same turn
+        assert "side words" in carried
+    chat.finish(running, reply="the turn did other things")
+    assert "side words" in chat.main()
+    chat.settle(message, started=True)  # too late to matter
+    assert chat.main() == "and now?"
+
+
+def test_what_the_running_turn_itself_carried_is_not_sent_into_it(chat):
+    chat.say("user", "first side")
+    chat.end()
+    running = chat.turn()
+    ctx = SimpleNamespace(
+        svc=chat.service, bot_id=chat.rig.bot, user_id=chat.rig.user, turn_log_id=running, user_prompt="hi",
+        request=SimpleNamespace(inter_bot_delivery_id=None), thread_binding={"thread_session_id": chat.rig.session_id})
+    assert "first side" in side_chat_carry.apply_ended_sides(ctx, chat.llm, [Message(role="user", content="hi")])[-1].content
+    assert chat.into(running)[1] is None
+    chat.side = side_chat.open_side(chat.engine, chat.rig.bot, chat.rig.user)[0]["session_id"]
+    chat.say("user", "second side")
+    chat.end()
+    message, carried = chat.into(running)
+    assert "second side" in carried and "first side" not in carried
+    chat.settle(message, started=True)
+    chat.finish(running)
+    assert chat.main() == "and now?"
+
+
+def test_a_message_into_another_conversation_carries_nothing(chat):
+    chat.say("user", "side words")
+    chat.end()
+    assert chat.into(chat.turn(), session=str(uuid.uuid4()))[1] is None
+    assert "side words" in chat.main()
 
 
 def test_only_the_active_main_conversation_gets_it(chat):

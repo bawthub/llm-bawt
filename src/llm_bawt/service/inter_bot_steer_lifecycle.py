@@ -18,9 +18,13 @@ row-locked :class:`SteerLifecycleFence`:
 
 Anything else (``queued``, a rejection without proof, which only follows a
 start, or a user/system steer) changes nothing.
+
+Whoever sent it, a message can also carry what an ended side chat said
+(TASK-4904); :func:`settle_side_chats` records whether main got it.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Mapping
 
@@ -105,4 +109,18 @@ def apply_bot_steer_lifecycle(
     return IGNORED
 
 
-__all__ = ["STARTED", "UNCERTAIN", "apply_bot_steer_lifecycle"]
+async def settle_side_chats(engine: Any, bot_id: str, user_id: str, message_id: str, *, started: bool) -> None:
+    """Record whether the message that carried an ended side chat ran. Never raises."""
+    from .session_lifecycle.side_chat_carry import settle_running_message
+
+    if engine is None:
+        return
+    try:
+        await asyncio.to_thread(settle_running_message, engine, bot_id=bot_id, user_id=user_id,
+                                message_id=message_id, started=started)
+    except Exception:
+        # Still owed, so the next turn repeats it rather than losing it.
+        logger.warning("side chat carried by message %s not settled", message_id, exc_info=True)
+
+
+__all__ = ["STARTED", "UNCERTAIN", "apply_bot_steer_lifecycle", "settle_side_chats"]

@@ -29,7 +29,7 @@ from agent_bridge.abort_contract import ABORT_RPC_TIMEOUT_S
 from agent_bridge.computer_lock import OPEN
 from agent_bridge.events import AgentEventKind
 from agent_bridge.logfmt import bind_log_context, carry_log_context
-from agent_bridge.steer_contract import LIFECYCLE_UNCERTAIN
+from agent_bridge.steer_contract import LIFECYCLE_REJECTED, LIFECYCLE_STARTED, LIFECYCLE_UNCERTAIN
 
 from .base import AgentBackend
 from .bridge_command import _number, bridge_command
@@ -589,6 +589,13 @@ class AgentBridgeBackend(AgentBackend):
         meta = event_meta(event)
         message_id, state, proof = meta.get("message_id"), meta.get("state"), meta.get("proof")
         bot_id, user_id = run.config.get("bot_id"), run.config.get("user_id")
+        if message_id and bot_id and user_id and state in LIFECYCLE_STARTED | LIFECYCLE_REJECTED:
+            # TASK-4904: before the run can end, so the next turn knows what main has.
+            from ..service.inter_bot_steer_lifecycle import settle_side_chats
+            from ..utils.db import get_shared_engine
+
+            await settle_side_chats(get_shared_engine(self._config), str(bot_id), str(user_id),
+                                    str(message_id), started=state in LIFECYCLE_STARTED)
         if meta.get("origin") == "bot":
             # TASK-1300: settle the steered delivery row.
             await _settle_bot_steer(meta, run.execution)

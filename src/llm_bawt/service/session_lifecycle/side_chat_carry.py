@@ -9,6 +9,12 @@ chat so far in its seed; it is then owed only what the seed didn't have.
 What main has is kept on the side session's metadata, as the ``created_at`` of
 the newest message it was given. A turn that failed before the bot took its
 input gave it nothing, so the next one carries the same messages again.
+
+A message sent into the running turn carries them too (:func:`carry_into_running_turn`).
+The bridge may accept it and still never run it, because the user cancelled it,
+stopped the turn, or the turn ended first. So it counts only once its own
+``started`` arrives (:func:`settle_running_message`), which is before its turn
+ends; until then the next turn is still owed.
 """
 from __future__ import annotations
 
@@ -33,7 +39,8 @@ from ..side_chat import (
 log = logging.getLogger(__name__)
 
 #: ``sessions.session_metadata`` keys: what main has, and a hand-over whose
-#: turn has not been seen to take it yet (``{"turn", "through"}``).
+#: turn has not been seen to take it yet (``{"turn", "through"}``, and ``message``
+#: when it rode a message sent into that turn).
 SIDE_TOLD = "side_told"
 SIDE_TELLING = "side_telling"
 
@@ -58,8 +65,13 @@ def _took_input(conn, turn_id: str) -> bool:
     return row is None or row["acted"] or row["status"] not in TURN_UNSUCCESSFUL
 
 
-def owed_sides(engine, *, bot_id: str, user_id: str, session_id: str, turn_id: str) -> list[OwedSide]:
-    """Ended side chats the active main conversation ``session_id`` still lacks, oldest first."""
+def owed_sides(engine, *, bot_id: str, user_id: str, session_id: str, turn_id: str,
+               message_id: str | None = None) -> list[OwedSide]:
+    """Ended side chats the active main conversation ``session_id`` still lacks, oldest first.
+
+    ``message_id`` asks for a message going into the running ``turn_id``: what the
+    turn itself carried is known, and what another waiting message carries is taken.
+    """
     with engine.connect() as conn:
         sides = [row for row in _sides(conn, bot_id, user_id) if row["meta"].get(SIDE_OWED)]
         if not sides:
@@ -71,7 +83,10 @@ def owed_sides(engine, *, bot_id: str, user_id: str, session_id: str, turn_id: s
         owed = []
         for side in reversed(sides):
             told, telling = side["meta"].get(SIDE_TOLD), side["meta"].get(SIDE_TELLING) or {}
-            if telling and telling["turn"] != turn_id and _took_input(conn, telling["turn"]):
+            if telling.get("message"):
+                if message_id and telling["turn"] == turn_id and telling["message"] != message_id:
+                    continue
+            elif telling and (message_id or telling["turn"] != turn_id) and _took_input(conn, telling["turn"]):
                 told = telling["through"]
             rows = conn.execute(text("""
                 SELECT id, role, content, timestamp, created_at, attachments,
@@ -88,13 +103,14 @@ def owed_sides(engine, *, bot_id: str, user_id: str, session_id: str, turn_id: s
         return owed
 
 
-def mark_told(engine, owed: Iterable[OwedSide], turn_id: str) -> None:
-    """Record that ``turn_id`` carries these; a side chat with nothing left is settled."""
+def mark_told(engine, owed: Iterable[OwedSide], turn_id: str, *, message_id: str | None = None) -> None:
+    """Record that ``turn_id`` (or ``message_id`` in it) carries these; one with nothing left is settled."""
+    message = {"message": message_id} if message_id else {}
     with engine.begin() as conn:
         for side in owed:
             _merge(conn, side.session_id, {
                 SIDE_TOLD: side.told,
-                SIDE_TELLING: {"turn": turn_id, "through": side.through} if side.through else None,
+                SIDE_TELLING: {"turn": turn_id, "through": side.through, **message} if side.through else None,
                 SIDE_OWED: bool(side.through),
             })
 
@@ -162,6 +178,23 @@ def render_side(service: Any, engine, bot_id: str, side: OwedSide, *, tokens: in
         "turns": side_turns(engine, bot_id, [side.session_id]).get(side.session_id, "none")})
 
 
+def _notice(service: Any, engine, resolver: Any, bot_id: str, owed: list[OwedSide]) -> str | None:
+    """What ``owed`` said, within the bot's fresh-start limits; None when nobody said anything."""
+    def setting(key: str) -> int:
+        return int(resolver.resolve_scalar(key).value or 0)
+
+    # 0 means "as much as fits" for a seed; a running conversation gets the default.
+    tokens = setting("history_tokens")
+    if tokens <= 0:
+        from ...setting_definitions import SETTING_DEFINITIONS
+
+        tokens = int(SETTING_DEFINITIONS["history_tokens"].default)
+    tokens //= max(1, sum(bool(side.rows) for side in owed))
+    blocks = [block for side in owed if (block := render_side(
+        service, engine, bot_id, side, tokens=tokens, cap=setting("seed_message_max_chars")))]
+    return prompt_text("chat.side_chat_ended", bot_id, {"side_chats": "\n\n".join(blocks)}) if blocks else None
+
+
 def apply_ended_sides(ctx: Any, llm_bawt: Any, messages: list) -> list:
     """``messages`` with what ended side chats said that main lacks. Never raises."""
     from ...working_memory.turn import append_to_last_user, is_maintenance_command
@@ -180,26 +213,57 @@ def apply_ended_sides(ctx: Any, llm_bawt: Any, messages: list) -> list:
         if not owed:
             return messages
 
-        def setting(key: str) -> int:
-            return int(llm_bawt.config_resolver.resolve_scalar(key).value or 0)
-
-        # 0 means "as much as fits" for a seed; a running conversation gets the default.
-        tokens = setting("history_tokens")
-        if tokens <= 0:
-            from ...setting_definitions import SETTING_DEFINITIONS
-
-            tokens = int(SETTING_DEFINITIONS["history_tokens"].default)
-        tokens //= max(1, sum(bool(side.rows) for side in owed))
-        blocks = [block for side in owed if (block := render_side(
-            ctx.svc, engine, ctx.bot_id, side, tokens=tokens, cap=setting("seed_message_max_chars")))]
-        if blocks:
-            messages = append_to_last_user(messages, prompt_text(
-                "chat.side_chat_ended", ctx.bot_id, {"side_chats": "\n\n".join(blocks)}))
+        notice = _notice(ctx.svc, engine, llm_bawt.config_resolver, ctx.bot_id, owed)
+        if notice:
+            messages = append_to_last_user(messages, notice)
         mark_told(engine, owed, ctx.turn_log_id)
         return messages
     except Exception:
         log.warning("ended side chat not carried into %s", ctx.turn_log_id, exc_info=True)
         return messages
+
+
+def _is_usage_fallback(engine, turn_id: str) -> bool:
+    """A usage-limit follow-up runs in its own transcript, not in main's."""
+    from ..quota_fallback import METADATA_KEY
+
+    with engine.connect() as conn:
+        return conn.execute(text(
+            f"SELECT 1 FROM inter_bot_deliveries WHERE turn_id=:id AND metadata_json ? '{METADATA_KEY}'"),
+            {"id": turn_id}).first() is not None
+
+
+def carry_into_running_turn(service: Any, *, bot_id: str, user_id: str, session_id: str,
+                            turn_id: str, message_id: str) -> str | None:
+    """What a message about to go into the running ``turn_id`` must tell main. Never raises."""
+    try:
+        engine = service._turn_log_store.engine
+        owed = [side for side in owed_sides(
+            engine, bot_id=bot_id, user_id=user_id, session_id=session_id,
+            turn_id=turn_id, message_id=message_id) if side.rows]
+        if not owed or _is_usage_fallback(engine, turn_id):
+            return None
+        from ...bots import BotManager
+        from ...config_resolver import ConfigResolver
+
+        resolver = ConfigResolver(service.config, bot=BotManager(service.config).get_bot(bot_id), bot_id=bot_id)
+        notice = _notice(service, engine, resolver, bot_id, owed)
+        if notice:
+            mark_told(engine, owed, turn_id, message_id=message_id)
+        return notice
+    except Exception:
+        log.warning("ended side chat not carried by message %s into %s", message_id, turn_id, exc_info=True)
+        return None
+
+
+def settle_running_message(engine, *, bot_id: str, user_id: str, message_id: str, started: bool) -> None:
+    """Main has what ``message_id`` carried once it started; one that never will gives it back."""
+    with engine.begin() as conn:
+        for side in _sides(conn, bot_id, user_id):
+            telling = side["meta"].get(SIDE_TELLING) or {}
+            if telling.get("message") == message_id:
+                _merge(conn, str(side["id"]), {
+                    SIDE_TELLING: None, **({SIDE_TOLD: telling["through"]} if started else {})})
 
 
 def started_fresh(service: Any, llm_bawt: Any, bot_id: str, binding: dict | None, seed: list[dict] | None) -> None:
