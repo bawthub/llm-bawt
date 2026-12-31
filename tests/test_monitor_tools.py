@@ -71,5 +71,8 @@ def test_with_no_phone_a_saved_monitor_says_where_its_alert_will_show(monkeypatc
     assert "under the bell and as a message in helper's chat" in save(definition={"slug": "svc.a"})["phone_note"]
     assert "phone_note" in save(definition={"config": {}}, monitor="svc.a")
     assert "phone_note" not in save(definition={"enabled": False}, monitor="svc.a")
+    # Listing says it too: with computer access off, saving is refused before it can.
+    assert "show under the bell, and offer once" in asyncio.run(tools.monitors_list())["phone_note"]
     reach["user-a"] = True
     assert save(definition={"slug": "svc.a"}) == {"check": CHECK}
+    assert list(asyncio.run(tools.monitors_list())) == ["monitors"]

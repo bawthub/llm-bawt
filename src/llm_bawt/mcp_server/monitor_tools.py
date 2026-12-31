@@ -46,7 +46,9 @@ async def monitors_list() -> dict:
     except httpx.HTTPStatusError as error:
         return http_error(error)
     verdicts = {c.get("slug"): c for c in (health or {}).get("checks", [])}
-    return {"monitors": [
+    # Said here too, and first: with computer access off, monitors_upsert is refused before it can say it.
+    note = await _no_phone_note({})
+    return {**({"phone_note": note} if note else {}), "monitors": [
         {**c, "status": verdicts.get(c.get("slug"), {}).get("status"),
          "reason": verdicts.get(c.get("slug"), {}).get("reason")}
         for c in checks
