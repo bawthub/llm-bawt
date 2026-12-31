@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -13,6 +15,7 @@ from sqlalchemy import update
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.media.object_store import BlobBackendUnavailable, FsBlobBackend
 from llm_bawt.mcp_server import playground_tools
+from llm_bawt.playground import bell as pg_bell
 from llm_bawt.playground import service as pg_service
 from llm_bawt.playground.mockup_css import own_css_warning
 from llm_bawt.playground.service import (
@@ -30,6 +33,22 @@ from tests.store_tables import create_store_tables
 
 USER = "user-1"
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 64
+
+
+@pytest.fixture(autouse=True)
+def bell(monkeypatch):
+    """BawtHub's side of removing bell entries: what it was asked, and the status it answers."""
+    seen = SimpleNamespace(removed=[], status=200)
+
+    def answer(request):
+        if seen.status == 200:
+            body = json.loads(request.content)
+            seen.removed.append((body["userId"], sorted(body["artifactIds"])))
+        return httpx.Response(seen.status, json={})
+
+    monkeypatch.setattr(pg_bell, "remove_http", lambda: httpx.Client(
+        base_url="http://bell.test", transport=httpx.MockTransport(answer)))
+    return seen
 
 
 @pytest.fixture
@@ -154,6 +173,36 @@ def test_sweep_purges_only_old_trash(pg):
     assert not _blob_path(pg, old).exists()
     assert _blob_path(pg, recent).exists() and _blob_path(pg, read).exists()
     assert pg.store.get(read["id"], USER)["expired_at"] is None
+
+
+def test_trashing_removes_the_bell_entry_once(client, pg, bell):
+    a, b, kept = (_send_png(pg)["id"] for _ in range(3))
+
+    def act(action):
+        return client.post(f"/v1/playground/{a}/state", json={"action": action})
+
+    assert act("read").status_code == 200 and bell.removed == []
+    assert act("trash").status_code == 200
+    assert bell.removed == [(USER, [a])]
+    act("restore")
+    client.post("/v1/playground/batch", json={"view": "inbox", "action": "trash", "ids": [a, b]})
+    assert bell.removed[1:] == [(USER, [b])], "a restored item has no entry to remove again"
+    assert pg.store.get(kept, USER)["trashed_at"] is None
+
+
+def test_sweep_removes_entries_a_failed_call_left(client, pg, bell):
+    mine, theirs = _send_png(pg)["id"], _send_png(pg, user="other")["id"]
+    pg.store.set_state(theirs, "other", "trash")
+    assert pg.store.mark_expired(theirs)[1]
+    bell.status = 503
+    assert client.post(f"/v1/playground/{mine}/state", json={"action": "trash"}).status_code == 200
+    pg.sweep(30)
+    assert bell.removed == []
+    bell.status = 200
+    pg.sweep(30)
+    assert sorted(bell.removed) == sorted([(USER, [mine]), ("other", [theirs])])
+    pg.sweep(30)
+    assert len(bell.removed) == 2, "an entry already removed is not asked about again"
 
 
 def test_failed_blob_delete_is_retried_by_the_sweep(pg, monkeypatch):
