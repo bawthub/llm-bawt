@@ -11,6 +11,7 @@ from sqlalchemy import text
 from llm_bawt import computer_access
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.memory.postgresql import ensure_bot_partitions
+from llm_bawt.profiles import EntityType, ProfileManager
 from llm_bawt.runtime_settings import BotProfileStore, RuntimeSettingsStore
 from llm_bawt.service import first_run
 from llm_bawt.topic_reports import store
@@ -68,11 +69,16 @@ def test_the_first_topic_starts_once(env):
     assert user_time_zone(env.config, USER) == "America/New_York"  # known before the first chat
 
 
-def test_a_companion_says_her_own_hello_and_gets_none_of_the_first_weeks_guidance(env):
+def test_a_companion_says_her_own_hello_and_gets_none_of_the_first_weeks_guidance(env, monkeypatch):
+    people = ProfileManager(env.config)
+    people.get_or_create_profile(EntityType.USER, USER)
+    people.update_profile(EntityType.USER, USER, display_name="Sam Sample")
+    monkeypatch.setattr(first_run, "get_profile_manager", lambda config: people)
     for _ in range(2):
         first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob(timezone="America/Chicago"), companion=True)
     (hello,) = asked(env)
     assert hello.startswith("[First hello]") and "someone to talk to" in hello and "show me around" not in hello
+    assert hello.endswith("\n\nUser's name: Sam Sample")
     assert first_run.week_prompt(env.config, bot_id=BOT, user_id=USER) is None
     assert first_run.view(env.config)["started"] is None
     assert user_time_zone(env.config, USER) == "America/Chicago"

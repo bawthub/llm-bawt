@@ -24,7 +24,7 @@ from ..models.message import Message
 from ..prompts.text import prompt_text
 from ..topic_reports import store as reports
 from ..user_time_zone import save_user_time_zone
-from .dependencies import get_runtime_settings_store
+from .dependencies import get_profile_manager, get_runtime_settings_store
 
 SETTING_KEY = "setup.first_run"
 FACTS_KEY = "tenant.install_facts"
@@ -271,8 +271,12 @@ def say_hello(service, bot_id: str, user_id: str, *, companion: bool = False) ->
     bot = BotManager(service.config).get_bot(bot_id)
     if bot is None:
         return
-    ask = (prompt_text(COMPANION_HELLO_KEY, bot_id, config=service.config) if companion
-           else hello(service.config, bot_id, user_id, report=False))
+    if companion:
+        # A chat bot's notices carry no profile, so the name goes with the request.
+        name = get_profile_manager(service.config).get_user_name_summary(user_id)
+        ask = "\n\n".join(filter(None, (prompt_text(COMPANION_HELLO_KEY, bot_id, config=service.config), name)))
+    else:
+        ask = hello(service.config, bot_id, user_id, report=False)
     send_system_notice(
         service.dispatcher.store, bot_id, f"[First hello]\n{ask}",
         key=f"first-hello:{user_id}", kind="FIRST_HELLO", user=user_id,
