@@ -10,10 +10,10 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import text
 
-from llm_bawt import workspace_files
+from llm_bawt.agent_backends import workspace_files
+from llm_bawt.agent_backends.workspace_files import gone, name_for
 from llm_bawt.bot_purge_execute import execute_bot_purge
 from llm_bawt.bot_purge_preview import preview_bot_purge
-from llm_bawt.workspace_files import gone, name_for
 from tests.test_bot_renames_pg import _move, _name, _rename, _tidy, fresh  # noqa: F401
 from tests.test_profile_route_gate_pg import _create, rig  # noqa: F401
 

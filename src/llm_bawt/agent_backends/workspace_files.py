@@ -16,7 +16,7 @@ from sqlalchemy import text
 
 from agent_bridge.bot_workspace.gone import ACTION, KEY, dump
 
-from .redis_clients import app_redis
+from ..redis_clients import app_redis
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +75,7 @@ def say_again() -> None:
 async def run_workspace_files(service) -> str:
     """Say it when the app starts and after each delete, until it was sent."""
     global _wake
-    from .utils.background_loops import this_loop
+    from ..utils.background_loops import this_loop
 
     engine = service.dispatcher.store.engine
     if engine is None or engine.dialect.name != "postgresql":

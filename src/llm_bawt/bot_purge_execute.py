@@ -332,7 +332,7 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profi
                               "first.", code="protected")
         blobs = tool_blob_keys(conn, slug)
         if "bot_workspaces" in prompt_purge.tables:
-            from .workspace_files import retire
+            from .agent_backends.workspace_files import retire
             retire(conn, slug)
         deleted = delete_scoped_rows(conn, slug, prompt_purge.tables)
         freed: list[str] = []

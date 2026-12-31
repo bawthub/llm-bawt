@@ -52,7 +52,7 @@ from ..service.turn_stream_context import (
     STREAM_IDLE_ITEM,
 )
 from ..utils.config import Config
-from ..workspace_files import name_for
+from .workspace_files import name_for
 
 logger = logging.getLogger(__name__)
 

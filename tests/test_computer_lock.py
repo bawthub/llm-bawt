@@ -32,11 +32,11 @@ from llm_bawt.tools.parser import ToolCall
 from tests.bridge_command_support import command_for
 
 @pytest.fixture(autouse=True)
-def _number(monkeypatch):
+def _name(monkeypatch):
     """What the bot's files go by; the table is PostgreSQL's (test_workspace_names_pg)."""
-    from llm_bawt.agent_backends import agent_bridge
+    from llm_bawt.agent_backends import agent_bridge, workspace_files
 
-    for module in (access, agent_bridge):
+    for module in (workspace_files, agent_bridge):
         monkeypatch.setattr(module, "name_for", lambda engine, bot: {"sample": "bot-7"}[bot])
 
 

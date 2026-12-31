@@ -19,8 +19,6 @@ from agent_bridge.bot_workspace.users import project_of, workspace_key
 from agent_bridge.computer_lock import LOCKED, turn_place
 from agent_bridge.user_scope import session_bot
 
-from .workspace_files import name_for
-
 logger = logging.getLogger(__name__)
 
 NOTICE_KEY = "agents.computer_locked_notice"
@@ -158,6 +156,7 @@ def with_access_notice(prompt: str, state: str | None, *, engine, backend: str, 
     The locked notices stay in the chat's history, so without the second a bot
     keeps believing them after a person turns access on (TASK-4632).
     """
+    from .agent_backends.workspace_files import name_for
     from .prompts.text import prompt_text
     from .turn_cutoff_notice import is_session_command
 

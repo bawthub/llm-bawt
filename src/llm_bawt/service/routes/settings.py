@@ -1347,7 +1347,7 @@ def _guarded_purge_or_raise(config, slug: str, manifest_digest: str | None, *, d
     ``throwaway`` (TASK-3321) purges with no preview digest; the executor
     refuses a bot older than the throwaway window (409 not_throwaway).
     """
-    from ... import workspace_files
+    from ...agent_backends import workspace_files
     from ...bot_purge_execute import PurgeRefused, execute_bot_purge
     from ...utils.db import get_shared_engine
 

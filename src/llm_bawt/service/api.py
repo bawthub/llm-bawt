@@ -384,7 +384,7 @@ async def lifespan(app):
     start_loop("bot-renames", run_bot_renames(service, LiveBots(
         profile_routes._apply_bot_change, profile_routes._publish_bot_profile_changed)))
     # TASK-5002: a deleted bot's files in the bots' workspace.
-    from ..workspace_files import run_workspace_files
+    from ..agent_backends.workspace_files import run_workspace_files
     start_loop("workspace-files", run_workspace_files(service))
     # TASK-1233 B1 (b)/(c): run.status exit evidence for held quiesce members;
     # needs the shared Redis transport started above.
