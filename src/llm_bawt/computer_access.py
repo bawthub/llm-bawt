@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 NOTICE_KEY = "agents.computer_locked_notice"
 UNLOCKED_NOTICE_KEY = "agents.computer_unlocked_notice"
+#: ``changed_by`` of the row a new install starts with, before anyone has chosen.
+SETUP = "setup"
 #: The state couldn't be read: the turn is locked, but nothing is said about it.
 UNKNOWN = "unknown"
 #: Backends whose turns the lock covers. ``local`` runs a model with no tools.
@@ -32,7 +34,7 @@ class BackendNotLockable(RuntimeError):
 
 
 def read(conn) -> dict[str, Any]:
-    """``{allowed, changed_at, changed_by}``."""
+    """``{allowed, changed_at, changed_by, decided}``; ``decided`` once a person has chosen."""
     return _state(conn.execute(text("SELECT allowed, changed_at, changed_by FROM computer_access")))
 
 
@@ -44,36 +46,45 @@ def hold(conn) -> dict[str, Any]:
 def _state(result) -> dict[str, Any]:
     row = result.mappings().first()
     if row is None:
-        return {"allowed": True, "changed_at": None, "changed_by": None}
+        return {"allowed": True, "changed_at": None, "changed_by": None, "decided": False}
     return {"allowed": bool(row["allowed"]), "changed_at": row["changed_at"].isoformat(),
-            "changed_by": row["changed_by"]}
+            "changed_by": row["changed_by"], "decided": row["changed_by"] != SETUP}
 
 
 def lock_new_install(conn) -> None:
     """Start a new install locked, in the transaction that creates its first bot."""
     conn.execute(text(
-        "INSERT INTO computer_access (id, allowed, changed_by) VALUES (1, false, 'setup')"
-        " ON CONFLICT (id) DO NOTHING"))
+        "INSERT INTO computer_access (id, allowed, changed_by) VALUES (1, false, :setup)"
+        " ON CONFLICT (id) DO NOTHING"), {"setup": SETUP})
+
+
+def is_new_install(conn, besides: str = "") -> bool:
+    """Whether this install has never had a bot, other than ``besides``."""
+    return conn.execute(text(
+        "SELECT NOT EXISTS (SELECT 1 FROM bot_profiles WHERE slug <> :slug)"
+        " AND NOT EXISTS (SELECT 1 FROM messages)"), {"slug": besides}).scalar_one()
 
 
 def lock_if_new(conn, slug: str) -> None:
     """Start locked when ``slug`` is the first bot this install has ever had."""
     if conn.dialect.name != "postgresql":
         return
-    first = conn.execute(text(
-        "SELECT NOT EXISTS (SELECT 1 FROM bot_profiles WHERE slug <> :slug)"
-        " AND NOT EXISTS (SELECT 1 FROM messages)"), {"slug": slug}).scalar_one()
-    if first:
+    if is_new_install(conn, besides=slug):
         lock_new_install(conn)
 
 
 def set_allowed(conn, allowed: bool, *, actor: str) -> dict[str, Any]:
-    """Record a signed-in person's choice; turns already running keep theirs."""
+    """Record a signed-in person's choice; turns already running keep theirs.
+
+    Repeating a choice keeps who made it and when; the first one counts even if
+    it changes nothing, so "keep it off" is an answer.
+    """
     conn.execute(text(
         "INSERT INTO computer_access (id, allowed, changed_by) VALUES (1, :allowed, :actor)"
         " ON CONFLICT (id) DO UPDATE SET allowed = EXCLUDED.allowed,"
         " changed_by = EXCLUDED.changed_by, changed_at = now()"
-        " WHERE computer_access.allowed <> EXCLUDED.allowed"), {"allowed": allowed, "actor": actor})
+        " WHERE computer_access.allowed <> EXCLUDED.allowed OR computer_access.changed_by = :setup"),
+        {"allowed": allowed, "actor": actor, "setup": SETUP})
     return read(conn)
 
 

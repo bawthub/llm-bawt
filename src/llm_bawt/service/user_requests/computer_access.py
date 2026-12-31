@@ -34,8 +34,10 @@ def _one_at_a_time(change: Callable[..., Awaitable[Any]]) -> Callable[..., Await
 
 
 def state_of(conn) -> dict[str, Any]:
-    """The switch and, while it is off, the ``requests`` waiting on it."""
+    """The switch, whether a person has ``decided``, and while it is off the ``requests`` waiting on it."""
     state = computer_access.read(conn)
+    if state["changed_by"] is None and computer_access.is_new_install(conn):
+        state["allowed"] = False  # setup is still going on; its first bot starts locked
     return {**state, "requests": [] if state["allowed"] else requests.waiting(conn)}
 
 
@@ -56,13 +58,15 @@ async def _publish(state: dict[str, Any]) -> None:
 
 @_one_at_a_time
 async def set_allowed(allowed: bool, *, actor: str) -> dict[str, Any]:
-    """A person's choice. Turning it on tells every bot that asked."""
+    """A person's choice. Yes tells every bot that asked; no answers them all with "Not now"."""
     dispatcher = get_service().dispatcher
 
     def write():
         with get_shared_engine(Config()).begin() as conn:
             computer_access.set_allowed(conn, allowed, actor=actor)
             told = requests.tell_waiting(conn, dispatcher.store) if allowed else []
+            if not allowed:
+                requests.dismiss_all(conn)
             return state_of(conn), told
 
     state, told = await asyncio.to_thread(write)
