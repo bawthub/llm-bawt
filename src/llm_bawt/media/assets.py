@@ -100,6 +100,19 @@ def is_listed(row: Any) -> bool:
     return not row.get("private_bot_id") and not (row.get("storage_key") or "").startswith(PRIVATE_PREFIX)
 
 
+# A slug alone isn't proof of ownership: the two namespaces overlap.
+BOT_OWNERS = """SELECT b.slug FROM bot_profiles b WHERE NOT EXISTS (
+    SELECT 1 FROM entity_profiles p WHERE lower(CAST(p.entity_type AS TEXT)) = 'user'
+    AND lower(p.entity_id) = lower(b.slug))"""
+
+
+def bot_owner(engine, owner: str) -> bool:
+    if not owner or engine is None:
+        return False
+    with engine.connect() as conn:
+        return bool(conn.scalar(text(f"SELECT :owner IN ({BOT_OWNERS})"), {"owner": owner}))
+
+
 def shown_to(item: Any, user_id: str) -> bool:
     """Whether this person's library holds the file: ``browse(owner=...)`` in Python."""
     return bool(user_id) and item.get("owner_user_id") in (None, user_id)
@@ -347,12 +360,12 @@ class MediaAssetStore:
         self, *, q: str = "", kind: str | None = None,
         source: str | None = None, limit: int = 48, offset: int = 0,
         since: datetime | None = None, until: datetime | None = None,
-        owner: str | None = None,
+        owner: str | None = None, include_bots: bool = False,
     ) -> dict[str, Any]:
         """Browse the tenant's registry, not raw S3 keys or image variants.
 
-        With ``owner``, only their files and those with no owner are listed or
-        counted. Bots' own files are left out: an owner ID doesn't prove it is a bot.
+        With ``owner``, list and count their files and unowned files. A verified
+        admin may also include bot owners who have no matching user profile.
 
         Bound parameters and literal substring matching keep filenames containing
         SQL LIKE wildcards searchable. An image description matches when it holds
@@ -395,7 +408,8 @@ class MediaAssetStore:
             clauses.append("created_at < :until")
             params["until"] = until
         if owner is not None:
-            clauses.append("(owner_user_id IS NULL OR owner_user_id = :owner)")
+            extra = f" OR owner_user_id IN ({BOT_OWNERS})" if include_bots else ""
+            clauses.append(f"(owner_user_id IS NULL OR owner_user_id = :owner{extra})")
             params["owner"] = owner
         where = " WHERE " + " AND ".join(clauses)
         as_of = int(time.time() * 1000)

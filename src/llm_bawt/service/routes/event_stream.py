@@ -24,6 +24,10 @@ from ..logging import get_service_logger
 from ..viewer.projection import HIDDEN, for_viewer
 from .bot_visibility import EVERY_BOT, BotView, SeenBots
 from .service_auth import LimitedTo
+from .uploads import media_admin, _store as media_store
+from ...media.assets import bot_owner, is_listed
+from fastapi import Depends
+from typing import Annotated
 from .task_events import health_for_viewer
 
 router = APIRouter()
@@ -121,6 +125,7 @@ async def event_stream(
     lite_focus: List[str] = Query(None, description="Bots this window shows in lite mode (repeatable)"),
     limited: LimitedTo = None,
     bots: SeenBots = EVERY_BOT,
+    library_admin: Annotated[str | None, Depends(media_admin)] = None,
 ):
     """Expose agent events as SSE via the Redis subscriber.
 
@@ -164,6 +169,7 @@ async def event_stream(
             # A window that named no user can't be told from a non-admin's.
             admin_health=limited is None and bool(user_id),
             person=limited,
+            bot_media=bool(library_admin and library_admin == user_id),
         ),
         media_type="text/event-stream",
         headers={
@@ -213,6 +219,7 @@ async def _unified_event_stream(
     include_user_rows: bool = False,
     lite_focus: list[str] | None = None,
     admin_health: bool = False,
+    bot_media: bool = False,
     person: str | None = None,
 ):
     """Resumable event stream for one UI window, over one or more bots.
@@ -315,8 +322,17 @@ async def _unified_event_stream(
                     if owed and (owed := await as_seen(owed)) is not HIDDEN:
                         yield _sse("event", owed)
             if event_data is not None:
-                if event_data.get("_type") == LIBRARY_EVENT and not shown_to(event_data["item"], user_id):
-                    continue  # another person's file, or a config-only window that named no user
+                if event_data.get("_type") == LIBRARY_EVENT:
+                    item = event_data["item"]
+                    if not is_listed(item):
+                        continue
+                    if not shown_to(item, user_id):
+                        # Check at delivery: a replayed slug may now belong to a person.
+                        if not bot_media or not await asyncio.to_thread(
+                            lambda: bot_owner(media_store().db.engine, item.get("owner_user_id"))
+                        ):
+                            continue
+                        event_data = {**event_data, "item": {**item, "can_delete": True}}
                 if event_data.get("_type") == "health_changed":
                     event_data = health_for_viewer(event_data, admin=admin_health)
                 if event_data.get("_type") == "system_event":

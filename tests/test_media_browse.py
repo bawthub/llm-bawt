@@ -157,6 +157,42 @@ def test_list_route_validates_query(client, query):
     assert client.get("/v1/uploads?" + query).status_code == 422
 
 
+def test_admin_bot_library_and_delete(store, monkeypatch):
+    from fastapi import HTTPException, Request
+    from llm_bawt.service.routes.service_auth import WEB_SERVER
+    from llm_bawt.media.assets import MediaAsset
+
+    with store.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE bot_profiles (slug TEXT)"))
+        conn.execute(text("CREATE TABLE entity_profiles (entity_id TEXT, entity_type TEXT)"))
+        conn.execute(text("INSERT INTO bot_profiles VALUES ('helper'), ('operator')"))
+        conn.execute(text("INSERT INTO entity_profiles VALUES ('Operator', 'USER')"))
+        conn.execute(text("UPDATE media_assets SET owner_user_id='helper' WHERE id='a'"))
+        conn.execute(text("INSERT INTO media_assets (id,owner_user_id,private_bot_id,storage_key) VALUES "
+                          "('d','helper','private',NULL), ('e','helper',NULL,'private/session'), ('f','unknown',NULL,NULL)"))
+    deleted = []
+    monkeypatch.setattr(uploads, '_store', lambda: SimpleNamespace(
+        db=store, stat=lambda key: MediaAsset(**store.get_by_id(key)), delete=deleted.append))
+    req = Request({'type': 'http', 'headers': [(b'x-bawthub-user', b'alice'), (b'x-bawthub-admin', b'1')]})
+    assert uploads.media_admin(req) is None
+    req.state.api_principal = WEB_SERVER
+    admin = uploads.media_admin(req)
+    assert admin == 'alice'
+    page = uploads.list_assets(q='a', kind='image', limit=10, offset=0, since=None, until=None,
+                               signed_in='alice', admin=admin)
+    assert (page['total'], page['total_bytes']) == (1, 20)
+    assert page['items'][0]['asset_id'] == 'a' and page['items'][0]['can_delete']
+    assert store.browse(owner='alice', include_bots=True)['total'] == 2
+    assert store.browse(owner='alice')['total'] == 1
+    for key, user, grant in [('a', 'alice', None), ('a', 'other-bot', None), ('a', 'other-bot', admin),
+                             ('b', 'alice', admin), ('d', 'alice', admin), ('e', 'alice', admin), ('f', 'alice', admin)]:
+        with pytest.raises(HTTPException) as exc:
+            uploads.delete_asset(key, user, grant)
+        assert exc.value.status_code == 403
+    assert uploads.delete_asset('a', 'alice', admin).status_code == 204
+    assert deleted == ['a']
+
+
 def test_missing_registry_is_not_an_empty_library(client, monkeypatch):
     monkeypatch.setattr(uploads, "_store", lambda: SimpleNamespace(db=None))
     assert client.get("/v1/uploads").status_code == 503

@@ -193,13 +193,19 @@ def test_a_window_hears_only_of_files_its_own_library_lists(monkeypatch):
 
     monkeypatch.setattr(event_stream, "RedisSubscriber", _Library)
 
-    def owners(user_id: str) -> list[str | None]:
+    from types import SimpleNamespace
+    monkeypatch.setattr(event_stream, "media_store", lambda: SimpleNamespace(db=SimpleNamespace(engine=None)))
+    monkeypatch.setattr(event_stream, "bot_owner", lambda engine, owner: owner == "guest")
+
+    def owners(user_id: str, admin=False) -> list[str | None]:
         async def collect() -> list[str]:
             return [chunk async for chunk in event_stream._unified_event_stream(
-                "redis://unused", [], user_id, "window-x") if chunk.startswith("event: event")]
+                "redis://unused", [], user_id, "window-x", bot_media=admin) if chunk.startswith("event: event")]
 
         return [json.loads(chunk.split("data: ", 1)[1])["item"]["owner_user_id"] for chunk in asyncio.run(collect())]
 
     assert owners("operator") == ["operator", None] * 2
+    assert owners("operator", admin=True) == ["operator", None, "guest"] * 2
+    assert owners("another", admin=True) == [None, "guest"] * 2
     assert owners("guest") == [None, "guest"] * 2
     assert owners("") == []

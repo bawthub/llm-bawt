@@ -86,7 +86,13 @@ from ...media.asset_kinds import (
 from ..http_errors import internal_error
 from ..request_body import capped_route
 from ...media.upload_limits import max_file_upload_bytes
-from .service_auth import web_user
+from .service_auth import web_user, limited_to
+from ...media.assets import bot_owner, is_listed
+
+
+def media_admin(request: Request) -> str | None:
+    """An unrestricted service or bot is not a signed-in admin."""
+    return web_user(request) if limited_to(request) is None else None
 
 logger = logging.getLogger(__name__)
 
@@ -572,10 +578,9 @@ def list_assets(
     since: Optional[datetime] = Query(default=None, description="Created at or after (ISO 8601)"),
     until: Optional[datetime] = Query(default=None, description="Created before (ISO 8601)"),
     signed_in: Annotated[str | None, Depends(web_user)] = None,
+    admin: Annotated[str | None, Depends(media_admin)] = None,
 ):
-    """The media library; deletion remains owner-scoped.
-
-    A signed-in person sees their own files and those with no owner.
+    """The media library. Only signed-in admins also manage bot files.
     No S3 credentials or raw blob listing are exposed.
     """
     from ...media.serializers import asset_row_to_library_item
@@ -587,9 +592,13 @@ def list_assets(
     since, until = (d.replace(tzinfo=timezone.utc) if d and d.tzinfo is None else d for d in (since, until))
     if since and until and since >= until:
         raise HTTPException(status_code=422, detail="'since' must be before 'until'")
+    include_bots = bool(admin and admin == signed_in)
     page = store.db.browse(q=q, kind=kind, source=source, limit=limit, offset=offset,
-                           since=since, until=until, owner=signed_in)
+                           since=since, until=until, owner=signed_in, include_bots=include_bots)
     page["items"] = [asset_row_to_library_item(row) for row in page["items"]]
+    if include_bots:
+        for item in page["items"]:
+            item["can_delete"] = True
     return page
 
 
@@ -645,8 +654,9 @@ def get_preview(
 def delete_asset(
     asset_id: str,
     x_entity_id: Optional[str] = Header(default=None, alias="X-Entity-Id"),
+    admin: Annotated[str | None, Depends(media_admin)] = None,
 ) -> Response:
-    """Owner-only delete. Removes every blob for the asset + the DB row.
+    """Remove an owned file, or a listed bot file for a verified admin.
 
     Returns ``204 No Content`` on success. Mismatched owner is ``403``;
     unknown asset is ``404``.
@@ -658,13 +668,12 @@ def delete_asset(
     if asset is None:
         raise HTTPException(status_code=404, detail=f"Asset {asset_id!r} not found")
 
-    # ``owner_user_id`` is nullable for tool-generated assets. Per the
-    # TASK-224 spec, owner-NULL assets are deletable by any authenticated
-    # caller (so an agent that produced an image can clean up after itself
-    # without knowing a synthetic owner id). Owner-set assets require an
-    # exact match — 403 (not 404) so the caller knows the asset exists but
-    # they can't touch it.
-    if asset.owner_user_id is not None and asset.owner_user_id != entity_id:
+    # Ownerless files keep the existing cleanup rule. Only the authenticated
+    # web admin can cross an ownership boundary, and only for listed bot files.
+    if asset.owner_user_id not in (None, entity_id) and not (
+        admin == entity_id and is_listed(asset.model_dump())
+        and bot_owner(store.db.engine, asset.owner_user_id)
+    ):
         raise HTTPException(
             status_code=403,
             detail="X-Entity-Id does not match asset owner",
