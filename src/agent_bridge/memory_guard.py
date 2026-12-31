@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
 import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from signal import SIGKILL, SIGTERM
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,7 @@ LOOK_SECONDS = 1.0
 ENDING_SECONDS = 4.0
 #: Claude Code and Codex set these for the commands they run, not for themselves.
 _COMMAND_MARKS = (b"CLAUDECODE=", b"CODEX_CI=")
+_OWN_PROGRAMS = ("claude", "codex")
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,10 @@ class Process:
     #: Memory only it uses. Program files it shares can be dropped without stopping it.
     size: int
     name: str
+    #: The session it belongs to. Every command gets its own; a bot's tool servers share the bot's.
+    session: int = 0
+    #: When it started. With the pid, this tells it from a later process given the same pid.
+    started: int = 0
 
 
 def _numbers(text: str) -> dict[str, int]:
@@ -79,13 +84,34 @@ def processes(proc: Path = Path("/proc")) -> Iterator[Process]:
         if not entry.name.isdigit():
             continue
         try:
-            text = (entry / "status").read_text()
+            values = _numbers((entry / "status").read_text())
+            name, session, started = _identity(int(entry.name), proc)
         except OSError:
             continue  # it just ended
-        values = _numbers(text)
         yield Process(int(entry.name), values["Uid"],
-                      (values.get("RssAnon", 0) + values.get("RssShmem", 0)) * 1024,
-                      text.split("\n", 1)[0].partition("\t")[2])
+                      (values.get("RssAnon", 0) + values.get("RssShmem", 0)) * 1024, name, session, started)
+
+
+def _identity(pid: int, proc: Path = Path("/proc")) -> tuple[str, int, int]:
+    """Name, session and start time."""
+    before, _, after = (proc / str(pid) / "stat").read_text().rpartition(")")
+    fields = after.split()
+    return before.partition("(")[2], int(fields[3]), int(fields[19])
+
+
+def _send(process: Process, how: signal.Signals) -> None:
+    """Signal this very process, never a later one that was given its pid."""
+    try:
+        handle = os.pidfd_open(process.pid)
+    except ProcessLookupError:
+        return
+    try:
+        if _identity(process.pid)[2] == process.started:
+            signal.pidfd_send_signal(handle, how)
+    except (ProcessLookupError, FileNotFoundError):
+        pass
+    finally:
+        os.close(handle)
 
 
 def started_by_a_bot(process: Process, proc: Path = Path("/proc")) -> bool:
@@ -115,7 +141,7 @@ class MemoryGuard:
         self._look = look
         self._running = running
         self._was_low = False
-        self._asked: int | None = None
+        self._asked: tuple[int, int] | None = None
 
     def check(self) -> bool:
         """Look once. True when a command was told to stop, which takes a moment."""
@@ -128,11 +154,13 @@ class MemoryGuard:
                 self._asked = None
             return False
         biggest_first = sorted(self._running(), key=lambda one: one.size, reverse=True)
+        # The bots themselves, and the tool servers they started.
+        spared = {one.session for one in biggest_first if one.name.startswith(_OWN_PROGRAMS)}
         found = next((one for one in biggest_first
-                      if one.size >= WORTH_STOPPING and self._is_command(one)), None)
+                      if one.size >= WORTH_STOPPING and one.session not in spared and self._is_command(one)), None)
         if found is None:
             return False
-        again = self._asked == found.pid
+        again = self._asked == (found.pid, found.started)
         if not again:
             _say(found, f"BawtHub stopped this command ({found.name}, {found.size / _MB / 1024:.1f} GB): only "
                  f"{left.free / _MB / 1024:.1f} of {left.total / _MB / 1024:.1f} GB of memory was left, and running out "
@@ -140,11 +168,8 @@ class MemoryGuard:
                  "there isn't enough memory for it.", self._as_user(found.uid))
         log.warning("memory low (%d of %d MB left): %s command %s (pid %d, %d MB)", left.free // _MB,
                     left.total // _MB, "killing" if again else "stopping", found.name, found.pid, found.size // _MB)
-        try:
-            os.kill(found.pid, SIGKILL if again else SIGTERM)
-        except ProcessLookupError:
-            pass
-        self._asked = found.pid
+        _send(found, signal.SIGKILL if again else signal.SIGTERM)
+        self._asked = (found.pid, found.started)
         return True
 
     def _watch(self) -> None:

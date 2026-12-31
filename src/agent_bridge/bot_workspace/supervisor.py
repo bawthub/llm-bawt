@@ -376,9 +376,9 @@ class Supervisor:
 
     def is_command(self, process: Process) -> bool:
         """Whether a bot started this, rather than it being the bot's own program."""
-        # Root can't read these users' environments here, so it goes by user and name.
-        return process.uid >= FIRST_ID and not process.name.startswith(("claude", "codex")) \
-            and process.pid not in {first for _, first in self._running.copy().values()}
+        # Root can't read these users' environments here, so it goes by user and session.
+        return process.uid >= FIRST_ID \
+            and process.session not in {first for _, first in self._running.copy().values()}
 
     async def serve(self) -> None:
         """Wait for work on one connection to the bridge, until it closes."""

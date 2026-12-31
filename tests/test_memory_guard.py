@@ -4,6 +4,7 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -57,16 +58,17 @@ class Bench:
     def __init__(self, monkeypatch, looks, running):
         self.told, self.sent, looks = [], [], iter(looks)
         monkeypatch.setattr(memory_guard, "_say", lambda one, text, who: self.told.append((one.pid, text)))
-        monkeypatch.setattr(memory_guard.os, "kill", lambda pid, how: self.sent.append((pid, how)))
-        self.guard = MemoryGuard(lambda one: one.name != "claude", look=lambda: next(looks),
+        monkeypatch.setattr(memory_guard, "_send", lambda one, how: self.sent.append((one.pid, how)))
+        self.guard = MemoryGuard(lambda one: True, look=lambda: next(looks),
                                  running=lambda: iter(running))
 
 
-NODE, BUILD, BOT = Process(10, 1, GB // 2, "node"), Process(11, 1, GB, "vite"), Process(12, 1, 3 * GB, "claude")
+NODE, BUILD = Process(10, 1, GB // 2, "node", 10), Process(11, 1, GB, "vite", 11)
+BOT, TOOL_SERVER = Process(12, 1, 3 * GB, "claude", 12), Process(13, 1, 2 * GB, "node", 12)
 
 
 def test_the_biggest_command_is_stopped_and_told_why(monkeypatch):
-    bench = Bench(monkeypatch, [LOW, LOW], [NODE, BUILD, BOT])
+    bench = Bench(monkeypatch, [LOW, LOW], [NODE, BUILD, BOT, TOOL_SERVER])
     assert [bench.guard.check(), bench.guard.check()] == [False, True]
     assert bench.sent == [(11, signal.SIGTERM)]
     [(pid, text)] = bench.told
@@ -93,8 +95,35 @@ def test_a_command_that_ignores_it_is_killed_and_told_once(monkeypatch):
     assert len(bench.told) == 1
 
 
-def test_small_commands_and_bots_are_left_alone(monkeypatch):
-    bench = Bench(monkeypatch, [LOW] * 2, [Process(9, 1, GB // 10, "bash"), BOT])
+def test_a_new_process_with_the_same_pid_is_asked_first(monkeypatch):
+    running = [BUILD]
+    bench = Bench(monkeypatch, [LOW] * 3, running)
+    bench.guard.check()
+    bench.guard.check()
+    running[:] = [Process(11, 1, GB, "vite", 11, started=99)]
+    bench.guard.check()
+    assert bench.sent == [(11, signal.SIGTERM)] * 2
+
+
+@pytest.mark.skipif(not Path("/proc/self/status").exists(), reason="needs /proc")
+def test_only_the_very_process_looked_at_is_signalled():
+    other = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    try:
+        now = next(one for one in processes() if one.pid == other.pid)
+        assert now.session == other.pid
+        memory_guard._send(replace(now, started=now.started - 1), signal.SIGKILL)
+        time.sleep(0.2)
+        assert other.poll() is None
+        memory_guard._send(now, signal.SIGKILL)
+        assert other.wait(timeout=5) == -signal.SIGKILL
+        memory_guard._send(now, signal.SIGKILL)  # gone: nothing happens
+    finally:
+        if other.poll() is None:
+            other.kill()
+
+
+def test_small_commands_bots_and_their_tool_servers_are_left_alone(monkeypatch):
+    bench = Bench(monkeypatch, [LOW] * 2, [Process(9, 1, GB // 10, "bash", 9), BOT, TOOL_SERVER])
     assert not any(bench.guard.check() for _ in range(2))
     assert bench.sent == []
 
@@ -133,7 +162,7 @@ def test_an_unmarked_process_is_not_a_command():
 def test_the_workspace_spares_the_bots_own_programs():
     boss = Supervisor(host="", port=0, secret="s", internet=None, users=None)
     boss._running["main"] = (FIRST_ID, 50)
-    assert boss.is_command(Process(51, FIRST_ID, GB, "node"))
-    assert not boss.is_command(Process(50, FIRST_ID, GB, "node"))
-    assert not boss.is_command(Process(52, FIRST_ID, GB, "codex-code-mode"))
-    assert not boss.is_command(Process(53, 0, GB, "python"))
+    assert boss.is_command(Process(51, FIRST_ID, GB, "node", session=51))
+    assert not boss.is_command(Process(50, FIRST_ID, GB, "node", session=50))
+    assert not boss.is_command(Process(52, FIRST_ID, GB, "node", session=50)), "a tool server"
+    assert not boss.is_command(Process(53, 0, GB, "python", session=53))
