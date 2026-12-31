@@ -39,7 +39,10 @@ async def answer_call_setting(
     claimed: bool = Body(False, embed=True),
     answer: dict | None = Body(None, embed=True),
 ):
-    """The window running a call claims a ``call_settings`` request, then answers it (TASK-4515)."""
+    """The window running a call claims a ``call_settings`` request, then answers it (TASK-4515).
+
+    A window showing a bot's avatar answers ``avatar_animation`` here too, without a claim (TASK-4985).
+    """
     if claimed == (answer is not None):
         raise HTTPException(status_code=422, detail="send either claimed or answer")
     text = nav.CLAIMED if claimed else json.dumps(answer, ensure_ascii=False)
