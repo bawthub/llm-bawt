@@ -56,3 +56,32 @@ def test_a_throwaway_bots_sweep_keeps_the_history_of_another_bots_playground_ite
         assert count_references(conn, "throwaway") == {}
         assert conn.execute(text("SELECT id, revised_by_bot_id FROM playground_artifacts")).all() == [("kept", None)]
         assert conn.execute(text("SELECT artifact_id FROM playground_versions")).scalars().all() == ["kept"]
+
+
+def test_a_throwaway_bots_items_take_their_saves_versions_and_files_with_them(full_store_db):
+    from sqlalchemy import text
+
+    from llm_bawt.bot_reference_sweep import sweep_bot_references
+    from llm_bawt.schema_bootstrap import bootstrap_full_store
+
+    config, engine = full_store_db
+    bootstrap_full_store(config, engine)
+    with engine.begin() as conn:
+        for item, sender in (("kept", "other"), ("own", "throwaway")):
+            conn.execute(text(
+                "INSERT INTO playground_artifacts (id, user_id, sender_bot_id, title, kind, mime, size_bytes,"
+                " blob_key, created_at) VALUES (:i, 'u', :s, 't', 'html', 'text/html', 1, :b, now())"),
+                {"i": item, "s": sender, "b": f"playground/{item}-2"})
+            conn.execute(text(
+                "INSERT INTO playground_versions (artifact_id, revision, author_bot_id, title, kind, mime,"
+                " size_bytes, blob_key, created_at) VALUES (:i, 1, 'other', 't', 'html', 'text/html', 1, :b, now())"),
+                {"i": item, "b": f"playground/{item}-1"})
+            conn.execute(text(
+                "INSERT INTO playground_saves (artifact_id, version, data, writers, updated_at)"
+                " VALUES (:i, 1, '{}', '[]', now())"), {"i": item})
+        sweep_bot_references(conn, "throwaway")
+        for table in ("playground_saves", "playground_versions"):
+            assert conn.execute(text(f"SELECT artifact_id FROM {table}")).scalars().all() == ["kept"]
+        # The Playground sweep deletes the files recorded here.
+        assert conn.execute(text("SELECT blob_key FROM playground_retired_blobs ORDER BY 1")).scalars().all() == [
+            "playground/own-1", "playground/own-2"]

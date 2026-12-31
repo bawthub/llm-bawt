@@ -390,6 +390,17 @@ class PlaygroundStore:
         PlaygroundStore._retire_pictures(conn, ids)
 
     @staticmethod
+    def retire_sent_by(conn, bot_id: str) -> None:
+        """Retire all that a bot's artifacts hold, on the caller's transaction, which deletes their rows."""
+        c, now = artifacts.c, _now()
+        rows = conn.execute(select(c.id, c.blob_key).where(c.sender_bot_id == bot_id).with_for_update()).all()
+        for artifact_id, blob_key in rows:
+            if blob_key is not None:
+                conn.execute(insert(retired_blobs).values(
+                    blob_key=blob_key, artifact_id=artifact_id, retired_at=now))
+        PlaygroundStore._retire_versions(conn, [row[0] for row in rows])
+
+    @staticmethod
     def _retire_pictures(conn, ids: list[str]) -> None:
         """Their saved pictures, the only blobs recorded with a day still to come, go now."""
         now, c = _now(), retired_blobs.c

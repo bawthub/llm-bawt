@@ -147,6 +147,10 @@ def sweep_bot_references(conn, slug: str) -> dict[str, int]:
     rows that still can't go raise ``SweepIncomplete`` so the caller rolls the
     whole delete back.
     """
+    if "playground_artifacts" in schema_columns(conn):
+        # What its items hold names the item, not the bot (TASK-4926).
+        from .playground.store import PlaygroundStore
+        PlaygroundStore.retire_sent_by(conn, slug)
     pending = reference_targets(conn)
     deleted: dict[str, int] = {}
     while pending:
