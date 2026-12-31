@@ -146,7 +146,8 @@ Navigation has three layers, each with one component and one overflow rule:
 2. **Pages**: the section bar (`SecondaryNav` via `MainMenuSubNav`), holding
    the section's tabs and nothing else. Tabs that don't fit go behind
    "More ▾"; the current page always shows and the tabs never collapse into a
-   lone picker (`SectionTabStrip`).
+   lone picker (`SectionTabStrip`). Settings' section bar shows its groups as
+   plain items that drop down on hover, click or tap; never raised buttons.
 3. **Views** of one page: `ViewTabs` (`lib/ui/ViewTabs.tsx`). A narrow view
    row scrolls sideways, fades its clipped edge and keeps the active view in
    sight. Views never become a dropdown.
@@ -166,6 +167,10 @@ Rules:
   in `TasksToolbar.tsx`. Don't put a filter row, search box or
   view toggle above the content, in a `PageHeader` action slot, or in a
   phone-only filter panel. Controls inside one card, row or pane stay there.
+- **Under Bots, faces pick the bot.** A page there that shows one bot at a time
+  leads its content with `BotRosterStrip` (`app/_components/`), the sliding bar
+  of every bot's face, and has no other bot picker. Elsewhere, the header row's
+  `bot` drop-down picks it.
 - **State the row can reach.** The layout renders the row, so page-option state
   lives in the URL or a small store shared with the page, never in the page
   component's local state.

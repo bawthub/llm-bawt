@@ -15,7 +15,7 @@ In a Playground HTML page with `<meta name="bawthub-styles" content="app">`, `<b
 
 | Tag | Attributes and content |
 |---|---|
-| `<bh-page>` | `note`, `title` (Playground already shows the artifact's title, so usually omit it), `only="phone"` or `"desktop"`. Shows its content in a 390 and a 1440 frame. Content outside a `<bh-state>` appears in every state. |
+| `<bh-page>` | `note`, `title` (Playground already shows the artifact's title, so usually omit it), `only="phone"` or `"desktop"`. Shows its content in a 390 and a 1440 frame. Content outside a `<bh-state>` appears in every state. Your own `<style>` works above or inside it; markup and scripts must be inside. |
 | `<bh-state>` | `name`. Inside `<bh-page>`; two or more get a picker. |
 | `<bh-top-bar>` | `route`: the page whose section is lit. States on different pages each need their own. |
 | `<bh-composer>` | `bot`, `context="84k of 200k"` (the context ring; without it there is none, as before a first reply); content is the draft. Pin it as the app does: wrap it in `<div class="fixed inset-x-0 bottom-0">`, with no padding (it brings its own margin). |

@@ -17,7 +17,7 @@ Ask only what you can't find out. "Which address does your phone use today?" isn
 carries on by itself. Passkeys added at the old address stop working; passwords still do. Everyone
 signs in again at the new one.
 
-You need [computer access](../SKILL.md#two-switches). Everything below runs on the computer
+You need [computer access](../SKILL.md#what-needs-their-yes). Everything below runs on the computer
 (`ssh bawthub-host-<id>`), detached, so that losing your connection doesn't stop it.
 
 ## The free name

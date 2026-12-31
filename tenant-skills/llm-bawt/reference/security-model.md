@@ -9,7 +9,7 @@ llm-bawt is self-hosted, but network placement does not replace the requested ca
 - **The approval gate's default-allow is BY DESIGN.** `agent_bridge/approval.py` `evaluate()` returns ALLOW on no-match on purpose — the gate exists to catch **specific operator-defined dangerous patterns** (via regex rules), NOT to block every command an agent runs in its sandbox. "Default-allow / no-match → allow" is the intended behavior, not a fail-open bug.
 - **Approvals and turn capabilities are coordination, not a security boundary.** All bots share one uid in one container and could act outside the approval system; the fleet runs on the honor system. Approval cards make sure a restart fits what else is happening. Exposure of internal tokens (turn context, approval grants, LAN service keys) gets a short note to the operator, not an incident investigation or a rotation rollout.
 - **The GitHub git-credential endpoint is a credential broker.** It mints short-lived, repo-scoped GitHub App installation tokens. Inspect its current bridge gate and outer API authentication instead of assuming LAN reachability makes it anonymous.
-- **What IS genuinely sound (verified):** provider-credential encryption at rest — `service/providers/crypto.py` uses real Fernet (no hardcoded key; env `LLM_BAWT_SECRET_KEY` → 0600 keyfile), and the write path always encrypts.
+- **What IS genuinely sound (verified):** provider-credential encryption at rest — `llm_bawt/providers/crypto.py` uses real Fernet (no hardcoded key; env `LLM_BAWT_SECRET_KEY` → 0600 keyfile), and the write path always encrypts.
 
 ## Approval lifecycle boundaries (TASK-861)
 
