@@ -420,14 +420,14 @@ def user_queue_line(engine, bot_id: str, user_id: str | None = None, own_reply: 
 def apply_assigned_cards(ctx: Any, messages: list, decision: Any, *, own_reply: Callable | None = None) -> list:
     """``messages`` with the block on the last user message of an eligible turn."""
     from .user_time_zone import user_time_zone
-    from .working_memory.turn import append_to_last_user, is_maintenance_command, scheduler_turn
+    from .working_memory.turn import append_to_last_user, is_maintenance_command, takes_cards
 
     block = assigned_cards_notice(
         ctx.svc._turn_log_store.engine,
         bot_id=ctx.bot_id,
         session_id=str((ctx.thread_binding or {}).get("thread_session_id") or "").strip(),
         decision=decision,
-        eligible=not is_maintenance_command(ctx.user_prompt) and scheduler_turn(ctx.svc, ctx.request) is False,
+        eligible=not is_maintenance_command(ctx.user_prompt) and takes_cards(ctx.svc, ctx.request),
         tz_name=user_time_zone(ctx.svc.config, ctx.user_id),
         user_id=ctx.user_id,
         own_reply=own_reply,

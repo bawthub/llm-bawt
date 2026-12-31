@@ -290,6 +290,43 @@ def test_scheduler_identity_comes_from_the_delivery_record():
     assert turn.scheduler_turn(SimpleNamespace(), req) is None
 
 
+def test_a_first_hello_or_report_does_not_carry_the_card_list(monkeypatch):
+    """TASK-5094: a small model read the card list out in place of its hello."""
+    from llm_bawt import assigned_cards_notice as cards
+    from llm_bawt import user_time_zone
+    from llm_bawt.service import first_run
+    from llm_bawt.service.jobs.topic_reports import KIND
+
+    sent = {}
+    monkeypatch.setattr("llm_bawt.bots.BotManager.get_bot", lambda self, slug: SimpleNamespace(slug=slug))
+    monkeypatch.setattr("llm_bawt.bot_types.durable_agent_backend", lambda bot: True)
+    monkeypatch.setattr(first_run, "hello", lambda *a, **k: "hi")
+    monkeypatch.setattr("llm_bawt.delivery.notice.send_system_notice", lambda *a, **k: sent.update(k))
+    monkeypatch.setattr("llm_bawt.delivery.notice.announcer", lambda dispatcher: None)
+    first_run.say_hello(SimpleNamespace(config=None, dispatcher=SimpleNamespace(store=None)), "b", "u")
+
+    monkeypatch.setattr(user_time_zone, "user_time_zone", lambda *a: None)
+    monkeypatch.setattr(cards, "assigned_cards_notice", lambda *a, eligible, **k: "CARDS" if eligible else None)
+
+    def listed(delivery_id="d1", **service):
+        ctx = _ctx()
+        ctx.svc = _service(**service)
+        ctx.svc._turn_log_store, ctx.svc.config = SimpleNamespace(engine="ENGINE"), None
+        ctx.request = SimpleNamespace(inter_bot_delivery_id=delivery_id)
+        return "CARDS" in cards.apply_assigned_cards(ctx, [Message(role="user", content="x")], object())[-1].content
+
+    def record(sender, kind=None):
+        return SimpleNamespace(sender_bot_id=sender, message_kind=kind)
+
+    assert not listed(record=record("system", sent["kind"]))
+    assert not listed(record=record("system", KIND))
+    assert listed(record=record("system", "OPS_RECEIPT"))
+    assert listed(record=record("snark"))
+    assert listed(delivery_id=None)
+    assert not listed(record=record("scheduler:abc"))
+    assert not listed(record=None)
+
+
 def _ctx(*, agent=True, pins=True, session="s1", prompt="hi", reset=None, bot="b"):
     backend = SimpleNamespace(pins_system_prompt=pins)
     return SimpleNamespace(

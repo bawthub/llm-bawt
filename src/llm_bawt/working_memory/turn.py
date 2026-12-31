@@ -32,11 +32,29 @@ from .session_state import SUPPRESSED
 logger = logging.getLogger(__name__)
 
 SCHEDULER_SENDER_PREFIX = "scheduler:"
+#: Delivery kinds sent by service.first_run and service.jobs.topic_reports.
+FOR_THE_PERSON = frozenset({"FIRST_HELLO", "TOPIC_REPORT"})
 
 
 def is_maintenance_command(prompt: str | None) -> bool:
     """``/compact``, ``/new`` or ``/clear`` as the leading token, with or without arguments (9.1)."""
     return is_compact_command(prompt) or is_new_command(prompt) or is_clear_command(prompt)
+
+
+def _delivery(service: Any, request: Any) -> Any:
+    """The claim-validated delivery behind this turn: False without one, None when it can't be read."""
+    delivery_id = getattr(request, "inter_bot_delivery_id", None)
+    if not delivery_id:
+        return False
+    try:
+        return service.dispatcher.store.get(delivery_id)
+    except Exception as error:
+        logger.warning("working memory: delivery %s unreadable: %s", delivery_id, error)
+        return None
+
+
+def _from_scheduler(record: Any) -> bool:
+    return str(getattr(record, "sender_bot_id", "") or "").startswith(SCHEDULER_SENDER_PREFIX)
 
 
 def scheduler_turn(service: Any, request: Any) -> bool | None:
@@ -46,17 +64,20 @@ def scheduler_turn(service: Any, request: Any) -> bool | None:
     from an author label or ``message_kind`` (9.1). None means "can't tell";
     the caller then treats the turn as ineligible for a notice.
     """
-    delivery_id = getattr(request, "inter_bot_delivery_id", None)
-    if not delivery_id:
-        return False
-    try:
-        record = service.dispatcher.store.get(delivery_id)
-    except Exception as error:
-        logger.warning("working memory: delivery %s unreadable: %s", delivery_id, error)
-        return None
-    if record is None:
-        return None
-    return str(getattr(record, "sender_bot_id", "") or "").startswith(SCHEDULER_SENDER_PREFIX)
+    record = _delivery(service, request)
+    return record if record is None or record is False else _from_scheduler(record)
+
+
+def takes_cards(service: Any, request: Any) -> bool:
+    """Whether this turn gets the bot's card list: not a scheduled run, nor a first hello or report.
+
+    BawtHub writes those two for the person to read. A small model read the
+    card list out in place of its hello (TASK-5094).
+    """
+    record = _delivery(service, request)
+    if record is None or record is False:
+        return record is False
+    return not _from_scheduler(record) and getattr(record, "message_kind", None) not in FOR_THE_PERSON
 
 
 def _session_id(ctx: Any) -> str:
