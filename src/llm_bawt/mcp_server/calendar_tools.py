@@ -65,6 +65,7 @@ async def calendar_events(day: str = "today", days: int = 1) -> dict:
     except calendar_link.CalendarError as exc:
         words = ("The calendar link has stopped working." if exc.code in calendar_link.LINK_IS_BAD
                  else calendar_link.describe_error(exc.code))
-        return _failed(exc.code, words + ("" if exc.code in ("calendar_unreachable", "unavailable") else _FIX))
+        passing = exc.code in ("calendar_unreachable", "network_unchecked", "unavailable")
+        return _failed(exc.code, words + ("" if passing else _FIX))
     except Exception:  # noqa: BLE001 - nothing about the link or its events may leave in an error
         return _failed("calendar_failed", "the calendar couldn't be read")

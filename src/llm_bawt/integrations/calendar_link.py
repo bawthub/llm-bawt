@@ -10,16 +10,20 @@ content (see agent_bridge.content_provenance).
 """
 from __future__ import annotations
 
+import html
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
 
 from llm_bawt.integrations.connections import IntegrationStore
+from llm_bawt.integrations.web_fetch.client import WebFetchError
+from llm_bawt.integrations.web_fetch.public_page import own_public_address
 from llm_bawt.providers.base import STATUS_CONNECTED, ConnectionRecord
 from llm_bawt.user_time_zone import installation_time_zone, known_zone
 from llm_bawt.utils.public_http import (
@@ -58,6 +62,8 @@ _ERROR_WORDS = {
     "not_a_calendar": ("That link opens a page, not a calendar. In Google Calendar, copy the one under "
                        "\"Secret address in iCal format\"."),
     "calendar_private_address": "That link isn't on the public internet, so BawtHub won't open it.",
+    "network_unchecked": ("BawtHub couldn't check this network's own address, so it didn't open the calendar. "
+                          "Try again in a minute."),
     "calendar_unreachable": "The calendar's server didn't answer. Try again in a few minutes.",
     "calendar_too_large": "That calendar is too big to read.",
     "unavailable": "The saved calendar link can't be read right now.",
@@ -92,7 +98,13 @@ def _https(link: str) -> str:
 
 
 def _transport() -> httpx.BaseTransport:
-    return public_transport(PublicIPv4Backend(Deadline(TOTAL_SECONDS)))
+    """Public addresses only, and not the home's own: routers often answer on it from inside."""
+    deadline = Deadline(TOTAL_SECONDS)
+    try:
+        own = own_public_address(deadline)
+    except WebFetchError:
+        raise CalendarError("network_unchecked") from None
+    return public_transport(PublicIPv4Backend(deadline, frozenset({own})))
 
 
 def fetch(link: str) -> str:
@@ -142,6 +154,38 @@ def _calendar_text(response: httpx.Response) -> str:
     return text
 
 
+# ── Keeping the link out of what is read ────────────────────────────────
+
+_REMOVED = "[calendar link removed]"
+_SECRET_CHARS = 16
+
+
+def _plain(text: str) -> str:
+    """``text`` without web escapes. A link inside another link is escaped twice."""
+    for _ in range(3):
+        text = unquote(html.unescape(text))
+    return text.casefold()
+
+
+def without_link(link: str) -> Callable[[str], str]:
+    """Removes every word holding ``link``, or a long part of it on its own, from a text.
+
+    A calendar can name its own address, and what is read goes to bots and to
+    the connection's name. Use it before shortening: a cut link no longer matches.
+    """
+    parts = urlsplit(_https(link))
+    pieces = (piece.removesuffix(".ics") for piece in re.split(r"[/?&=]", f"{parts.path}?{parts.query}"))
+    # The address of the calendar's owner is part of Google's link, and belongs in events.
+    secrets = {_plain(piece) for piece in pieces if len(piece) >= _SECRET_CHARS and "@" not in _plain(piece)}
+    secrets.add(_plain(link.strip().partition("://")[2]))
+
+    def clean(text: str) -> str:
+        return re.sub(r"\S{8,}", lambda word: _REMOVED if any(s in _plain(word.group()) for s in secrets)
+                      else word.group(), text)
+
+    return clean
+
+
 # ── Reading events ──────────────────────────────────────────────────────
 
 _FOLD = re.compile(r"\r?\n[ \t]")
@@ -179,9 +223,9 @@ def _worth_parsing(event: str, low: str, high: str) -> bool:
     return start.group(1) <= high and (end or start).group(1) >= low
 
 
-def _name(text: str) -> str:
+def _name(text: str, clean: Callable[[str], str]) -> str:
     found = _NAME.search(text)
-    return re.sub(r"\\(.)", r"\1", found.group(1)).strip()[:100] if found else ""
+    return clean(re.sub(r"\\(.)", r"\1", found.group(1))).strip()[:100] if found else ""
 
 
 def _clock(when: datetime) -> str:
@@ -192,9 +236,9 @@ def _day(when: date) -> str:
     return f"{when:%A, %B} {when.day}"
 
 
-def _event(component, zone: ZoneInfo) -> dict:
+def _event(component, zone: ZoneInfo, clean: Callable[[str], str]) -> dict:
     start, end = component.start, component.end
-    out: dict = {"title": str(component.get("SUMMARY") or "").strip()[:300] or "(no title)"}
+    out: dict = {"title": clean(str(component.get("SUMMARY") or "")).strip()[:300] or "(no title)"}
     if isinstance(start, datetime):
         # A time without a zone means "on the wall clock wherever you are".
         start, end = (t.astimezone(zone) if t.tzinfo else t.replace(tzinfo=zone) for t in (start, end))
@@ -206,18 +250,22 @@ def _event(component, zone: ZoneInfo) -> dict:
         out |= {"when": "All day " + _day(start) + (f" to {_day(last)}" if last > start else ""),
                 "start": start.isoformat(), "end": last.isoformat(), "all_day": True}
     for key, name, limit in (("location", "LOCATION", 300), ("notes", "DESCRIPTION", NOTES_CHARS)):
-        if value := str(component.get(name) or "").strip():
+        if value := clean(str(component.get(name) or "")).strip():
             out[key] = value if len(value) <= limit else value[:limit].rstrip() + "…"
     if str(component.get("STATUS") or "").upper() == "TENTATIVE":
         out["tentative"] = True
     return out
 
 
-def agenda(text: str, first: date | None, days: int, zone_name: str | None) -> Agenda:
-    """The events on ``days`` days from ``first`` (today when None), in ``zone_name`` or the calendar's own zone."""
+def agenda(text: str, first: date | None, days: int, zone_name: str | None, *, link: str) -> Agenda:
+    """The events on ``days`` days from ``first`` (today when None), in ``zone_name`` or the calendar's own zone.
+
+    ``link`` is where ``text`` came from; it is removed from everything returned.
+    """
     import icalendar
     import recurring_ical_events
 
+    clean = without_link(link)
     text = _FOLD.sub("", text)
     own = _ZONE.search(text)
     zone_name = known_zone(zone_name) or known_zone(own.group(1) if own else None) or installation_time_zone() or "UTC"
@@ -235,12 +283,12 @@ def agenda(text: str, first: date | None, days: int, zone_name: str | None) -> A
             return ""
         return match.group() if _worth_parsing(match.group(), low, high) else ""
 
-    name = _name(text)
+    name = _name(text, clean)
     try:
         calendar = icalendar.Calendar.from_ical(_EVENT.sub(keep, text))
         found = recurring_ical_events.of(calendar, skip_bad_series=True).between(
             datetime.combine(first, time(), zone), datetime.combine(after, time(), zone))
-        events = [_event(c, zone) for c in found if str(c.get("STATUS") or "").upper() != "CANCELLED"]
+        events = [_event(c, zone, clean) for c in found if str(c.get("STATUS") or "").upper() != "CANCELLED"]
     except Exception as exc:  # noqa: BLE001 - the parsers raise many types; none may carry event text out
         logger.warning("The connected calendar could not be parsed (%s)", type(exc).__name__)
         raise CalendarError("not_a_calendar") from None
@@ -276,7 +324,7 @@ def read(config, *, first: date | None = None, days: int = 1, zone: str | None =
     if not link:
         raise CalendarError("unavailable")
     try:
-        found = agenda(fetch(link), first, days, zone)
+        found = agenda(fetch(link), first, days, zone, link=link)
     except CalendarError as exc:
         if exc.code in LINK_IS_BAD:
             _remember(store, link, exc.code)
@@ -287,7 +335,7 @@ def read(config, *, first: date | None = None, days: int = 1, zone: str | None =
 
 def check_record(record: ConnectionRecord) -> None:
     """Open the calendar before its link is saved, and name the connection after it."""
-    found = agenda(fetch(record.secret["link"]), None, 1, None)
+    found = agenda(fetch(record.secret["link"]), None, 1, None, link=record.secret["link"])
     record.account = found.calendar or None
 
 

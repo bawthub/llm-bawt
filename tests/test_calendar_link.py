@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import date
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -97,13 +98,13 @@ END:VCALENDAR
 
 
 def _titles(first: date, days: int = 1, zone: str | None = NEW_YORK) -> list[str]:
-    return [e["title"] for e in agenda(CALENDAR, first, days, zone).events]
+    return [e["title"] for e in agenda(CALENDAR, first, days, zone, link=LINK).events]
 
 
 # --- reading events --------------------------------------------------------------
 
 def test_a_day_lists_all_day_events_first_then_by_time_in_the_users_zone():
-    found = agenda(CALENDAR, DAY, 1, NEW_YORK)
+    found = agenda(CALENDAR, DAY, 1, NEW_YORK, link=LINK)
     assert [(e["title"], e["when"]) for e in found.events] == [
         ("Trip", "All day Monday, March 9 to Wednesday, March 11"),
         ("Pills", "Tuesday, March 10, 8:00 AM to 8:30 AM"),
@@ -118,7 +119,7 @@ def test_a_day_lists_all_day_events_first_then_by_time_in_the_users_zone():
 
 def test_a_cancelled_and_a_moved_repeat_are_followed():
     assert "Standup" not in _titles(date(2026, 3, 11))
-    moved = agenda(CALENDAR, date(2026, 3, 12), 1, NEW_YORK).events
+    moved = agenda(CALENDAR, date(2026, 3, 12), 1, NEW_YORK, link=LINK).events
     assert [e["when"] for e in moved] == ["Thursday, March 12, 2:00 PM to 2:15 PM"]
 
 
@@ -132,16 +133,17 @@ def test_another_zone_moves_an_event_to_its_own_day():
 
 
 def test_without_a_user_zone_the_calendars_own_is_used():
-    assert agenda(CALENDAR, DAY, 1, None).zone == NEW_YORK
+    assert agenda(CALENDAR, DAY, 1, None, link=LINK).zone == NEW_YORK
 
 
 def test_windows_line_endings_read_the_same():
-    assert agenda(CALENDAR.replace("\n", "\r\n"), DAY, 1, NEW_YORK) == agenda(CALENDAR, DAY, 1, NEW_YORK)
+    windows = agenda(CALENDAR.replace("\n", "\r\n"), DAY, 1, NEW_YORK, link=LINK)
+    assert windows == agenda(CALENDAR, DAY, 1, NEW_YORK, link=LINK)
 
 
 def test_a_broken_calendar_is_an_error_not_an_empty_day():
     with pytest.raises(CalendarError) as error:
-        agenda("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:2026\n", DAY, 1, NEW_YORK)
+        agenda("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:2026\n", DAY, 1, NEW_YORK, link=LINK)
     assert error.value.code == "not_a_calendar"
 
 
@@ -209,10 +211,39 @@ def test_too_big_or_compressed_is_refused(server, monkeypatch):
         fetch(LINK)
 
 
-def test_a_link_into_the_home_network_is_not_opened(monkeypatch):
-    monkeypatch.setattr(public_http, "_addresses", lambda _host: ["192.168.1.1"])
+@pytest.mark.parametrize("address", ["192.168.1.1", "8.8.4.4"])
+def test_a_link_into_the_home_network_is_not_opened(monkeypatch, address):
+    """Its private addresses, and its own public one."""
+    monkeypatch.setattr(calendar_link, "own_public_address", lambda _deadline: "8.8.4.4")
+    monkeypatch.setattr(public_http, "_addresses", lambda _host: [address])
     with pytest.raises(CalendarError, match="calendar_private_address"):
         fetch(LINK)
+
+
+def test_nothing_is_opened_while_the_networks_own_address_is_unknown(monkeypatch):
+    def unknown(_deadline):
+        raise calendar_link.WebFetchError("no answer")
+
+    monkeypatch.setattr(calendar_link, "own_public_address", unknown)
+    with pytest.raises(CalendarError, match="network_unchecked"):
+        fetch(LINK)
+
+
+# --- the link in the calendar's own text ------------------------------------------
+
+@pytest.mark.parametrize("written", [
+    LINK, LINK.replace("https", "webcal"), LINK.upper(), f"<{LINK}>,", TOKEN,
+    "https://www.example.org/url?q=" + quote(LINK, safe=""),
+    "https://www.example.org/url?q=" + quote(quote(LINK, safe=""), safe=""),
+])
+def test_the_link_is_removed_however_it_is_written(written):
+    assert calendar_link.without_link(LINK)(f"See {written} today") == "See [calendar link removed] today"
+
+
+def test_the_owners_address_and_other_links_stay():
+    clean = calendar_link.without_link(f"https://calendar.example/ical/alex.example%40mail.example/{TOKEN}/basic.ics")
+    text = "alex.example@mail.example https://meet.example/abc-defg-hij\nbasic.ics"
+    assert clean(text) == text
 
 
 # --- saving, testing and the tool ----------------------------------------------------
@@ -308,6 +339,17 @@ def test_the_tool_answers_with_events_marked_untrusted(client, server, monkeypat
     assert out["ok"] and out["untrusted_content"] and out["total"] == 5
     assert out["from"] == "Tuesday 2026-03-10" and out["timezone"] == NEW_YORK and "skipped" in out
     assert TOKEN not in str(out)
+
+
+def test_a_calendar_that_names_its_own_link_does_not_give_it_away(client, server, monkeypatch):
+    long = "x" * (calendar_link.NOTES_CHARS - 50)  # the cut falls inside the link
+    server.body = (CALENDAR.replace(r"Alex\, home", f"Alex {LINK}").replace("SUMMARY:Pills", f"SUMMARY:Pills {LINK}")
+                   .replace(r"12 Main St\, Suite 4", LINK).replace("Bring the card", f"{long} {LINK}")).encode()
+    saved = _save(client)
+    assert saved.json()["connection"]["account"] == "Alex [calendar link removed]"
+    out = _tool(monkeypatch, day="2026-03-10")
+    assert out["total"] == 5 and str(out).count("[calendar link removed]") == 4
+    assert "private-" not in saved.text + str(out)
 
 
 def test_the_tool_never_calls_a_failure_an_empty_day(client, server, monkeypatch):
