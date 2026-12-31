@@ -834,3 +834,68 @@ def test_tool_warns_about_a_made_up_mockup_and_still_sends_it(tool, pg, monkeypa
     pushed = _run(bot_id="vex", title="Mockup", asset_id="ma_1", replaces=sent["id"])
     assert pushed["revision"] == 3 and "warning" in pushed
     assert "warning" not in _run(bot_id="vex", title="Notes", content=made_up, format="text")
+
+
+# -- What a page saves (TASK-4926) ---------------------------------------------
+
+
+def _send_page(pg, user=USER):
+    return pg.send(user_id=user, bot_id="vex", title="Chores", note=None,
+                   source=source_from_inline("<p>chores</p>", "html"))
+
+
+@pytest.fixture
+def frames(client, monkeypatch):
+    sent = []
+
+    async def publish(user_id, event):
+        sent.append((user_id, event))
+
+    service = SimpleNamespace(config=None, _redis_subscriber=SimpleNamespace(publish_user_rows_event=publish))
+    monkeypatch.setattr(routes, "get_service", lambda: service)
+    return sent
+
+
+def test_a_page_saves_key_by_key_and_tells_the_users_other_windows(client, frames, pg):
+    row = _send_page(pg)
+    path = f"/v1/playground/{row['id']}/saved"
+    assert client.get(path).json() == {"version": 0, "data": {}}
+    odd = 'a "tick" \x00 ✓'
+    assert client.post(path, json={"client": "phone", "changes": {"ella": odd, "sam": "0"}}).json() == {"version": 1}
+    assert client.post(path, json={"client": "tablet", "changes": {"sam": None, "__proto__": ""}}).json() == {"version": 2}
+    assert client.get(path).json() == {"version": 2, "data": {"ella": odd, "__proto__": ""}}
+    assert frames[0] == (USER, {"_type": "playground_saved", "user_id": USER, "id": row["id"], "version": 1,
+                                "client": "phone", "changes": {"ella": odd, "sam": "0"}})
+    # Too big for a frame: the other windows read it instead.
+    client.post(path, json={"client": "phone", "changes": {"big": "x" * 70_000}})
+    assert frames[-1][1]["changes"] is None and frames[-1][1]["version"] == 3
+
+
+def test_a_page_keeps_its_saves_through_a_revision_and_loses_them_when_deleted_forever(client, frames, pg):
+    row, trashed = _send_page(pg), _send_page(pg)
+    for item in (row, trashed):
+        pg.store.save(item["id"], USER, {"done": "1"})
+    pg.revise(row["id"], user_id=USER, bot_id="nyx", title="Chores", note=None,
+              source=source_from_inline("<p>new</p>", "html"))
+    assert pg.store.saved(row["id"]) == (1, {"done": "1"})
+    pg.expire(row["id"], USER)
+    pg.store.set_state(trashed["id"], USER, "trash")
+    assert pg.batch(USER, "trash", [trashed["id"]], "delete")
+    assert pg.store.saved(row["id"]) == pg.store.saved(trashed["id"]) == (0, {})
+    path = f"/v1/playground/{row['id']}/saved"
+    assert client.get(path).status_code == 410
+    assert client.post(path, json={"client": "phone", "changes": {"done": "1"}}).status_code == 410
+
+
+def test_only_the_pages_own_user_saves_and_only_up_to_the_limit(client, frames, pg):
+    row = _send_page(pg)
+    path = f"/v1/playground/{row['id']}/saved"
+    body = {"client": "phone", "changes": {"done": "1"}}
+    assert client.get(path, params={"user": "other"}).status_code == 404
+    assert client.post(path, params={"user": "other"}, json=body).status_code == 404
+    pg.store.save(row["id"], USER, {"a": "x" * 999_990})
+    assert client.post(path, json={"client": "phone", "changes": {"b": "y" * 100}}).status_code == 413
+    assert client.post(path, json={"client": "phone", "changes": {"a": None, "b": "y" * 100}}).status_code == 200
+    assert pg.store.saved(row["id"]) == (2, {"b": "y" * 100})
+    assert client.post(path, json={"client": "phone", "changes": {"a": 1}}).status_code == 422
+    assert len(frames) == 1

@@ -21,7 +21,7 @@ from llm_bawt.utils import alembic_state
 
 pytestmark = [pytest.mark.integration]
 
-PLAYGROUND = ("playground_artifacts", "playground_retired_blobs", "playground_versions")
+PLAYGROUND = ("playground_artifacts", "playground_retired_blobs", "playground_saves", "playground_versions")
 WORKING_MEMORY = ("working_memory_namespaces", "working_memory_items", "working_memory_task_suppressions",
                   "working_memory_task_purge_audit", "working_memory_changes")
 OWNED = (*WORKING_MEMORY, *PLAYGROUND, "utility_usage", "api_balances", "api_balance_ledger")

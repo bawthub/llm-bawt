@@ -93,6 +93,7 @@ It also gives every scope that had `companion_memory` on the new `companion_styl
 `0071_joined_messages` adds `joined_message_ids` to `messages` and `forgotten_messages`: the user's later messages that were added to one still waiting.
 `0072_secret_purpose` adds `purpose`, `asked_by` and `added_by` to `bawthub_auth_secrets`: what a bot secret is for and who it came from.
 `0073_playground_approvers` adds `approval_log` to `playground_artifacts`: who approved each revision, and when.
+`0074_playground_saves` owns the table of the same name: what a Playground page saves for itself, one row per page.
 Older turns keep NULL, which reports unpack from the full record.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table

@@ -31,6 +31,10 @@ grace period.
 Pictures (TASK-4756). What a revision looks like, drawn once for the bots that
 read it, is a blob recorded in ``playground_retired_blobs`` from the start,
 with the day it may go; a revision or a deletion brings that day forward.
+
+Saves (TASK-4926). What an HTML page keeps for itself, one ``playground_saves``
+row per artifact: string keys and values, like a browser's ``localStorage``.
+Revisions share it; it goes when the artifact is deleted forever.
 """
 
 from __future__ import annotations
@@ -142,6 +146,20 @@ versions = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 
+SAVES_TABLE = "playground_saves"
+#: ``data`` is one JSON object of strings; ``version`` goes up by one with each save.
+saves = Table(
+    SAVES_TABLE,
+    metadata,
+    Column("artifact_id", String(40), primary_key=True),
+    Column("version", Integer, nullable=False),
+    Column("data", Text, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+#: Characters one page may keep, keys and values together. The viewer tells the
+#: page the same limit (BawtHub ``savedPage.ts``).
+MAX_SAVED_CHARS = 1_000_000
+
 #: Columns safe to return to any reader: never content or the view token.
 PUBLIC_COLUMNS = (
     "id", "user_id", "sender_bot_id", "title", "note", "kind", "mime", "filename",
@@ -216,6 +234,14 @@ class OpenRefused(Exception):
 
 class ReviseRefused(Exception):
     """A revision can't land: ``not_found``, ``trashed`` or ``expired``."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class SaveRefused(Exception):
+    """A page's save can't land: ``not_found``, ``expired`` or ``too_big``."""
 
     def __init__(self, code: str):
         super().__init__(code)
@@ -298,6 +324,39 @@ class PlaygroundStore:
             ).mappings().first()
         return {**dict(row), "id": artifact_id} if row is not None else None
 
+    def saved(self, artifact_id: str) -> tuple[int, dict[str, str]]:
+        """What the page saved, with its version; ``(0, {})`` before its first save."""
+        with self.engine.connect() as conn:
+            return self._saved(conn, artifact_id)
+
+    @staticmethod
+    def _saved(conn, artifact_id: str) -> tuple[int, dict[str, str]]:
+        row = conn.execute(select(saves.c.version, saves.c.data).where(
+            saves.c.artifact_id == artifact_id)).first()
+        return (row[0], json.loads(row[1])) if row is not None else (0, {})
+
+    def save(self, artifact_id: str, user_id: str, changes: dict[str, str | None]) -> int:
+        """Set these keys (None removes one), leave the others, and return the new version."""
+        c = artifacts.c
+        with self.engine.begin() as conn:
+            # The lock orders saves from several devices, and a save against a deletion.
+            live = conn.execute(select(c.expired_at).where(
+                c.id == artifact_id, c.user_id == user_id).with_for_update()).first()
+            if live is None:
+                raise SaveRefused("not_found")
+            if live[0] is not None:
+                raise SaveRefused("expired")
+            version, data = self._saved(conn, artifact_id)
+            data = {key: value for key, value in {**data, **changes}.items() if value is not None}
+            if sum(len(key) + len(value) for key, value in data.items()) > MAX_SAVED_CHARS:
+                raise SaveRefused("too_big")
+            values = {"version": version + 1, "data": json.dumps(data), "updated_at": _now()}
+            if version:
+                conn.execute(update(saves).where(saves.c.artifact_id == artifact_id).values(**values))
+            else:
+                conn.execute(insert(saves).values(artifact_id=artifact_id, **values))
+        return version + 1
+
     @staticmethod
     def _retire_versions(conn, ids: list[str]) -> None:
         """Content deleted forever: version blobs go to the sweep, rows go now."""
@@ -308,6 +367,7 @@ class PlaygroundStore:
             conn.execute(insert(retired_blobs).values(
                 blob_key=blob_key, artifact_id=artifact_id, retired_at=now))
         conn.execute(versions.delete().where(versions.c.artifact_id.in_(ids)))
+        conn.execute(saves.delete().where(saves.c.artifact_id.in_(ids)))
         PlaygroundStore._retire_pictures(conn, ids)
 
     @staticmethod
