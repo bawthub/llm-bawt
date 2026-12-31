@@ -1,6 +1,7 @@
 """Playground store on PostgreSQL (TASK-2190/2195): mailbox and purge."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -57,3 +58,11 @@ def test_a_saved_picture_goes_with_its_revision_on_postgres(pg):
     assert pg.picture(row, "look") is None
     pg.save_picture(row, "look", b"late", 0)
     assert pg.picture(row, "look") is None
+
+
+def test_saves_from_two_devices_at_once_both_land_on_postgres(pg):
+    row = _send(pg)
+    with ThreadPoolExecutor(8) as pool:
+        versions = list(pool.map(lambda n: pg.store.save(row["id"], "u", f"w{n}", [(1, {f"k{n}": str(n)})])[0], range(24)))
+    assert sorted(versions) == list(range(1, 25))
+    assert pg.store.saved(row["id"]) == (24, {f"k{n}": str(n) for n in range(24)})

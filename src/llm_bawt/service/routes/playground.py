@@ -13,14 +13,16 @@ frame), and every content response except PDF carries ``CSP: sandbox`` and
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 
 from ...playground.service import get_playground, trash_days
-from ...playground.store import OpenRefused, public_view
+from ...playground.store import OpenRefused, SaveRefused, public_view
 from ..dependencies import get_service
 from .bot_visibility import current_view
 from .sessions import _resolve_user
@@ -191,6 +193,62 @@ def artifact_versions(artifact_id: str, user: str | None = Query(None)):
         if isinstance(item["created_at"], datetime):
             item["created_at"] = item["created_at"].isoformat()
     return {"items": items}
+
+
+@router.get("/{artifact_id}/saved")
+def artifact_saved(artifact_id: str, user: str | None = Query(None)):
+    """What the page saved for itself (TASK-4926)."""
+    user_id = _resolve_user(user)
+    playground = _playground()
+    if _row_or_404(playground, artifact_id, user_id)["expired_at"] is not None:
+        raise HTTPException(status_code=410, detail="expired")
+    version, data = playground.store.saved(artifact_id)
+    return {"version": version, "data": data}
+
+
+#: A bigger save goes out without its content, and open windows read it instead.
+MAX_SAVED_CHARS_IN_EVENT = 64_000
+
+
+class SavedBatch(BaseModel):
+    seq: int = Field(ge=1)
+    changes: dict[str, str | None] = Field(min_length=1)
+
+
+@router.post("/{artifact_id}/saved")
+async def save_artifact_data(
+    artifact_id: str,
+    client: str = Body(..., min_length=1, max_length=64),
+    batches: list[SavedBatch] = Body(..., min_length=1, max_length=100),
+    user: str | None = Query(None),
+):
+    """Save some of the page's keys (null removes one) and tell the user's other windows.
+
+    ``client`` names the window that saved, which skips its own frame. It numbers
+    its batches and may send one again: one that already landed is skipped.
+    """
+    user_id = _resolve_user(user)
+
+    def save() -> tuple[int, dict[str, str | None]]:
+        playground = _playground()
+        _row_or_404(playground, artifact_id, user_id)
+        return playground.store.save(artifact_id, user_id, client, [(b.seq, b.changes) for b in batches])
+
+    try:
+        version, changes = await asyncio.to_thread(save)
+    except SaveRefused as refused:
+        raise HTTPException(status_code={"not_found": 404, "expired": 410, "too_big": 413}[refused.code],
+                            detail=refused.code) from None
+    if not changes:
+        return {"version": version}
+    size = sum(len(key) + len(value or "") for key, value in changes.items())
+    subscriber = get_service()._redis_subscriber
+    if subscriber is not None:
+        # Best effort: a window that misses it reads the page's data on its next resync.
+        await subscriber.publish_user_rows_event(user_id, {
+            "_type": "playground_saved", "user_id": user_id, "id": artifact_id, "version": version,
+            "client": client, "changes": changes if size <= MAX_SAVED_CHARS_IN_EVENT else None})
+    return {"version": version}
 
 
 PREVIEW_TEXT_CHARS = {"text": 1200, "markdown": 1200, "html": 200_000}

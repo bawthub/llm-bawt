@@ -134,11 +134,11 @@ async def _bell(row: dict) -> None:
 @mcp.tool(
     access=Access.NOT_HISTORY,
     description=(
-        "Send the user an artifact (chat card + Playground). Revise any artifact by "
-        "`bh-playground pull`, Edit, `push`, then asset_id+replaces; content+format only for "
-        "a small first send. App UI mockups: put <meta name=bawthub-styles content=app> in "
-        "the HTML for the app's CSS. Look before calling a page ready: "
-        "playground_read picture=true."
+        "Send the user an artifact (chat card + Playground). Its localStorage is saved on all "
+        "their devices. Revise any: `bh-playground pull`, Edit, `push`, asset_id+replaces; "
+        "content+format: small first sends only. App UI mockups: "
+        "<meta name=bawthub-styles content=app> adds the app's CSS. "
+        "Look before calling it ready: playground_read picture=true."
     ),
 )
 async def playground_send(
