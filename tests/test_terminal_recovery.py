@@ -177,11 +177,12 @@ def test_unbound_loss_has_no_history_content_or_bridge_observation(harness):
     h.abort.assert_not_awaited()
 
 
+@pytest.mark.parametrize("reason", ["recovery_run_not_terminal", "recovery_observation_timeout"])
 @pytest.mark.parametrize("state", ["running", "queued", "preflight"])
-def test_pending_but_confirmed_live_run_is_left_for_next_pass(harness, state):
+def test_pending_but_confirmed_live_run_is_left_for_next_pass(harness, state, reason):
     h = harness
-    h.observer.return_value = RunObservation(RetainedRun(ReplayDisposition.PENDING, "pending"),
-                                             "recovery_run_not_terminal")
+    pending = RetainedRun(ReplayDisposition.PENDING, "pending") if reason == "recovery_run_not_terminal" else None
+    h.observer.return_value = RunObservation(pending, reason)
     h.status.return_value = SimpleNamespace(request_id="request", backend="claude-code",
         boot_id="boot", state=SimpleNamespace(value=state))
     assert run(h) is None

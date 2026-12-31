@@ -71,6 +71,30 @@ def test_complete_replay_preserves_events_without_mutation(replay_case, decode):
 
 @pytest.mark.integration
 @pytest.mark.offline_integration
+def test_large_pending_snapshot_is_reused_until_terminal_arrives(replay_case):
+    from llm_bawt.service.turn_terminal_fold import fold_retained_run, stopped_mid_reply
+
+    async def scenario(client, identity, key):
+        async def append(**kwargs):
+            await client.xadd(key, {"payload": json.dumps(event(**kwargs))})
+
+        await append(kind=AgentEventKind.LLM_RESPONSE, raw={"response_id": "r"})
+        block = "x" * (256 * 1024)
+        for n in range(100):
+            await append(kind=AgentEventKind.TOOL_PENDING, tool_use_id=str(n), tool_arguments={"input": block})
+            await append(kind=AgentEventKind.FILE_CHANGED, raw={"before": block})
+        pending = await read_retained_run(client, **identity)
+        assert pending.disposition is ReplayDisposition.PENDING and stopped_mid_reply(pending.events)
+        assert await read_retained_run(client, **identity, previous=pending) is pending
+        await append(kind=AgentEventKind.ASSISTANT_DONE, text="Finished")
+        await client.xadd(key, done(identity))
+        complete = await read_retained_run(client, **identity, previous=pending)
+        assert fold_retained_run(complete).response_text == "Finished"
+    replay_case(scenario)
+
+
+@pytest.mark.integration
+@pytest.mark.offline_integration
 def test_missing_is_distinct_from_active_stream(replay_case):
     async def scenario(client, identity, key):
         assert (await read_retained_run(client, **identity)).disposition is ReplayDisposition.MISSING

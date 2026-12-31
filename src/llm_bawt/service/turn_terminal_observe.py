@@ -53,7 +53,7 @@ async def observe_bound_run(
                 try:
                     replay = await read_retained_run(
                         redis, request_id=request_id, session_key=session_key,
-                        backend=backend, boot_id=boot_id,
+                        backend=backend, boot_id=boot_id, previous=last_replay,
                     )
                 except (RedisError, TimeoutError):
                     reason = "recovery_transport_unavailable"

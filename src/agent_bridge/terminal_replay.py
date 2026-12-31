@@ -18,7 +18,49 @@ from .publisher import RUN_STREAM_MAXLEN, RUN_STREAM_PREFIX
 from .run_contract import DONE_FIELD, RunAccepted, RunTerminal
 
 
-PAGE_ENTRIES = 200
+PAGE_ENTRIES = 32
+REPLAY_BYTES = 16 * 1024 * 1024
+
+
+async def _snapshot(redis, key, info):
+    start = "-"
+    while True:
+        page = await redis.xrange(key, min=start, max=info["last-generated-id"], count=PAGE_ENTRIES)
+        for row in page:
+            yield _decode(row)
+        if len(page) < PAGE_ENTRIES:
+            return
+        start = f"({_decode(page[-1][0])}"
+        del page
+
+
+def _compact(event: AgentEvent) -> int:
+    """Keep recovery evidence, not a second copy of provider traffic.
+
+    Only used for oversized runs. The evidence merger prefers durable tool
+    results. Where those are absent, keep an explicitly marked excerpt for
+    tool_context. Never turn a missing result into an observed one.
+    """
+    kind = event.kind
+    event.tool_arguments = None
+    event.tool_result_payload = None
+    if kind != AgentEventKind.TOOL_END:
+        event.tool_result = None
+    elif event.tool_result is not None:
+        text = event.tool_result
+        if not isinstance(text, str):
+            text = json.dumps(text, ensure_ascii=False)
+        if len(text) > 4096:
+            event.tool_result = text[:4096] + "\n[Tool output shortened during recovery.]"
+    if kind not in (AgentEventKind.ASSISTANT_DONE, AgentEventKind.ASSISTANT_DELTA,
+                    AgentEventKind.REASONING_DELTA, AgentEventKind.ERROR, AgentEventKind.UPSTREAM_STATUS):
+        event.text = None
+    if kind == AgentEventKind.LLM_RESPONSE:
+        event.raw = {k: event.raw.get(k) for k in ("usage_state", "response_id")}
+    elif kind not in (AgentEventKind.RUN_ACCEPTED, AgentEventKind.ASSISTANT_DONE,
+                      AgentEventKind.ERROR, AgentEventKind.UPSTREAM_STATUS):
+        event.raw = {}
+    return len(json.dumps(event.to_dict(), ensure_ascii=False).encode())
 
 
 class ReplayDisposition(str, Enum):
@@ -36,6 +78,7 @@ class RetainedRun:
     reason: str
     events: tuple[AgentEvent, ...] = ()
     terminal: RunTerminal | None = None
+    pending_snapshot: tuple | None = None
 
 
 def _decode(value):
@@ -67,7 +110,7 @@ def _trimmed(info: dict) -> bool:
 async def read_retained_run(
     redis, *, request_id: str, session_key: str, backend: str,
     boot_id: str | None = None, max_entries: int = RUN_STREAM_MAXLEN,
-    max_payload_bytes: int = 16 * 1024 * 1024,
+    max_payload_bytes: int = REPLAY_BYTES, previous: RetainedRun | None = None,
 ) -> RetainedRun:
     """Read one consistent snapshot; never wait on or mutate the bridge run stream.
 
@@ -94,31 +137,24 @@ async def read_retained_run(
             return RetainedRun(ReplayDisposition.LIMIT, "run_stream_entry_limit")
         if not length:
             return RetainedRun(ReplayDisposition.PENDING, "run_stream_empty")
-        rows, start, size = [], "-", 0
-        while True:
-            page = _decode(await redis.xrange(key, min=start, max=info["last-generated-id"], count=PAGE_ENTRIES))
-            rows += page
-            size += sum(len(fields.get("payload", "").encode("utf-8")) for _, fields in page)
-            if size > max_payload_bytes:
-                return RetainedRun(ReplayDisposition.LIMIT, "run_stream_payload_limit")
-            if len(page) < PAGE_ENTRIES:
-                break
-            start = f"({page[-1][0]}"
-        after = await _stream_info(redis, key)
-        if after is None:
-            return RetainedRun(ReplayDisposition.MISSING, "run_stream_missing")
-        if _trimmed(after):
-            return RetainedRun(ReplayDisposition.TRIMMED, "run_stream_trimmed_or_deleted")
-        if after["first-entry"][0] != info["first-entry"][0]:
-            raise ValueError("stream was replaced while it was read")
-        if len(rows) != length or rows[0][0] != info["first-entry"][0] or rows[-1][0] != info["last-generated-id"]:
-            raise ValueError("stream snapshot does not match counters")
+        snapshot = (key, session_key, backend, boot_id, max_payload_bytes, length,
+                    info["first-entry"][0], info["last-generated-id"])
+        if previous and previous.disposition is ReplayDisposition.PENDING and previous.pending_snapshot == snapshot:
+            return previous
         events = []
         terminal = None
         seen_ids = set()
-        for index, (_, fields) in enumerate(rows):
+        count = size = 0
+        first = last = None
+        compact = False
+        async for last, fields in _snapshot(redis, key, info):
+            count += 1
+            if count == 1:
+                first = last
+            if count > length:
+                raise ValueError("more entries than snapshot")
             if DONE_FIELD in fields:
-                if fields[DONE_FIELD] != "1" or index != len(rows) - 1:
+                if fields[DONE_FIELD] != "1" or count != length:
                     raise ValueError("terminal sentinel is not the final entry")
                 terminal = RunTerminal.from_fields(fields)
                 if terminal is None or terminal.request_id != request_id or terminal.backend != backend:
@@ -145,8 +181,24 @@ async def read_retained_run(
                 if boot_id is not None and accepted.boot_id != boot_id:
                     raise ValueError("acceptance boot mismatch")
             events.append(event)
+            size += _compact(event) if compact else len(fields["payload"].encode())
+            if not compact and size > max_payload_bytes and max_payload_bytes == REPLAY_BYTES:
+                compact = True
+                size = sum(_compact(item) for item in events)
+            if size > max_payload_bytes:
+                return RetainedRun(ReplayDisposition.LIMIT, "run_stream_payload_limit")
+        after = await _stream_info(redis, key)
+        if after is None:
+            return RetainedRun(ReplayDisposition.MISSING, "run_stream_missing")
+        if _trimmed(after):
+            return RetainedRun(ReplayDisposition.TRIMMED, "run_stream_trimmed_or_deleted")
+        if after["first-entry"][0] != info["first-entry"][0]:
+            raise ValueError("stream was replaced while it was read")
+        if count != length or first != info["first-entry"][0] or last != info["last-generated-id"]:
+            raise ValueError("stream snapshot does not match counters")
         if terminal is None:
-            return RetainedRun(ReplayDisposition.PENDING, "run_stream_not_terminal", tuple(events))
+            return RetainedRun(ReplayDisposition.PENDING, "run_stream_not_terminal", tuple(events),
+                               pending_snapshot=snapshot)
         for event in events:
             if event.kind == AgentEventKind.RUN_ACCEPTED and event.raw["boot_id"] != terminal.boot_id:
                 raise ValueError("acceptance and terminal boots differ")

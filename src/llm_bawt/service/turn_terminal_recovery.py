@@ -153,7 +153,8 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
         # a stream too big to read back in one pass mean the run has ended.
         still_running = incomplete == "recovery_run_live" or (
             bound and may_defer and incomplete in {
-                "recovery_run_not_terminal", "run_stream_entry_limit", "run_stream_payload_limit",
+                "recovery_run_not_terminal", "recovery_observation_timeout",
+                "run_stream_entry_limit", "run_stream_payload_limit",
             } and await confirmed_live()
         )
         if still_running:

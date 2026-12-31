@@ -41,7 +41,7 @@ def test_transport_error_retries_without_turning_into_missing(harness):
     assert harness.clock == [1.0]
     assert harness.reader.await_count == 2
     harness.reader.assert_awaited_with(harness.redis, request_id="request", session_key="session",
-                                     backend="bridge", boot_id="boot")
+                                     backend="bridge", boot_id="boot", previous=None)
 
 
 @pytest.mark.parametrize("disposition", [ReplayDisposition.MISSING, ReplayDisposition.TRIMMED,

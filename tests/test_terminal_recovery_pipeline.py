@@ -94,6 +94,30 @@ def test_observe_commit_crash_then_projection_without_observing_again(pipeline, 
     h.run(scenario)
 
 
+def test_large_finished_run_keeps_its_reply_without_retry(pipeline):
+    async def scenario(client, subscriber, key):
+        answer, terminal = await client.xrange(key)
+        session = json.loads(answer[1]["payload"])["session_key"]
+        await client.delete(key)
+        for n in range(72):
+            tool = event(session_key=session, kind=AgentEventKind.TOOL_END, tool_use_id=str(n),
+                         tool_name="Read", text=None, tool_result=f"file {n}: " + "x" * (256 * 1024))
+            await client.xadd(key, {"payload": json.dumps(tool)})
+        await client.xadd(key, answer[1])
+        await client.xadd(key, terminal[1])
+        await recovery.recover_terminal_turn(pipeline.protocol, pipeline.turn, subscriber)
+        row = read(pipeline.protocol.engine, pipeline.turn)
+        assert row.error_text is None
+        assert row.response_text == "complete retained answer"
+        history = history_rows(pipeline.rows)
+        assert [r["content"] for r in history if r["role"] == "assistant"] == [row.response_text]
+        context, = [r["content"] for r in history if r["role"] == "system"]
+        assert "file 0:" in context and "file 71:" in context and len(context) < 400_000
+        pipeline.abort.assert_not_awaited()
+
+    pipeline.run(scenario)
+
+
 def test_competing_recovery_cannot_observe_or_commit_healthy_follower(pipeline, monkeypatch):
     h = pipeline
 
