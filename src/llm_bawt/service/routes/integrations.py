@@ -6,7 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from llm_bawt.integrations import email_account, home_audio
+from llm_bawt.integrations import calendar_link, email_account, home_audio
 from llm_bawt.integrations.connections import IntegrationConnections, IntegrationError, OAUTH, REGISTRY
 from llm_bawt.integrations.credential_integrations import CREDENTIAL_INTEGRATIONS, CredentialIntegrations
 from llm_bawt.integrations.ha_credentials import INTEGRATION_ID as HOME_ASSISTANT
@@ -120,17 +120,26 @@ async def credential_values(request: Request) -> dict[str, str]:
 
 @router.put("/{integration_id}/credentials", dependencies=_SERVICE)
 async def configure_credentials(integration_id: str, request: Request, check: bool = False):
-    """Save the values. ``check`` signs in with them first, and saves nothing if that fails (TASK-4795)."""
+    """Save the values. ``check`` signs in with them first, and saves nothing if that fails (TASK-4795).
+
+    A calendar link is always opened first (TASK-4980).
+    """
     service = credential_manager(integration_id)
     values = await credential_values(request)
-    if check and integration_id != email_account.INTEGRATION_ID:
+    try_first = None
+    if integration_id == calendar_link.INTEGRATION_ID:
+        try_first = calendar_link.check_record
+    elif check and integration_id == email_account.INTEGRATION_ID:
+        try_first = email_account.check_record
+    elif check:
         raise HTTPException(400, "check_unsupported")
     if integration_id == HOME_ASSISTANT:
         await run_in_threadpool(home_audio.remember_home, get_service().config)
     try:
-        result = await call(service.configure, integration_id, values, email_account.check_record if check else None)
-    except email_account.EmailError as exc:
-        return JSONResponse({"code": exc.code, "error": email_account.describe_error(exc.code)},
+        result = await call(service.configure, integration_id, values, try_first)
+    except (email_account.EmailError, calendar_link.CalendarError) as exc:
+        source = calendar_link if isinstance(exc, calendar_link.CalendarError) else email_account
+        return JSONResponse({"code": exc.code, "error": source.describe_error(exc.code)},
                             status_code=400, headers={"Cache-Control": "no-store"})
     await run_in_threadpool(sources_changed, get_service().config, integration_id)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
@@ -165,6 +174,15 @@ async def test_email():
         return await run_in_threadpool(email_account.check, account)
     except email_account.EmailError as exc:
         return {"ok": False, "message": email_account.describe_error(exc.code)}
+
+
+@router.post("/calendar/test", dependencies=_SERVICE)
+async def test_calendar():
+    """Read today's events through the saved link (TASK-4980)."""
+    try:
+        return await run_in_threadpool(calendar_link.check, get_service().config)
+    except calendar_link.CalendarError as exc:
+        return {"ok": False, "message": calendar_link.describe_error(exc.code, saved=True)}
 
 
 @router.put("/{integration_id}/client", dependencies=_SERVICE)

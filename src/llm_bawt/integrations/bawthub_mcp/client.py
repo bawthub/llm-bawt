@@ -69,6 +69,7 @@ TOOL_TIMEOUT_SECONDS = {
     "admin_change": 75.0,  # 65 s: the change itself, 60 s through the relay
     "provider_key": 60.0,  # 50 s: the provider checks the key
     "web_fetch": 40.0,  # 30 s
+    "calendar_events": 45.0,  # 25 s to fetch, then a big calendar takes seconds to read
     # One slow answer from the outside service takes these to 20-30 s.
     **dict.fromkeys(("email_search", "email_read", "email_draft", "email_send"), 60.0),
     "web_search": 45.0,  # plan 5 s, search 8 + 8 s, read 5 s, sort 15 s

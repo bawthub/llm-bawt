@@ -25,6 +25,7 @@ TOOL_TITLES: dict[str, tuple[str, str]] = {
     "bots_send_message": ("Message another bot", "Send a bot something to read or do"),
     "browser_check_session": ("Sign in for a check", "A short sign-in for testing the app"),
     "bug_report": ("Report a BawtHub bug", "Writes one for you to check, you decide if it's sent"),
+    "calendar_events": ("Read your calendar", "What's on today, or any day"),
     "call_action": ("Work the app for you", "Pin a chat, add a pane, open things or hang up, when you ask"),
     "call_settings": ("Change call settings", "Volume, voice, speed and more, when you ask on a call"),
     "call_switch": ("Pass your call to another bot", "When you ask for them by name"),

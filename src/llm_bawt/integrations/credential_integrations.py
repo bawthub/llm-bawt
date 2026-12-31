@@ -148,6 +148,18 @@ CREDENTIAL_INTEGRATIONS: dict[str, CredentialIntegration] = {
             bawthub_readable=False,
         ),
         CredentialIntegration(
+            # TASK-4980: the link alone opens the calendar, so it is the secret.
+            id="calendar",
+            label="Calendar",
+            description=("One calendar your bots can read, through its private iCal link. "
+                         "They can't add, change or delete events."),
+            fields=(
+                CredentialField("link", "Private calendar link", "secret",
+                                placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"),
+            ),
+            bawthub_readable=False,
+        ),
+        CredentialIntegration(
             id="home-assistant",
             label="Home Assistant",
             description="Weather and home state from Home Assistant.",

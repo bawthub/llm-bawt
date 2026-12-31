@@ -45,6 +45,9 @@ dependencies = [
     "pyjwt[crypto]>=2.8.0",
     "authlib>=1.6.9,<2",  # Own-app OAuth PKCE and OIDC validation (TASK-1944).
     "pypdf>=6.0",  # Text of attached PDFs without the optional converter (TASK-4511).
+    # Calendar links: events, time zones and repeats (TASK-4980).
+    "icalendar>=7.3,<8",
+    "recurring-ical-events>=3.10,<4",
 ]
 
 [project.optional-dependencies]

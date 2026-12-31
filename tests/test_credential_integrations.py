@@ -84,7 +84,7 @@ def test_only_bawthub_readable_integrations_are_on_the_bawthub_allowlist():
     # The media stack's, Reddit's, Home Assistant's and the mailbox's credentials
     # are read in-process by llm-bawt only.
     assert {i for i, d in CREDENTIAL_INTEGRATIONS.items() if not d.bawthub_readable} == {
-        "sonarr", "radarr", "sabnzbd", "reddit", "email", "home-assistant",
+        "sonarr", "radarr", "sabnzbd", "reddit", "email", "calendar", "home-assistant",
     }
 
 
