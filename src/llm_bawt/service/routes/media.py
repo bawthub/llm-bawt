@@ -56,7 +56,7 @@ from ..usage import utility_usage
 from .media_handoff import router as handoff_router
 from .media_models import publish_library
 from .media_models import router as models_router
-from .service_auth import LimitedTo, limited_to, web_user
+from .service_auth import LimitedTo, limited_to, media_admin, web_user
 from .settings import signed_bot
 
 logger = logging.getLogger(__name__)
@@ -90,7 +90,7 @@ def _get_storage() -> MediaStorage:
 def _viewer(request: Request) -> Viewer:
     """Whose window or which bot this is: a private bot's pictures stay its own."""
     # A person who isn't an admin sees no private bot, so not even the pictures it made for them.
-    person = web_user(request) if limited_to(request) is None else None
+    person = media_admin(request)
     return Viewer(bot=signed_bot(request), user=person)
 
 

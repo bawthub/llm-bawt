@@ -89,7 +89,15 @@ def test_removing_it_in_studio_leaves_the_chat_and_deleting_the_picture_takes_it
     assert listed(studio) == []
 
 
-def test_a_private_bots_picture_is_for_it_and_its_person_only(studio):
+@pytest.fixture
+def admin_window(studio, monkeypatch):
+    from llm_bawt.service.routes import service_auth
+
+    monkeypatch.setattr(service_auth, "web_user", lambda request: studio.asking.user)
+    studio.api.headers[service_auth.WEB_ADMIN_HEADER] = "1"
+
+
+def test_a_private_bots_picture_is_for_it_and_its_person_only(studio, admin_window):
     make(studio, private="quiet")
     [item] = listed(studio)
     url = f"/v1/media/generations/{item['id']}"
@@ -113,7 +121,7 @@ def test_a_name_the_web_server_did_not_vouch_for_opens_nothing_private(studio, m
     assert len(studio.api.get("/v1/media/generations", headers={WEB_USER_HEADER: "sam"}).json()["items"]) == 1
 
 
-def test_what_is_made_from_a_private_picture_stays_private(studio, monkeypatch):
+def test_what_is_made_from_a_private_picture_stays_private(studio, monkeypatch, admin_window):
     make(studio, private="quiet")
     [item] = listed(studio)
     sent = []
@@ -182,7 +190,7 @@ def _called(studio, asset_id, result, arguments, bot="pixel", error=None, tool="
                                "model": "gpt-image-2"})})
 
 
-def test_earlier_pictures_are_linked_once(studio):
+def test_earlier_pictures_are_linked_once(studio, admin_window):
     link = alembic_state._script().get_revision("0046_studio_links").module.link_earlier_pictures
     plain = lambda info: json.dumps(info, indent=2)  # noqa: E731
     wrapped = lambda info: json.dumps([{"type": "text", "text": json.dumps(info)}])  # noqa: E731

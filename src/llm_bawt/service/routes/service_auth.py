@@ -53,6 +53,11 @@ def limited_to(request: Request) -> str | None:
     return None if user and request.headers.getlist(WEB_ADMIN_HEADER) == ["1"] else user
 
 
+def media_admin(request: Request) -> str | None:
+    """An unrestricted service or bot is not a signed-in admin."""
+    return web_user(request) if limited_to(request) is None else None
+
+
 #: The ``limited_to`` person, as a route parameter: ``limited: LimitedTo = None``.
 LimitedTo = Annotated[str | None, Depends(limited_to)]
 

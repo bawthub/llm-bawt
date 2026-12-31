@@ -86,13 +86,8 @@ from ...media.asset_kinds import (
 from ..http_errors import internal_error
 from ..request_body import capped_route
 from ...media.upload_limits import max_file_upload_bytes
-from .service_auth import web_user, limited_to
 from ...media.assets import bot_owner, is_listed
-
-
-def media_admin(request: Request) -> str | None:
-    """An unrestricted service or bot is not a signed-in admin."""
-    return web_user(request) if limited_to(request) is None else None
+from .service_auth import media_admin, web_user
 
 logger = logging.getLogger(__name__)
 

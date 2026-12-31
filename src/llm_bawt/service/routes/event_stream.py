@@ -23,8 +23,8 @@ from ..http_errors import safe_error_text
 from ..logging import get_service_logger
 from ..viewer.projection import HIDDEN, for_viewer
 from .bot_visibility import EVERY_BOT, BotView, SeenBots
-from .service_auth import LimitedTo
-from .uploads import media_admin, _store as media_store
+from .service_auth import LimitedTo, media_admin
+from ...media import get_media_store as media_store
 from ...media.assets import bot_owner, is_listed
 from fastapi import Depends
 from typing import Annotated
