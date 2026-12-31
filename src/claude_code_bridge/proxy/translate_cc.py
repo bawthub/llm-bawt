@@ -52,7 +52,7 @@ from .translate import (
     should_disable_skill_tool,
 )
 from .repeat_call_fuse import repeat_call_note
-from .tool_discovery import model_tool_description
+from .tool_discovery import explain_tool_loading, model_tool_description
 from agent_bridge.bridge_prompts import bridge_prompt
 
 logger = logging.getLogger(__name__)
@@ -281,6 +281,7 @@ def anthropic_to_chat_completions(
     ``upstream_model`` is the post-prefix model name (e.g. ``k3``), already
     split off the namespaced Anthropic ``model`` field by the route.
     """
+    body = explain_tool_loading(body)
     messages: list[dict] = []
 
     system = _flatten_system(body.get("system"))

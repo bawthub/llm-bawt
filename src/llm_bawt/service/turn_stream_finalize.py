@@ -198,7 +198,11 @@ class TurnStreamFinalizer:
                 "approval" if ctx.progress.approval_id else
                 "approval_persist_failed" if ctx.progress.approval_persist_failure else "stop"
             )
-        elif ctx.progress.empty_response:
+        elif ctx.progress.empty_response or (
+            # TASK-5090: a bridge bot that only thought, even after the CLI asked
+            # again. A call would speak the note, so it keeps the bare failure.
+            ctx.is_agent_backend and ctx.progress.reasoning and not ctx.request.voice_input
+        ):
             status, reason, error_text = "error", "empty_response", ctx.progress.empty_error
             # TASK-4347: with nothing saved, the message looks unanswered after a reload.
             response = suffix = turn_failure_suffix("", error_text, llm_bawt=ctx.llm_bawt)

@@ -40,6 +40,7 @@ from ..request_context import ProxyRequestContext, key_path, report_egress
 from ..passthrough_telemetry import PassthroughTelemetry
 from ..text_only_images import without_images
 from ..stream_idle import cut_when_idle
+from ..tool_discovery import explain_tool_loading
 from ...provider_key_broker import provider_api_key
 
 logger = logging.getLogger(__name__)
@@ -109,7 +110,8 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
     #: tools). The Claude Agent SDK sends these unconditionally; endpoints
     #: that validate strictly (OpenRouter → non-Anthropic models) 400 on
     #: them. When ``False`` the adapter inlines every deferred tool (drops
-    #: the flag) and removes the server-side search tool entries.
+    #: the flag), removes the server-side search tool entries and puts
+    #: ToolSearch's results in words.
     SUPPORTS_TOOL_DEFERRAL: ClassVar[bool] = True
 
     # -- credentials -----------------------------------------------------
@@ -164,6 +166,7 @@ class AnthropicPassthroughAdapter(ProviderAdapter):
         body["stream"] = True  # proxy only supports streaming (routes.py)
         if not self._supports_deferral(upstream_model):
             self._strip_tool_deferral(body)
+            body = explain_tool_loading(body)
         self._apply_request_policy(body, upstream_model, context)
         messages, images = without_images(body.get("messages"))
         if images and await self._accepts_images(upstream_model, context) is False:

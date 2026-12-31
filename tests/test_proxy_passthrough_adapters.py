@@ -465,7 +465,8 @@ def test_local_round_trip_strips_tool_deferral(fake_upstream, monkeypatch):
     body = {
         "model": "local/qwen3.8:27b",
         "max_tokens": 32,
-        "messages": [{"role": "user", "content": "hi"}],
+        "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [
+            {"type": "tool_reference", "tool_name": "a"}]}]}],
         "tools": [
             {"name": "a", "input_schema": {"type": "object"}, "defer_loading": True},
             {"type": "tool_search_tool_regex_20251119", "name": "tool_search"},
@@ -476,6 +477,8 @@ def test_local_round_trip_strips_tool_deferral(fake_upstream, monkeypatch):
     assert captured["headers"]["x-api-key"] == "local"
     assert captured["body"]["model"] == "qwen3.8:27b"
     assert captured["body"]["tools"] == [{"name": "a", "input_schema": {"type": "object"}}]
+    (found,) = captured["body"]["messages"][0]["content"][0]["content"]
+    assert found["type"] == "text" and "list now: a." in found["text"]
     assert b'"model": "local/qwen3.8:27b"' in out
     assert b"message_stop" in out
 

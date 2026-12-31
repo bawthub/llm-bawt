@@ -1,0 +1,1 @@
+If you were trying to call a tool: only tools in your tools list can be called, and a call to any other tool can be lost without an error. Load a deferred tool first by calling ToolSearch with query "select:<full tool name>", then call it.

@@ -52,7 +52,7 @@ import re
 from collections import Counter
 from typing import Any
 
-from .tool_discovery import model_tool_description
+from .tool_discovery import explain_tool_loading, model_tool_description
 from .reasoning import ReasoningCodec
 from .repeat_call_fuse import repeat_call_note
 from .strict_tools import to_strict_parameters
@@ -554,6 +554,7 @@ def anthropic_to_responses(
     ``upstream_model`` is the post-prefix model name (e.g. ``gpt-5.4``),
     already split off from the Anthropic ``model`` field by the route.
     """
+    body = explain_tool_loading(body)
     instructions, temporal_prefix = _split_leading_temporal_context(
         _flatten_system(body.get("system"))
     )

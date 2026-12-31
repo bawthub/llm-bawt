@@ -10,6 +10,7 @@ import asyncio
 import pytest
 
 from llm_bawt.memory.cut_off_text import as_model_reads
+from llm_bawt.service.turn_stream_context import EMPTY_RESPONSE_ERROR
 from llm_bawt.service.turn_stream_finalize import turn_failure_suffix
 from llm_bawt.utils.speech_text import StreamingTTSScrubber
 from llm_bawt.service.session_lifecycle.auto_new import AutoNewDecision
@@ -18,7 +19,7 @@ from llm_bawt.service.turn_terminal_finalize import (
     prepare_terminal_content, project_execution_terminal,
 )
 from tests.support.terminal_turns import insert_turn, protocol, read
-from tests.support.turn_context import finalizer_context
+from tests.support.turn_context import finalizer_context, stream_request
 
 __all__ = ["protocol"]
 
@@ -229,6 +230,24 @@ def test_empty_model_reply_commits_empty_response_error(protocol, stream_case, s
     assert frozen["completion"]["error_text"] == error
     assert frozen["response_text"] == turn_failure_suffix("", error)
     assert as_model_reads("assistant", frozen["response_text"]) == ""
+
+
+@pytest.mark.parametrize("values, end_reason", [
+    ({}, "empty_response"),
+    ({"voice": True}, "error"),
+    ({"cancelled": True}, "aborted"),
+], ids=["chat", "call", "stopped"])
+def test_a_bridge_turn_that_only_thought_says_why_except_in_a_call(protocol, stream_case, values, end_reason):
+    """TASK-5090: the person saw only "Turn failed"."""
+    ctx, finalizer, *_ = stream_case
+    ctx.progress.text, ctx.progress.reasoning = "", "Let me send the page."
+    ctx.progress.cancelled = values.get("cancelled", False)
+    ctx.request = stream_request(voice_input=values.get("voice", False))
+    finalizer.finalize(prepared_messages=[])
+    frozen = snapshot(protocol, ctx)
+    assert frozen["completion"]["end_reason"] == end_reason
+    shown = turn_failure_suffix("", EMPTY_RESPONSE_ERROR) if end_reason == "empty_response" else ""
+    assert frozen["response_text"] == shown
 
 
 @pytest.mark.parametrize("reason", ["question", "approval"])
