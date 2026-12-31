@@ -98,4 +98,5 @@ def test_only_a_spoken_request_is_marked(monkeypatch, spoken):
         user_prompt="hi", terminal_follower=Mock(), terminal_history_session_id="chat",
     ))._stream_to_queue()
     assert sent.get("spoken_in_call", False) is spoken
+    assert llm_bawt._in_call is spoken
     assert sent["ordered_steer_events"] is True

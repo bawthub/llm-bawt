@@ -33,7 +33,7 @@ from ..memory.speaker_attribution import named_label
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
 from .initialization import OrchestratorInitializationMixin
-from .prompt_sections import PromptSectionsMixin, voice_rules_key
+from .prompt_sections import PromptSectionsMixin, call_note_key, voice_rules_key
 from .selfie_setup import selfie_setup_notes
 
 if TYPE_CHECKING:
@@ -581,6 +581,11 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             body_assist = (resolved_assist.body if resolved_assist else "").strip()
             if body_assist:
                 response_style = f"{body_assist}\n\n{response_style}" if response_style else body_assist
+        elif call_key := call_note_key(self):
+            resolved_call = self.config_resolver.resolve_body(call_key)
+            body_call = (resolved_call.body if resolved_call else "").strip()
+            if body_call:
+                response_style = f"{body_call}\n\n{response_style}" if response_style else body_call
 
         # Build final system message
         system_content = builder.build()

@@ -1,0 +1,1 @@
+This message came in the chat, not on a voice call: the app reads your reply aloud, but you can't hear the user and they aren't talking with you out loud.

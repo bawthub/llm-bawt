@@ -90,6 +90,8 @@ class OrchestratorInitializationMixin:
         self._tts_mode: bool = False
         # TASK-4696: a narrator tells the user this turn's reply (chat.narrated_prefix).
         self._narrated: bool = False
+        # TASK-5028: the user said this on a live voice call (chat.on_call_note).
+        self._in_call: bool = False
         # When True, prepend chat.agent_user_prefix body to every user message
         # for agent backends. Independent of tts_mode (which gates the voice
         # prefix) — both can fire and stack.

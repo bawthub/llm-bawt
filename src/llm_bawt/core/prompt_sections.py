@@ -30,6 +30,16 @@ def voice_rules_key(bot: Any, spoken_key: str) -> str | None:
     return spoken_key if bot._tts_mode else None
 
 
+def call_note_key(bot: Any) -> str | None:
+    """The line saying whether this turn is a call (TASK-5028): the voice rules are
+    the same for a typed chat read aloud. chat.narrated_prefix already says it is."""
+    if bot._narrated:
+        return None
+    if bot._in_call:
+        return "chat.on_call_note"
+    return "chat.read_aloud_note" if bot._tts_mode else None
+
+
 class PromptSectionsMixin:
     """Section renderers; mixed into ``BaseLLMBawt``, which supplies state."""
 
