@@ -186,7 +186,10 @@ class ResponsesClient(LLMClient):
         for tool in tools_schema:
             if tool.get("type") == "function" and "function" in tool:
                 func = tool["function"]
-                item: dict[str, Any] = {"type": "function", "name": func["name"]}
+                # Chat Completions defaults to non-strict, Responses to strict, so
+                # say it: implicit strict makes calls run away (TASK-5016).
+                item: dict[str, Any] = {"type": "function", "name": func["name"],
+                                        "strict": func.get("strict") is True}
                 if "description" in func:
                     item["description"] = func["description"]
                 if "parameters" in func:

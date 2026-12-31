@@ -4,6 +4,7 @@ from copy import deepcopy
 import pytest
 
 from claude_code_bridge.proxy.tool_discovery import model_tool_description
+from llm_bawt.clients.responses_client import ResponsesClient
 from llm_bawt.prompts.synced_defaults import shipped_body
 
 TOOL_SEARCH_GUIDANCE = shipped_body("bridge.tool_search_guidance")
@@ -33,6 +34,20 @@ def test_search_guidance_and_loaded_ops_schema_are_both_preserved(convert, neste
     assert by_name[tools[1]["name"]]["description"] == tools[1]["description"]
     assert tools == original
     assert convert(tools) == result  # stable cache prefix
+
+
+def test_every_responses_function_says_it_is_not_strict():
+    """TASK-5016: Responses reads a missing ``strict`` as strict; calls then run away."""
+    chat = {"type": "function", "function": {"name": "search", "parameters": {"type": "object"}}}
+    functions = [
+        *_tools_to_responses([{"name": "bare"}, {"name": "Read", "input_schema": {"type": "object"}}]),
+        *_tools_to_responses([{"name": "Edit", "input_schema": {"type": "object"}}], patch_mode="function"),
+        *ResponsesClient._convert_tools_schema([chat]),
+    ]
+    assert len(functions) == 4
+    assert all(item["type"] == "function" and item["strict"] is False for item in functions)
+    chat["function"]["strict"] = True  # a caller that asks for it still gets it
+    assert ResponsesClient._convert_tools_schema([chat])[0]["strict"] is True
 
 
 def test_description_guidance_is_idempotent_and_handles_missing_description():

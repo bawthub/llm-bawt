@@ -1,11 +1,13 @@
 """Per-tool OpenAI ``strict`` function schemas for the Responses path.
 
-TASK-1966: non-strict JSON function calls on gpt-6.x occasionally degenerate
-into an endless run of empty/whitespace argument deltas after a short burst of
-real arguments. Strict mode (constrained decoding against the schema) is meant
-to bound that. It is opt-in per catalog endpoint (``responses_strict_tools``)
-and applied per tool: a schema converts only when strict mode can express it
-without loosening what the CLI accepts; anything else stays non-strict.
+It is opt-in per catalog endpoint (``responses_strict_tools``) and applied per
+tool: a schema converts only when strict mode can express it without loosening
+what the CLI accepts; anything else stays non-strict.
+
+Leave it off for gpt-6.3-astra. TASK-1966 added it against runaway tool calls,
+but its "non-strict" baseline omitted ``strict``, which Responses treats as
+strict. Replaying one request in TASK-5016: omitted 8 of 40 calls ran away, this
+conversion 13 of 40, explicit ``strict: false`` 0 of 80.
 
 Conversion (OpenAI structured-outputs subset):
 

@@ -91,10 +91,10 @@ def test_translate_marks_strict_per_tool_and_flag_off_is_unchanged():
     on = _tools(body, strict_tools=True)
     assert on["Read"]["strict"] is True
     assert on["Read"]["parameters"] == to_strict_parameters(READ)
-    assert "strict" not in on["TaskCreate"]
+    assert on["TaskCreate"]["strict"] is False
     assert on["TaskCreate"]["parameters"] == _tools(body)["TaskCreate"]["parameters"]
     off = _tools(body)
-    assert all("strict" not in t for t in off.values())
+    assert all(t["strict"] is False for t in off.values())
     assert off["Read"]["parameters"]["required"] == ["file_path"]
 
 
@@ -307,7 +307,7 @@ def test_object_unions_stay_non_strict(schema):
     """Cleanup can't tell which branch a strict null came from; don't go strict."""
     assert to_strict_parameters(schema) is None
     body = _body(("Cfg", schema))
-    assert "strict" not in _tools(body, strict_tools=True)["Cfg"]
+    assert _tools(body, strict_tools=True)["Cfg"]["strict"] is False
 
 
 def test_scalar_unions_still_convert():
@@ -388,7 +388,7 @@ def _every_node_typed(node):
 def test_untyped_nodes_stay_non_strict(schema):
     assert to_strict_parameters(schema) is None
     body = _body(("Workflow", schema))
-    assert "strict" not in _tools(body, strict_tools=True)["Workflow"]
+    assert _tools(body, strict_tools=True)["Workflow"]["strict"] is False
 
 
 @pytest.mark.parametrize("schema", [READ, EDIT])

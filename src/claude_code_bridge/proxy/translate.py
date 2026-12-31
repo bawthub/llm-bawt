@@ -502,6 +502,11 @@ def _tools_to_responses(
         item: dict[str, Any] = {
             "type": "function",
             "name": tool.get("name") or "",
+            # Always explicit: Responses treats a missing ``strict`` as strict,
+            # and gpt-6.3-astra then often never ends the call, rambling inside
+            # a string for minutes (TASK-5016: 18 of 88 replays, 0 of 128 with
+            # this).
+            "strict": False,
         }
         if "description" in tool or tool.get("name") == "ToolSearch":
             item["description"] = model_tool_description(tool)

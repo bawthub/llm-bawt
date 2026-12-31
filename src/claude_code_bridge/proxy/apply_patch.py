@@ -109,6 +109,7 @@ def responses_tool(mode: str = "freeform") -> dict:
             "type": "function",
             "name": APPLY_PATCH_TOOL,
             "description": APPLY_PATCH_DESCRIPTION,
+            "strict": False,  # omitted means strict on Responses (TASK-5016)
             "parameters": {
                 "type": "object",
                 "properties": {"input": {"type": "string", "description": "The full patch text."}},

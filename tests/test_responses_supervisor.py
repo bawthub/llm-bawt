@@ -1,5 +1,6 @@
 """Standard HTTP models must not bypass progress bounds (Nova Sol incident)."""
 import asyncio
+import json
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -235,6 +236,38 @@ def test_first_output_then_no_progress_is_a_stall_retried_once(monkeypatch, afte
         ["waiting", "stalled", "retrying"] if after_output == "silent"
         else ["waiting", "retrying", "recovered"])
     # Detected on the 90s productive deadline, far inside the app's 600s watchdog.
+    assert elapsed == pytest.approx(DEFAULT_PRODUCTIVE_IDLE_TIMEOUT, abs=1)
+
+
+def test_stream_quiet_after_first_text_finishes_the_reply_by_itself(monkeypatch):
+    """TASK-5016: visible text, then silence. The dead request ends and one retry
+    adds only the missing words and the first and only tool call."""
+    def text(value):
+        return NS(type="response.output_text.delta", delta=value)
+
+    async def quiet():
+        yield text("Checking ")
+        await asyncio.Event().wait()
+
+    async def retried():
+        call = NS(type="function_call", id="fc", call_id="call", name="check", arguments="{}")
+        yield text("Checking the web.")
+        yield NS(type="response.output_item.added", item=call)
+        yield NS(type="response.function_call_arguments.done", item_id="fc", arguments="{}")
+        yield NS(type="response.output_item.done", item=call)
+        async for event in done():
+            yield event
+
+    first = HTTPStream(quiet())
+    output, attempts, elapsed, statuses = _adapter_call([first, HTTPStream(retried())], monkeypatch)
+    assert attempts == 2
+    first.close.assert_awaited_once()
+    shown = [json.loads(line[6:]).get("delta", {}).get("text", "")
+             for line in output.decode().splitlines() if line.startswith("data: ")]
+    assert "".join(shown) == "Checking the web."
+    assert output.count(b'"type":"tool_use"') == 1
+    assert output.count(b"event: message_stop") == 1 and b'"type":"error"' not in output
+    assert statuses[-1]["state"] == "recovered"
     assert elapsed == pytest.approx(DEFAULT_PRODUCTIVE_IDLE_TIMEOUT, abs=1)
 
 
