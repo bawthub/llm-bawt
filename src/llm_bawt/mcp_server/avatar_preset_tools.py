@@ -16,11 +16,11 @@ AVATAR_PRESET_PATH = "/internal/avatar-preset"
 _SAVED = ("Saved; an open avatar view changes to it. This does not say one is open: "
           "ui_navigate path=/avatar shows your avatar and reports whether it did.")
 
-# TASK-4741: this bot has an avatar pinned, so another one isn't saved.
-_FOR_NOW = ("You have an avatar pinned, so this one is just for now and nothing is saved: an avatar view "
-            "already open on you wears it until it changes bots or closes, or the user picks Keep. If none was "
-            "open, use ui_navigate path=/avatar first, then change it again. To put a preset on it, "
-            "pass avatar and preset together.")
+# TASK-4992: an avatar is only the default once the user asks for that.
+_FOR_NOW = ("Worn just for now, not saved as your avatar: an avatar view already open on you wears it until it "
+            "changes bots or closes, unless the user keeps it from the notice there. If none was open, use "
+            "ui_navigate path=/avatar first, then change it again. To put a preset on it, pass avatar and preset "
+            "together. Only if the user asked for it as the default, pass set_default=true.")
 
 
 def _http():
@@ -39,17 +39,21 @@ def _error(response) -> dict:
     access=Access.NOT_HISTORY,  # TASK-3460: the caller's own user and avatar
     description=(
         "Your avatar and its presets (outfits). Omit both to list them and what's active; "
-        "avatar=<name> or preset=<name> changes it."
+        "avatar=<name> (just for now) or preset=<name> changes it. set_default=true with avatar "
+        "makes it the default for every unpinned bot: only when the user asks for that."
     ),
 )
 async def avatar_preset(
     bot_id: str,
     preset: str | None = None,
     avatar: str | None = None,
+    set_default: bool = False,
 ) -> dict:
     """List or change the avatar shown for you and its saved presets (outfits)."""
     bot_id = bot_id.strip().lower()
-    change = {key: value.strip() for key, value in (("avatar", avatar), ("preset", preset)) if value}
+    change: dict = {key: value.strip() for key, value in (("avatar", avatar), ("preset", preset)) if value}
+    if set_default:
+        change["setDefault"] = True
     try:
         user_id = signed_caller(bot_id).user_id
     except BotAccessError as error:
@@ -63,4 +67,7 @@ async def avatar_preset(
     if not response.is_success:
         return _error(response)
     body = response.json()
-    return {**body, "message": _FOR_NOW if body.get("just_for_now") else _SAVED} if change else body
+    if not change:
+        return body
+    message = _FOR_NOW if body.get("just_for_now") else _SAVED
+    return {**body, "message": f"{message} A bot with an avatar pinned keeps its own." if set_default else message}
