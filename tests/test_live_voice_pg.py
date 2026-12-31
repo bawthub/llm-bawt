@@ -347,7 +347,7 @@ def show(env, words, number="0"):
 
 def test_the_call_opens_what_the_chat_has_and_keeps_both_lines(env, seen):
     """TASK-4746"""
-    env.memory.add_message("assistant", f"[Palette](/bots/playground?open={PALETTE})", author_entity_type="bot",
+    env.memory.add_message("assistant", f"[Palette](/media/playground?open={PALETTE})", author_entity_type="bot",
                            author_entity_id=BOT)
     asked = {**WHO, "text": "Show me the mockup"}
     choice = env.client.post(f"{URL}/screen/decide", json=asked).json()["choice"]
@@ -355,7 +355,7 @@ def test_the_call_opens_what_the_chat_has_and_keeps_both_lines(env, seen):
     act = {**asked, "id": "0" * 27, "choice": choice}
     for _ in range(2):  # a repeat keeps nothing twice
         assert env.client.post(f"{URL}/screen/act", json=act).json() == {"say": "It's open."}
-    assert "1. Palette" in seen.asked[0] and seen.moved[0]["path"] == f"/bots/playground?open={PALETTE}"
+    assert "1. Palette" in seen.asked[0] and seen.moved[0]["path"] == f"/media/playground?open={PALETTE}"
     rows = env.memory.get_messages(limit=9)[1:]
     assert [(r["role"], r["content"], r["author"]["entity_id"]) for r in rows] == [
         ("user", "Show me the mockup", USER), ("assistant", "It's open.", "narrator")]
@@ -462,7 +462,7 @@ def test_what_the_call_answers_while_the_bot_writes_stays_with_that_reply(env, s
 
 def test_the_screen_still_moves_while_the_bot_works(env, seen, monkeypatch):
     """"Progress" and "status" are also names of things to open."""
-    env.memory.add_message("assistant", f"[Progress](/bots/playground?open={PALETTE})", author_entity_type="bot",
+    env.memory.add_message("assistant", f"[Progress](/media/playground?open={PALETTE})", author_entity_type="bot",
                            author_entity_id=BOT)
     at_work(env, monkeypatch)
     assert show(env, "Open the progress page") == "It's open." and seen.moved

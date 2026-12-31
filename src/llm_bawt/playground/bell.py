@@ -16,7 +16,7 @@ from ..integrations import notify_bell
 logger = logging.getLogger(__name__)
 
 BELL_PATH = "/internal/notifications/playground"
-LINK = "/bots/playground"  # BawtHub pins the bell link to this page regardless
+LINK = "/media/playground"  # BawtHub pins the bell link to this page regardless
 
 
 def artifact_link(artifact_id: str) -> str:

@@ -1535,7 +1535,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         required_vars=("prompt", "duration", "aspect_ratio"),
         metadata={
             "notes": (
-                "Studio's magic button (TASK-958) sends this to the global "
+                "The Media menu's magic button (TASK-958) sends this to the global "
                 "maintenance_model to turn a short idea into a detailed "
                 "text-to-video prompt. {prompt} is the user's text, {duration} "
                 "the clip seconds, {aspect_ratio} e.g. 16:9."

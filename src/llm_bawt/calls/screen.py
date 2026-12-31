@@ -115,6 +115,8 @@ def _from_chat(rows: Iterable[Any], bot_id: str, titles: dict[str, str]) -> list
         found: list[tuple[int, Item]] = []
         for m in _LINK.finditer(content):
             if path := nav.clean_path(m[2]):
+                if "/playground?" in path and (artifact := _ARTIFACT.search(path)):
+                    path = _artifact_path(artifact[0])  # an older link names the page's old address
                 found.append((m.start(), Item(_plain(m[1]), _around(content, *m.span()), path)))
         for m in _ARTIFACT.finditer(content):
             found.append((m.start(), Item(titles.get(m[0], "the Playground item"), _around(content, *m.span()),
@@ -132,7 +134,7 @@ def _from_chat(rows: Iterable[Any], bot_id: str, titles: dict[str, str]) -> list
 
 
 def _artifact_path(artifact_id: str) -> str:
-    return f"/bots/playground?open={artifact_id}"
+    return f"/media/playground?open={artifact_id}"
 
 
 def listed(rows: list[Any], *, bot_id: str, artifacts: list[dict[str, Any]], pages: list[dict[str, str]],
