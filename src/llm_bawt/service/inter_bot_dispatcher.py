@@ -32,6 +32,7 @@ from ..delivery.dispatcher_steer import (
     BRIDGE_RUN_NOT_READY,
     DEFINITIVE_NOT_ACCEPTED,
     NOT_READY_BOUND,
+    STEER_ATTACHMENT_UNRESOLVED,
     SteerGeneration,
 )
 from .session_lifecycle.left_questions import drop_questions_for_new_chat
@@ -815,7 +816,10 @@ class InterBotDeliveryDispatcher:
         """Hand a steer that raised back to the queue, or fail it once its attempts are spent."""
         target_turn_id = record.target_turn_id or ""
         current = await self._db(self.store.get, record.id) or record
-        accepted = current.transport_accepted_at is not None
+        # TASK-5031: attachments are read before the bridge is asked, so failing there says
+        # nothing about an earlier attempt under this id, which may have reached the run.
+        accepted = current.transport_accepted_at is not None or (
+            error == STEER_ATTACHMENT_UNRESOLVED and not unclaim(current.metadata))
         not_ready_count = steer.not_ready_count_for(target_turn_id)
         action = self._steer_failure_action(
             error,

@@ -64,7 +64,9 @@ DEFINITIVE_NOT_ACCEPTED = BRIDGE_RUN_NOT_READY | STEER_CAPABILITY_REFUSALS | fro
     "maintenance_command_requires_turn",
     STEER_UNFRAMED,
     STEER_RUN_FINISHING,
-    STEER_ATTACHMENT_UNRESOLVED,  # app-side too (TASK-5031)
+    # App-side too (TASK-5031), so definitive only for the first attempt under an
+    # id: ``_settle_failed_steer`` replays the id if an earlier one may have gone out.
+    STEER_ATTACHMENT_UNRESOLVED,
     "Turn is no longer active",
     "Turn not found",
 })

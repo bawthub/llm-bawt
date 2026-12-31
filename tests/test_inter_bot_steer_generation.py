@@ -17,6 +17,7 @@ import pytest
 from fastapi import HTTPException
 
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
+from llm_bawt.delivery.auto import claimed_generation
 from llm_bawt.delivery.dispatcher_steer import (
     NOT_READY_BOUND,
     SteerGeneration,
@@ -189,6 +190,8 @@ class _Store:
             row.target_turn_id, row.delivery_mode = target_turn_id, "steer"
         assert row.delivery_mode == "steer", "the claim would not steer this row"
         row.status, row.claim_token = "STEERING", uuid.uuid4().hex
+        row.metadata = {**row.metadata, **claimed_generation(
+            {"metadata_json": row.metadata, "delivery_mode": row.delivery_mode if row.attempt_count else None})}
         row.attempt_count += 1
         return copy.deepcopy(row)
 
@@ -313,6 +316,29 @@ def test_a_steer_always_names_the_images_its_message_holds(monkeypatch, source):
     assert bridge.attachment_ids == ["ma_1"]
 
 
+def test_an_attachment_a_first_steer_cannot_take_goes_to_a_turn_of_its_own(monkeypatch):
+    bridge = _Bridge()
+    bridge.forced = ["steer_attachment_unresolved"]
+    row = _steer_once(_dispatcher(monkeypatch, bridge))
+    assert (row.status, row.delivery_mode, row.metadata["steer_generation"]) == ("QUEUED", "steer_rejected", 1)
+
+
+@pytest.mark.parametrize("attachment_errors", [1, 9])
+def test_an_unreadable_attachment_never_resends_a_steer_that_may_have_landed(monkeypatch, attachment_errors):
+    """TASK-5031: the bridge may hold the first attempt, whose answer timed out. A new
+    id, or a turn of its own, would give the bot the same message twice."""
+    bridge = _Bridge()
+    bridge.forced = ["chat.steer timed out after 10s"] + ["steer_attachment_unresolved"] * attachment_errors
+    dispatcher = _dispatcher(monkeypatch, bridge)
+    row = _steer_until_settled(dispatcher)
+    assert set(bridge.request_ids) == {BASE_ID}
+    assert "steer_rejected" not in dispatcher.store.modes
+    if attachment_errors == 1:  # readable again: the same id is accepted
+        assert row.status == "STEERING" and row.parked
+    else:
+        assert (row.status, row.last_error) == ("FAILED", "steer_attachment_unresolved")
+
+
 def test_a_send_now_steer_is_delivered_when_the_run_accepts_it(monkeypatch):
     """TASK-2853: the user's Send now steers at ``now``, which publishes no
     ``started``. Parked, it would settle uncertain at run end and be resent
@@ -395,7 +421,8 @@ def test_unsupported_next_steer_falls_back_even_while_the_target_is_open(monkeyp
 
     assert row.status == "QUEUED" and row.delivery_mode == "steer_rejected"
     assert row.attempt_count == 0
-    assert row.metadata == {"source": "test", "steer_generation": 1}
+    assert (row.metadata["source"], row.metadata["steer_generation"]) == ("test", 1)
+    assert "steer_not_ready" not in row.metadata
     assert bridge.request_ids == [BASE_ID]
 
 
