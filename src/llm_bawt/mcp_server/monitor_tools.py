@@ -12,6 +12,10 @@ from typing import Any
 
 import httpx
 
+from llm_bawt.bot_access import BotAccessError
+
+from .bot_access_identity import signed_caller
+from .notify_tools import no_phone_note
 from .registry import mcp
 from .tool_access import Access
 from .task_api import get_client, http_error, json_body
@@ -58,13 +62,28 @@ async def monitors_upsert(definition: dict[str, Any], monitor: str | None = None
     """Create a monitor, or patch the one named by id or slug. config is replaced whole."""
     try:
         if monitor is None:
-            return json_body(await get_client().post(_CHECKS, json=definition))
-        found = await _find(monitor)
-        if not found:
-            return {"error": f"no monitor {monitor!r}"}
-        return json_body(await get_client().patch(f"{_CHECKS}/{found['id']}", json=definition))
+            saved = json_body(await get_client().post(_CHECKS, json=definition))
+        else:
+            found = await _find(monitor)
+            if not found:
+                return {"error": f"no monitor {monitor!r}"}
+            saved = json_body(await get_client().patch(f"{_CHECKS}/{found['id']}", json=definition))
     except httpx.HTTPStatusError as error:
         return http_error(error)
+    # Who is told is decided on creating it or changing its config, not on a rename or a switch-off.
+    check = (saved or {}).get("check")
+    note = await _no_phone_note(check) if check and (monitor is None or "config" in definition) else None
+    return {**saved, "phone_note": note} if note else saved
+
+
+async def _no_phone_note(check: dict) -> str | None:
+    wake = (check.get("config") or {}).get("wake") or {}
+    try:
+        user = wake.get("user") or signed_caller().user_id
+    except BotAccessError:
+        return None
+    waker = wake.get("bot") or ("the woken bot" if wake else None)
+    return await no_phone_note(user, "under the bell" + (f" and as a message in {waker}'s chat" if waker else ""))
 
 
 @mcp.tool(

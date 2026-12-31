@@ -96,12 +96,21 @@ async def send_web_push(body: dict, http: httpx.AsyncClient | None = None) -> We
     return WebPushReply(channel_result(reply), int(reply.get("rang") or 0))
 
 
-async def can_ring(user_id: str) -> bool | None:
-    """Whether any device of the user's can ring; None when that couldn't be checked."""
+async def _reach(user_id: str, what: str) -> bool | None:
     try:
         async with bell_http() as http:
             response = await http.get(CAN_RING_PATH, params={"user": user_id})
-        return bool(response.raise_for_status().json()["canRing"])
+        return bool(response.raise_for_status().json()[what])
     except Exception as error:
-        logger.warning("web push: could not check for a device that rings: %s", type(error).__name__)
+        logger.warning("web push: could not check the user's devices: %s", type(error).__name__)
         return None
+
+
+async def can_ring(user_id: str) -> bool | None:
+    """Whether any device of the user's can ring; None when that couldn't be checked."""
+    return await _reach(user_id, "canRing")
+
+
+async def has_device(user_id: str) -> bool | None:
+    """Whether any device of the user's has notifications on; None when that couldn't be checked."""
+    return await _reach(user_id, "hasDevice")

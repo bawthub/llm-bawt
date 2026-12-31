@@ -713,6 +713,37 @@ async def test_quiet_hours_reminders_and_a_missing_caller_hold_a_picture(replyin
     assert rig.web_push_bodies == [] and bell_bodies(replying) == []
 
 
+# --- whether a push has anywhere to go (TASK-5070) ---------------------------
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("setting, credentials, device, expected", [
+    (None, None, False, False),
+    (None, None, True, True),
+    (None, None, None, None),  # BawtHub didn't answer
+    ({"ha_services": ["mobile_app_a"]}, HACredentials("http://ha.example.test:8123", TOKEN), False, True),
+    ({"ha_services": ["mobile_app_a"]}, None, False, False),  # listed, but Home Assistant isn't connected
+    ({"ha_services": ["Bad Name"]}, None, False, None),
+])
+async def test_can_alert_counts_devices_and_home_assistant(rig, monkeypatch, setting, credentials, device, expected):
+    rig.setting, rig.credentials = setting, credentials
+
+    async def has_device(user_id):
+        return device
+
+    monkeypatch.setattr(notify_web_push, "has_device", has_device)
+    assert await notify.can_alert(CONFIG, "fixture-user") is expected
+
+
+@pytest.mark.anyio
+async def test_devices_are_read_from_bawthubs_answer(monkeypatch):
+    reply = {"hasDevice": True, "canRing": False}
+    monkeypatch.setattr(notify_web_push, "bell_http", lambda: httpx.AsyncClient(
+        base_url="http://bawthub.test", transport=httpx.MockTransport(lambda request: httpx.Response(200, json=reply))))
+    assert (await notify_web_push.has_device("u"), await notify_web_push.can_ring("u")) == (True, False)
+    del reply["hasDevice"]
+    assert await notify_web_push.has_device("u") is None
+
+
 # --- a call (TASK-4242) -----------------------------------------------------
 
 @pytest.fixture

@@ -416,11 +416,15 @@ async def schedule_wakeup(
     payload, error = await _create(user, body, {SERVICE_HEADER: proof}, asked, bot)
     if error:
         return error
+    rings = ring and await can_ring(user) is not False
+    if rings:
+        return _created(payload, zone, rings=True, ring_note=(
+            "Tell the user now that you will call them, and the fires time, so they can stop a wrong one."))
+    no_phone = await notify_tools.no_phone_note(
+        user, f"as a message in {target}'s chat" + (" and under the bell" if for_user else ""))
+    extra = {"phone_note": no_phone} if no_phone else {}
     if ring:
-        rings = await can_ring(user) is not False
-        return _created(payload, zone, rings=rings, ring_note=(
-            "Tell the user now that you will call them, and the fires time, so they can stop a wrong one."
-            if rings else
-            f"Tell the user now, with the fires time: {notify_tools.CANNOT_RING}. Unless that changes, this "
-            "comes as a normal notification that opens the chat."))
-    return _created(payload, zone)
+        extra |= {"rings": False, "ring_note": (
+            f"Tell the user now, with the fires time: {notify_tools.CANNOT_RING}."
+            + ("" if no_phone else " Unless that changes, this comes as a normal notification that opens the chat."))}
+    return _created(payload, zone, **extra)

@@ -389,6 +389,10 @@ def _seed_schedules(monkeypatch: pytest.MonkeyPatch) -> None:
         return ref
 
     monkeypatch.setattr(schedule_tools, "_request", fake_request)
+    async def can_alert(config: Any, user: str) -> bool:
+        return True
+
+    monkeypatch.setattr("llm_bawt.integrations.notify.can_alert", can_alert)
     monkeypatch.setattr(schedule_tools, "signed_caller",
                         lambda: SimpleNamespace(bot_id="sample-coder", user_id="sample-user"))
     monkeypatch.setattr(schedule_tools, "_target_refusal", lambda target, caller: None)

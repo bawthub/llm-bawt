@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from cryptography.fernet import Fernet
 
+from llm_bawt.integrations import notify
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.bot_access import service as service_codec
 from llm_bawt.bot_access.service import SERVICE_HEADER, ServicePrincipal, open_service_capability
@@ -127,6 +128,13 @@ def rig(monkeypatch, tmp_path):
         return state.can_ring
 
     monkeypatch.setattr(schedule_tools, "can_ring", can_ring)
+    state.can_alert = True
+
+    async def can_alert(config, user):
+        assert user == "owner"
+        return state.can_alert
+
+    monkeypatch.setattr(notify, "can_alert", can_alert)
     state.owners = {}
 
     async def owner(task):
@@ -450,6 +458,22 @@ async def test_call_me_later_rings_when_it_fires(rig):
     rig.can_ring, rig.asked = False, "message-2"
     out = result(await wake(**CALL))
     assert out["rings"] is False and "normal notification" in out["ring_note"]
+
+
+@pytest.mark.anyio
+async def test_with_no_phone_the_bot_is_told_where_the_alert_will_show(rig):
+    """TASK-5070: it promised a phone alert that could never arrive."""
+    for reach in (True, None):  # a phone is connected, or nobody could check
+        rig.can_alert = reach
+        assert "phone_note" not in result(await wake(message="check the price", in_minutes=5))
+    rig.can_alert = False
+    note = result(await wake(message="check the price", in_minutes=5, target_bot_id="al"))["phone_note"]
+    assert "message in al's chat, and offer once" in note and "/settings/phone-app" in note
+    note = result(await wake(message="stretch", label="stretch", in_minutes=5, for_user=True))["phone_note"]
+    assert "message in byte's chat and under the bell" in note
+    rig.can_ring = False
+    out = result(await wake(**CALL))
+    assert out["rings"] is False and out["phone_note"] and "normal notification" not in out["ring_note"]
 
 
 @pytest.mark.anyio

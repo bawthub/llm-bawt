@@ -87,6 +87,19 @@ CANNOT_RING = ("none of the user's devices can ring (only the phone app can, onc
                "and has notifications on)")
 
 
+async def no_phone_note(user_id: str, shows: str) -> str | None:
+    """What a tool that sets up a later alert tells the bot when no push can arrive (TASK-5070).
+
+    ``shows`` is where the user will find it instead. None when a push has
+    somewhere to go, or when that couldn't be checked.
+    """
+    if await notify_module.can_alert(Config(), user_id) is not False:
+        return None
+    return ("The user has no phone or other device with notifications on, so nothing can alert them outside "
+            f"BawtHub. If this is to tell them something, don't promise a phone alert: say it will show {shows}, "
+            "and offer once to help connect their phone, on [the Phone app page](/settings/phone-app).")
+
+
 def ring_request(engine, bot_id: str, user_id: str) -> str | None:
     """The user's own message that lets this turn ring them, or None. Never on the bot's word."""
     from llm_bawt.delivery.user_request import user_request_id

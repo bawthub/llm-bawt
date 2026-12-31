@@ -236,6 +236,19 @@ async def send_to_service(http: httpx.AsyncClient, credentials: HACredentials, s
 ABSENT = ("no_devices", "not_connected")
 
 
+async def can_alert(config, user_id: str) -> bool | None:
+    """Whether a push to this user has anywhere to go; None when that couldn't be checked."""
+    from llm_bawt.integrations import notify_web_push
+    try:
+        settings = await asyncio.to_thread(NotifySettings.load, config)
+        if settings.services and await asyncio.to_thread(resolve_ha_credentials, config):
+            return True
+    except Exception as error:
+        logger.warning("notify: could not check where a push would go: %s", type(error).__name__)
+        return None
+    return await notify_web_push.has_device(user_id)
+
+
 def combine(results: dict[str, str]) -> str:
     """One receipt result from the per-target results that were attempted."""
     failed = [r for r in results.values() if r != "sent"]
