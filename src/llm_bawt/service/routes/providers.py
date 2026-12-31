@@ -61,11 +61,6 @@ class CliLoginCompleteRequest(BaseModel):
     code: str
 
 
-class SelectReposRequest(BaseModel):
-    installation_id: int
-    repos: list[str] | None = None
-
-
 class ApiKeyRequest(BaseModel):
     api_key: SecretStr
 
@@ -640,26 +635,6 @@ async def github_installations():
     return {"installations": await run_in_threadpool(adapter.list_installations)}
 
 
-@router.post("/v1/providers/github/repos", dependencies=_SERVICE)
-async def github_select_repos(body: SelectReposRequest):
-    service = get_service()
-    adapter = get_adapter(service.config, "github")
-    if not isinstance(adapter, GitHubAdapter):
-        raise HTTPException(status_code=404, detail="github not available")
-    try:
-        record = await run_in_threadpool(
-            adapter.select_installation, body.installation_id, body.repos
-        )
-    except RuntimeError as e:  # "GitHub is not connected": written for the caller
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except Exception as e:  # noqa: BLE001 -- store failures can name the DB
-        raise internal_error(
-            e, "GitHub installation select failed", status_code=400,
-            public="Installation select failed",
-        ) from e
-    return {"connection": record.public()}
-
-
 @router.get("/v1/git/identity")
 async def git_identity(request: Request, response: Response):
     """Return Git author attribution from a verified task-turn bearer capability.
@@ -759,10 +734,10 @@ async def github_git_credential(
     The tenant bridge configures ``credential.helper`` to curl this endpoint.
     The caller must pass the ``X-Bridge-Token`` git-credential gate
     (``bridge_gate``); Compose may publish the app port on the network.
-    With ``repository=OWNER/REPO``, resolve the App installation for that repo
-    and restrict the token to it, without changing global installation state.
-    Omission retains the legacy selected-installation behavior in App mode.
-    Only deployments with no App configuration use the connected PAT.
+    ``repository=OWNER/REPO`` is required: an App token opens only that
+    repository, so a request that names none is refused (TASK-4989).
+    Only deployments with no App configuration use the connected PAT, whose
+    reach GitHub fixes when it is created.
     ``access=public-read`` (without ``repository``) returns an App token limited
     to ``metadata: read`` for reading public repositories the App is not on.
     """
@@ -776,9 +751,9 @@ async def github_git_credential(
         raise HTTPException(status_code=400, detail="GitHub credentials require host=github.com", headers=no_store)
     if access is not None and (access != "public-read" or repository is not None):
         raise HTTPException(status_code=400, detail="access must be public-read, without repository", headers=no_store)
-    if repository is not None:
+    if access is None:
         try:
-            parse_repository(repository)
+            parse_repository(repository or "")
         except ValueError:
             raise HTTPException(status_code=400, detail="repository must be OWNER/REPO", headers=no_store) from None
 
@@ -789,8 +764,6 @@ async def github_git_credential(
     try:
         if access == "public-read":
             token = await run_in_threadpool(adapter.public_read_token)
-        elif repository is None:
-            token = await run_in_threadpool(adapter.git_credential_token)
         else:
             token = await run_in_threadpool(adapter.git_credential_token, repository=repository)
     except GitHubNotConnectedError:

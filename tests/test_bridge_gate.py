@@ -382,7 +382,7 @@ def test_routes_go_through_the_gate(monkeypatch):
     app = FastAPI()
     app.include_router(providers.router)
     client = TestClient(app)
-    url = "/v1/providers/github/git-credential"
+    url = "/v1/providers/github/git-credential?repository=Owner/Private"
     assert client.get(url).status_code == 401
     assert client.get(url, headers={"X-Bridge-Token": "wrong"}).status_code == 401
     for token in (LEGACY[GIT_CREDENTIAL], DERIVED[GIT_CREDENTIAL.label]):
@@ -442,7 +442,7 @@ def test_present_empty_header_is_refused_on_an_open_gate(monkeypatch):
     app = FastAPI()
     app.include_router(providers.router)
     client = TestClient(app)
-    url = "/v1/providers/github/git-credential"
+    url = "/v1/providers/github/git-credential?repository=Owner/Private"
     assert client.get(url).status_code == 404  # missing, gate open: passes to the route
     assert client.get(url, headers={"X-Bridge-Token": ""}).status_code == 401
     assert gates.counts(GIT_CREDENTIAL)["bad"] == 1

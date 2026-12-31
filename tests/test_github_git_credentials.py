@@ -145,16 +145,44 @@ def test_invalid_installation_response_never_mints(adapter, app_key, monkeypatch
     post.assert_not_called()
 
 
-def test_legacy_omitted_repository_retains_selected_installation_and_env_fallback(adapter, app_key, monkeypatch):
-    connected(adapter)
+def test_app_from_env_mints_for_the_named_repository(adapter, app_key, monkeypatch):
     monkeypatch.setenv("GITHUB_APP_ID", "123456")
     monkeypatch.setenv("GITHUB_APP_PRIVATE_KEY", app_key[1])
-    get, post = upstream(monkeypatch)
-    assert adapter.mint_installation_token() == "test-installation-token"
-    get.assert_not_called()
-    assert post.call_args.args == ("https://api.github.com/app/installations/17/access_tokens",)
-    assert "json" not in post.call_args.kwargs
+    _, post = upstream(monkeypatch)
+    assert adapter.git_credential_token(repository="Other/Project") == "test-installation-token"
+    assert post.call_args.kwargs["json"] == {"repositories": ["Project"]}
     assert_app_jwt(post.call_args.kwargs["headers"], app_key[0])
+
+
+def test_renamed_repository_is_scoped_by_the_id_github_redirects_to(adapter, app_key, monkeypatch):
+    configure(adapter, app_key)
+    get, post = upstream(monkeypatch)
+    get.return_value = httpx.Response(
+        200, json={"id": 82}, request=httpx.Request("GET", "https://api.github.com/repositories/4242/installation"),
+    )
+    assert adapter.mint_installation_token(repository="Other/Old-Name") == "test-installation-token"
+    assert get.call_args.kwargs["follow_redirects"] is True
+    assert post.call_args.kwargs["json"] == {"repository_ids": [4242]}
+
+
+def test_disconnect_stops_app_tokens_until_the_user_connects_again(adapter, app_key, monkeypatch):
+    """The App's own configuration outlives the connection (TASK-4989)."""
+    monkeypatch.setattr(adapter, "_relist_tools", Mock())
+    configure(adapter, app_key)
+    connected(adapter)
+    assert adapter.disconnect() is True
+    record = adapter.store.load("github")
+    assert record.status == "disconnected" and record.secret == {} and record.meta == {}
+    assert adapter.health()["status"] == "unconfigured"
+    for ask in (lambda: adapter.git_credential_token(repository="Other/Project"), adapter.public_read_token):
+        with pytest.raises(github.GitHubNotConnectedError):
+            ask()
+    github.httpx.get.assert_not_called()
+    github.httpx.post.assert_not_called()
+    assert adapter.disconnect() is False
+    connected(adapter)
+    upstream(monkeypatch)
+    assert adapter.git_credential_token(repository="Other/Project") == "test-installation-token"
 
 
 @pytest.mark.parametrize("token", [None, "", "token\nextra=value", 42])
@@ -187,14 +215,6 @@ def test_mint_post_failure_does_not_persist_or_use_oauth_fallback(adapter, app_k
         adapter.mint_installation_token(repository="Other/Project")
     assert get.call_count == 1 and post.call_count == 1
     assert adapter.store.rows == before
-
-
-def test_legacy_still_requires_connected_selected_installation(adapter):
-    with pytest.raises(RuntimeError, match="not connected"):
-        adapter.mint_installation_token()
-    adapter.store.save(ConnectionRecord(provider="github", status="connected"))
-    with pytest.raises(RuntimeError, match="installation selected"):
-        adapter.mint_installation_token()
 
 
 @pytest.mark.parametrize("repository", [
@@ -296,17 +316,16 @@ async def client(adapter, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_route_optional_query_preserves_protocol_and_does_not_cache(client, adapter, monkeypatch):
+async def test_route_answers_in_gits_protocol_and_does_not_cache(client, adapter, monkeypatch):
     mint = Mock(return_value="test-installation-token")
     monkeypatch.setattr(adapter, "git_credential_token", mint)
-    for params, kwargs in ((None, {}), ({"repository": "Other/Project"}, {"repository": "Other/Project"})):
-        response = await client.get("/v1/providers/github/git-credential", params=params)
-        assert response.status_code == 200
-        assert response.text == "username=x-access-token\npassword=test-installation-token\n"
-        assert response.headers["cache-control"] == "no-store"
-        mint.assert_called_with(**kwargs)
+    response = await client.get("/v1/providers/github/git-credential", params={"repository": "Other/Project"})
+    assert response.status_code == 200
+    assert response.text == "username=x-access-token\npassword=test-installation-token\n"
+    assert response.headers["cache-control"] == "no-store"
+    mint.assert_called_once_with(repository="Other/Project")
     gates = providers.bridge_gate.bridge_gates()
-    assert gates.counts(providers.bridge_gate.GIT_CREDENTIAL)["derived"] == 2
+    assert gates.counts(providers.bridge_gate.GIT_CREDENTIAL)["derived"] == 1
     assert gates.counts(providers.bridge_gate.BROKER)["derived"] == 0
 
 
@@ -330,12 +349,10 @@ async def test_route_scopes_each_request_independently_and_preserves_selection(c
         assert_app_jwt(get.call_args.kwargs["headers"], app_key[0])
         assert adapter.store.rows == before and adapter.store.writes == writes
 
-    # The request-local choices must not become the no-query default.
-    legacy = await client.get("/v1/providers/github/git-credential")
-    assert legacy.status_code == 200
-    assert get.call_count == 2 and post.call_count == 3
-    assert post.call_args.args == ("https://api.github.com/app/installations/17/access_tokens",)
-    assert "json" not in post.call_args.kwargs
+    # Naming no repository gets no token, never one for the whole installation.
+    unnamed = await client.get("/v1/providers/github/git-credential")
+    assert unnamed.status_code == 400 and unnamed.json() == {"detail": "repository must be OWNER/REPO"}
+    assert get.call_count == 2 and post.call_count == 2
     assert adapter.store.rows == before and adapter.store.writes == writes
 
 
@@ -482,11 +499,11 @@ async def test_no_app_pat_connect_encrypted_broker_and_validate(client, adapter,
     assert adapter.validate(record).ok
     assert token not in json.dumps(adapter.store.rows) + response.text + caplog.text
     get.reset_mock()
-    for params in ({}, {"repository": "Owner/Private"}):
-        credentials = await client.get("/v1/providers/github/git-credential", params=params)
-        assert credentials.status_code == 200
-        assert credentials.headers["cache-control"] == "no-store"
-        assert credentials.text == f"username=x-access-token\npassword={token}\n"
+    credentials = await client.get("/v1/providers/github/git-credential", params={"repository": "Owner/Private"})
+    assert credentials.status_code == 200
+    assert credentials.headers["cache-control"] == "no-store"
+    assert credentials.text == f"username=x-access-token\npassword={token}\n"
+    assert (await client.get("/v1/providers/github/git-credential")).status_code == 400
     get.assert_not_called()
     github.httpx.post.assert_not_called()
 
@@ -548,7 +565,7 @@ def test_stored_app_outranks_pat_and_does_not_use_it_on_app_failure(adapter, app
 async def test_no_usable_pat_returns_clear_disconnected_state(client, adapter, record):
     if record:
         adapter.store.save(record)
-    response = await client.get("/v1/providers/github/git-credential")
+    response = await client.get("/v1/providers/github/git-credential", params={"repository": "Owner/Private"})
     assert response.status_code == 503 and "GitHub not connected" in response.json()["detail"]
     assert response.headers["cache-control"] == "no-store"
 

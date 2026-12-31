@@ -155,10 +155,14 @@ def app_stub():
     server.server_close()
 
 
-def _helper(op: str, url: str, **env: str) -> subprocess.CompletedProcess[str]:
+def _helper(op: str, url: str, path: str = "Owner/Private.git", **env: str) -> subprocess.CompletedProcess[str]:
     base = {"PATH": os.environ["PATH"], "LLM_BAWT_API_URL": url}
-    return subprocess.run([str(HELPER), op], env={**base, **env}, input="protocol=https\nhost=github.com\n\n",
+    return subprocess.run([str(HELPER), op], env={**base, **env},
+                          input=f"protocol=https\nhost=github.com\npath={path}\n\n",
                           text=True, capture_output=True, timeout=10)
+
+
+_ASKED = "/v1/providers/github/git-credential?host=github.com&repository="
 
 
 @pytest.mark.real_process(reason="runs the real git credential helper with curl")
@@ -178,8 +182,39 @@ def test_git_helper_token_precedence(app_stub, tmp_path):
         result = _helper("get", url, **env)
         assert result.returncode == 0, result.stderr
         assert "password=t" in result.stdout
-        assert requests[-1] == {"path": "/v1/providers/github/git-credential?host=github.com", "token": expected}
+        assert requests[-1] == {"path": _ASKED + "Owner/Private", "token": expected}
     assert len(requests) == len(cases)
+
+
+@pytest.mark.real_process(reason="runs the real git credential helper with curl")
+@pytest.mark.parametrize("path, repository", [
+    ("Owner/Private", "Owner/Private"),
+    ("/Owner/Private.git/", "Owner/Private"),
+    ("Owner/some_repo.js.git", "Owner/some_repo.js"),
+    ("Owner/Private.wiki.git", "Owner/Private"),
+    ("Owner/Private.git/info/lfs", "Owner/Private"),
+])
+def test_git_helper_asks_for_the_repository_in_use(app_stub, path, repository):
+    url, requests = app_stub
+    result = _helper("get", url, path=path)
+    assert result.returncode == 0 and "password=t" in result.stdout
+    assert [r["path"] for r in requests] == [_ASKED + repository]
+
+
+@pytest.mark.real_process(reason="runs the real git credential helper with curl")
+@pytest.mark.parametrize("path", ["", "/", "Owner", "Owner/", "Owner/.git", "Owner/a&repository=b", "Owner/a%2fb", "O wner/a"])
+def test_git_helper_asks_for_nothing_without_a_repository(app_stub, path):
+    url, requests = app_stub
+    result = _helper("get", url, path=path)
+    assert result.returncode == 1 and result.stdout == "" and requests == []
+    assert result.stderr.startswith("git-credential-bawthub: ")
+
+
+@pytest.mark.real_process(reason="runs the real git credential helper with curl")
+def test_git_helper_says_which_repository_got_no_token():
+    result = _helper("get", "http://127.0.0.1:1")
+    assert result.returncode == 1 and result.stdout == ""
+    assert "no GitHub token for Owner/Private" in result.stderr
 
 
 @pytest.mark.real_process(reason="runs the real git credential helper")
@@ -217,6 +252,7 @@ def test_git_uses_scoped_helper_for_github_only(app_stub, tmp_path):
     command = [
         "git", "-c", "credential.helper=",
         "-c", f"credential.https://github.com.helper=!{HELPER}",
+        "-c", "credential.https://github.com.useHttpPath=true",
         "credential", "fill",
     ]
     github = subprocess.run(
@@ -224,7 +260,7 @@ def test_git_uses_scoped_helper_for_github_only(app_stub, tmp_path):
         cwd=tmp_path, text=True, capture_output=True, timeout=10,
     )
     assert github.returncode == 0 and "password=t\n" in github.stdout
-    assert len(requests) == 1
+    assert [r["path"] for r in requests] == [_ASKED + "Owner/Private"]
     foreign = subprocess.run(
         command, env=env, input="protocol=https\nhost=attacker.example\npath=repo.git\n\n",
         cwd=tmp_path, text=True, capture_output=True, timeout=10,

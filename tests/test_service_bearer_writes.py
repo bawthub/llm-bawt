@@ -89,7 +89,6 @@ PROTECTED = {
     ("DELETE", "/v1/providers/{provider_id}"),
     ("POST", "/v1/providers/claude/accounts"),
     ("PUT", "/v1/providers/github/app-config"),
-    ("POST", "/v1/providers/github/repos"),
     ("GET", "/v1/guidance"),
     ("POST", "/v1/guidance/proposals/{proposal_id}/decide"),
     ("POST", "/v1/guidance/runs"),

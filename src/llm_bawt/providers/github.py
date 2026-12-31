@@ -5,9 +5,9 @@ URL needed). Tenants without App configuration connect a personal access token
 through the existing API-key form. Both use encrypted CredentialStore records;
 only the app holds the credentials. App configuration always wins over a PAT.
 The App user approves
-once at ``github.com/login/device``; we then read their App installations, let
-them pick repos, and mint **short-lived installation tokens** on demand for git
-over HTTPS. App configuration is app-side only, encrypted in the existing
+once at ``github.com/login/device``; we then mint **short-lived installation
+tokens** on demand for git over HTTPS, each for the one repository git names
+(TASK-4989). App configuration is app-side only, encrypted in the existing
 credential store under ``github-app`` (separate from the user's connection).
 Vault remains the operator's canonical source; this store is the runtime copy.
 
@@ -35,6 +35,7 @@ from .base import (
     AUTH_DEVICE_OAUTH,
     HEALTH_BROKEN,
     STATUS_CONNECTED,
+    STATUS_DISCONNECTED,
     ConnectionRecord,
     DeviceFlowStart,
     DevicePollResult,
@@ -172,12 +173,34 @@ class GitHubAdapter(ApiKeyAdapter):
             return ValidateResult(ok=False, detail="Persistent provider encryption unavailable")
         return super().set_api_key(key)
 
-    def git_credential_token(self, *, repository: str | None = None) -> str:
-        if repository is not None:
-            parse_repository(repository)
+    def disconnect(self) -> bool:
+        """Keep a secret-free ``disconnected`` record for a signed-in App user.
+
+        App tokens come from the App's own configuration, which outlives the
+        user's connection, so without the record git would keep working after
+        a disconnect. No record at all means nobody signed in: the operator's
+        App configuration alone is then enough.
+        """
+        record = self.store.load(self.id)
+        if record is None or record.auth_method != AUTH_DEVICE_OAUTH:
+            return super().disconnect()
+        if record.status == STATUS_DISCONNECTED:
+            return False
+        self.store.save(ConnectionRecord(
+            provider=self.id, status=STATUS_DISCONNECTED, auth_method=AUTH_DEVICE_OAUTH,
+        ))
+        self._relist_tools()
+        return True
+
+    def _refuse_disconnected(self) -> None:
+        record = self.store.load(self.id)
+        if record and record.auth_method == AUTH_DEVICE_OAUTH and record.status == STATUS_DISCONNECTED:
+            raise GitHubNotConnectedError("GitHub not connected — connect GitHub in setup or provider settings")
+
+    def git_credential_token(self, *, repository: str) -> str:
+        parse_repository(repository)
         if self.uses_app():
-            if repository is None:
-                return self.mint_installation_token()
+            self._refuse_disconnected()
             return self.mint_installation_token(repository=repository)
         record = self.store.load(self.id)
         token = record.secret.get("api_key") if record else None
@@ -332,10 +355,6 @@ class GitHubAdapter(ApiKeyAdapter):
                 for i in installations
             ],
         }
-        # Auto-select when exactly one installation exists (common case).
-        if len(installations) == 1:
-            meta["installation_id"] = installations[0].get("id")
-
         return ConnectionRecord(
             provider=self.id,
             status=STATUS_CONNECTED,
@@ -346,45 +365,32 @@ class GitHubAdapter(ApiKeyAdapter):
         )
 
     # --- installation token (for git credential helper) ---------------------
-    def mint_installation_token(
-        self, record: ConnectionRecord | None = None, *, repository: str | None = None,
-    ) -> str:
-        """Mint a fresh token; optional repository selection is request-local only.
+    def mint_installation_token(self, *, repository: str) -> str:
+        """Mint a fresh token that opens only ``repository`` (OWNER/REPO).
 
-        Repository requests use App authority directly, independent of the device
-        OAuth connection/global selection. GitHub checks the App installation's
-        actual repository access; the minted token is narrowed to that repo.
+        Uses App authority directly, independent of the device OAuth
+        connection. GitHub checks the App installation's actual repository
+        access. A renamed repository answers with a redirect to its id, so a
+        remote that still has the old name keeps working.
         """
-        token_options: dict[str, Any] = {}
-        if repository is not None:
-            owner, repo = parse_repository(repository)
-            headers = _headers(self._installation_jwt(), bearer=True)
-            installation = httpx.get(
-                f"{_API}/repos/{owner}/{repo}/installation",
-                headers=headers,
-                timeout=_TIMEOUT,
-            )
-            installation.raise_for_status()
-            installation_id = installation.json()["id"]
-            if type(installation_id) is not int or installation_id <= 0:
-                raise RuntimeError("Invalid GitHub installation response")
-            token_options["json"] = {"repositories": [repo]}
-        else:
-            # Omitted query preserves the original connection/selection contract.
-            rec = record or self.store.load(self.id)
-            if rec is None or rec.status != STATUS_CONNECTED:
-                raise RuntimeError("GitHub is not connected")
-            installation_id = rec.meta.get("installation_id")
-            if not installation_id:
-                raise RuntimeError(
-                    "No GitHub App installation selected — pick repos/installation first"
-                )
-            headers = _headers(self._installation_jwt(), bearer=True)
+        owner, repo = parse_repository(repository)
+        headers = _headers(self._installation_jwt(), bearer=True)
+        installation = httpx.get(
+            f"{_API}/repos/{owner}/{repo}/installation",
+            headers=headers,
+            timeout=_TIMEOUT,
+            follow_redirects=True,
+        )
+        installation.raise_for_status()
+        installation_id = installation.json()["id"]
+        if type(installation_id) is not int or installation_id <= 0:
+            raise RuntimeError("Invalid GitHub installation response")
+        renamed = re.fullmatch(r"/repositories/([0-9]+)/installation", installation.url.path)
         resp = httpx.post(
             f"{_API}/app/installations/{installation_id}/access_tokens",
             headers=headers,
             timeout=_TIMEOUT,
-            **token_options,
+            json={"repository_ids": [int(renamed[1])]} if renamed else {"repositories": [repo]},
         )
         resp.raise_for_status()
         token = resp.json()["token"]
@@ -403,6 +409,7 @@ class GitHubAdapter(ApiKeyAdapter):
         """
         if not self.uses_app():
             raise GitHubConfigError("Public read tokens require a GitHub App")
+        self._refuse_disconnected()
         headers = _headers(self._installation_jwt(), bearer=True)
         listing = httpx.get(f"{_API}/app/installations", headers=headers, timeout=_TIMEOUT)
         listing.raise_for_status()
@@ -427,16 +434,6 @@ class GitHubAdapter(ApiKeyAdapter):
         if rec is None:
             return []
         return rec.meta.get("installations", [])
-
-    def select_installation(self, installation_id: int, repos: list[str] | None = None) -> ConnectionRecord:
-        rec = self.store.load(self.id)
-        if rec is None:
-            raise RuntimeError("GitHub is not connected")
-        rec.meta["installation_id"] = installation_id
-        if repos is not None:
-            rec.meta["repos"] = repos
-        self.store.save(rec)
-        return rec
 
     def validate(self, record: ConnectionRecord) -> ValidateResult:
         if record.auth_method == AUTH_API_KEY:
