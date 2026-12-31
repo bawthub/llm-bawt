@@ -25,11 +25,13 @@ class Store:
 
     def __init__(self, **bots):
         self.engine = create_engine("sqlite://", poolclass=StaticPool,
-                                    connect_args={"check_same_thread": False})
+                                    connect_args={"check_same_thread": False, "detect_types": 1})
         self.writes = []
         with self.engine.begin() as conn:
             conn.execute(text("CREATE TABLE bot_profiles (slug TEXT PRIMARY KEY, bot_type TEXT, "
                               "agent_backend TEXT, house TEXT, house_pinned BOOLEAN)"))
+            conn.execute(text("CREATE TABLE computer_access (id INTEGER PRIMARY KEY, allowed BOOLEAN,"
+                              " changed_by TEXT, changed_at TIMESTAMP)"))
             RESERVATIONS.create(conn)
             for slug, fields in bots.items():
                 conn.execute(text("INSERT INTO bot_profiles VALUES (:slug, :bot_type, :backend, "
@@ -54,6 +56,12 @@ class Store:
         with self.engine.begin() as conn:
             for k, v in fields.items():
                 conn.execute(text(f"UPDATE bot_profiles SET {k}=:v WHERE slug=:s"), {"v": v, "s": slug})
+
+    def computer_access(self, allowed):
+        with self.engine.begin() as conn:
+            conn.execute(text("DELETE FROM computer_access"))
+            conn.execute(text("INSERT INTO computer_access VALUES (1, :a, 'sam', '2026-01-01 00:00:00')"),
+                         {"a": allowed})
 
     def house(self, slug):
         return self.get(slug).house
@@ -597,6 +605,33 @@ def test_a_pin_refreshes_the_bot_but_never_moves_it_or_ends_the_turn(api, follow
     assert len(api.calls) == 3  # already pinned: nothing written
     assert api.call("POST", "/pin", "alpha", json={"pinned": True}).status_code == 409
     assert api.call("POST", "/pin", "beta", json={"pinned": True, "bot": "x"}).status_code == 422
+
+
+def test_with_computer_access_off_moving_in_and_pinning_change_nothing(api, follow_up):
+    """TASK-5091: a locked turn runs in the workspace, so a house would do nothing."""
+    api.store.computer_access(False)
+    for bot, path, body in (("alpha", "/move-in", {}), ("alpha", "/move-in", {"house": "h2", "pin": True}),
+                            ("beta", "/move-in", {"pin": True}), ("beta", "/pin", {"pinned": True})):
+        refused = api.call("POST", path, bot, json=body)
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == {"code": "computer_access_off",
+                                            "message": house_tenancy.ACCESS_OFF_MESSAGE}
+    assert api.store.writes == [] and api.calls == [] and follow_up.asked == []
+    api.store.computer_access(True)
+    assert api.call("POST", "/move-in", "alpha", json={}).json()["house"] == "h2"
+    assert follow_up.asked == [("alpha", "h2")]
+
+
+def test_a_tenant_keeps_its_house_with_access_off_and_can_unpin_and_leave(api):
+    api.store.set("beta", house_pinned=True)
+    api.store.computer_access(False)
+    you = api.call("GET", "", "beta").json()["you"]
+    assert (you["house"], you["pinned"], you["eligible"]) == ("h1", True, False)
+    assert you["reason"] == house_tenancy.ACCESS_OFF_MESSAGE
+    assert "h1" in you["note"] and "isn't used" in you["note"]
+    assert "note" not in api.call("GET", "", "alpha").json()["you"]  # it has no house
+    assert api.call("POST", "/pin", "beta", json={"pinned": False}).json()["pin_changed"] is True
+    assert api.call("POST", "/move-out", "beta").json()["vacated"] == "h1"
 
 
 def test_move_in_with_pin_still_carries_on_in_the_house(api, follow_up):

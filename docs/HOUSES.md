@@ -43,6 +43,9 @@ Redis refuses rather than guesses.
 
 Only `claude-code` bots are eligible for now (by runtime, not name); others
 get `unsupported_harness`.
+With computer access off every turn runs in the workspace, so moving in,
+assigning and pinning are refused (`computer_access_off`). A tenant keeps its
+house and may still unpin or leave; `list` says the house isn't used meanwhile.
 A bot pins only itself. Assigning or pinning another bot, through its profile,
 stays with a coordinator or the user.
 

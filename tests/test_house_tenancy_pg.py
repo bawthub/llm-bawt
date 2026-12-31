@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from sqlalchemy import text
 
+from llm_bawt import computer_access
 from llm_bawt.houses.tenancy import HouseMoveRefused, HouseState, move_in, move_out
 from llm_bawt.houses.tenancy import set_pin
 from tests.pg_lock_wait import wait_blocked_by
@@ -25,8 +26,18 @@ def LIVE():  # noqa: N802
                       pool={"h1": "claude-code", "h2": "claude-code"})
 
 
-def agent(store, slug, **fields):
+def agent(store, slug, *, computer=True, **fields):
     upsert(store, slug, bot_type="agent", agent_backend="claude-code", **fields)
+    with store.engine.begin() as conn:  # the first bot starts the install with access off
+        computer_access.set_allowed(conn, computer, actor="sam")
+
+
+def test_a_bot_on_an_install_without_computer_access_gets_no_house(rig):  # noqa: F811
+    store = rig.store()
+    agent(store, "fixture-a", computer=False)
+    with pytest.raises(HouseMoveRefused) as refused:
+        move_in(store, "fixture-a", None, LIVE)
+    assert refused.value.code == "computer_access_off" and store.get("fixture-a").house is None
 
 
 def outcome(future):

@@ -565,7 +565,18 @@ class _Engine:
 def coordinators(rig, monkeypatch):
     held = {CALLER}
     monkeypatch.setattr(tools, "_may_assign_houses", lambda slug: slug in held)
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: False)
     return held
+
+
+def test_with_computer_access_off_a_coordinator_can_only_clear_a_house(rig, coordinators, monkeypatch):
+    """TASK-5091: a locked bot's turns run in the workspace, whatever house it holds."""
+    monkeypatch.setattr("llm_bawt.computer_access.tools_held", lambda: True)
+    rig.app.profile = _profile(house="h1", house_pinned=True)
+    for changes in ({"house": "h2"}, {"house_pinned": True}, {"house": "h2", "house_pinned": True}):
+        assert _call(changes=changes)["error"] == "computer_access_off"
+    assert rig.app.calls == []
+    assert "error" not in _call(changes={"house": None, "house_pinned": False})
 
 
 def test_a_coordinator_assigns_and_pins_another_bots_house_as_a_pinned_write(rig, coordinators):

@@ -417,6 +417,12 @@ async def bots_profile_patch(
         if not allowed:
             return _error("capability_required",
                           "assigning or pinning another bot's house needs a coordinator role")
+        if changes.get("house") or changes.get("house_pinned"):
+            from llm_bawt.computer_access import tools_held
+
+            if await asyncio.to_thread(tools_held):  # TASK-5091: its turns run in the workspace
+                return _error("computer_access_off", "Houses need computer access, which is off; "
+                              "that bot already has its own space in the workspace.")
 
     try:
         access = await _resolve_access()

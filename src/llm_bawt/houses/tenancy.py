@@ -21,6 +21,9 @@ may take which house:
 * A bot may pin or unpin its own tenancy, while moving in or later
   (TASK-4150). Without a pin, ``/new`` and the idle janitor vacate the house;
   moving in again never drops a pin. Moving out ends the tenancy and its pin.
+* With computer access off every turn runs in the workspace, so a house would
+  do nothing: moving in and pinning are refused (TASK-5091). A tenant keeps its
+  house, and may still unpin it or leave.
 
 Every write of ``bot_profiles.house`` (self-moves here, a profile PATCH, the
 ``/new`` eviction, the janitor) takes :data:`HOUSE_LOCK_SQL` inside
@@ -45,6 +48,8 @@ from sqlalchemy import text
 
 from agent_bridge.houses import commands_stream, normalize_house
 
+from .. import computer_access
+
 logger = logging.getLogger(__name__)
 
 #: Harnesses whose bridges run in houses today. Other agent backends are
@@ -52,6 +57,8 @@ logger = logging.getLogger(__name__)
 SELF_MOVE_BACKENDS = frozenset({"claude-code"})
 UNSUPPORTED_MESSAGE = ("houses support claude-code bots only for now; "
                        "this bot's harness ({backend}) stays in the mansion")
+ACCESS_OFF_MESSAGE = ("Houses need computer access, which is off; "
+                      "you already have your own space in the workspace.")
 
 #: One lock for every house assignment write; reentrant within a transaction.
 HOUSE_LOCK_SQL = text("SELECT pg_advisory_xact_lock(2118, 1)")
@@ -285,6 +292,11 @@ def _backend(row: Any) -> str:
     return backend
 
 
+def _require_computer(conn: Any) -> None:
+    if not computer_access.read(conn)["allowed"]:
+        raise HouseMoveRefused("computer_access_off", ACCESS_OFF_MESSAGE)
+
+
 def _private_bots(store: Any) -> frozenset[str]:
     from ..bot_tags import BotTags
 
@@ -301,6 +313,7 @@ def list_houses(store: Any, slug: str, read_state: StateReader,
         tenants = _tenants(conn)
         from .retirement import reservations
         state = replace(state, retiring=frozenset(reservations(conn)))
+        access_off = not computer_access.read(conn)["allowed"]
     hidden = _private_bots(store) if private_bots is None else private_bots
     houses = []
     for house in sorted(set(state.pool or ()) | set(state.leases) | set(tenants) | state.retiring):
@@ -316,9 +329,13 @@ def list_houses(store: Any, slug: str, read_state: StateReader,
         })
     try:
         _backend(row)
-        eligible: dict[str, Any] = {"eligible": True}
+        eligible: dict[str, Any] = ({"eligible": False, "reason": ACCESS_OFF_MESSAGE}
+                                    if access_off else {"eligible": True})
     except HouseMoveRefused as refused:
         eligible = {"eligible": False, "reason": str(refused)}
+    if access_off and row.house:
+        eligible["note"] = (f"You keep {row.house}, but it isn't used while computer access is off: "
+                            "your turns run in the workspace.")
     return {"you": {"bot": row.slug, "house": row.house or None,
                     **({"pinned": True} if row.house_pinned else {}), **eligible},
             "pool_configured": state.pool is not None,
@@ -361,6 +378,8 @@ def set_pin(store: Any, slug: str, pinned: bool) -> MoveResult:
         lock_house_assignments(session.connection())
         row = _caller_row(store, slug)
         _backend(row)
+        if pinned:
+            _require_computer(session.connection())
         current = (row.house or "").strip() or None
         if not current:
             if not pinned:
@@ -389,6 +408,7 @@ def move_in(store: Any, slug: str, house: str | None, read_state: StateReader,
         lock_house_assignments(conn)
         row = _caller_row(store, slug)  # reread under the lock
         backend = _backend(row)
+        _require_computer(conn)
         current = (row.house or "").strip() or None
         if current and (not wanted or wanted == current):
             return _write_pin(store, session, row, current, pin or bool(row.house_pinned))
