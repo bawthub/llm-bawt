@@ -42,7 +42,7 @@ FIELDS = {"request_id": "r", "session_key": "sample:operator", "bot_id": "sample
 #: to ``computer_lock.HELD_MCP_TOOLS``.
 FREE_MCP_TOOLS = frozenset("""
     activity_get admin_change agent_context_compact agent_context_health agent_context_reset attachment_get
-    avatar_preset bots_create bots_deliveries_list bots_delivery_cancel bots_delivery_get bots_grant_set
+    avatar_animation avatar_preset bots_create bots_deliveries_list bots_delivery_cancel bots_delivery_get bots_grant_set
     bots_list_available bots_profile_patch bots_role_create bots_send_message call_action call_settings call_switch companion_memory_search companion_remember
     computer_access_request context_get_recent context_recall dreams email_draft email_read email_search
     email_send generate_image home_audio_cancel home_audio_status initiative_state messages_context
