@@ -76,6 +76,18 @@ def test_a_turn_there_has_its_shell_and_only_a_token(workspace):
     assert grant.openings["mcp-bawthub"].headers["X-LLM-Bawt-Task-Turn-Context"] == SECRET
 
 
+def test_workspace_preserves_privacy_defaults(workspace):
+    from agent_bridge.harness_telemetry import claude_telemetry_env
+
+    privacy = claude_telemetry_env({})
+
+    def check(made):
+        with made.turn(options(sdk_env={**ENV, **privacy}), KEY) as built:
+            return sent(built)
+
+    assert privacy.items() <= workspace(check)["env"].items()
+
+
 def test_the_token_ends_with_the_turn(workspace):
     def check(made):
         with pytest.raises(RuntimeError, match="turn failed"), made.turn(options(), KEY):

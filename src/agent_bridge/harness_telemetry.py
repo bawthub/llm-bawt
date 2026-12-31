@@ -14,10 +14,9 @@ Claude Code (verified in bundled CLI 2.1.330):
   built-in defaults.
 * ``DISABLE_ERROR_REPORTING=1`` stops crash/error reports.
 
-``CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`` is deliberately not used: it
-switches the CLI into an "essential traffic" mode that also turns off unrelated
-features, while the two settings above cover telemetry and error reporting.
-OpenTelemetry export (``CLAUDE_CODE_ENABLE_TELEMETRY``) is already opt-in.
+* Essential-only mode suppresses optional requests such as the MCP directory
+  lookup even on proxy routes. Omit the flag on opt-in rather than setting it
+  to zero. Explicitly disable inherited OpenTelemetry export by default.
 
 Codex CLI (documented ``config.toml`` keys, sent as per-run ``--config``):
 
@@ -38,6 +37,8 @@ OPT_IN_ENV = "LLM_BAWT_HARNESS_TELEMETRY"
 CLAUDE_TELEMETRY_OFF_ENV: dict[str, str] = {
     "DISABLE_TELEMETRY": "1",
     "DISABLE_ERROR_REPORTING": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
 }
 
 CODEX_TELEMETRY_OFF_OVERRIDES: tuple[str, ...] = (

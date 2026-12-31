@@ -26,7 +26,10 @@ def _no_inherited_opt_in(monkeypatch):
 def test_off_unless_explicitly_opted_in(value):
     env = {OPT_IN_ENV: value}
     assert not harness_telemetry_enabled(env)
-    assert claude_telemetry_env(env) == {"DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"}
+    assert claude_telemetry_env(env) == {
+        "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
+    }
     assert codex_telemetry_overrides(env) == ("analytics.enabled=false", "feedback.enabled=false")
 
 
@@ -59,10 +62,9 @@ def _sdk_env(*, use_proxy: bool) -> dict:
 def test_claude_sdk_env_disables_telemetry_on_every_route(use_proxy, monkeypatch):
     monkeypatch.setattr("claude_code_bridge.send_stream.ClaudeStreamMixin._gateway_base_url",
                         lambda self, route: None)
+    monkeypatch.setenv("CLAUDE_CODE_ENABLE_TELEMETRY", "1")
     env = _sdk_env(use_proxy=use_proxy)
-    assert env["DISABLE_TELEMETRY"] == "1"
-    assert env["DISABLE_ERROR_REPORTING"] == "1"
-    assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" not in env
+    assert CLAUDE_TELEMETRY_OFF_ENV.items() <= env.items()
 
 
 def test_claude_sdk_env_opt_in(monkeypatch):
@@ -70,8 +72,7 @@ def test_claude_sdk_env_opt_in(monkeypatch):
     monkeypatch.setattr("claude_code_bridge.send_stream.ClaudeStreamMixin._gateway_base_url",
                         lambda self, route: None)
     env = _sdk_env(use_proxy=False)
-    assert "DISABLE_TELEMETRY" not in env
-    assert "DISABLE_ERROR_REPORTING" not in env
+    assert CLAUDE_TELEMETRY_OFF_ENV.keys().isdisjoint(env)
 
 
 class _Spawned(Exception):
@@ -130,5 +131,4 @@ def test_claude_sign_in_cli_runs_with_telemetry_off(monkeypatch, tmp_path):
         claude_login.start("claude")
 
     assert seen["argv"] == ["/bin/claude-fixture", "auth", "login", "--claudeai"]
-    assert seen["env"]["DISABLE_TELEMETRY"] == "1"
-    assert seen["env"]["DISABLE_ERROR_REPORTING"] == "1"
+    assert CLAUDE_TELEMETRY_OFF_ENV.items() <= seen["env"].items()

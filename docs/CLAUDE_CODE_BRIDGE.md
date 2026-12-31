@@ -71,7 +71,7 @@ Compose sets the ones marked "Compose"; set any other in a Compose override.
 | `XAI_BASE_URL`, `OPENAI_API_BASE_URL`, `KIMI_CODING_BASE_URL` | the provider's own | Send that provider's requests to another address |
 | `CLAUDE_CODE_APPROVAL_BUNDLE_TTL` | `15` | Approval-policy bundle cache TTL |
 | `CLAUDE_CODE_APPROVAL_FAIL_CLOSED` | unset | Fail closed if policy fetch breaks |
-| `LLM_BAWT_HARNESS_TELEMETRY` | `0` | `1` lets Claude Code send Anthropic usage telemetry and error reports again. Off by default: every turn gets `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` (TASK-2683). With telemetry off the CLI also skips its remote feature flags. (Compose) |
+| `LLM_BAWT_HARNESS_TELEMETRY` | `0` | By default the bridge sets `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `CLAUDE_CODE_ENABLE_TELEMETRY=0` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. This also suppresses optional directory lookups and CLI update checks; keep the bundled CLI updated through bridge releases. Set `LLM_BAWT_HARNESS_TELEMETRY=1` to stop applying these overrides and use vendor and inherited settings. This is not a network firewall. (Compose) |
 
 ## SDK tool policy
 
