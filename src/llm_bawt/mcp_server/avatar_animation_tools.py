@@ -1,12 +1,12 @@
 """``avatar_animation``: a bot plays a move on its own avatar, or lists them (TASK-4985).
 
-The bot and its user are the signed caller's; see :mod:`llm_bawt.avatar_moves`.
+The bot and its user are the signed caller's; see :mod:`llm_bawt.avatar.moves`.
 """
 from __future__ import annotations
 
 import logging
 
-from llm_bawt import avatar_moves as moves
+from llm_bawt.avatar import moves
 from llm_bawt.bot_access import BotAccessError
 
 from .bot_access_identity import signed_caller

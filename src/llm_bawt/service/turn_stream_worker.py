@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 
-from ..avatar_moves import played_in_turn
+from ..avatar.moves import played_in_turn
 from ..calls.handover import with_handover_note
 from ..core.base import uses_tool_loop
 from ..delivery.reply_channel import append_request_reply_channel_note

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import fakeredis.aioredis
 import pytest
 
-from llm_bawt import avatar_moves as moves
+from llm_bawt.avatar import moves
 from llm_bawt import ui_navigation as nav
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.mcp_server import avatar_animation_tools as tools
