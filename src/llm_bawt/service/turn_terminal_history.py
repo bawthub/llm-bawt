@@ -71,8 +71,15 @@ def save_terminal_reply(snapshot: dict, rows) -> dict:
     A taken id stays taken, so repeating that save could never succeed. If the
     row there is this very reply, changed since, it is already saved. If it is
     another message (a caller sent one reply id twice), this reply gets ids of
-    its own, the same on every retry, and its turn points at them.
+    its own. Its turn records them first: the frozen snapshot keeps the old
+    ones, and both a retry and a wipe must follow the turn.
     """
+    turn_id = snapshot["turn_id"]
+    reply_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"reply-of:{turn_id}"))
+    renamed = {**snapshot, "assistant_message_id": reply_id, "tools_message_id": terminal_tools_message_id(reply_id)}
+    with rows.engine.connect() as connection:
+        if connection.scalar(select(TurnLog.assistant_message_id).where(TurnLog.id == turn_id)) == reply_id:
+            snapshot = renamed
     try:
         project_terminal_history(snapshot, rows)
         return snapshot
@@ -84,19 +91,16 @@ def save_terminal_reply(snapshot: dict, rows) -> dict:
                 table.c.id.in_(ids), table.c.session_id == snapshot["history_session_id"],
                 table.c.timestamp.in_([timestamp, timestamp - 0.000001]),
             )).first() is not None
-    turn_id = snapshot["turn_id"]
-    if already_saved:
-        log.warning("Reply of turn %s was already saved and has changed since; keeping it", turn_id)
-        return snapshot
-    reply_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"reply-of:{turn_id}"))
-    if ids[0] == reply_id:
-        raise TerminalMessageConflict(f"terminal message identity collision: {reply_id}")
+        if already_saved:
+            log.warning("Reply of turn %s was already saved and has changed since; keeping it", turn_id)
+            return snapshot
+        if snapshot is renamed:
+            raise
     log.error("Reply id %s of turn %s belongs to another message; saving it as %s", ids[0], turn_id, reply_id)
-    snapshot = {**snapshot, "assistant_message_id": reply_id, "tools_message_id": terminal_tools_message_id(reply_id)}
-    # The turn first: a wipe finds the rows by the id on their turn.
     with rows.engine.begin() as connection:
         connection.execute(update(TurnLog).where(TurnLog.id == turn_id).values(assistant_message_id=reply_id))
-    return save_terminal_reply(snapshot, rows)
+    project_terminal_history(renamed, rows)
+    return renamed
 
 
 def cut_reply_to_heard(snapshot: dict, rows) -> None:

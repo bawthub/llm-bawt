@@ -200,6 +200,50 @@ def test_a_reply_id_used_twice_saves_both_replies_and_ends_the_retries(projectio
     assert row.terminal_protocol_state == "published" and turn not in protocol.recoverable_ids()
 
 
+@pytest.mark.parametrize("dies", ["before the save", "after the save"])
+@pytest.mark.parametrize("edited", [False, True])
+def test_a_renamed_reply_stays_renamed_once_the_old_id_is_free(projection_case, monkeypatch, dies, edited):
+    """The other message is deleted between a crash and the retry."""
+    from llm_bawt.service import turn_terminal_history
+    from llm_bawt.service.turn_wipe import wipe_turn
+
+    protocol, rows, turn, frozen, stream, run = projection_case
+    rows.insert_terminal(message_id=frozen["assistant_message_id"], role="assistant", content="first answer",
+                         timestamp=100.0, session_id=frozen["history_session_id"])
+    save = turn_terminal_history.project_terminal_history
+
+    def dies_before_renamed_save(snapshot, target):
+        if snapshot["assistant_message_id"] != frozen["assistant_message_id"]:
+            raise ConnectionError("died")
+        save(snapshot, target)
+
+    async def scenario(client):
+        with monkeypatch.context() as patch:
+            if dies == "before the save":
+                patch.setattr(turn_terminal_history, "project_terminal_history", dies_before_renamed_save)
+            else:
+                patch.setattr(protocol, "mark_history_projected", Mock(side_effect=ConnectionError("died")))
+            with pytest.raises(ConnectionError, match="died"):
+                await project_committed_terminal(protocol, turn, client, rows_for_bot=lambda bot: rows)
+        renamed = read(protocol.engine, turn).assistant_message_id
+        assert renamed != frozen["assistant_message_id"]
+        with rows.engine.begin() as connection:
+            connection.execute(rows.table.delete().where(rows.table.c.id == frozen["assistant_message_id"]))
+            if edited:
+                connection.execute(update(rows.table).where(rows.table.c.id == renamed).values(content="edited since"))
+        expire(protocol.engine, turn)
+        await project_committed_terminal(protocol, turn, client, rows_for_bot=lambda bot: rows)
+        assert read(protocol.engine, turn).assistant_message_id == renamed
+
+    run(scenario)
+    reply = "edited since" if edited and dies == "after the save" else "immutable final answer"
+    assert [row["content"] for row in history_rows(rows)] == [
+        "[Tool Results]\n[Read]\nimmutable tool result", reply]
+    assert turn not in protocol.recoverable_ids()
+    wipe_turn(protocol.engine, turn)
+    assert history_rows(rows) == []
+
+
 def test_a_saved_reply_changed_before_its_receipt_is_kept_and_ends_the_retries(projection_case, monkeypatch):
     protocol, rows, turn, frozen, stream, run = projection_case
 
