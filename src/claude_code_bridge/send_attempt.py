@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from agent_bridge.stage_clock import StageClock
 from agent_bridge.tool_policy import effective_disallowed_tools
 import llm_bawt.claude_accounts as claude_accounts
 
+from . import workspace_sessions
 from ._bridge_helpers import AgentSpawnIndex
 from .active_run import STEER_INTERRUPTED_TOOL_RESULT, ClaudeActiveRun
 from .local_command import local_command_text
@@ -46,6 +48,7 @@ from .turn_activity import TreeActivityProbe
 from .turn_prompt_cache import TurnPromptCache
 from .turn_watchdog import TurnWatchdog
 from .worker_liveness import WorkerLiveness
+from .workspace_turn import WorkspaceUnavailable
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 
@@ -113,6 +116,7 @@ class SendAttempt:
         self._client: Any = None
         self._run: ClaudeActiveRun | None = None
         self._clock: StageClock | None = None  # from the CLI's start
+        self._access = ExitStack()  # what a turn in the workspace may call, while it runs
 
     @property
     def steering_attempted(self) -> bool:
@@ -160,6 +164,20 @@ class SendAttempt:
         ledger = await asyncio.to_thread(turn_session_ledger, session.resume_id)
         self._cost_baseline_usd = ledger.cost_baseline_usd
         session.session_start = session.session_start or ledger.first_turn_start
+        if req.workspace_key:
+            # The workspace has every session it ran, except one we just seeded and
+            # the main chat's, which belongs to another user there.
+            needs_copy = session.resume_id and (session.forking or not ledger.billed)
+            await self._move_to_workspace(
+                req.workspace_key, workspace_sessions.find(session.resume_id) if needs_copy else None)
+
+    async def _move_to_workspace(self, key: str, copy: Path | None) -> None:
+        """Last in :meth:`prepare`: from here the turn has a token, which :meth:`close` ends."""
+        workspace = self.bridge.workspace
+        if workspace is None:
+            raise WorkspaceUnavailable
+        await workspace.ready()
+        self.options = self._access.enter_context(workspace.turn(self.options, key, copy))
 
     async def _sdk_env(self, *, force_refresh: bool) -> dict:
         turn, req = self.turn, self.req
@@ -233,7 +251,8 @@ class SendAttempt:
             resume_id=turn.session.resume_id,
             fork_session=turn.session.forking,
             sdk_env=sdk_env,
-            settings_path=str(settings_path) if settings_path.exists() else None,
+            # The file's hooks are programs in this container.
+            settings_path=str(settings_path) if settings_path.exists() and not req.workspace_key else None,
             bot_effort=req.effort,
             bot_max_turns=req.max_turns,
             can_use_tool_cb=bridge._make_can_use_tool(
@@ -269,13 +288,17 @@ class SendAttempt:
             remote_mcp=req.remote_mcp,
             run_id=self._browser_key,
             computer_locked=req.computer_locked,
-            slash_command=self._maintenance,
         )
 
     def _log_stderr(self, line: str) -> None:
         line = line.rstrip()
         self.stderr_lines.append(line)
         logger.warning("CLI stderr: %s", line)
+
+    def _activity(self, client: Any) -> TreeActivityProbe:
+        if (key := self.turn.req.workspace_key) and self.bridge.workspace:
+            return self.bridge.workspace.activity(key)
+        return TreeActivityProbe(lambda: getattr(cli_process(client), "pid", None))
 
     # -- run -----------------------------------------------------------------
 
@@ -293,7 +316,7 @@ class SendAttempt:
             liveness=self._workers,
             stop_task=getattr(client, "stop_task", None),
             background_wait=self._run.background_wait_remaining,
-            activity=TreeActivityProbe(lambda: getattr(cli_process(client), "pid", None)),
+            activity=self._activity(client),
         )
         self._register()
         # Cooperative abort check — runs before every SDK `__anext__`, so an
@@ -439,7 +462,7 @@ class SendAttempt:
                 await self.bridge._set_thread_session(
                     self.req.thread_session_id,
                     self.req.bot_slug or turn.session_key,
-                    sid, turn.route.model,
+                    sid, turn.route.model, place=self.req.place,
                 )
             session.seed_unpersisted = False
         self._session_persisted = True
@@ -727,6 +750,10 @@ class SendAttempt:
 
     async def close(self, terminal: RunTerminalLatch) -> None:
         """Release the CLI's input, deregister the run and tear the client down."""
+        with self._access:
+            await self._close(terminal)
+
+    async def _close(self, terminal: RunTerminalLatch) -> None:
         turn, bridge = self.turn, self.bridge
         # Always release SDK input and pending steer waiters, including
         # EOF/abort/error paths (TASK-269).

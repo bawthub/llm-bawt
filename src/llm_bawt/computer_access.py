@@ -6,7 +6,7 @@ state has its own table because every runtime setting can be written by a bot
 over ``/v1/settings``; the only writer after setup is the signed-in route
 (``service/routes/computer_access.py``).
 
-What a locked turn loses is decided in ``agent_bridge.computer_lock``.
+What a locked turn can reach is decided in ``agent_bridge.computer_lock``.
 """
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from typing import Any
 
 from sqlalchemy import text
 
-from agent_bridge.computer_lock import LOCKED
+from agent_bridge.bot_workspace.users import project_of
+from agent_bridge.computer_lock import LOCKED, turn_place
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +107,11 @@ def tools_held() -> bool:
     return lock_state(get_shared_engine(Config())) is not None
 
 
+def next_place(engine) -> str | None:
+    """Where an agent turn would run now (``computer_lock.turn_place``)."""
+    return turn_place(lock_state(engine) is not None)
+
+
 def turn_lock(engine, backend: str) -> str | None:
     """The lock state for one agent turn on ``backend``.
 
@@ -143,8 +149,8 @@ def _just_unlocked(engine, bot_id: str | None, session_key: str) -> bool:
 
 
 def with_access_notice(prompt: str, state: str | None, *, engine, backend: str, bot_id: str | None,
-                       session_key: str, reset_action: str | None = None) -> str:
-    """``prompt``, prefixed with what the bot can't do while locked, or that it can again.
+                       session_key: str, reset_action: str | None = None, private: bool = False) -> str:
+    """``prompt``, prefixed with where the bot works while locked, or that it is on the computer again.
 
     The locked notices stay in the chat's history, so without the second a bot
     keeps believing them after a person turns access on (TASK-4632).
@@ -152,12 +158,13 @@ def with_access_notice(prompt: str, state: str | None, *, engine, backend: str, 
     from .prompts.text import prompt_text
     from .turn_cutoff_notice import is_session_command
 
-    if is_session_command(prompt, reset_action):
-        return prompt
+    if backend == "local" or is_session_command(prompt, reset_action):
+        return prompt  # a local model has no tools either way
     if state == LOCKED:
         key = NOTICE_KEY
-    elif state is None and backend != "local" and _just_unlocked(engine, bot_id, session_key):
+    elif state is None and _just_unlocked(engine, bot_id, session_key):
         key = UNLOCKED_NOTICE_KEY
     else:
         return prompt
-    return f"{prompt_text(key, bot_id, {})}\n\n{prompt}"
+    folder = "a temporary folder, deleted when this private session ends" if private else str(project_of(session_key))
+    return f"{prompt_text(key, bot_id, {'folder': folder})}\n\n{prompt}"

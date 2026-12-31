@@ -45,12 +45,12 @@ REPLIES = {
 NAMES = {"home.example": OWN, OWN: OWN}
 
 
-ask_own_address = public_page._own_public_address
+ask_own_address = public_page.own_public_address
 
 
 @pytest.fixture(autouse=True)
 def own_address(monkeypatch):
-    monkeypatch.setattr(public_page, "_own_public_address", lambda _deadline: OWN)
+    monkeypatch.setattr(public_page, "own_public_address", lambda _deadline: OWN)
 
 
 @pytest.fixture
@@ -140,7 +140,7 @@ def test_the_own_address_has_a_fallback_service(site, monkeypatch, paths):
 
 def test_a_new_own_address_is_refused_on_the_very_next_page(site, monkeypatch):
     """The home's line reconnects between two pages and gets another address."""
-    monkeypatch.setattr(public_page, "_own_public_address", ask_own_address)
+    monkeypatch.setattr(public_page, "own_public_address", ask_own_address)
     monkeypatch.setattr(public_page, "_ADDRESS_SERVICES", (f"{site[0]}/plain",))
     read_public_page(f"{site[0]}/page")
     monkeypatch.setitem(REPLIES, "/plain", (200, {"Content-Type": "text/plain"}, f"{OWN}\n".encode()))
@@ -149,7 +149,7 @@ def test_a_new_own_address_is_refused_on_the_very_next_page(site, monkeypatch):
 
 
 def test_nothing_is_opened_when_the_own_address_is_unknown(site, monkeypatch):
-    monkeypatch.setattr(public_page, "_own_public_address", ask_own_address)
+    monkeypatch.setattr(public_page, "own_public_address", ask_own_address)
     monkeypatch.setattr(public_page, "_ADDRESS_SERVICES", (f"{site[0]}/gone", f"{site[0]}/app"))
     with pytest.raises(WebFetchError, match="couldn't be checked"):
         read_public_page(f"{site[0]}/page")

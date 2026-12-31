@@ -19,6 +19,7 @@ from .bridge import ClaudeCodeBridge
 from .codex_sidecar import CodexSidecar, enabled as codex_sidecar_enabled
 from .proxy import ProxyServer
 from .sdk_internals import log_sdk_layout
+from .workspace_turn import SECRET_FILE_ENV, Workspace
 
 
 async def _health_server(bridge: ClaudeCodeBridge, publisher: RedisPublisher, port: int) -> None:
@@ -159,6 +160,10 @@ def main() -> None:
             )
             logger.info("Anthropic-compat proxy active at %s", proxy_server.base_url)
 
+        if os.getenv(SECRET_FILE_ENV):
+            bridge.workspace = Workspace.from_env()
+            await bridge.workspace.start()
+
         health_task = asyncio.create_task(
             _health_server(bridge, publisher, health_port)
         )
@@ -183,6 +188,8 @@ def main() -> None:
                 codex_task.cancel()
             await asyncio.gather(bridge_task, health_task, *([codex_task] if codex_task else []),
                                  return_exceptions=True)
+            if bridge.workspace is not None:
+                await bridge.workspace.close()
             if proxy_server is not None:
                 await proxy_server.stop()
 

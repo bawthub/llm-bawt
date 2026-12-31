@@ -38,16 +38,15 @@ contains only the registry key, NOT a hardcoded fallback copy of this text.
   Claude backend and an actual `/compact` command; normal callbacks keep their
   existing attribution wrapper. Tagged caller-directed commands also pass
   unchanged. The MCP tool itself exposes no custom-instructions parameter.
-- **Automatic CLI compaction:** the bridge's
-  startup bootstrap adds a CLI `PreCompact` **command hook** to its existing
-  settings without replacing other hooks. It fetches the same global registry
-  prompt on each trigger and prints it only for `trigger=auto|manual` with
+- **Automatic CLI compaction:** the bridge registers a `PreCompact` SDK callback
+  on every run (`context_hooks.py`), so it works wherever the CLI runs. It
+  fetches the same global registry prompt on each trigger and returns it as
+  `systemMessage`, which the CLI adds to its summary request, only for `trigger=auto|manual` with
   null/empty/whitespace `custom_instructions`; a non-whitespace caller instruction
-  yields no stdout or registry lookup. Existing explicit-chat preflight populates
+  yields no guidance or registry lookup. Existing explicit-chat preflight populates
   bare `/compact` first, so the hook sees a nonempty suffix and cannot duplicate
   it. Prompt edits apply on the next auto compact even in resumed SDK sessions,
-  without changing the cached system prompt, model or threshold. SDK Python
-  callbacks can't replace the instructions, so this uses the hook's output.
+  without changing the cached system prompt, model or threshold.
 - **A `/compact` sent while a turn is running:** it becomes its own turn, and the
   policy applies then. See [COMPACTION_MAINTENANCE.md](COMPACTION_MAINTENANCE.md).
 
@@ -63,7 +62,7 @@ Source may be a saved DB override or a registry seed/reset default. A saved
 edit needs no restart.
 
 The registry GET uses a 1.5s socket timeout; explicit preflight has a 2s
-wall-clock deadline and the CLI hook has its existing 10s command timeout.
+wall-clock deadline.
 If lookup fails, is oversized/invalid, or the app DB is unavailable, it logs
 and adds **no** new guidance; the CLI still compacts under its own behavior.
 For this key, the app returns 503 instead of pretending the seed is current

@@ -82,6 +82,7 @@ class TurnSession:
             thread_session_id=req.thread_session_id,
             framing=req.inject_seed_framing,
             private_home=session_home("claude", req.bot_slug, req.private_session),
+            workspace_key=req.workspace_key,
         )
         if seed and seed.get("seeded"):
             self.resume_id = seed["session_id"]

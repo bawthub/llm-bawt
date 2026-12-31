@@ -20,6 +20,8 @@ class CodexResetEvidence:
     provider_session_id: str | None = None
     reset_only: bool = False
     seed: list | None = None
+    #: Where the thread runs (``ChatSendCommand.place``).
+    place: str | None = None
 
     @classmethod
     def from_command(cls, command: ChatSendCommand) -> CodexResetEvidence | None:
@@ -34,7 +36,8 @@ class CodexResetEvidence:
         names_resume = command.thread_resume_id or "thread_resume_id" in command.invalid
         if reset_only and (seed is None or names_resume):
             raise ValueError("Standalone Codex reset requires an explicit seed and no resume identity")
-        return cls(command.thread_session_id, command.thread_resume_id, reset_only=reset_only, seed=seed)
+        return cls(command.thread_session_id, command.thread_resume_id, reset_only=reset_only, seed=seed,
+                   place=command.place)
 
     @property
     def clean_start(self) -> bool:
@@ -51,7 +54,7 @@ class CodexResetEvidence:
                 raise RuntimeError("Codex reset provider session changed during the turn")
             return
         await bridge._set_thread_session(
-            self.thread_session_id, bot_id, provider_id, model, required=True,
+            self.thread_session_id, bot_id, provider_id, model, place=self.place, required=True,
         )
         self.provider_session_id = provider_id
 

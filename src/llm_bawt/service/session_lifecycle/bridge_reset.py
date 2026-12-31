@@ -330,14 +330,17 @@ class BridgeSessionResetMixin:
         if not row:
             log.warning("Thread SDK key resolve: no session row for %s (cold-start)", sid)
             return binding
+        from ...computer_access import next_place
         from ..agent_session_key import resolve_agent_session_key
 
         metadata = row.get("session_metadata") or {}
         bc = getattr(getattr(llm_bawt, "client", None), "_bot_config", None) or {}
+        place = next_place(getattr(self._turn_log_store, "engine", None))
         resume = resolve_agent_session_key(
             metadata,
             backend_name,
             str(bc.get("model") or "").strip() or None,
+            place=place,
         )
         if resume:
             binding["thread_resume_id"] = resume
@@ -350,7 +353,7 @@ class BridgeSessionResetMixin:
             parent_id = str(metadata["side_of"])
             parent = get_sess(parent_id)
             fork_binding(binding, backend_name, parent,
-                         str(bc.get("model") or "").strip() or None)
+                         str(bc.get("model") or "").strip() or None, place=place)
             if binding.get("fork_session"):
                 adopt_parent_pin(engine, sid)
             elif not resume:

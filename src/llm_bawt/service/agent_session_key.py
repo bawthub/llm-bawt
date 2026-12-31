@@ -11,14 +11,22 @@ def agent_key_name(backend: str) -> str:
     return (backend or "").strip().replace("-", "_")
 
 
+def stored_place(meta: dict, backend: str) -> str | None:
+    """Where the stored session runs: None for the bridge, as before there was a choice."""
+    return (meta.get("agent_session_key_places") or {}).get(agent_key_name(backend)) or None
+
+
 def resolve_agent_session_key(
-    meta: dict, backend: str, current_model: str | None = None
+    meta: dict, backend: str, current_model: str | None = None, *, place: str | None = None,
 ) -> str | None:
     """Resolve the SDK session id stored for a thread + backend.
 
     Reads from ``session_metadata.agent_session_keys[<backend>]``. Claude SDK
     transcripts are model-agnostic, so Claude model metadata is informational
     and never blocks resume. Other backends retain their existing model guard.
+
+    ``place``: where the turn will run. A session's files stay where it began,
+    so one stored for another place can't be resumed (TASK-4939).
 
     A value containing ``:`` is a routing key (legacy bug), never an
     SDK session id.
@@ -28,6 +36,8 @@ def resolve_agent_session_key(
     keys = meta.get("agent_session_keys") or {}
     val = str(keys.get(key_name) or "").strip()
     if not val or ":" in val:
+        return None
+    if stored_place(meta, backend) != place:
         return None
     if current_model and key_name != "claude_code":
         key_models = meta.get("agent_session_key_models") or {}

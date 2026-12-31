@@ -1,12 +1,8 @@
-"""TASK-4073: a locked turn starts without anything that reaches the computer.
-
-``test_computer_lock_sdk.py`` proves the same against the real Claude CLI.
-"""
+"""TASK-4073: a locked turn runs in the workspace, without BawtHub's tools that reach the computer."""
 from __future__ import annotations
 
 import asyncio
 import json
-import tomllib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -17,8 +13,10 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
 from agent_bridge import computer_lock as lock
+from agent_bridge.bot_workspace.users import private_key
 from agent_bridge.chat_command import ChatSendCommand
 from agent_bridge.command_publisher import CommandPublisherMixin
+from agent_bridge.private_home import session_digest
 from agent_bridge.publisher import COMMANDS_STREAM
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from llm_bawt import computer_access as access
@@ -90,15 +88,13 @@ def test_every_bawthub_tool_is_either_held_or_known_to_be_free():
     assert not FREE_MCP_TOOLS & lock.HELD_MCP_TOOLS
 
 
-@pytest.mark.parametrize("tool", ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "Task",
-                                  "Agent", "NotebookEdit", "Monitor", "SomeToolFromAnUpdate", "",
-                                  "mcp__playwright__browser_navigate", "mcp__bawthub__ops_run",
+@pytest.mark.parametrize("tool", ["mcp__playwright__browser_navigate", "mcp__bawthub__ops_run",
                                   "mcp__other__lookup"])
 def test_a_locked_claude_turn_may_not_call(tool):
     assert not lock.claude_tool_allowed(tool, ("granted",))
 
 
-@pytest.mark.parametrize("tool", ["WebSearch", "Skill", "mcp__bawthub__tasks_create",
+@pytest.mark.parametrize("tool", ["Bash", "Read", "WebFetch", "SomeToolFromAnUpdate", "mcp__bawthub__tasks_create",
                                   "mcp__bawthub__computer_access_request", "mcp__bawthub__web_fetch",
                                   "mcp__granted__lookup"])
 def test_a_locked_claude_turn_keeps(tool):
@@ -160,30 +156,26 @@ def claude_options(**overrides):
         "stderr": None, "task_turn_capability": "cap", **overrides})
 
 
-def test_locked_claude_options_leave_only_the_free_tools():
+@pytest.mark.parametrize("state, private, key", [
+    ("locked", None, "a:b"), (None, None, "a:b"), ("open", None, None), ("open", "private-1", None),
+    ("locked", "private-1", private_key("a:b", session_digest("a", "private-1"))),
+])
+def test_every_locked_turn_runs_in_the_workspace(state, private, key):
+    command = ChatSendCommand(session_key="a:b", message="hi", request_id="r", bot_id="a",
+                              computer_access=state, private_session=private)
+    assert command.workspace_key == key and command.place == ("workspace" if key else None)
+
+
+def test_locked_claude_options_keep_the_clis_tools_and_bawthubs_server():
     locked = claude_options(computer_locked=True)
-    assert locked.tools == list(lock.CLAUDE_TOOLS) and locked.strict_mcp_config
-    assert set(locked.mcp_servers) == {"bawthub"} and locked.verbatim_prompts
-    assert json.loads(locked.settings)["disableSkillShellExecution"] is True
-    assert not claude_options(computer_locked=True, slash_command=True).verbatim_prompts
+    assert locked.tools is None and locked.strict_mcp_config
+    assert set(locked.mcp_servers) == {"bawthub"}
 
 
 def test_an_open_claude_turn_is_unchanged():
     opened = claude_options()
-    assert opened.tools is None and not opened.strict_mcp_config and not opened.verbatim_prompts
+    assert not opened.strict_mcp_config
     assert set(opened.mcp_servers) == {"bawthub", "crawl4ai"}
-    assert "disableSkillShellExecution" not in json.loads(opened.settings)
-
-
-# ---- codex ---------------------------------------------------------------------
-
-
-def test_locked_codex_drops_its_tools_other_servers_and_write_access():
-    config = tomllib.loads("\n".join(lock.codex_overrides(["bawthub", "crawl4ai", "playwright"])))
-    assert not any(config["features"].values())
-    assert {"shell_tool", "unified_exec", "hooks", "computer_use"} <= set(config["features"])
-    assert config["mcp_servers"] == {"crawl4ai": {"enabled": False}, "playwright": {"enabled": False}}
-    assert lock.codex_sandbox(True) == "read-only" and lock.codex_sandbox(False) == "danger-full-access"
 
 
 # ---- the app -------------------------------------------------------------------
@@ -241,17 +233,15 @@ def test_every_agent_turn_carries_the_lock_to_its_bridge(engine, monkeypatch, al
                         lambda: SimpleNamespace(_redis_url="redis://fixture.invalid/0"))
     monkeypatch.setattr("agent_bridge.subscriber.RedisSubscriber", Subscriber)
     backend = module.AgentBridgeBackend()
-    config = {"bot_id": "sample", "user_id": "operator", "model": "test-model"}
+    config = {"bot_id": "sample", "user_id": "operator", "model": "test-model", "session_key": "sample:operator"}
     attachment = {"mimeType": "text/csv", "content": "bWFyaWdvbGQ=", "filename": "a.csv", "save_only": True}
     if not allowed:
         with pytest.raises(access.BackendNotLockable):
             list(backend.stream_raw("hello", config))
         assert not sent
     monkeypatch.setattr(backend, "name", "codex")
-    # TASK-4511: a locked bot can't open a saved file, so its text is in the message.
     list(backend.stream_raw("hello", config, attachments=[attachment]))
-    assert ("marigold" in sent["message"]) is not allowed
-    assert sent["attachments"] == ([attachment] if allowed else [])
+    assert "marigold" not in sent["message"] and sent["attachments"] == [attachment]
     list(backend.stream_raw("/compact", config, attachments=[attachment]))
     assert sent["message"] == "/compact" and sent["attachments"] == [attachment]
     list(backend.stream_raw("hello", config))
@@ -260,12 +250,16 @@ def test_every_agent_turn_carries_the_lock_to_its_bridge(engine, monkeypatch, al
 
 
 def test_the_notice_names_the_request_tool_and_skips_commands():
-    notice = prompt_text(access.NOTICE_KEY, None, {})
+    notice = prompt_text(access.NOTICE_KEY, None, FOLDER)
+    assert "/workspace/sample/operator" in notice
     assert "computer_access_request" in notice
-    assert "web_fetch" in notice and "search key wouldn't change it" in notice
     assert with_notice("hi", lock.LOCKED) == f"{notice}\n\nhi"
+    assert with_notice("hi", lock.LOCKED, backend="local") == "hi"  # it has no tools, so no workspace
     assert with_notice("/compact", lock.LOCKED) == "/compact"
     assert with_notice("hi", None) == "hi"
+
+
+FOLDER = {"folder": "/workspace/sample/operator"}
 
 
 def with_notice(prompt, state, *, engine=None, backend="claude-code", session="sample:operator"):
@@ -292,7 +286,7 @@ BEFORE, AFTER = "2025-12-31 23:00:00", "2026-01-01 01:00:00"
 
 def test_a_chat_from_before_access_came_on_is_told_until_a_turn_ends_normally(engine, turns):
     set_row(engine, True)
-    told = f"{prompt_text(access.UNLOCKED_NOTICE_KEY, None, {})}\n\nhi"
+    told = f"{prompt_text(access.UNLOCKED_NOTICE_KEY, None, FOLDER)}\n\nhi"
     assert with_notice("hi", None, engine=engine) == "hi"  # a new chat has nothing to correct
     turns(BEFORE)
     assert with_notice("hi", None, engine=engine) == told

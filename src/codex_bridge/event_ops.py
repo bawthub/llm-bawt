@@ -18,7 +18,7 @@ from agent_bridge.tool_results import ToolResultPayload
 
 from .app_server_events import codex_failure_raw
 from .reset_evidence import CodexResetEvidence
-from .rollout_usage import TokenCounts
+from .rollout_usage import RolloutTurnUsage, TokenCounts
 
 logger = logging.getLogger("codex_bridge.bridge")
 
@@ -26,6 +26,9 @@ logger = logging.getLogger("codex_bridge.bridge")
 TURN_IMAGES_KEY = "__turn_images__"
 #: item_buffers key naming the turn's private session, when it has one.
 PRIVATE_SESSION_KEY = "__private_session__"
+#: item_buffers key naming where the turn runs (``ChatSendCommand.place``). In the
+#: workspace its paths are not this container's, so nothing here opens them.
+PLACE_KEY = "__place__"
 #: The app's image upload cap; a bigger file isn't worth reading.
 MAX_VIEWED_IMAGE_BYTES = 15 * 1024 * 1024
 
@@ -46,7 +49,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         attachments: list[dict],
         *,
         system_prompt: str | None = None,
-        image_dir: Path,
+        image_dir: Path | None,
     ) -> tuple[list[dict], list[str]]:
         """Compose app-server turn input from text + image attachments.
 
@@ -54,7 +57,9 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         files the caller must clean up after the turn completes: codex takes
         images as local files, so attachments are decoded into ``image_dir``,
         the turn's own attachment directory (``turn_files.turn_dir``). If the
-        bridge dies mid-turn they go with that directory.
+        bridge dies mid-turn they go with that directory. Without an
+        ``image_dir`` they go in the request itself, for a codex that can't
+        read this container's files.
 
         ``system_prompt``, when supplied, is prepended to ``message``. The
         codex CLI has no separate system-prompt slot, so this is the only
@@ -76,6 +81,9 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                 logger.warning("Skipping attachment with invalid base64 payload")
                 continue
             mime = (att.get("mimeType") or "image/png").lower()
+            if image_dir is None:
+                items.append({"type": "image", "url": f"data:{mime};base64,{data}"})
+                continue
             ext = ".png"
             if "jpeg" in mime or "jpg" in mime:
                 ext = ".jpg"
@@ -107,18 +115,19 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
 
     async def _turn_token_usage(
         self, usage_or_carrier: Any, *, thread: Any, model: str,
-        config_overrides: tuple[str, ...] = (),
+        config_overrides: tuple[str, ...] = (), reported: RolloutTurnUsage | None = None,
     ) -> dict | None:
         """This turn's AgentEvent token_usage, or ``None`` (TASK-1319).
 
         The ``turn.completed`` usage is the thread's running total, so
         it only serves to check the rollout, which holds the per-call counts
-        (see ``rollout_usage``).
+        (see ``rollout_usage``). ``reported`` stands in for a rollout the
+        bridge can't read.
         """
         sdk_usage = TokenCounts.from_sdk_usage(usage_or_carrier)
         if sdk_usage is None:
             return None
-        turn = await self._rollout_usage.resolve(
+        turn = reported or await self._rollout_usage.resolve(
             getattr(thread, "id", None), sdk_usage, getattr(thread, "codex_home", None),
         )
         if turn is None:
@@ -184,7 +193,8 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         if et == "thread.started":
             # TASK-2023: start snapshots of the trees the session's last turn
             # touched, before this turn's first command can run.
-            await self._turn_snapshot_hook("_begin_turn_snapshot", request_id, session_key)
+            if not item_buffers.get(PLACE_KEY):
+                await self._turn_snapshot_hook("_begin_turn_snapshot", request_id, session_key)
             if reset_evidence is not None or (not session_persisted and not resume_id and bot_slug):
                 thread_id = (
                     getattr(event, "thread_id", None)
@@ -199,7 +209,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                     else:
                         await self._set_thread_session(
                             thread_session_id, bot_slug,
-                            str(thread_id), model,
+                            str(thread_id), model, place=item_buffers.get(PLACE_KEY),
                         )
                     return seq, True
             return seq, False
@@ -219,6 +229,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             token_usage = await self._turn_token_usage(
                 usage, thread=thread, model=model,
                 config_overrides=config_overrides,
+                reported=event.reported if item_buffers.get(PLACE_KEY) else None,
             )
 
             seq += 1
@@ -288,7 +299,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
                     )
                 return seq, False
 
-            if item_type in ("commandExecution", "command_execution"):
+            if item_type in ("commandExecution", "command_execution") and not item_buffers.get(PLACE_KEY):
                 # TASK-2023: make the trees this command names snapshot
                 # candidates.  Codex has no blocking pre-execution hook, so
                 # this races the command; see ChangedFileLifecycleMixin.
@@ -663,7 +674,7 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
         """Upload the picture file an ``image_view`` opened, for its card only
         (TASK-4878). Codex reports just the path, so the file is read here."""
         path = self._dig(item, "path")
-        if not self._is_picture_path(path) or not Path(path).is_absolute():
+        if item_buffers.get(PLACE_KEY) or not self._is_picture_path(path) or not Path(path).is_absolute():
             return
         item_id = self._dig(item, "id") or ""
         try:

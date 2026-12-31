@@ -10,7 +10,7 @@ import uuid
 from sqlalchemy import text
 
 from ..model_catalog import ModelEndpoint
-from .agent_session_key import agent_key_name, resolve_agent_session_key
+from .agent_session_key import agent_key_name, resolve_agent_session_key, stored_place
 
 
 def active_session(conn, bot_id: str, owner: str, *, lock: bool = False):
@@ -56,7 +56,8 @@ def check_provider_binding(config, bot, endpoint: ModelEndpoint, metadata: dict 
     catalog = config.ensure_model_catalog()
     current_model = catalog.resolve(endpoint.ref, harness=bot.harness).get("model_id")
     if backend == "codex":
-        if bound_model not in {endpoint.ref, current_model} or resolve_agent_session_key(meta, backend, bound_model) != raw:
+        if bound_model not in {endpoint.ref, current_model} or resolve_agent_session_key(
+                meta, backend, bound_model, place=stored_place(meta, backend)) != raw:
             raise ValueError("Codex cannot resume this thread on a different model; start a new session")
     else:
         previous = [candidate for candidate in catalog.endpoints(harness=bot.harness)

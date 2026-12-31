@@ -136,7 +136,7 @@ class ClaudeGitCapabilityEnvironmentTests(unittest.TestCase):
 
     def test_per_attempt_environment_does_not_leak_between_turns_or_retries(self) -> None:
         bridge = SimpleNamespace(
-            _mcp_servers={"bawthub": {"type": "http", "url": "http://test/mcp"}},
+            _app_api_url="", _mcp_servers={"bawthub": {"type": "http", "url": "http://test/mcp"}},
             _cwd="/tmp", _permission_mode="default", _add_dirs=[],
             _make_external_failure_hook=lambda: None,
         )

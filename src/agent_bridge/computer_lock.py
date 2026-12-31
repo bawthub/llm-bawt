@@ -1,10 +1,14 @@
 """The computer lock: a turn that can't touch the computer it runs on (TASK-4073).
 
-A new install starts locked. Until a signed-in person allows it, no bot runs a
-command, reads a file or reaches the home network. Asking a bot not to is not
-enough, so the lock takes the tools away: the app says with each turn whether
-the computer is open, and a harness told anything else, or nothing, starts
-without them. A mistake never opens the computer.
+A new install starts locked. Until a signed-in person allows it, a bot works in the bots'
+workspace (TASK-4939): it has its shell and files there, and the network keeps it from
+the computer and the home. Asking a bot not to is not enough, so the app says with each
+turn whether the computer is open, and a harness told anything else, or nothing, starts
+the turn in the workspace. Without a workspace the turn fails. A mistake never opens the
+computer.
+
+What BawtHub itself does for a bot runs outside the workspace, so the tools that reach the
+computer or the home network are refused here while locked.
 
 This is a safe default, not proof of who sent a command: whoever can write to
 the bridges' Redis can write the open mark too. Keeping others out of Redis is
@@ -22,11 +26,8 @@ OPEN_FIELD = "computer_open"
 LOCKED = "locked"
 OPEN = "open"
 
-#: The only CLI tools a locked Claude turn has. An allowlist, so a tool added
-#: by a CLI update stays out. WebFetch is absent because it fetches from this
-#: computer and so reaches the home network (BawtHub's own web_fetch opens
-#: public addresses only); WebSearch runs at the provider.
-CLAUDE_TOOLS = ("AskUserQuestion", "Skill", "ToolSearch", "WebSearch")
+#: Where a locked turn runs. None is the bridge itself.
+WORKSPACE = "workspace"
 
 _BAWTHUB = "bawthub"
 #: MCP servers from the bridge's own settings (browser, page fetcher) run
@@ -61,21 +62,20 @@ HELD_MESSAGE = (
     "computer_access_request if the task needs the computer."
 )
 
-#: Codex features that give the model a tool of its own on the computer.
-_CODEX_FEATURES_OFF = (
-    "apps", "browser_use", "browser_use_external", "computer_use", "hooks",
-    "image_generation", "in_app_browser", "multi_agent", "plugins",
-    "shell_snapshot", "shell_tool", "unified_exec", "view_image",
+#: Codex features that need the user's own desktop or a signed-in account.
+CODEX_DESKTOP_FEATURES = (
+    "apps", "browser_use", "browser_use_external", "computer_use", "image_generation", "in_app_browser",
 )
-#: Second layer: some models still offer ``apply_patch`` with the features
-#: off, and only the sandbox refuses its writes.
-CODEX_SANDBOX_LOCKED = "read-only"
-CODEX_SANDBOX_OPEN = "danger-full-access"
 
 
 def is_locked(state: object) -> bool:
     """Whether a command's state locks the turn: everything but :data:`OPEN` does."""
     return state != OPEN
+
+
+def turn_place(locked: bool) -> str | None:
+    """Where a turn runs. The app and the bridge both ask, so a session is only resumed where it began."""
+    return WORKSPACE if locked else None
 
 
 def state_fields(state: str | None) -> dict[str, str]:
@@ -94,14 +94,12 @@ def state_from_fields(fields: Mapping[str, object]) -> str | None:
 
 
 def claude_tool_allowed(name: str, remote_mcp: Iterable[str] = ()) -> bool:
-    """Whether a locked Claude turn may call ``name``.
+    """Whether a locked Claude turn may call ``name``. The CLI's own tools run in the workspace.
 
     ``remote_mcp``: the servers the owner added and granted to this bot.
     """
-    if name in CLAUDE_TOOLS:
-        return True
     if not name.startswith("mcp__"):
-        return False
+        return True
     server, _, tool = name[len("mcp__"):].partition("__")
     if server == _BAWTHUB:
         return tool not in HELD_MCP_TOOLS
@@ -113,22 +111,6 @@ def claude_mcp_servers(servers: Mapping[str, object]) -> dict[str, object]:
     return {name: server for name, server in servers.items() if name in KEPT_MCP_SERVERS}
 
 
-def codex_sandbox(locked: bool) -> str:
-    return CODEX_SANDBOX_LOCKED if locked else CODEX_SANDBOX_OPEN
-
-
-def codex_overrides(configured_servers: Iterable[str]) -> tuple[str, ...]:
-    """``-c`` overrides that start a locked Codex turn without its own tools.
-
-    ``configured_servers``: the MCP servers in this turn's ``config.toml``.
-    """
-    return (
-        *(f"features.{name}=false" for name in _CODEX_FEATURES_OFF),
-        *(f"mcp_servers.{name}.enabled=false" for name in sorted(configured_servers)
-          if name not in KEPT_MCP_SERVERS),
-    )
-
-
-__all__ = ["CLAUDE_TOOLS", "FIELD", "HELD_MCP_TOOLS", "HELD_MESSAGE", "LOCKED", "OPEN", "OPEN_FIELD",
-           "claude_mcp_servers", "claude_tool_allowed", "codex_overrides", "codex_sandbox", "is_locked",
-           "state_fields", "state_from_fields"]
+__all__ = ["CODEX_DESKTOP_FEATURES", "FIELD", "HELD_MCP_TOOLS", "HELD_MESSAGE", "LOCKED", "OPEN", "OPEN_FIELD",
+           "WORKSPACE", "claude_mcp_servers", "claude_tool_allowed", "is_locked", "state_fields",
+           "state_from_fields", "turn_place"]

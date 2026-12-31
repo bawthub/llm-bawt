@@ -391,12 +391,16 @@ def _upsert_mcp_server_config(
     logger.info("Updated %s: MCP server %s -> %s", config_path, name, url)
 
 
+def bawthub_mcp_url() -> str:
+    return os.getenv("CODEX_BAWTHUB_MCP_URL", _DEFAULT_BAWTHUB_MCP_URL)
+
+
 def ensure_bawthub_mcp_config(
     *,
     logger: logging.Logger,
     codex_home: Path,
 ) -> None:
-    url = os.getenv("CODEX_BAWTHUB_MCP_URL", _DEFAULT_BAWTHUB_MCP_URL)
+    url = bawthub_mcp_url()
     _upsert_mcp_server_config(
         config_path=codex_home / "config.toml",
         name=BAWTHUB_SERVER,
@@ -432,7 +436,7 @@ def remote_mcp_config_overrides(slugs, *, codex_home: Path | None = None) -> lis
     except (OSError, ValueError):
         existing = set()
     existing |= {"bawthub", "crawl4ai"}
-    return codex_overrides(slugs, existing, os.getenv("CODEX_BAWTHUB_MCP_URL", _DEFAULT_BAWTHUB_MCP_URL),
+    return codex_overrides(slugs, existing, bawthub_mcp_url(),
                            MCP_TASK_TURN_CONTEXT_ENV)
 
 

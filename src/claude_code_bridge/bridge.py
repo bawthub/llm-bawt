@@ -22,6 +22,7 @@ from .proxy_runs import ProxyRuns
 from .send_handler import ClaudeSendMixin
 from .tool_approvals import ToolApprovals
 from .tool_hooks import ClaudeToolHooksMixin
+from .workspace_turn import Workspace
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,8 @@ class ClaudeCodeBridge(
         # Only the matching command may resolve it; cleaned up on timeout/abort.
         # Result: dict = native answers (allow), str = deny text (dismissal).
         self._pending_question_futures: dict[str, tuple[str, asyncio.Future[str | dict]]] = {}
+        # Where locked turns run, on an install that has it; set before the first command.
+        self.workspace: Workspace | None = None
         # Load MCP servers from settings file
         self._mcp_servers = self._load_mcp_servers()
 

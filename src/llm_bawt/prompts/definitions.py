@@ -591,11 +591,13 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.computer_locked_notice",
         title="Agent Computer Access Off Notice",
         category="agent_execution",
+        required_vars=("folder",),
         metadata={
             "notes": (
                 "Prefixed to every agent turn while computer access is off, the state a "
-                "new install starts in. It only explains: the tools are taken away in "
-                "code (agent_bridge.computer_lock), whatever this says. TASK-4073."
+                "new install starts in. It only explains: the bot runs in its workspace, "
+                "which can't reach the computer, whatever this says. {folder} is where "
+                "its project files are. TASK-4073, TASK-4939."
             ),
         },
     ),
@@ -603,11 +605,13 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.computer_unlocked_notice",
         title="Agent Computer Access Back On Notice",
         category="agent_execution",
+        required_vars=("folder",),
         metadata={
             "notes": (
                 "Prefixed to a chat's first agent turn after computer access is turned "
                 "on, because the chat still holds the notices that it was off. Repeats "
-                "until one turn ends normally. TASK-4632."
+                "until one turn ends normally. {folder} is where the bot's files from "
+                "its workspace are. TASK-4632, TASK-4939."
             ),
         },
     ),

@@ -278,7 +278,8 @@ def _start_sessions_fresh(conn, new_slug: str) -> None:
     """
     conn.execute(text("""
         UPDATE sessions
-        SET session_metadata = (session_metadata - 'agent_session_keys' - 'agent_session_key_models')
+        SET session_metadata = (session_metadata - 'agent_session_keys' - 'agent_session_key_models'
+                                - 'agent_session_key_places')
             || jsonb_build_object('agent_session_released', jsonb_build_object('at', CURRENT_TIMESTAMP))
         WHERE bot_id = :new_slug AND status = 'active'
           AND session_metadata ? 'agent_session_keys' AND session_metadata->>'side_of' IS NULL

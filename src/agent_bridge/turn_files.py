@@ -20,10 +20,13 @@ import binascii
 import logging
 import os
 import re
+import secrets
 import shutil
 import time
 from pathlib import Path
+
 from .bridge_prompts import bridge_prompt
+from .private_home import sent_root
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +128,12 @@ async def prepare_turn_files(attachments: list[dict] | None, turn: str,
     import asyncio
 
     return await asyncio.to_thread(save_turn_files, attachments, turn, root or ROOT)
+
+
+def workspace_turn_files(kind: str, bot: str, private_session: str | None) -> tuple[str, Path]:
+    """``turn`` and ``root`` for a turn in the bots' workspace, which can't read this
+    container's own files. The name keeps other bots there from finding the folder."""
+    return secrets.token_hex(16), sent_root(kind, bot, private_session)
 
 
 def with_note(message: str, note: str) -> str:
