@@ -8,8 +8,10 @@ from unittest.mock import AsyncMock, Mock
 
 import asyncio
 import pytest
+from sqlmodel import Session
 
 from llm_bawt.memory.cut_off_text import as_model_reads
+from llm_bawt.sessions.tool_call_store import ToolCallRecord
 from llm_bawt.service.turn_stream_context import EMPTY_RESPONSE_ERROR
 from llm_bawt.service.turn_stream_finalize import turn_failure_suffix
 from llm_bawt.utils.speech_text import StreamingTTSScrubber
@@ -98,6 +100,50 @@ def test_stream_freezes_every_terminal_field_before_projection(protocol, stream_
     assert ctx.progress.text == "final **reply**"
     assert ctx.chunk_queue == [None] and ctx.done_event.is_set()
     bump.assert_called_once()
+
+
+_CLAIM = "I renamed the file, updated the album and pushed the change."
+
+
+@pytest.mark.parametrize("change, marked", [
+    (lambda ctx: None, True),
+    (lambda ctx: ctx.progress.tool_calls.append({"tool": "Bash", "result": "ok"}), False),
+    (lambda ctx: setattr(ctx, "is_agent_backend", False), False),
+    (lambda ctx: setattr(ctx.progress, "text", "Done."), False),
+    (lambda ctx: setattr(ctx.progress, "cancelled", True), False),
+    (lambda ctx: setattr(ctx.progress, "terminal_error_text", "bridge went away"), False),
+], ids=["no tools", "a tool", "chat bot", "short", "stopped", "failed"])
+def test_an_agents_reply_without_tools_is_marked_where_it_is_saved(protocol, stream_case, change, marked):
+    """TASK-5067: the row and the turn_complete both say it, before anything is published."""
+    ctx, finalizer, *_ = stream_case
+    ToolCallRecord.__table__.create(protocol.engine)
+    ctx.progress.text = _CLAIM
+    ctx.svc._end_generation = Mock()
+    change(ctx)
+    finalizer.finalize(prepared_messages=[])
+    assert (read(protocol.engine, ctx.turn_log_id).no_tools_recorded is True) is marked
+    assert snapshot(protocol, ctx)["completion"].get("no_tools_recorded", False) is marked
+
+
+def test_a_call_recorded_before_a_restart_keeps_the_reply_unmarked(protocol, stream_case):
+    ctx, finalizer, *_ = stream_case
+    ToolCallRecord.__table__.create(protocol.engine)
+    ctx.progress.text = _CLAIM
+    with Session(protocol.engine) as session:
+        session.add(ToolCallRecord(turn_id=ctx.turn_log_id, tool_name="Bash"))
+        session.commit()
+    finalizer.finalize(prepared_messages=[])
+    assert read(protocol.engine, ctx.turn_log_id).no_tools_recorded is None
+    assert "no_tools_recorded" not in snapshot(protocol, ctx)["completion"]
+
+
+def test_a_reset_the_bridge_confirmed_is_not_marked(protocol, stream_case, monkeypatch):
+    ctx, finalizer, *_ = stream_case
+    ToolCallRecord.__table__.create(protocol.engine)
+    ctx.progress.text = _CLAIM
+    monkeypatch.setattr("llm_bawt.service.turn_stream_finalize._turn_has_reset_ack", lambda *_: True)
+    finalizer.finalize(prepared_messages=[])
+    assert read(protocol.engine, ctx.turn_log_id).no_tools_recorded is None
 
 
 @pytest.mark.parametrize("action, error, expected", [

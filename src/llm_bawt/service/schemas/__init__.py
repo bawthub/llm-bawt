@@ -342,6 +342,8 @@ class TurnLogListItem(BaseModel):
     token_usage: dict[str, Any] | None = None
     # TASK-1501: the account quota reading cached when the turn ended; None if none.
     quota_snapshot: dict[str, Any] | None = None
+    # TASK-5067: an agent's finished reply with no tool call recorded; None when unknown.
+    no_tools_recorded: bool | None = None
     # TASK-269 turn lifecycle / continuation chain.
     end_reason: str | None = None
     question_id: str | None = None
@@ -403,6 +405,8 @@ class TurnLogDetail(BaseModel):
     agent_request_id: str | None = None
     token_usage: dict[str, Any] | None = None
     quota_snapshot: dict[str, Any] | None = None
+    # TASK-5067: an agent's finished reply with no tool call recorded; None when unknown.
+    no_tools_recorded: bool | None = None
     # TASK-269 turn lifecycle / continuation chain.
     end_reason: str | None = None
     question_id: str | None = None

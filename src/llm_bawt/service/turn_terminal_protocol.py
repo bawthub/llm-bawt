@@ -400,10 +400,15 @@ class TurnTerminalProtocol:
         tts_tail: dict | None = None, audit_key: str | None = None,
         audit: dict | None = None, abort_cause: str | None = None,
         advertised_tools: dict | None = None, connection=None, app_wrote: bool = False,
+        no_tools: bool = False,
     ) -> TerminalCommitResult:
         """``app_wrote``: the reply's text is the app's, not the bot's (a failure
         note, a receipt). It is stored and shown as BawtHub's unless the bot also
-        thought, used a tool or attached something, which the row then holds."""
+        thought, used a tool or attached something, which the row then holds.
+
+        ``no_tools``: this run saw an agent's reply with no tool call. It is saved
+        and sent (TASK-5067) only if the turn has no recorded call either: one
+        picked up again after a restart may have made its calls before."""
         if status not in TURN_ENDED or not end_reason:
             raise ValueError("terminal commit requires an explicit terminal outcome")
         if connection is not None and (connection.engine is not self.engine or not connection.in_transaction()):
@@ -479,6 +484,9 @@ class TurnTerminalProtocol:
             if app_wrote and content["response_text"] and not (
                     content["reasoning"] or tool_context or attachments):
                 fields["assistant_author"] = system_presentation(BAWTHUB_AUTHOR_ID)
+            turn_log = _turn_log_summary(session, row)
+            if no_tools and status == "ok" and turn_log and turn_log["tool_call_count"] == 0:
+                row.no_tools_recorded = fields["no_tools_recorded"] = True
             completion = {
                 **fields, "_type": "turn_complete", "turn_id": row.id,
                 "lane": row.lane,
@@ -493,7 +501,7 @@ class TurnTerminalProtocol:
                 "animation": row.animation, "question_id": row.question_id,
                 "attachments": attachments, "balance_update": balance,
                 "model": row.model, "ts": now.timestamp(),
-                "turn_log": _turn_log_summary(session, row),
+                "turn_log": turn_log,
             }
             tail = None
             if tts_tail is not None and status not in TURN_STOPPED:

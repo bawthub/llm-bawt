@@ -37,6 +37,9 @@ def _is_unbacked_work_claim(
     guard condition lives in exactly one place and is unit-testable without the
     full turn-lifecycle mixin. Only flags bridge turns: native-LLM chat replies
     legitimately produce text with no tools.
+
+    It can't tell an ordinary answer from a made-up claim, so the turn is only
+    marked (in the log, and in the chat since TASK-5067), never rejected.
     """
     if not is_bridge_turn:
         return False
@@ -325,28 +328,6 @@ class TurnLifecycleMixin:
         """
         if not response_text:
             return
-        # TASK-306 Section B: turn-integrity guard. A bridge/agent turn that
-        # produced a non-trivial narration but recorded ZERO tool calls is
-        # claiming work it may not have done (the "claims work, no tool_use"
-        # bug). We cannot yet reliably separate a legitimate conversational
-        # reply from a fabricated work-claim without a task-bound signal (not
-        # available in this turn path), so we FLAG (warn) rather than reject —
-        # rejecting on this imperfect predicate would drop legitimate no-tool
-        # replies, which violates the same honesty invariant in reverse.
-        # Escalation to reject is gated on a reliable "claims work" predicate.
-        is_bridge_turn = isinstance(getattr(llm_bawt, "client", None), AgentBackendClient)
-        if _is_unbacked_work_claim(
-            is_bridge_turn=is_bridge_turn,
-            tool_call_details=tool_call_details,
-            response_text=response_text,
-        ) and not _turn_has_reset_ack(self.config, turn_id):
-            log.warning(
-                "TURN-INTEGRITY: bridge turn %s (bot=%s) finalized with "
-                "non-trivial narration (%d chars) but ZERO tool_use — possible "
-                "fabricated work claim.",
-                turn_id, bot_id, len(response_text.strip()),
-            )
-
         self._maybe_compact_history(
             llm_bawt, bot_id=bot_id, user_id=user_id, session_id=session_id,
             unloaded_reply=response_text,

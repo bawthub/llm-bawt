@@ -85,6 +85,9 @@ class TurnLog(SQLModel, table=True):
     # TASK-1501: the account quota report cached for this turn's access path
     # when it ended (see turn_quota_snapshot). NULL when none was cached.
     quota_snapshot_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    # TASK-5067: True on an agent's finished reply with no tool call recorded.
+    # NULL otherwise, and on every turn from before the column.
+    no_tools_recorded: bool | None = Field(default=None, sa_column=Column(Boolean, nullable=True))
     # Whether this turn's assistant output was scrubbed for TTS (voice-optimized
     # bots). Recorded so the scrub decision is tracked on the turn, not just
     # recomputed — single source of truth is should_scrub_for_tts().

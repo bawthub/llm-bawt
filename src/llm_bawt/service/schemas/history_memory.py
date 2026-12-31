@@ -91,6 +91,8 @@ class HistoryMessage(BaseModel):
     token_usage: dict | None = None
     # TASK-1501: account quota cached when the turn ended (fetched_at may predate it).
     quota_snapshot: dict | None = None
+    # TASK-5067: an agent's finished reply with no tool call recorded; None when unknown.
+    no_tools_recorded: bool | None = None
     completed_at: float | None = None
     # When the user sent this row, if it then waited (TASK-4807); timestamp places it.
     sent_at: float | None = None

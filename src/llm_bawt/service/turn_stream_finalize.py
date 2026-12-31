@@ -12,6 +12,7 @@ from agent_bridge.maintenance import is_compact_receipt
 from .chat_stream_worker import put_queue_item_threadsafe
 from .logging import get_service_logger
 from .model_failure import ModelFailure, shown_error
+from .turn_lifecycle import _is_unbacked_work_claim, _turn_has_reset_ack
 from .turn_stream_context import OUT_OF_ROOM_ERROR, QUESTION_NOT_SAVED_ERROR, TurnStreamContext
 from ..memory.cut_off_text import (
     DONE_STAYS_DONE, FAILED_TAIL, FAILED_TITLE, OUT_OF_ROOM_NO_EFFORT_TAIL, OUT_OF_ROOM_TAIL, failure_note,
@@ -223,6 +224,10 @@ class TurnStreamFinalizer:
             tool_context=ctx.progress.tool_context, tool_call_details=ctx.progress.tool_calls,
             token_usage=usage,
         )
+        no_tools = status == "ok" and reason == "stop" and not app_wrote and _is_unbacked_work_claim(
+            is_bridge_turn=ctx.is_agent_backend, tool_call_details=content["tool_calls"],
+            response_text=content["terminal"]["response_text"],
+        ) and not _turn_has_reset_ack(ctx.svc.config, ctx.turn_log_id)
         try:
             attachments = (
                 self._enrich_attachment_refs(ctx.progress.attachments)
@@ -256,6 +261,7 @@ class TurnStreamFinalizer:
                     if ctx.progress.approval_persist_failure else None
                 ),
                 tts_tail=tail, abort_cause=ctx.progress.abort_cause, app_wrote=app_wrote,
+                no_tools=no_tools,
                 completion_fields={
                     "question_id": question,
                     "approval_id": ctx.progress.approval_id,
@@ -270,6 +276,12 @@ class TurnStreamFinalizer:
             # Never publish a guessed success or fall back to mutable history.
             log.exception("Protocol terminal commit failed for %s", ctx.turn_log_id)
             return
+        if result.won and result.snapshot["completion"].get("no_tools_recorded"):
+            log.warning(
+                "TURN-INTEGRITY: bridge turn %s (bot=%s) finalized with non-trivial narration "
+                "(%d chars) but ZERO tool_use — possible fabricated work claim.",
+                ctx.turn_log_id, ctx.bot_id, len(result.snapshot["response_text"].strip()),
+            )
         self._project_protocol_result(result)
         start = ctx.progress.started_at
         try:
