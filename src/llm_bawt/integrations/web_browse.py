@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -260,6 +261,24 @@ _LIVE = r"""async (first) => {
   } else picture = (await page.screenshot({ type: 'jpeg', quality: 70, timeout: 10000 })).toString('base64');
   throw new Error('SEEN ' + JSON.stringify({ facts, picture, frame: feed.count }));
 }"""
+
+# The service is shared, and it fails a call for any error nobody caught in the whole process, even
+# another bot's, while the code it was given goes on. So the code's own errors come back as an answer,
+# and after any other error _DONE waits for the same run instead of doing it again.
+_DO = r"""async (page) => {
+  const run = { id: %s };
+  page.context()[Symbol.for('web-browse-run')] = run;
+  run.done = (%s)(page).then((value) => ({ value }), (error) => ({ error: String(error && error.message || error) }));
+  return run.done;
+}"""
+_DONE = r"""async (page) => {
+  const run = page.context()[Symbol.for('web-browse-run')];
+  return run && run.id === %s ? run.done : { unknown: true };
+}"""
+#: How often to ask for a run's answer when others' errors keep getting in the way.
+ASK_AGAIN = 5
+UNSURE = "The browser lost track of that step, so it may have been done. Look before you repeat it."
+
 PAGE_SIZE = {"width": 1280, "height": 720}
 #: While the user has the page: readable on a phone without zooming.
 HANDED_SIZE = {"width": 480, "height": 800}
@@ -376,21 +395,29 @@ class HiddenBrowser:
                               "if that fails too, tell the user the browser service isn't running.")
         return "\n".join(getattr(block, "text", "") for block in answer.result().content), bool(answer.result().is_error)
 
-    async def _run(self, code: str) -> str:
-        raw, threw = await self._answer(code)
+    async def value(self, code: str) -> Any:
+        """What ``code``, a Playwright function of the page, returns. It runs once. ValueError without an answer."""
+        run = json.dumps(uuid.uuid4().hex)
+        raw, threw = await self._answer(_DO % (run, code))
+        first = raw
+        for _ in range(ASK_AGAIN):
+            if not threw:
+                break
+            raw, threw = await self._answer(_DONE % run)
         if threw:
-            raise BrowseError(f"That didn't work: {_problem(raw)}")
-        return raw
-
-    async def value(self, code: str) -> dict[str, Any]:
-        """The object ``code``, a Playwright function of the page, returns. ValueError without one."""
-        return _result(await self._run(code))
+            raise BrowseError(f"{UNSURE} ({_problem(first)})")
+        done = _result(raw)
+        if done.get("unknown"):  # it never started
+            raise BrowseError(f"That didn't work: {_problem(first)}")
+        if "error" in done:
+            raise BrowseError(f"That didn't work: {_problem(done['error'])}")
+        return done.get("value")
 
     async def step(self, ask: dict[str, Any]) -> dict[str, Any]:
         try:
             found = await self.value(_STEP % json.dumps(ask))
         except ValueError:
-            raise BrowseError("The browser's answer made no sense. Try again.") from None
+            raise BrowseError(UNSURE) from None
         if found.pop("missing", False):
             boxes = f" Its boxes: {', '.join(found['fields'])}." if ask["action"] == "type" and found["fields"] else ""
             raise BrowseError(f"The page doesn't show {ask['target']!r}.{boxes} Use look, then x and y.")
@@ -438,11 +465,11 @@ class HiddenBrowser:
             return await self.close()
         self._last, self._seen = None, {}  # the bot knows nothing of the page it gets back
         # What failed since the last look is told once the page is tidied, without quoting what was typed.
-        await self._run("async (first) => { let failed = false; for (const page of first.context().pages()) { "
-                        "const key = Symbol.for('handed-feed'), feed = page[key]; delete page[key]; "
-                        "if (feed) { await feed.playing; await feed.moved; failed ||= !!feed.failed; await feed.line.then((line) => line.detach()).catch(() => {}); } "
-                        f"await page.setViewportSize({json.dumps(PAGE_SIZE)}); }} "
-                        "if (failed) throw new Error('The last thing the user did never reached the page.'); }")
+        await self.value("async (first) => { let failed = false; for (const page of first.context().pages()) { "
+                         "const key = Symbol.for('handed-feed'), feed = page[key]; delete page[key]; "
+                         "if (feed) { await feed.playing; await feed.moved; failed ||= !!feed.failed; await feed.line.then((line) => line.detach()).catch(() => {}); } "
+                         f"await page.setViewportSize({json.dumps(PAGE_SIZE)}); }} "
+                         "if (failed) throw new Error('The last thing the user did never reached the page.'); }")
 
     async def close(self) -> None:
         if not self._task.done():

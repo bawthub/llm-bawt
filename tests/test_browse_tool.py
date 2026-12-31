@@ -36,7 +36,8 @@ class Service:
 
     async def run(self, code):
         self.asked.append(json.JSONDecoder().raw_decode(code[code.index("ask = ") + 6:])[0])
-        return "### Result\n" + json.dumps(self.pages.pop(0), indent=2) + "\n### Ran Playwright code\n```js\n{}\n```"
+        return ("### Result\n" + json.dumps({"value": self.pages.pop(0)}, indent=2)
+                + "\n### Ran Playwright code\n```js\n{}\n```"), False
 
 
 @pytest.fixture
@@ -60,7 +61,7 @@ def web(monkeypatch):
     def start(*pages):
         service = Service(*pages)
         monkeypatch.setattr(HiddenBrowser, "_serve", idle)
-        monkeypatch.setattr(HiddenBrowser, "_run", lambda self, code: service.run(code))
+        monkeypatch.setattr(HiddenBrowser, "_answer",lambda self, code: service.run(code))
 
         async def steps(*calls):
             return [await browse_tools.web_browse("vex", **call) for call in calls]
@@ -82,6 +83,39 @@ def test_every_step_shows_a_picture_and_the_bot_gets_it_after_acting(web):
     assert [type(block).__name__ for block in looked] == ["str", "Image"]
     assert len(chat.kept) == 5 and chat.kept[0] == (JPEG, "vex", "ann")
     assert len(opened[0]) < 200
+
+
+@pytest.mark.parametrize("answers, said", [
+    # Another bot's error: the same run's own answer counts, and nothing is done twice.
+    (["stray", "stray", {"value": _page(text="Sent")}], None),
+    (["stray", {"error": "locator.click: Timeout 6000ms exceeded.\nCall log:"}], "That didn't work: Timeout 6000ms exceeded."),
+    (["stray", {"unknown": True}], "That didn't work: ReferenceError: URL is not defined"),
+    (["stray"] * (1 + browsing.ASK_AGAIN), "it may have been done. Look before you repeat it."),
+    ([None], "it may have been done. Look before you repeat it."),
+])
+def test_a_step_is_done_once_whatever_the_service_says(monkeypatch, answers, said):
+    ran, left = [], list(answers)
+
+    async def answer(self, code):
+        ran.append(code)
+        found = left.pop(0)
+        if found == "stray":
+            return "### Error\nReferenceError: URL is not defined", True
+        return "### Result\n" + json.dumps(found) if found else "### Modal state", False
+
+    async def scenario():
+        browser = object.__new__(HiddenBrowser)
+        browser._last = None
+        return await browser.step({"action": "click", "target": "Send"})
+
+    monkeypatch.setattr(HiddenBrowser, "_answer", answer)
+    if said is None:
+        assert asyncio.run(scenario())["text"] == "Sent"
+    else:
+        with pytest.raises(BrowseError) as error:
+            asyncio.run(scenario())
+        assert said in str(error.value)
+    assert not left and ["hit.click" in code for code in ran] == [True] + [False] * (len(ran) - 1)
 
 
 def test_long_pages_come_in_parts():
