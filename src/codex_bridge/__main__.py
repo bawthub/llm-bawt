@@ -153,9 +153,6 @@ def main() -> None:
         stream=sys.stdout,
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    from agent_bridge.command_limits import limit_command_memory  # TASK-3901
-
-    limit_command_memory()
 
     # --- TASK-204: scrub API key env vars before anything starts codex ---
     scrubbed = scrub_api_key_env()

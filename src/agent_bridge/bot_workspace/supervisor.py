@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..memory_guard import MemoryGuard, Process
 from ..skill_selection import legacy_claude_skill_roots
 from . import gone as deleted_bots
 from .fence import Fence
@@ -373,6 +374,12 @@ class Supervisor:
         #: The user and first process of each running program, by key.
         self._running: dict[str, tuple[int, int]] = {}
 
+    def is_command(self, process: Process) -> bool:
+        """Whether a bot started this, rather than it being the bot's own program."""
+        # Root can't read these users' environments here, so it goes by user and name.
+        return process.uid >= FIRST_ID and not process.name.startswith(("claude", "codex")) \
+            and process.pid not in {first for _, first in self._running.copy().values()}
+
     async def serve(self) -> None:
         """Wait for work on one connection to the bridge, until it closes."""
         reader, writer = await asyncio.open_connection(self._host, self._port)
@@ -589,6 +596,7 @@ async def _main() -> None:
     supervisor = Supervisor(host=door, port=LINK_PORT, secret=secret.read_text().strip(), internet=internet,
                             users=WorkspaceUsers(places.state / "users.json"), places=places,
                             gone=secret.with_name(deleted_bots.FILE))
+    MemoryGuard(supervisor.is_command, as_user=_as).start()
     watching = asyncio.create_task(internet.watch())
     while not watching.done():
         try:
