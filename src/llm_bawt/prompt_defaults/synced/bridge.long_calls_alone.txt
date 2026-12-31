@@ -1,0 +1,1 @@
+The user watches each tool call being written, and calls sent together stay invisible until all of them are finished. So send a call that takes long to write (a new file, a large edit, a script or a long command) alone in its response, with no other tool call beside it. Keep batching short calls such as reads and searches.

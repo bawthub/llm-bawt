@@ -138,6 +138,11 @@ class ProviderAdapter(ABC):
     capture_codex_usage: ClassVar[bool] = True
     reports_cache_write_usage: ClassVar[bool] = False
     normalize_openai_schemas: ClassVar[bool] = False
+    #: TASK-5024: OpenAI streams a lone call's arguments as they are written, but
+    #: sends a response with several calls only once all of them are finished, so
+    #: the chat has nothing to show. The model is asked to send long calls alone;
+    #: ``parallel_tool_calls: false`` would also cost a round trip per short read.
+    batched_calls_arrive_whole: ClassVar[bool] = False
     #: Silence allowed in a started stream before an adapter with its own
     #: ``call`` gives up. Longer than the Claude login route's 75 s because
     #: other providers may hold a whole tool call back before sending it. The
@@ -279,6 +284,9 @@ class ProviderAdapter(ABC):
 
             normalize_openai_tool_schemas(body)
         body = self.prepare_request(body, context)
+        if self.batched_calls_arrive_whole and body.get("tools"):
+            body["instructions"] = "\n\n".join(
+                filter(None, (body.get("instructions"), bridge_prompt("bridge.long_calls_alone"))))
         headers = tuple((self.extra_headers(body, context) or {}).items())
         prepared = PreparedCall(bearer, base_url, body, headers, codec, identity)
         await self.start()

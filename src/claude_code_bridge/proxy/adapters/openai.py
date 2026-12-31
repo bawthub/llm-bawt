@@ -28,6 +28,7 @@ class OpenAIAdapter(ProviderAdapter):
 
     name: ClassVar[str] = "openai"
     normalize_openai_schemas: ClassVar[bool] = True
+    batched_calls_arrive_whole: ClassVar[bool] = True
 
     def _api_key(self, access_path: str | None = None) -> str:
         """The stored platform key, never a deployment env key. Blocking I/O."""

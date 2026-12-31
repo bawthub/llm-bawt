@@ -15,6 +15,7 @@ from claude_code_bridge.proxy.adapters.openai_chatgpt import OpenAIChatGPTAdapte
 from claude_code_bridge.proxy.adapters.xai import XaiAdapter
 from claude_code_bridge.proxy.openai_tool_schemas import normalize_openai_tool_schemas
 from claude_code_bridge.proxy.request_context import ProxyRequestContext
+from llm_bawt.prompts.synced_defaults import shipped_body
 
 
 TOOL = "mcp__fixture__capture_scenario"
@@ -98,6 +99,24 @@ def test_other_provider_keeps_original_schema():
     adapter.start = AsyncMock()
     call = asyncio.run(adapter.prepare_call(_body(), "fixture", None))
     assert call.body["tools"][0]["parameters"] == SCHEMA
+
+
+@pytest.mark.parametrize("adapter_type,asked", [
+    (OpenAIChatGPTAdapter, True), (OpenAIAdapter, True), (ChatGPTAppAdapter, True), (XaiAdapter, False),
+])
+def test_openai_models_are_asked_to_send_long_calls_alone(adapter_type, asked):
+    """TASK-5024: OpenAI holds a response with several calls back until all are written."""
+    rule = shipped_body("bridge.long_calls_alone")
+
+    def instructions(**changes):
+        adapter = adapter_type()
+        adapter.authorize = AsyncMock(return_value=("fixture", "http://provider.test/v1"))
+        adapter.start = AsyncMock()
+        body = {**_body(), "system": "You are a tester.", **changes}
+        return asyncio.run(adapter.prepare_call(body, "fixture", None)).body["instructions"]
+
+    assert instructions() == ("You are a tester.\n\n" + rule if asked else "You are a tester.")
+    assert rule not in instructions(tools=[])
 
 
 def test_rewrites_only_schema_keywords_and_preserves_sibling_constraints():

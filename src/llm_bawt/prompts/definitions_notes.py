@@ -120,6 +120,8 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
     "bridge.skills_dropped_injected": ("Reload Other Skills", "bridge", ("injected",),
         "bridge.skills_dropped for a bot whose prompt carries skills; {injected} names them."),
     "bridge.tool_search_guidance": ("Tool Search Guidance", "bridge", (), "Added to the ToolSearch tool's description."),
+    "bridge.long_calls_alone": ("Long Tool Calls Alone", "bridge", (),
+        "Added to the instructions of OpenAI models with tools, so a long call can be watched while it is written."),
     "bridge.skill_retry_stopped": ("Skill Retry Stopped", "bridge", (), "Sent after the same Skill call failed twice."),
     "bridge.repeated_call": ("Repeated Tool Call", "bridge", (), "Sent when a model keeps making the same call. {tool} and {count} are filled in."),
     "bridge.incomplete_call": ("Incomplete Tool Call", "bridge", ("error", "next_step"),
