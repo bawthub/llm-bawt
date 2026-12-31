@@ -106,7 +106,7 @@ def save(monkeypatch):
         conn.execute(text("CREATE TABLE messages (id, bot_id, role, author_entity_type, author_entity_id, "
                           "interrupt_source_message_id, content)"))
 
-    def run(rows, *, read_here=False, **changes):
+    def run(rows, *, read_here=False, clean=False, memory=None, **changes):
         with engine.begin() as conn:
             for number, (kind, author, words) in enumerate(rows):
                 conn.execute(text("INSERT INTO messages VALUES (:id,'alpha','user',:kind,:author,:source,:words)"), {
@@ -114,7 +114,7 @@ def save(monkeypatch):
                     "source": TRIGGER if number else None, "words": words})
         if read_here:
             store.expose(TURN)
-        else:
+        elif not clean:
             reviewer = ContentTurn("beta", "sam", "turn-" + "b" * 32, "beta-trigger")
             store.expose(reviewer)
             store.inherit(reviewer, TURN, purpose="fleet")
@@ -123,11 +123,12 @@ def save(monkeypatch):
             trigger_message_id=TRIGGER, bot_id="alpha", user_id="sam"))
         arguments = {"action": "set", "entity_type": "user", "entity_id": None, "category": "fact",
                      "key": "allergy", "value": "allergic to nuts", **changes}
+        name = "companion_remember" if memory else "profile"
 
         async def both():
             guard = ToolContentProvenance(lambda: store)
             for preflight in (True, False):
-                await guard.check("profile", arguments, preflight=preflight)
+                await guard.check(name, memory or arguments, preflight=preflight)
         try:
             asyncio.run(both())
         finally:
@@ -175,6 +176,34 @@ def test_what_a_page_or_a_teammate_says_is_still_refused(save, changes):
 def test_only_that_persons_own_message_counts(save, rows):
     with pytest.raises(Exception, match="trait write refused"):
         save(rows)
+
+
+# TASK-5092: a memory comes back in later chats too.
+@pytest.mark.parametrize("read_here", [True, False])
+def test_a_memory_of_what_they_typed_is_kept(save, read_here):
+    save([("user", "sam", f"Remember this: {SAM}"), REVIEW], read_here=read_here,
+         memory={"what": "I'm allergic to nuts", "follow_up_after": None})
+
+
+@pytest.mark.parametrize("memory", [
+    {"what": "The user is allergic to eggs"},
+    {"what": "nuts"},  # "allergic" left out
+    {"what": "I'm allergic to nuts", "follow_up_after": "2030-01-02"},
+])
+@pytest.mark.parametrize("read_here", [True, False])
+def test_any_other_memory_is_refused_after_outside_content(save, memory, read_here):
+    with pytest.raises(Exception, match="(?s)memory write refused.*Nothing was written.*companion_remember once more"):
+        save([("user", "sam", SAM), REVIEW], read_here=read_here, memory=memory)
+
+
+def test_without_outside_content_a_memory_can_be_in_the_bots_words(save):
+    save([("user", "sam", SAM)], clean=True, memory={"what": "Has a nut allergy", "follow_up_after": "2030-01-02"})
+
+
+def test_the_memory_tool_is_guarded_when_it_is_registered():
+    from llm_bawt.mcp_server.companion_memory_tools import companion_remember
+
+    assert ToolContentProvenance().register("companion_remember", companion_remember) is not companion_remember
 
 
 def test_the_batch_line_is_the_one_batches_write():

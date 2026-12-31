@@ -71,6 +71,8 @@ def write_kind(tool_name: str, arguments: Mapping[str, Any]) -> str | None:
         return "working_memory"
     if tool_name == "profile" and action in {"set", "delete"}:
         return "trait"
+    if tool_name == "companion_remember":
+        return "memory"  # TASK-5092: it comes back in later chats, as a trait does.
     if tool_name == "call_switch":
         # TASK-4241: only the caller's own request moves a call, never a page's.
         return "call"

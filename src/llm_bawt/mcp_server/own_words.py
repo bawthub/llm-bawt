@@ -84,10 +84,25 @@ def says_fact(said: str, key: str, value: str) -> bool:
     return False
 
 
-def is_users_own_fact(engine: Any, turn: Any, arguments: Mapping[str, Any]) -> bool:
-    """Whether this ``profile`` call saves, on the turn's own user, something they typed in the turn."""
+def _typed(engine: Any, turn: Any, key: str, value: str) -> bool:
     from ..calls.handover import users_words
 
+    with engine.connect() as conn:
+        said = users_words(conn, turn.bot_id, turn.trigger_message_id, user_id=turn.user_id)
+    return any(says_fact(words, key, value) for words in said)
+
+
+def is_users_own_memory(engine: Any, turn: Any, arguments: Mapping[str, Any]) -> bool:
+    """Whether this ``companion_remember`` call keeps only something the user typed in the turn (TASK-5092).
+
+    A memory has no key to say what its words leave out, so it is checked under one that says nothing.
+    A follow-up date is the bot's own reckoning, never a copy.
+    """
+    return not arguments.get("follow_up_after") and _typed(engine, turn, "about", str(arguments.get("what") or ""))
+
+
+def is_users_own_fact(engine: Any, turn: Any, arguments: Mapping[str, Any]) -> bool:
+    """Whether this ``profile`` call saves, on the turn's own user, something they typed in the turn."""
     def given(name: str) -> str:
         return str(arguments.get(name) or "").strip()
 
@@ -97,6 +112,4 @@ def is_users_own_fact(engine: Any, turn: Any, arguments: Mapping[str, Any]) -> b
         return False
     if given("category") and given("category") not in _CATEGORIES:
         return False
-    with engine.connect() as conn:
-        said = users_words(conn, turn.bot_id, turn.trigger_message_id, user_id=turn.user_id)
-    return any(says_fact(words, given("key"), given("value")) for words in said)
+    return _typed(engine, turn, given("key"), given("value"))
