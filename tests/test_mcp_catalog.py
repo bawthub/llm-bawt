@@ -266,7 +266,8 @@ async def test_catalog_token_budgets():
     definitions = [{"name": f"mcp__bawthub__{t.name}", "description": t.description or "", "input_schema": t.input_schema} for t in tools]
     total = len(encoder.encode(json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))))
     # TASK-4660: `call_action` lets a bot hang up and work the app when asked on a call (measured 18,467).
-    assert total <= 19300, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"
+    # TASK-4919: `bug_report` lets a bot write up a BawtHub fault for its user to send (measured 19,309).
+    assert total <= 20250, f"Catalog grew to {total} tokens; see docs/MCP_TOOL_DESIGN.md"
     assert all("Args:" not in (tool.description or "") for tool in tools)
 
 
