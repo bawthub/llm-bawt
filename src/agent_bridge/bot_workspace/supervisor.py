@@ -53,8 +53,12 @@ from .users import (
 
 log = logging.getLogger(__name__)
 
-#: How often this network's own public address is checked again.
+#: How long an answer about this network's own public address counts. Without a newer
+#: one the internet closes, so a new address is never open for longer than this.
 ADDRESS_SECONDS = 60.0
+#: How often it is checked, which leaves time to try again after a failure.
+CHECK_SECONDS = 40.0
+RETRY_SECONDS = 4.0
 #: How often the bridge hears what the running programs are doing.
 WORK_SECONDS = 5.0
 _PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -288,22 +292,33 @@ class Internet:
     always_refused: frozenset[str] = frozenset()
     look_up: Callable[[], str] = own_public_address
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _closing: asyncio.TimerHandle | None = None
 
-    async def check(self) -> None:
+    async def check(self) -> bool:
+        """Whether the address was found. Each answer keeps the internet open for ADDRESS_SECONDS."""
         async with self._lock:
+            loop = asyncio.get_running_loop()
+            asked = loop.time()
             try:
                 address = await asyncio.to_thread(self.look_up)
             except Exception as exc:  # noqa: BLE001 - whatever went wrong, the address isn't known
-                # What was refused stays refused; never known means the internet stays closed.
                 log.warning("own public address not found (%s); internet %s", type(exc).__name__,
                             "open" if self.fence.internet else "closed")
-                return
+                return False
+            if self._closing:
+                self._closing.cancel()
             self.fence.refuse_own({address, *self.always_refused})
+            # Counted from the question: the address may have changed right after it.
+            self._closing = loop.call_at(asked + ADDRESS_SECONDS, self._close)
+            return True
+
+    def _close(self) -> None:
+        log.warning("own public address not confirmed for %.0f seconds; internet closed", ADDRESS_SECONDS)
+        self.fence.refuse_own(())
 
     async def watch(self) -> None:
         while True:
-            await self.check()
-            await asyncio.sleep(ADDRESS_SECONDS)
+            await asyncio.sleep(CHECK_SECONDS if await self.check() else RETRY_SECONDS)
 
 
 class Supervisor:

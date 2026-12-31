@@ -408,16 +408,28 @@ def test_a_wrong_secret_is_not_the_workspace(running, monkeypatch):
     assert out == b"" and code == 75 and not connected and b"stopped" in err
 
 
-def test_a_failed_address_lookup_keeps_what_is_refused():
+def test_failed_address_lookups_close_the_internet_until_one_answers(monkeypatch):
+    monkeypatch.setattr(supervisor, "ADDRESS_SECONDS", 0.3)
     kernel = Kernel()
     fence = Fence(kernel)
     fence.raise_up(door="10.1.2.3", port=80)
-    answers = iter(["198.51.100.7"])
-    internet = supervisor.Internet(fence, frozenset({"203.0.113.9"}), look_up=lambda: next(answers))
+    answers = iter(["198.51.100.7", "", "198.51.100.8"])
 
-    async def twice():
-        await internet.check()
-        await internet.check()
+    def look_up():
+        if address := next(answers):
+            return address
+        raise OSError("no answer")
 
-    asyncio.run(twice())
-    assert {"198.51.100.7/32", "203.0.113.9/32"} <= kernel.routes and fence.internet
+    internet = supervisor.Internet(fence, frozenset({"203.0.113.9"}), look_up=look_up)
+
+    async def check():
+        assert await internet.check()
+        assert not await internet.check()
+        # One failure changes nothing yet.
+        assert {"198.51.100.7/32", "203.0.113.9/32"} <= kernel.routes and fence.internet
+        await asyncio.sleep(0.5)
+        assert "0.0.0.0/0" in kernel.routes and not fence.internet
+        assert await internet.check()
+        assert {"198.51.100.8/32", "203.0.113.9/32"} <= kernel.routes and fence.internet
+
+    asyncio.run(check())
