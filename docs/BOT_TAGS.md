@@ -199,7 +199,7 @@ assignment. A role description alone grants none of those actions.
 | `PATCH /v1/bots/{slug}/profile` | Replace the bot's full tag set, subject to grant protection and optional stale-edit check. |
 | `GET /v1/bot-grants`, `PUT /v1/bot-grants/{tag}/bots/{slug}` | Inspect or change audited grants. |
 
-A bot calling the role writes with its signed turn (`bh api`) gets a 403 when that turn read outside content and the user did not ask for a change to a bot; the profile, prompt and persona writes apply the same rule (`service/routes/instruction_guard.py`).
+A bot calling the role writes with its signed turn (`bh api`) gets a 403 when that turn read outside content and the user did not ask for a change to a bot; the profile, prompt and persona writes apply the same rule (`service/routes/instruction_guard.py`). Known limit: a call made with the bridge's own key and no turn is not checked, because the server can't tell the owner running `bh api` on the host from a bot that dropped its turn.
 
 Behavior definitions are code-owned; ordinary catalog mutations cannot edit or
 delete them. Assigned roles cannot be deleted, including profile-less usage.
