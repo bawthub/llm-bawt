@@ -94,6 +94,9 @@ OutcomeText = Annotated[
 ]
 
 
+LABELS_UNSUPPORTED = "this BawtHub has no task labels yet"
+
+
 def _outcome_error(outcome: str | None) -> dict | None:
     if outcome is not None and len(outcome) > OUTCOME_MAX_CHARS:
         return {"error": (
@@ -137,6 +140,7 @@ async def list_tasks(
     focused: bool | None = None,
     archived: bool | None = None,
     detail: bool = False,
+    label: str | None = None,
 ) -> dict:
     """List agent tasks with optional filters.
 
@@ -150,7 +154,8 @@ async def list_tasks(
                 Omitted or empty filter excludes DELETED.
         project_id: Filter to tasks in a specific project (cuid).
                     Use "none" for unassigned tasks.
-        q: Search query - matches title, description, and shortId.
+        q: Search query - matches title, description, shortId and labels;
+           label:name or label:"two words" in it asks for that label.
         limit: Maximum tasks to return (default 10, max 25).
         focused: True for focused tasks only, in focus order; False for
                  unfocused tasks only (the backlog). Combines with the other
@@ -160,13 +165,15 @@ async def list_tasks(
                   tasks_update(archived=...).
         detail: True for detail rows (ids, project, timestamps, url and
                 description/step/dependency counts) instead of lean rows.
+        label: Only tasks with this label.
 
     Returns:
         Dict with "tasks", "total" (every match) and "more" (true when total
         exceeds the rows returned: narrow the filters).
         Each task is a lean row: shortId, title, status, priority,
         agentBotId, updatedAt and project name. Focused tasks also carry
-        focusRank and focusedAt, archived tasks archivedAt.
+        focusRank and focusedAt, archived tasks archivedAt, labeled tasks
+        labels.
         Use tasks_get or tasks_get_context for compact briefings and explicit detail pages.
     """
     logger.debug(
@@ -183,6 +190,8 @@ async def list_tasks(
         params["projectId"] = project_id
     if q:
         params["q"] = q
+    if label:
+        params["label"] = label
     filters = {
         param: (state, value)
         for param, state, value in (("focused", _FOCUS, focused), ("archived", _ARCHIVE, archived))
@@ -199,6 +208,8 @@ async def list_tasks(
             # A BawtHub without the state ignores the filter and returns every
             # task; never present that as the filtered list.
             return {"error": f"{state.unsupported}; the {param}={str(value).lower()} list was not read."}
+    if label and isinstance(payload, dict) and not payload.get("labelFilter"):
+        return {"error": f"{LABELS_UNSUPPORTED}; the label={label!r} list was not read."}
     compact = _compact_task_list_payload(payload, detail=detail)
     if isinstance(compact, dict) and isinstance(compact.get("tasks"), list):
         total = compact.get("total")
@@ -256,6 +267,7 @@ async def tasks_board(
     rows: BoardRows | None = None,
     waiting: BoardWaiting = "ALL",
     cursor: str | None = None,
+    label: str | None = None,
 ) -> dict:
     """The task board as data: the lanes BawtHub's /tasks/board lays out.
 
@@ -272,7 +284,8 @@ async def tasks_board(
         updated: The Updated time filter (default 7d). Applies to windowed
                  lanes only.
         bot: Assigned bot slug.
-        q: Search over TASK-ID, title, project name and bot.
+        q: Search over TASK-ID, title, project name, bot and labels;
+           label:name or label:"two words" in it asks for that label.
         project: Project id (cuid), or "none" for unassigned tasks.
         priority: One priority, e.g. HIGH.
         limit: Rows per lane (default 5, max 50); counts stay whole. With
@@ -290,6 +303,7 @@ async def tasks_board(
                  every other task. WAITING tasks sit in Doing (kanban)
                  or their own Waiting lane (status view).
         cursor: rows="finished" only: the previous reply's `next`.
+        label: Only cards with this label.
 
     Returns:
         With rows="finished": total, archived (how many of total; the rest
@@ -304,7 +318,7 @@ async def tasks_board(
         the column). Each lane has id, label, windowed, active, shown, older
         (left out by the time filter) and compact rows (shortId, title,
         status, priority, agentBotId, focusRank, archivedAt, updatedAt,
-        blockedReason; WAITING rows add waitingOn, waitingReason and
+        blockedReason, labels; WAITING rows add waitingOn, waitingReason and
         waitingSince). Null and empty row fields are omitted; waitingReason
         is cut to about 120 chars (tasks_get has it whole).
         Use tasks_get_context for one task's description and steps.
@@ -319,7 +333,7 @@ async def tasks_board(
         for key, value in (
             ("view", view), ("updated", updated), ("bot", bot),
             ("q", q), ("project", project), ("priority", priority),
-            ("waiting", waiting), ("cursor", cursor),
+            ("waiting", waiting), ("cursor", cursor), ("label", label),
         )
         if value
     }
@@ -337,6 +351,8 @@ async def tasks_board(
     mismatch = _board_mismatch(reply, {"view": view, "updated": updated})
     if mismatch:
         return {"error": mismatch}
+    if label and not (reply.get("filters") or {}).get("label"):
+        return {"error": f"{LABELS_UNSUPPORTED}; that board is not returned."}
     if finished:
         if reply.get("next"):
             reply["note"] = (
@@ -357,7 +373,7 @@ async def tasks_board(
             f"Filtered to WAITING on {waiting}: {matched} task(s). This is NOT the whole board; "
             'call again with waiting="ALL" for it.'
         )
-    _note_empty_board(reply, {"q": q, "bot": bot, "project": project, "priority": priority, "waiting": waiting})
+    _note_empty_board(reply, {"q": q, "bot": bot, "project": project, "priority": priority, "waiting": waiting, "label": label})
     return _compact_board(reply)
 
 
@@ -559,7 +575,7 @@ async def associate_task_to_current_turn(task_id: str) -> dict:
         "status", "response", "outcome", "waiting_on", "waiting_reason",
         "blocked_reason", "associate_current_turn", "bot_id", "agent_bot_id", "coordinator_bot_id", "add_image_urls",
         "image_role", "image_captions", "replace_current_results", "check_links",
-        "add_spec_artifacts", "release", "release_components",
+        "add_spec_artifacts", "release", "release_components", "add_labels", "remove_labels",
     ),
 )
 @_task_status_docs
@@ -612,6 +628,8 @@ async def update_task(
     ] = None,
     release_components: list[str] | None = None,
     hold: bool = False,
+    add_labels: list[str] | None = None,
+    remove_labels: list[str] | None = None,
 ) -> dict:
     """Update a task's fields. Only provided fields are changed.
 
@@ -742,6 +760,10 @@ async def update_task(
         release_components: Components it changes in that release.
         hold: With agent_bot_id, assign without handing the card over
               (deliberately parked; it is not delivered later either).
+        add_labels: Free-form labels to put on the card, any words; case and
+                  extra spaces don't matter. Reuse one already in use where it
+                  fits. Labels you don't name stay.
+        remove_labels: Labels to take off. Missing = no-op.
 
     Returns:
         Compact updated task summary, or error dict. Use tasks_get for full detail.
@@ -769,6 +791,7 @@ async def update_task(
         # TASK-3558: applied to the stored list under the row lock.
         specArtifactsAdd=add_spec_artifacts or None, specArtifactsRemove=remove_spec_artifacts or None,
         replaceResults=replace_current_results or None,
+        labelsAdd=add_labels or None, labelsRemove=remove_labels or None,
         hold=True if hold and agent_bot_id else None,
     )
     # Unnamed, BawtHub decides the owner under its row lock: a bot starting an
@@ -877,6 +900,9 @@ def _update_result(updated: dict, body: dict[str, Any], edit: ImageEdit | None) 
     if ("imageLabelsSet" in body or "replaceResults" in body) and "imageLabels" not in updated:
         unconfirmed.append(IMAGE_LABELS_UNSUPPORTED)
         skipped |= {"imageLabelsSet", "replaceResults"}
+    if ("labelsAdd" in body or "labelsRemove" in body) and "labels" not in updated:
+        unconfirmed.append(f"{LABELS_UNSUPPORTED}; labels were not changed")
+        skipped |= {"labelsAdd", "labelsRemove"}
     applied = sorted(key for key in body if key not in skipped)
     if unconfirmed:
         return {
@@ -1168,7 +1194,7 @@ async def remove_task_dependency(
         "title", "description", "priority", "status", "bot_id", "agent_bot_id", "coordinator_bot_id",
         "associate_current_turn", "image_urls", "image_role", "image_captions", "outcome",
         "steps", "project_id", "blocked_reason", "waiting_on", "waiting_reason",
-        "spec_artifacts",
+        "spec_artifacts", "labels",
     ),
 )
 @_task_status_docs
@@ -1194,6 +1220,7 @@ async def create_task(
     check_links: list[CheckLinkInput] | None = None,
     spec_artifacts: list[SpecArtifactInput] | None = None,
     hold: bool = False,
+    labels: list[str] | None = None,
 ) -> dict:
     """Create a new agent task.
 
@@ -1248,6 +1275,7 @@ async def create_task(
         spec_artifacts: {spec_artifacts_doc}
         hold: With agent_bot_id, assign without handing the card over
               (deliberately parked; it is not delivered later either).
+        labels: Free-form labels, any words; case and extra spaces don't matter.
 
     Returns:
         Created task with generated shortId and, when requested, an association result.
@@ -1267,6 +1295,7 @@ async def create_task(
         hold=True if hold and agent_bot_id else None,
         # A bot-created NEEDS_USER task requires them; the backend validates.
         checkLinks=check_links, specArtifacts=spec_artifacts or None,
+        labels=labels or None,
     )
     if steps is not None:
         validation_error = validate_step_inputs(steps)
