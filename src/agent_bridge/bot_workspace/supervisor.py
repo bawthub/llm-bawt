@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..skill_selection import legacy_claude_skill_roots
 from .fence import Fence
 from .link import (
     CHUNK,
@@ -57,6 +58,18 @@ os.makedirs(os.path.dirname(path), 0o700, True)
 with open(path + ".new", "wb") as file:
     shutil.copyfileobj(sys.stdin.buffer, file)
 os.replace(path + ".new", path)"""
+
+
+#: Where each program looks for skills. A folder the bot made there itself stays.
+_LINK_SKILLS = """import os, sys
+for folder in (".claude", ".agents"):
+    link = os.path.join(sys.argv[1], folder, "skills")
+    if os.path.islink(link):
+        if os.readlink(link) == sys.argv[2]: continue
+        os.unlink(link)
+    elif os.path.exists(link): continue
+    os.makedirs(os.path.dirname(link), 0o700, True)
+    os.symlink(sys.argv[2], link)"""
 
 
 def find_program(name: str) -> str:
@@ -188,6 +201,14 @@ def environment_for(name: str, passed: Mapping[str, str], project: Path, home: P
         "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": str(project),
         "GIT_CONFIG_KEY_1": "safe.directory", "GIT_CONFIG_VALUE_1": f"{project}/*",
     }
+
+
+def link_skills(user: WorkspaceUser, home: Path, skills: Path) -> None:
+    """Let the programs of ``user`` find the skills, which nobody here can change."""
+    done = subprocess.run([sys.executable, "-I", "-S", "-c", _LINK_SKILLS, str(home), str(skills)],
+                          **_as(user.uid), env={}, capture_output=True, text=True, timeout=10, check=False)
+    if done.returncode:  # the turn is worth more than its skills
+        log.warning("skills not linked for %s: %s", user.uid, done.stderr[-200:])
 
 
 async def save_session(user: WorkspaceUser, home: Path, name: str, reader: asyncio.StreamReader) -> None:
@@ -331,6 +352,7 @@ class Supervisor:
         async with self._user_locks.setdefault(user.uid, asyncio.Lock()):
             await asyncio.to_thread(stop_all, user.uid)
             project, home, turn = self._places.prepare(key, user, start["files"])
+            await asyncio.to_thread(link_skills, user, home, legacy_claude_skill_roots()[0])
             if session := start.get("session"):
                 await save_session(user, home, str(session), reader)
             process = await asyncio.create_subprocess_exec(

@@ -1,24 +1,22 @@
 """TASK-1691: the skill hooks count injected skills as loaded."""
 from __future__ import annotations
 
-import io
-import json
+import asyncio
 
 import pytest
 
 from agent_bridge.skill_selection import SkillSelectionError, injected_field
 from claude_code_bridge import skill_hooks
+from claude_code_bridge.context_hooks import context_hooks
 from llm_bawt.prompts.synced_defaults import shipped_body
 from claude_code_bridge.skill_hooks import (
     INJECTED_SKILLS_ENV,
     git_gate,
-    hook_command,
     injected_skills_env,
-    install_settings,
-    main,
     record,
     resume_reminder,
     room_freeze_env,
+    without_retired_hooks,
 )
 
 @pytest.fixture(autouse=True)
@@ -157,45 +155,40 @@ def test_reminder_without_injection_keeps_the_all_skills_warning():
     assert resume_reminder({"source": "resume"}, {}) is None
 
 
-def test_main_prints_one_decision_and_never_fails():
-    out = io.StringIO()
-    assert main(["resume-reminder"], stdin=io.StringIO('{"source": "compact"}'), env={}, stdout=out) == 0
-    assert json.loads(out.getvalue())["hookSpecificOutput"]["hookEventName"] == "SessionStart"
-    out = io.StringIO()
-    assert main(["resume-reminder"], stdin=io.StringIO("not json"), env={}, stdout=out) == 0
-    assert out.getvalue() == ""
-
-
-def test_install_replaces_retired_hooks_and_keeps_other_hooks():
+def test_retired_hook_commands_go_and_other_hooks_stay():
     guard = {"type": "command", "command": "/opt/agent-skills/bin/git-guard", "if": "Bash(git *)"}
-    legacy = {"type": "command", "command": "/home/bridge/.claude/hooks/git-skill-gate.sh",
-              "if": "Bash(git *)"}
-    moved = [{"matcher": "Bash", "hooks": [
-        {"type": "command", "command": hook_command(name), "timeout": 10}]}
-        for name in ("git-gate", "environment-gate")]
+    script = {"type": "command", "command": "/home/bridge/.claude/hooks/git-skill-gate.sh"}
+
+    def ours(module):
+        return {"type": "command", "command": f"/app/.venv/bin/python -m claude_code_bridge.{module}", "timeout": 10}
+
     settings = {"hooks": {
-        "PreToolUse": [{"matcher": "Bash", "hooks": [guard, legacy]}, *moved],
-        "PostToolUse": [{"matcher": "Skill", "hooks": [
-            {"type": "command", "command": "/home/bridge/.claude/hooks/skill-load-record.sh"}]}],
-        "SessionStart": [
-            {"hooks": [{"type": "command",
-                        "command": "/home/bridge/.claude/hooks/session-resume-reminder.sh"}]},
-            {"hooks": [{"type": "command", "command": hook_command("resume-reminder"), "timeout": 10}]}],
-        "PreCompact": [{"hooks": [{"type": "command", "command": "compact"}]}],
+        "PreToolUse": [{"matcher": "Bash", "hooks": [guard, script]},
+                       {"matcher": "Bash", "hooks": [ours("skill_hooks git-gate")]}],
+        "PostToolUse": [{"matcher": "Skill", "hooks": [ours("skill_hooks record")]}],
+        "PreCompact": [{"hooks": [{"type": "command", "command": "compact"}]}, {"hooks": [ours("compact_hook")]}],
+        "Stop": [],
     }, "attribution": {"commit": ""}}
-    once = install_settings(settings)
-    assert install_settings(once) == once
-    hooks = once["hooks"]
-    commands = [h["command"] for event in hooks.values() for g in event for h in g["hooks"]]
-    assert not any(".claude/hooks/" in c for c in commands)
-    assert hooks["PreToolUse"] == [{"matcher": "Bash", "hooks": [guard]}]
-    assert hooks["PostToolUse"] == [{"matcher": "Skill", "hooks": [
-        {"type": "command", "command": hook_command("record"), "timeout": 10}]}]
-    # Every turn resumes and waits for this process, so only a compaction may start it.
-    assert hooks["SessionStart"] == [{"matcher": "compact", "hooks": [
-        {"type": "command", "command": hook_command("resume-reminder"), "timeout": 10}]}]
-    assert hooks["PreCompact"] == settings["hooks"]["PreCompact"]
-    assert once["attribution"] == {"commit": ""}
+    once = without_retired_hooks(settings)
+    assert once == without_retired_hooks(once) == {"hooks": {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [guard]}],
+        "PreCompact": [{"hooks": [{"type": "command", "command": "compact"}]}],
+        "Stop": [],
+    }, "attribution": {"commit": ""}}
+
+
+def test_the_bridge_records_a_loaded_skill_and_warns_only_after_a_compaction():
+    hooks = context_hooks({}, None)
+
+    def call(event, data):
+        [matcher] = hooks[event]
+        return matcher.matcher, asyncio.run(matcher.hooks[0](data, None, None))
+
+    assert call("PostToolUse", {"session_id": "s1", "tool_input": {"skill": "git-commits"}}) == ("Skill", {})
+    assert git_gate(_push("s1"), {}) is None
+    matcher, answer = call("SessionStart", {"session_id": "s1", "source": "compact"})
+    assert matcher == "compact" and answer["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    assert git_gate(_push("s1"), {}) is not None
 
 
 def test_compact_invalidates_loaded_skills_but_resume_keeps_them():

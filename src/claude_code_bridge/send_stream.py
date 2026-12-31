@@ -391,6 +391,9 @@ class ClaudeStreamMixin:
             claude_skill_settings,
         )
 
+        from .context_hooks import context_hooks
+
+        context = context_hooks({**os.environ, **sdk_env}, self._app_api_url)
         selection = ManagedSelection.from_field(skill_selection)
         skill_denials = claude_skill_denials(selection)
         if skill_denials:
@@ -441,7 +444,9 @@ class ClaudeStreamMixin:
                         matcher=None,
                         hooks=[post_tool_use_cb],
                     ),
+                    *context.pop("PostToolUse"),
                 ],
+                **context,
                 "PostToolUseFailure": [
                     HookMatcher(matcher=None, hooks=[(self._make_external_failure_hook(remote_mcp) if remote_mcp
                                                  else self._make_external_failure_hook())]),

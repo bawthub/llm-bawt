@@ -223,6 +223,25 @@ def test_a_session_is_in_place_before_the_program_starts(running, tmp_path):
     assert (refused, code) == (b"", 1) and b"not a place" in why
 
 
+def test_skills_are_linked_and_a_folder_of_the_bots_own_stays(running, tmp_path, monkeypatch):
+    join, relay, _ = running
+    store = tmp_path / "store"
+    for name in ("one", "two"):
+        (store / name / "notes").mkdir(parents=True)
+        (store / name / "notes" / "SKILL.md").write_text(name)
+    (tmp_path / ".agents" / "skills").mkdir(parents=True)
+
+    async def check(hub):
+        found = []
+        for name in ("one", "two", "two"):
+            monkeypatch.setenv("SKILL_SOURCES_CURRENT", str(store / name))
+            process = await relay(f"cat {tmp_path}/.claude/skills/notes/SKILL.md; ls {tmp_path}/.agents/skills")
+            found.append((await process.communicate())[0])
+        return found
+
+    assert asyncio.run(join(check)) == [b"one", b"two", b"two"]
+
+
 def test_homes_are_apart_and_fit_in_a_search_path():
     keys = ("ada:sam", "ada:sam:side", "ada:s:am", "ada%3Asam:x")
     homes = {str(home_of(key)) for key in keys}

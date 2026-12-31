@@ -1,29 +1,22 @@
-"""Claude CLI hooks that track which skills a session has in context (TASK-1691).
+"""Hooks that track which skills a Claude session has in context (TASK-1691).
 
-These share one command (``python -m claude_code_bridge.skill_hooks <name>``):
+They run in the bridge, wherever the CLI itself runs (``context_hooks``):
 
-* ``record`` (PostToolUse, Skill): appends the loaded skill to a per-session
-  marker file.
-* ``resume-reminder`` (SessionStart, compact): warns that skills loaded with
-  the Skill tool did not survive the lossy summary. Injected skills did: the
-  system prompt is sent again on every turn. It must not match ``resume``:
-  every turn resumes, nothing is lost, and the CLI waits for the process.
+* :func:`record` (PostToolUse, Skill): appends the loaded skill to a
+  per-session marker file.
+* :func:`resume_reminder` (SessionStart, compact): warns that skills loaded
+  with the Skill tool did not survive the lossy summary. Injected skills did:
+  the system prompt is sent again on every turn.
 
 :func:`command_gates` runs inside the bridge's own PreToolUse hook
 (``tool_hooks``). :func:`git_gate` denies a mutating git command until a
 git-relevant skill is in context: loaded with the Skill tool this session, or
-injected into this turn's system prompt.
-
-The bridge names the injected skills in :data:`INJECTED_SKILLS_ENV` on the CLI
-process, which hook commands inherit. Every hook prints at most one JSON
-decision and always exits 0, so a hook fault never blocks a turn by crashing.
+injected into this turn's system prompt (:data:`INJECTED_SKILLS_ENV`).
 """
 from __future__ import annotations
 
-import json
 import logging
 import re
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -312,85 +305,38 @@ def resume_reminder(data: Mapping, env: Mapping[str, str]) -> dict | None:
                                    "additionalContext": text}}
 
 
-HOOKS = {"record": record, "resume-reminder": resume_reminder}
-
-#: (event, matcher, hook name) for each settings entry we own.
-_ENTRIES = (
-    ("PostToolUse", "Skill", "record"),
-    ("SessionStart", "compact", "resume-reminder"),
-)
-#: The untracked host scripts these hooks replace; their entries are removed.
-LEGACY_SCRIPTS = ("skill-load-record.sh", "git-skill-gate.sh", "session-resume-reminder.sh")
-#: Hooks that now run inside the bridge; saved settings may still name them.
-MOVED_HOOKS = ("git-gate", "environment-gate")
-
-#: Events that hold, or once held, an entry of ours.
-_EVENTS = {"PreToolUse", "PostToolUse", "SessionStart"}
+#: What bridges before this one wrote into the CLI's settings: untracked host
+#: scripts, then commands of this package. The bridge runs these hooks itself now.
+RETIRED_SCRIPTS = ("skill-load-record.sh", "git-skill-gate.sh", "session-resume-reminder.sh")
+RETIRED_MODULES = ("claude_code_bridge.skill_hooks", "claude_code_bridge.compact_hook")
 
 
-def hook_command(name: str) -> str:
-    import shlex
-
-    return shlex.join([sys.executable, "-m", "claude_code_bridge.skill_hooks", name])
-
-
-def _is_ours(hook: object) -> bool:
+def _is_retired(hook: object) -> bool:
     command = hook.get("command") if isinstance(hook, dict) else None
     if not isinstance(command, str):
         return False
-    return (command in {hook_command(name) for name in (*HOOKS, *MOVED_HOOKS)}
-            or any(command.endswith("/.claude/hooks/" + script) for script in LEGACY_SCRIPTS))
+    return (any(f" -m {module}" in command for module in RETIRED_MODULES)
+            or any(command.endswith("/.claude/hooks/" + script) for script in RETIRED_SCRIPTS))
 
 
-def install_settings(settings: dict) -> dict:
-    """Install the skill hooks in CLI settings, replacing the legacy scripts.
+def without_retired_hooks(settings: dict) -> dict:
+    """``settings`` without the hook commands older bridges saved there.
 
-    Other hooks (the agent-skills git-guard, the compact hook, user hooks) are
-    kept in place; a group left empty by removing ours is dropped.
-    Idempotent. Unexpected shapes are left unchanged.
+    Every other hook stays in place; a group or event left empty is dropped.
     """
-    hooks = settings.get("hooks") if settings.get("hooks") is not None else {}
-    if not isinstance(hooks, dict) or not all(
-            isinstance(hooks.get(event, []), list) for event in _EVENTS):
+    hooks = settings.get("hooks")
+    if not isinstance(hooks, dict):
         return dict(settings)
-    updated = dict(hooks)
-    for event in _EVENTS & updated.keys():
-        groups = []
-        for group in updated.get(event, []):
-            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
-                groups.append(group)
-                continue
-            kept = [hook for hook in group["hooks"] if not _is_ours(hook)]
-            if kept or not group["hooks"]:
-                groups.append({**group, "hooks": kept})
-        updated[event] = groups
-    for event, matcher, name in _ENTRIES:
-        hook = {"type": "command", "command": hook_command(name), "timeout": 10}
-        group = {"hooks": [hook]}
-        if matcher:
-            group["matcher"] = matcher
-        updated[event] = [*updated.get(event, []), group]
+    updated = {}
+    for event, groups in hooks.items():
+        kept_groups = []
+        for group in groups if isinstance(groups, list) else ():
+            own = group.get("hooks") if isinstance(group, dict) else None
+            kept = [hook for hook in own if not _is_retired(hook)] if isinstance(own, list) else own
+            if kept or kept == own:
+                kept_groups.append(group if kept == own else {**group, "hooks": kept})
+        if not isinstance(groups, list) or kept_groups == groups:
+            updated[event] = groups
+        elif kept_groups:
+            updated[event] = kept_groups
     return {**settings, "hooks": updated}
-
-
-def main(argv: list[str] | None = None, *, stdin=None, env: Mapping[str, str] | None = None,
-         stdout=None) -> int:
-    import os
-
-    args = sys.argv[1:] if argv is None else argv
-    hook = HOOKS.get(args[0]) if args else None
-    if hook is None:
-        return 0
-    try:
-        data = json.load(stdin or sys.stdin)
-        decision = hook(data if isinstance(data, Mapping) else {},
-                        os.environ if env is None else env)
-    except Exception:  # noqa: BLE001 - a hook must never crash the CLI's tool call
-        return 0
-    if decision is not None:
-        (stdout or sys.stdout).write(json.dumps(decision))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

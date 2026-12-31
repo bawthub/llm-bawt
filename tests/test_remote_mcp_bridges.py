@@ -89,7 +89,7 @@ def test_send_request_parses_the_field():
 
 def _options(capability, remote, model="test-model"):
     bridge = SimpleNamespace(
-        _mcp_servers={"bawthub": {"type": "http", "url": BAWTHUB}},
+        _app_api_url="", _mcp_servers={"bawthub": {"type": "http", "url": BAWTHUB}},
         _cwd="/tmp", _permission_mode="default", _add_dirs=[],
         _make_external_failure_hook=lambda *a: None,
     )

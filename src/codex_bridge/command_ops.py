@@ -248,8 +248,11 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                         if private_env:
                             codex_environment = {**codex_environment, **private_env}
                         # TASK-1309: the session's pinned skill selection, every attempt.
-                        from agent_bridge.skill_codex import codex_config_overrides
-                        from agent_bridge.skill_selection import ManagedSelection
+                        from agent_bridge.skill_codex import codex_config_overrides, skills_in
+                        from agent_bridge.skill_selection import (
+                            ManagedSelection,
+                            legacy_claude_skill_roots,
+                        )
                         from .context_window import compact_config_overrides
                         # TASK-2610: granted remote MCP servers, only with a turn capability.
                         from .local_plugins import configured_mcp_servers, remote_mcp_config_overrides
@@ -258,6 +261,8 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
                             *codex_config_overrides(
                                 ManagedSelection.from_field(command.skill_selection),
                                 env=codex_environment,
+                                # The workspace has the skill store, and none of this home's.
+                                skills=skills_in(legacy_claude_skill_roots()[0]) if workspace_key else None,
                             ),
                             *compact_config_overrides(command.compact_threshold),
                         )

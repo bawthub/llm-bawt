@@ -23,7 +23,7 @@ from agent_bridge.bridge_prompts import bridge_prompt
 from agent_bridge.computer_lock import HELD_MESSAGE, claude_tool_allowed
 from claude_code_bridge.key_steps import KEY_TOOL, KeySteps
 from claude_code_bridge.playwright_preflight import playwright_syntax_error
-from claude_code_bridge.skill_hooks import command_gates, record
+from claude_code_bridge.skill_hooks import command_gates
 from claude_code_bridge.tool_approvals import hook_denies, hook_deny
 
 
@@ -250,11 +250,7 @@ class ClaudeToolHooksMixin:
                 # so a tree's start snapshot precedes the command's effects.
                 # Attribution must never change whether a tool runs.
                 try:
-                    if workspace:
-                        # Its files are over there, and so would be the CLI's own record of a loaded skill.
-                        if (input_data or {}).get("tool_name") == "Skill":
-                            await asyncio.to_thread(record, input_data, gate_env)
-                    else:
+                    if not workspace:  # its files are over there
                         await self._observe_tool_for_turn_snapshot(request_id, session_key, input_data)
                 except Exception:
                     logger.debug("turn snapshot observe failed", exc_info=True)
