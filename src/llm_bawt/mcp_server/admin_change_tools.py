@@ -11,7 +11,6 @@ import json
 import re
 from collections.abc import Iterable
 from typing import Any, Literal
-from urllib.parse import quote, urlencode
 
 import httpx
 from agent_bridge.shared_tls import shared_tls
@@ -20,7 +19,7 @@ from fastapi import HTTPException
 from .. import bot_admin_access, computer_access
 from ..bawthub_auth import service_auth
 from ..bot_access import BotAccessError
-from ..bot_admin_access.describe import effect, split_path, title
+from ..bot_admin_access.describe import effect, join_path, split_path, title
 from ..service_urls import app_url, web_url
 from ..task_turn_context import TaskTurnContext
 from .approval_interceptor import current_approved_caller_context
@@ -109,8 +108,7 @@ def bind(arguments: dict[str, Any]) -> dict[str, Any]:
     except HTTPException as refused:
         raise GateRefused(str(refused.detail)) from None
     # Rebuilt from its parts, so what runs is what was checked.
-    sent = quote(path) + (f"?{urlencode(query)}" if query else "")
-    bound = {"method": method, "path": sent, "body": body}
+    bound = {"method": method, "path": join_path(path, query), "body": body}
     if len(prompt(bound)) > MAX_SHOWN:
         raise GateRefused(f"too_long: the card can show at most {MAX_SHOWN} characters; make a smaller change")
     return bound
@@ -170,7 +168,8 @@ async def admin_change(
         headers |= {"X-Agent-Bot-Id": turn.bot_id, "X-Agent-Turn-User": turn.user_id}
     try:
         async with httpx.AsyncClient(verify=shared_tls(), timeout=TIMEOUT_SECONDS, auth=service_auth()) as client:
-            return _answer(await client.request(method, base + path, headers=headers, content=payload or None))
+            return _answer(await client.request(method, base + join_path(decoded, query), headers=headers,
+                                                content=payload or None))
     except httpx.HTTPError as error:
         return {"status": "failed", "error": f"{type(error).__name__}: BawtHub didn't answer. "
                                              "The change may still have happened: check before trying again"}

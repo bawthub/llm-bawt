@@ -6,20 +6,34 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 from . import effect_for, title_for
 
 
+#: Where the web app serves the /v1 routes.
+WEB_PREFIX = "/api/chat/proxy"
+
+
 def split_path(path: str) -> tuple[str, list[tuple[str, str]]]:
-    """The decoded path and its query. Raises ValueError for one that could reach another route."""
+    """The decoded path and its query. Raises ValueError for one that could reach another route.
+
+    The web app's address of a /v1 route becomes the route itself, so both get the same answer (TASK-5026).
+    """
     parts = urlsplit(path)
     decoded = unquote(parts.path, errors="strict")
     lowered = parts.path.lower()
     if (parts.scheme or parts.netloc or parts.fragment or "%2f" in lowered or "%5c" in lowered or "\\" in decoded
             or not decoded.isprintable() or any(s in (".", "..") for s in decoded.split("/"))):
         raise ValueError("path must be a plain BawtHub path such as /v1/... or /api/...")
+    if decoded.startswith(f"{WEB_PREFIX}/v1/"):
+        decoded = decoded.removeprefix(WEB_PREFIX)
     return decoded, parse_qsl(parts.query, keep_blank_values=True)
+
+
+def join_path(path: str, query: list[tuple[str, str]]) -> str:
+    """What ``split_path`` read, as the address to call."""
+    return quote(path) + (f"?{urlencode(query)}" if query else "")
 
 
 def _described(describe: Callable[[str, str, dict[str, Any]], Any], arguments: dict[str, Any]) -> Any:

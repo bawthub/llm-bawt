@@ -114,10 +114,22 @@ def test_a_web_route_runs_for_the_turns_user(desk):
     assert (request.headers["x-agent-bot-id"], request.headers["x-agent-turn-user"]) == ("examplebot", "exampleuser")
 
 
-def test_with_the_switch_on_it_runs_at_once(desk):
+@pytest.mark.parametrize("path", [SERVER["path"], f"/api/chat/proxy{SERVER['path']}"])
+def test_with_the_switch_on_it_runs_at_once(desk, path):
     desk.env[access.SETTING_KEY] = True
-    assert desk.ask(SERVER)["status"] == "done"
-    assert desk.store.rows == [] and len(desk.sent) == 1
+    assert desk.ask({**SERVER, "path": path})["status"] == "done"
+    assert desk.store.rows == []
+    assert [str(request.url) for request in desk.sent] == [f"http://app.test{SERVER['path']}"]
+
+
+def test_the_web_apps_address_of_a_route_is_the_route(desk):
+    """TASK-5026: a bot was told a person must do it, because it used the address the web app calls."""
+    assert desk.ask({**SERVER, "path": f"/api/chat/proxy{SERVER['path']}"})["status"] == "approval_required"
+    kept = desk.store.rows[-1][1]
+    assert kept["tool_arguments"]["path"] == SERVER["path"]
+    assert kept["prompt"].startswith('Add the MCP server "Sample docs"')
+    assert desk.approve()["status"] == "done"
+    assert [str(request.url) for request in desk.sent] == [f"http://app.test{SERVER['path']}"]
 
 
 def test_with_computer_access_off_each_change_is_asked_for(desk, monkeypatch):
@@ -149,6 +161,14 @@ def test_without_a_yes_the_tool_itself_refuses(desk):
     {"method": "DELETE", "path": "/v1/skills/sources/%2e%2e"},
     {"method": "DELETE", "path": "/v1/skills/sources/a%0Ab"},
     {"method": "POST", "path": "/v1/skills/sources", "body": {"label": "x" * tools.MAX_SHOWN}},
+    # The web app's address opens nothing more.
+    {"method": "PUT", "path": "/api/chat/proxy/v1/admin/bot-admin-access", "body": {"enabled": True}},
+    {"method": "POST", "path": "/api/chat/proxy/v1/chat/approvals/r1/resolve", "body": {"decision": "approve"}},
+    {"method": "PUT", "path": "/api/chat/proxy/v1/integrations/mcp-servers/s1/bearer", "body": {"token": "x"}},
+    {"method": "PUT", "path": "/api/chat/proxy/v1/auth/home-network", "body": {}},
+    {"method": "GET", "path": "/api/chat/proxy/api/preferences"},
+    {"method": "DELETE", "path": "/api/chat/proxy/v1/../v1/history"},
+    {"method": "GET", "path": "/api/chat/proxy/api/chat/proxy/v1/integrations/mcp-servers"},
 ])
 def test_what_stays_closed_never_becomes_a_card(desk, call):
     assert desk.ask(call)["status"] == "refused"
