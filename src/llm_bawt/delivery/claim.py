@@ -28,7 +28,7 @@ from ..maintenance_delivery import MaintenanceBarrier
 from ..sessions.private_prompts import (
     PROMPT_KEY, UNPROTECTED_MESSAGE, UNPROTECTED_STEER_MESSAGE, session_is_private,
 )
-from ..steer_capabilities import IMAGES, NEXT, NOW, run_steer_caps
+from ..steer_capabilities import NEXT, NOW, run_steer_caps
 from ..utils.error_text import is_bad_input
 from ..statuses import TURN_SUCCEEDED
 
@@ -389,9 +389,13 @@ class _Claim:
     def steer_choice(self, message: _Message, target: _Target) -> tuple[bool, bool]:
         """Whether the running turn can take this row, and whether the row wants that."""
         head, payload, active = message.head, message.payload, target.active
+        from .images import steer_takes_attachments
+
         can_steer, prefer_steer = NEXT in target.caps, message.prefer_steer
+        # TASK-3718, TASK-5031: images ride only a run that takes them.
         if payload.get("voice_input"):
-            can_steer = can_steer and self.ready_in_own_conversation(active, payload)
+            can_steer = (can_steer and steer_takes_attachments(payload, target.caps)
+                         and self.ready_in_own_conversation(active, payload))
         elif (payload.get("user_text_steer") and prefer_steer
               and not (head.get("delivery_mode") == "steer" and head.get("target_turn_id"))):
             # A pinned steer generation keeps its retry (see ``decide``);
@@ -399,11 +403,7 @@ class _Claim:
             # TASK-3406: queued user text steers only a ready run in its
             # own conversation; otherwise it is an ordinary wait row
             # (later rows may still jump it, as before).
-            from .images import payload_steer_attachment_ids
-
-            # TASK-3718: stored images ride only a run that takes them.
-            if payload_steer_attachment_ids(payload):
-                can_steer = can_steer and IMAGES in target.caps
+            can_steer = can_steer and steer_takes_attachments(payload, target.caps)
             prefer_steer = can_steer and self.ready_in_own_conversation(active, payload)
             if NEXT in target.caps and run_still_starting(target, payload.get("user")):
                 # TASK-4807: it may join once the run is bound, and until then

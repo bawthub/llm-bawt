@@ -102,6 +102,8 @@ def test_bridge_no_run_falls_back_once_the_target_closed_or_the_bound_is_spent(e
     # TASK-1344: the target already produced its final result. It will never
     # take a steer again; wait for it to end, then use an idle turn.
     "run_finishing",
+    "steer_images_unsupported",
+    "steer_attachment_unresolved",  # TASK-5031: a PDF on it; its own turn takes files
 ])
 def test_other_definitive_rejections_fall_back_even_with_an_open_target(error):
     assert classify(error, accepted=False, target_open=True) == "fallback"
@@ -146,6 +148,7 @@ class _Bridge:
         self.send_now_id = send_now_delivery_id
         self.spoken = spoken
         self.priority = request.priority
+        self.attachment_ids = request.attachment_ids
         self.calls.append((request.turn_id, steer_request_id))
         if self.forced:
             raise HTTPException(status_code=409, detail=self.forced.pop(0))
@@ -296,6 +299,18 @@ def test_words_from_a_call_steer_as_spoken(monkeypatch, voice):
         "messages": [{"content": "hello"}], "user": "operator", "voice_input": voice}
     _steer_once(dispatcher)
     assert bridge.spoken is voice
+
+
+@pytest.mark.parametrize("source", [{"voice_input": True}, {"user_text_steer": True}, {}])
+def test_a_steer_always_names_the_images_its_message_holds(monkeypatch, source):
+    """TASK-5031: a screenshot pasted on a call was left out while the bot was busy."""
+    bridge = _Bridge()
+    dispatcher = _dispatcher(monkeypatch, bridge)
+    dispatcher.store.payload = lambda _id: {
+        "messages": [{"role": "user", "content": "look", "attachment_ids": ["ma_1"]}],
+        "user": "operator", **source}
+    _steer_once(dispatcher)
+    assert bridge.attachment_ids == ["ma_1"]
 
 
 def test_a_send_now_steer_is_delivered_when_the_run_accepts_it(monkeypatch):

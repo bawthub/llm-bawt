@@ -17,13 +17,14 @@ from sqlalchemy import text
 from agent_bridge.maintenance import is_new_command
 
 from ..bot_types import durable_agent_backend
-from ..delivery.images import payload_steer_attachment_ids
+from ..delivery.images import payload_steer_attachment_ids, steer_takes_attachments
 from ..delivery.queued_send_join import join_waiting_send
 from ..inspection_admission import INSPECTION_QUEUE_FIELD, restore_queued_admission
 from ..message_authorship import AuthorReference
 from ..request_identity import AdmissionUnavailable, canonical_uuid
 from .delivery_reply import IN_FLIGHT_RECEIPT, QUEUED_RECEIPT
 from .delivery_wait_reason import wait_reason as read_wait_reason
+from ..steer_capabilities import run_steer_caps
 from ..utils.bot_lock import lock_target
 
 logger = logging.getLogger(__name__)
@@ -177,11 +178,11 @@ class OrdinaryTurnQueue:
             and not bool(getattr(request, "after_turn", False))
             and not (isinstance(raw_sender, str) and raw_sender.strip())
             and not bool(getattr(request, "send_past_freeze", False))
-            and payload_steer_attachment_ids(payload) is not None
         )
         # /new is an ordered reset, not a mid-run message, even when spoken.
         payload.update(bot_id=bot_id, user=user_id,
-                       prefer_steer=(voice_input or user_text_steer) and not is_new_command(user_prompt))
+                       prefer_steer=((voice_input or user_text_steer) and not is_new_command(user_prompt)
+                                     and payload_steer_attachment_ids(payload) is not None))
         if payload["prefer_steer"] and user_text_steer:
             payload["user_text_steer"] = True
         # This server-owned field is intentionally excluded by Pydantic's public
@@ -283,8 +284,11 @@ class OrdinaryTurnQueue:
                 capable = bool(
                     reason and reason["kind"] == "turn_running"
                     and payload["prefer_steer"] and record.delivery_mode != "steer_rejected"
-                    and (voice_steer_target_ready(conn, state.executing, bot_id=bot_id,
-                                                  user_id=user_id, session_id=payload.get("session_id"))
+                    and ((voice_steer_target_ready(conn, state.executing, bot_id=bot_id,
+                                                   user_id=user_id, session_id=payload.get("session_id"))
+                          and steer_takes_attachments(payload, run_steer_caps(
+                              backend=state.executing["agent_backend"],
+                              caps=state.executing["agent_steer_caps"])))
                          # TASK-4807: words said as a turn starts join it once
                          # its run is ready. The claim decides, and the call
                          # follows either outcome (``observe_voice_step``).

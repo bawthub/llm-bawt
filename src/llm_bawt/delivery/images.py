@@ -14,7 +14,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_bridge.steer_contract import MAX_STEER_IMAGES
+
 from ..shared.openrouter_models import openrouter_accepts_images
+from ..steer_capabilities import IMAGES
 
 MAX_IMAGES = 8
 
@@ -96,9 +99,20 @@ def image_warning(target: str, accepts: bool | None) -> str | None:
             "only the text. Describe what matters in the message too.")
 
 
+def steer_takes_attachments(payload: dict, caps: frozenset[str]) -> bool:
+    """Whether a run with ``caps`` can be handed all this message carries."""
+    ids = payload_steer_attachment_ids(payload)
+    return ids is not None and (not ids or IMAGES in caps)
+
+
 def payload_steer_attachment_ids(payload: dict) -> list[str] | None:
     """Stored asset IDs a queued steer carries, [] for plain text, or None when
-    the message holds inline media a steer cannot carry (TASK-3718)."""
+    the message holds inline media, or more than a steer can carry (TASK-3718)."""
+    ids = _attachment_ids(payload)
+    return None if ids is not None and len(ids) > MAX_STEER_IMAGES else ids
+
+
+def _attachment_ids(payload: dict) -> list[str] | None:
     for message in reversed(payload.get("messages") or []):
         if not isinstance(message, dict) or message.get("role") != "user":
             continue

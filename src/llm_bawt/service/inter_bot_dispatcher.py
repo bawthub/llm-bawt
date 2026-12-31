@@ -769,9 +769,9 @@ class InterBotDeliveryDispatcher:
                 # the user's own Send now (TASK-1749, decided per run) or
                 # Interrupt now (TASK-4895) may.
                 priority="now" if _interrupts(record) else "next",
-                # TASK-3718: a queued user send's stored images ride its steer.
-                attachment_ids=(_queued_steer_attachments(payload)
-                                if payload.get("user_text_steer") else None),
+                # Always named, never dropped (TASK-5031): a steer that can't take
+                # them is refused, and the message gets a turn of its own.
+                attachment_ids=_queued_steer_attachments(payload),
             ),
             steer_request_id=steer.request_id, author=record.author,
             wire_suffix=wire_suffix, control=control,

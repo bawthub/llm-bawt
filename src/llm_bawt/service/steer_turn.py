@@ -12,6 +12,7 @@ from weakref import WeakValueDictionary
 from agent_bridge.steer_contract import (
     JOIN_NONE,
     MAX_STEER_IMAGES,
+    STEER_ATTACHMENT_UNRESOLVED,
     STEER_CAPABILITY_REFUSALS,
     STEER_IMAGES_UNSUPPORTED,
     STEER_RUN_FINISHING,
@@ -172,7 +173,7 @@ async def _resolve_steer_attachments(
         raise HTTPException(status_code=503, detail="Media store unavailable") from exc
     images, refs = await resolve_attachment_ids(asset_ids, store, log=log, max_pictures=MAX_STEER_IMAGES)
     if picture_count(images) != len(asset_ids) or len(refs) != len(asset_ids):
-        raise HTTPException(status_code=422, detail="steer_attachment_unresolved")
+        raise HTTPException(status_code=422, detail=STEER_ATTACHMENT_UNRESOLVED)
     config = getattr(service, "config", None)
     try:
         manifest = await asyncio.to_thread(

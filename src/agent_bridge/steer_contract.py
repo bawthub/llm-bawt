@@ -88,6 +88,9 @@ STEER_PRIORITY_UNSUPPORTED = "steer_priority_unsupported"
 # TASK-774: the run steers but cannot take images with it. Definite: the
 # caller sends the message (with its images) as the next turn instead.
 STEER_IMAGES_UNSUPPORTED = "steer_images_unsupported"
+# App-side, before any RPC: something attached is not a picture (a PDF, say) or
+# no longer resolves. A turn of its own takes files too.
+STEER_ATTACHMENT_UNRESOLVED = "steer_attachment_unresolved"
 STEER_CAPABILITY_REFUSALS = frozenset(
     {STEER_UNSUPPORTED_TRANSPORT, STEER_PRIORITY_UNSUPPORTED, STEER_IMAGES_UNSUPPORTED}
 )

@@ -575,6 +575,50 @@ def test_stored_images_queue_as_a_steer_the_claim_gates_on_image_caps(rig):
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("caps,count,joins", [("images,next", 1, True), ("next", 1, False), ("images,next", 9, False)])
+def test_words_with_images_join_only_a_run_that_can_take_them(rig, caps, count, joins):
+    """TASK-5031: otherwise they get a turn of their own, images included."""
+    _, deliveries, queue = _voice_queue(rig)
+    ids = [f"ma_{n}" for n in range(count)]
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET agent_steer_caps=:caps WHERE id=:id"),
+                     {"caps": caps, "id": rig.turn_id})
+    request = ChatCompletionRequest(
+        bot_id=rig.bot, user=rig.user, stream=True, voice_input=True, session_id=rig.session_id,
+        messages=[ChatMessage(role="user", content="look", attachment_ids=ids)],
+        user_message_id=str(uuid.uuid4()),
+    )
+    decision = queue.decide(request=request, bot_id=rig.bot, user_id=rig.user, user_prompt="look")
+    assert decision.receipt()["steer_capable"] is joins
+    claimed = deliveries.claim_next(rig.bot, claim_owner="voice-worker", steer_capable=True)
+    if joins:
+        assert claimed.status == "STEERING" and claimed.target_turn_id == rig.turn_id
+        return
+    assert claimed is None
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status='ok',ended_at=now() WHERE bot_id=:bot"), {"bot": rig.bot})
+    own = deliveries.claim_next(rig.bot, claim_owner="voice-fallback", steer_capable=True)
+    assert own.id == decision.delivery_id and own.status == "DISPATCHING"
+    assert deliveries.payload(own.id)["messages"][-1]["attachment_ids"] == ids
+
+
+@pytest.mark.integration
+def test_voice_images_are_rechecked_at_claim_when_the_run_was_still_starting(rig):
+    _, deliveries, queue = _voice_queue(rig)
+    with rig.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET agent_request_id=NULL WHERE id=:id"), {"id": rig.turn_id})
+    request = ChatCompletionRequest(
+        bot_id=rig.bot, user=rig.user, stream=True, voice_input=True, session_id=rig.session_id,
+        messages=[ChatMessage(role="user", content="look", attachment_ids=["ma_1"])],
+        user_message_id=str(uuid.uuid4()),
+    )
+    queue.decide(request=request, bot_id=rig.bot, user_id=rig.user, user_prompt="look")
+    with rig.engine.begin() as conn:  # it turns out to take text only
+        conn.execute(sa_text("UPDATE turn_logs SET agent_request_id='req-active' WHERE id=:id"), {"id": rig.turn_id})
+    assert deliveries.claim_next(rig.bot, claim_owner="voice-worker", steer_capable=True) is None
+
+
+@pytest.mark.integration
 def test_voice_selected_session_is_rechecked_at_claim_not_just_receipt(rig):
     _, deliveries, queue = _voice_queue(rig)
     _, decision = _voice_send(rig, queue, voice_input=True, session_id=rig.session_id)

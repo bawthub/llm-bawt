@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_bridge.steer_contract import (
+    STEER_ATTACHMENT_UNRESOLVED,
     STEER_CAPABILITY_REFUSALS,
     STEER_RUN_FINISHING,
     STEER_UNFRAMED,
@@ -63,6 +64,7 @@ DEFINITIVE_NOT_ACCEPTED = BRIDGE_RUN_NOT_READY | STEER_CAPABILITY_REFUSALS | fro
     "maintenance_command_requires_turn",
     STEER_UNFRAMED,
     STEER_RUN_FINISHING,
+    STEER_ATTACHMENT_UNRESOLVED,  # app-side too (TASK-5031)
     "Turn is no longer active",
     "Turn not found",
 })
