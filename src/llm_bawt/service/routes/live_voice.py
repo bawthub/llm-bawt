@@ -105,6 +105,7 @@ class CallLine(CallScope):
     timestamp: float = Field(gt=0, allow_inf_nan=False)
     after: str | None = Field(None, max_length=64)
     tells: str | None = Field(None, max_length=36)  # the message whose reply it tells
+    written: int | None = Field(None, ge=0)  # how much of that reply there was by then
 
 
 class ScreenWords(CallScope):
@@ -161,7 +162,7 @@ async def start(request: Request):
 async def save_line(request: Request):
     line = await read_body(request, CallLine)
     await _keep(await _checked(line), message_id=line.id, role=line.role, content=line.content,
-                timestamp=min(line.timestamp, time.time()), after=line.after, tells=line.tells)
+                timestamp=min(line.timestamp, time.time()), after=line.after, tells=line.tells, written=line.written)
     return {"id": line.id}
 
 
@@ -242,7 +243,7 @@ async def act_on_screen(request: Request):
     if time.monotonic() - began > ACT_WITHIN_SECONDS:
         raise HTTPException(503, "Too late")
     said, kept = await screen.act(body.choice, bot_id=scope["bot_id"], user_id=scope["user_id"])
-    await keep(1, "assistant", kept, tells=joins and joins[0])
+    await keep(1, "assistant", kept, tells=joins and joins[0], written=joins and joins[1])
     return {"say": said}
 
 

@@ -147,7 +147,7 @@ def call_turn(session_id: str | None) -> str:
 
 
 def chat_rows(service, *, bot_id: str, user_id: str, session_id: str | None,
-              limit: int = HISTORY_LINES * 2) -> list[Any]:
+              limit: int = HISTORY_LINES * 5) -> list[Any]:
     """The end of the chat a call is in, oldest first."""
     from ..sessions.persistence import PRIVATE_HISTORY, bind_turn_for_session, is_private_session
 
@@ -206,12 +206,14 @@ def _asked_at(engine, bot_id: str, message_id: str) -> float | None:
 
 def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, message_id: str,
               role: str, content: str, timestamp: float, after: str | None = None,
-              tells: str | None = None, joins: tuple[str, int | None] | None = None) -> str:
+              tells: str | None = None, written: int | None = None,
+              joins: tuple[str, int | None] | None = None) -> str:
     """Keep one line of the call that no turn saved. Repeating an id changes nothing.
 
     ``after`` is a message this line follows. A turn's message is timed when the
     bot takes it, which can be later than the "let me check" said meanwhile.
-    ``tells`` is the message whose reply it tells, by which the chat places it.
+    ``tells`` is the message whose reply it tells, by which the chat places it, and
+    ``written`` how much of that reply there was when it was said (TASK-4865).
     ``joins`` is the message whose reply was being written when the caller said this,
     and how much of it there was: the chat shows it there, as words sent into a turn.
     A private session's line needs ``writing_turn`` held around this.
@@ -237,7 +239,7 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
         with service._turn_log_store.engine.connect() as conn:
             session_id = conn.execute(text("SELECT session_id FROM messages WHERE id = :id AND bot_id = :partition"),
                                       {"id": message_id, "partition": sanitize_table_name(bot_id)}).scalar()
-    source, offset = joins or (None, None)
+    source, offset = joins or (None, written if tells else None)
     if (tells or source) and not sink.private:
         with service._turn_log_store.engine.begin() as conn:
             # A repeat comes when the reply is longer; the line stays where it was.
@@ -256,14 +258,15 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
     return saved
 
 
-def told_replies(engine, bot_id: str, message_ids: list[str]) -> dict[str, str]:
-    """The message whose reply each of these lines tells, for those that tell one."""
+def told_replies(engine, bot_id: str, message_ids: list[str]) -> dict[str, tuple[str, int | None]]:
+    """The message whose reply each of these lines tells, for those that tell one,
+    and how much of it there was then (None for a line from before that was kept)."""
     lines = [i for i in message_ids if live_voice_speaker(i, "assistant")]
     if engine is None or not lines:
         return {}
     with engine.connect() as conn:
-        return {line: tells for line, tells in conn.execute(
-            text("SELECT id, tells_message_id FROM messages WHERE bot_id = :partition AND id = ANY(:ids) "
+        return {line: (tells, written) for line, tells, written in conn.execute(
+            text("SELECT id, tells_message_id, interrupt_content_offset FROM messages WHERE bot_id = :partition AND id = ANY(:ids) "
                  "AND tells_message_id IS NOT NULL"),
             {"partition": sanitize_table_name(bot_id), "ids": lines})}
 

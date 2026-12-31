@@ -246,17 +246,20 @@ def test_open_windows_are_sent_the_saved_line(env):
 
 
 def test_a_line_keeps_which_reply_it_tells(env):
-    """TASK-4742: live and after a reload, so the chat can put it below that reply."""
+    """TASK-4742, TASK-4865: and where in it, live and after a reload, so the chat can put it there."""
     asked = str(uuid.uuid4())
-    told, own = line("assistant", "Two trains.", tells=asked), line("assistant", "Morning!")
+    told, own = line("assistant", "Two trains.", tells=asked, written=40), line("assistant", "Morning!", written=9)
     for said in (told, own):
         assert env.client.post(f"{URL}/lines", json=said).status_code == 200
-    assert [message["tells_message_id"] for *_, message in env.shown] == [asked, None]
+    where = [(asked, 40), (None, None)]
+    assert [(m["tells_message_id"], m["interrupt_content_offset"]) for *_, m in env.shown] == where
     rows = env.memory.get_messages(limit=10)
     page = history_pages._build_history_response(
         SimpleNamespace(config=None, _turn_log_store=SimpleNamespace(engine=env.engine)),
         BOT, rows, rows, 2)
-    assert {m.id: m.tells_message_id for m in page.messages} == {told["id"]: asked, own["id"]: None}
+    assert {m.id: (m.tells_message_id, m.interrupt_content_offset) for m in page.messages} == dict(
+        zip((told["id"], own["id"]), where))
+    assert all(m.interrupt_source_message_id is None for m in page.messages)
 
 
 def test_a_line_follows_the_message_it_came_after(env):
@@ -455,9 +458,9 @@ def test_what_the_call_answers_while_the_bot_writes_stays_with_that_reply(env, s
         rows = conn.execute(text("SELECT role, tells_message_id, interrupt_source_message_id, interrupt_content_offset "
                                  "FROM messages WHERE id LIKE 'lv-app-%' ORDER BY timestamp")).all()
     asked = turn.trigger_message_id
-    assert [tuple(r) for r in rows] == [("user", None, asked, 7), ("assistant", asked, None, None)]
+    assert [tuple(r) for r in rows] == [("user", None, asked, 7), ("assistant", asked, None, 7)]
     assert [(m["tells_message_id"], m["interrupt_source_message_id"], m["interrupt_content_offset"])
-            for *_, m in env.shown] == [(None, asked, 7), (asked, None, None)] * 2
+            for *_, m in env.shown] == [(None, asked, 7), (asked, None, 7)] * 2
 
 
 def test_the_screen_still_moves_while_the_bot_works(env, seen, monkeypatch):
