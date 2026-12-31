@@ -63,7 +63,7 @@ Compose sets the ones marked "Compose"; set any other in a Compose override.
 | `CLAUDE_CODE_ADD_DIRS` | unset | Extra Claude `--add-dir` paths |
 | `CLAUDE_CODE_BACKEND_NAME` | `claude-code` | Redis backend filter |
 | `CLAUDE_CODE_BRIDGE_PROXY_DISABLED` | unset | Disable the local proxy. Connected Claude logins and Anthropic API keys stop working with it |
-| `CLAUDE_CODE_BRIDGE_PROXY_PORT` | `0` | Pin proxy port instead of ephemeral |
+| `CLAUDE_CODE_BRIDGE_PROXY_PORT` | `0` | Pin proxy port instead of ephemeral. A model call needs a running turn's pass in its address (`/turn/<token>/…`), so a bare `curl` gets 403 |
 | `LOCAL_ANTHROPIC_BASE_URL` | `http://localhost:11434` | Ollama or llama.cpp server for local models (Compose) |
 | `LLM_BAWT_CLAUDE_BACKGROUND_TASKS` | `1` | `0` turns off background shells and subagents (Compose) |
 | `XAI_WEB_SEARCH` | on | `0` stops Grok using xAI's own web search |

@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
@@ -22,6 +23,9 @@ from agent_bridge.shared_tls import shared_tls
 from .proxy.tool_preview import ENDED, SHOWN
 
 if TYPE_CHECKING:
+    from claude_agent_sdk import ClaudeAgentOptions
+
+    from .proxy.turn_pass import TurnPasses
     from .send_stream_events import StreamBlockState
     from .turn_phase import TurnPhaseTracker
 
@@ -53,15 +57,24 @@ class ProxyRuns:
         # The request tombstone shared with the proxy.
         self.cancel: Callable[[str], None] = _nothing
         self.clear_cancel: Callable[[str], None] = _nothing
+        self._passes: TurnPasses | None = None
 
     def connect(
         self, base_url: str, *, cancel: Callable[[str], None], clear_cancel: Callable[[str], None],
+        passes: TurnPasses,
     ) -> None:
         """Use the proxy, once it listens on its port."""
         self.base_url = base_url
         self.cancel = cancel
         self.clear_cancel = clear_cancel
+        self._passes = passes
         logger.info("Bridge proxy base_url set: %s", base_url)
+
+    def turn_pass(self, options: ClaudeAgentOptions) -> AbstractContextManager[ClaudeAgentOptions]:
+        """``options`` whose model calls the proxy takes until the block ends."""
+        if self._passes is None or self.base_url is None:
+            return nullcontext(options)
+        return self._passes.turn(options, self.base_url)
 
     def forget(self, request_id: str) -> None:
         """Drop everything kept for a turn that ended."""

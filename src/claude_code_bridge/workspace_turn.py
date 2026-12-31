@@ -33,21 +33,17 @@ from agent_bridge.bot_workspace.hub import WorkspaceHub, load_or_make_secret
 from agent_bridge.bot_workspace.users import home_of, private_digest, project_of
 
 from .native_auth import GATEWAY_API_KEY, GATEWAY_LOGIN, PROXY_LOGIN
+from .proxy.turn_pass import MODEL_CALLS, MODEL_ENV, turn_headers, turn_models
 from .turn_activity import WorkspaceActivityProbe
 from .workspace_door import DOOR_PORT, Door
 from .workspace_sessions import WorkspaceSessions, forget_bots, project_folder
 
 SECRET_FILE_ENV = "BAWT_WORKSPACE_SECRET_FILE"
-_MODEL_CALLS = frozenset({("POST", "v1/messages"), ("POST", "v1/messages/count_tokens")})
 _LOGINS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 _STAND_INS = frozenset({GATEWAY_LOGIN, GATEWAY_API_KEY, PROXY_LOGIN})
-_MODELS = (
-    "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-    "ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
-)
 #: The variables that may cross. A new one stays here until it is named.
 CROSSING = (
-    *_LOGINS, *_MODELS,
+    *_LOGINS, *MODEL_ENV,
     "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "BASH_MAX_OUTPUT_LENGTH",
     "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
@@ -67,12 +63,11 @@ def openings_for(options: ClaudeAgentOptions) -> dict[str, Opening]:
     base = env.get("ANTHROPIC_BASE_URL")
     if not base:
         raise RuntimeError("this bridge's local proxy isn't running, and a turn in the workspace needs it")
-    headers = dict(line.split(": ", 1) for line in env.get("ANTHROPIC_CUSTOM_HEADERS", "").splitlines())
+    headers = turn_headers(env)
     openings = {"model": Opening(
-        base.rstrip("/"), _MODEL_CALLS, headers,
+        base.rstrip("/"), MODEL_CALLS, headers,
         # The proxy picks the account by the model's name; a native address is one account's own.
-        models=frozenset({options.model or "", *(env[name] for name in _MODELS if name in env)})
-        if headers else None,
+        models=turn_models(options) if headers else None,
     )}
     for name, server in _servers(options).items():
         openings[f"mcp-{name}"] = Opening(server["url"].rstrip("/"), MCP_CALLS, server.get("headers") or {})

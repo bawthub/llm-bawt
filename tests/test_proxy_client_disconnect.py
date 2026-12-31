@@ -13,6 +13,7 @@ from claude_code_bridge.proxy import claude_oauth
 from claude_code_bridge.proxy.adapters import openai as openai_adapter
 from claude_code_bridge.proxy.app import ProxyServer
 from claude_code_bridge.proxy.request_context import LOCAL_BASE_URL_HEADER, REQUEST_HEADER
+from claude_code_bridge.proxy.turn_pass import TurnPass
 
 #: Only bounds a hang; a passing run is woken by the event itself.
 LIMIT_S = 10
@@ -95,9 +96,13 @@ async def _hang_up(monkeypatch, stage, *, model_name="local/m", path="/v1/messag
     proxy = ProxyServer()
     stuck = asyncio.Event()
     if stage == "mid_send":
-        proxy._app = _stuck_sending(proxy._app, stuck)
+        proxy.passes._app = _stuck_sending(proxy.passes._app, stuck)
+    given = TurnPass(path.removesuffix("/v1/messages"), frozenset({model_name.partition("/")[0]}),
+                     {REQUEST_HEADER: "turn-1", LOCAL_BASE_URL_HEADER: upstream_url})
     await proxy.start()
+    turn = proxy.passes.issue(given)
     try:
+        path = turn.__enter__() + path
         body = json.dumps({
             "model": model_name, "max_tokens": 16, "stream": stream,
             "messages": [{"role": "user", "content": "hello"}],
@@ -105,7 +110,6 @@ async def _hang_up(monkeypatch, stage, *, model_name="local/m", path="/v1/messag
         reader, writer = await asyncio.open_connection("127.0.0.1", proxy.port)
         writer.write((
             f"POST {path} HTTP/1.1\r\nhost: proxy\r\ncontent-type: application/json\r\n"
-            f"{REQUEST_HEADER}: turn-1\r\n{LOCAL_BASE_URL_HEADER}: {upstream_url}\r\n"
             f"content-length: {len(body)}\r\n\r\n"
         ).encode() + body)
         await asyncio.wait_for(model.serving.wait(), LIMIT_S)

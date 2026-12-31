@@ -116,7 +116,7 @@ class SendAttempt:
         self._client: Any = None
         self._run: ClaudeActiveRun | None = None
         self._clock: StageClock | None = None  # from the CLI's start
-        self._access = ExitStack()  # what a turn in the workspace may call, while it runs
+        self._access = ExitStack()  # the turn's passes: what it may call, while it runs
 
     @property
     def steering_attempted(self) -> bool:
@@ -164,20 +164,24 @@ class SendAttempt:
         ledger = await asyncio.to_thread(turn_session_ledger, session.resume_id)
         self._cost_baseline_usd = ledger.cost_baseline_usd
         session.session_start = session.session_start or ledger.first_turn_start
-        if req.workspace_key:
-            # The workspace has every session it ran, except one we just seeded and
-            # the main chat's, which belongs to another user there.
-            needs_copy = session.resume_id and (session.forking or not ledger.billed)
-            await self._move_to_workspace(
-                req.workspace_key, workspace_sessions.find(session.resume_id) if needs_copy else None)
+        # The workspace has every session it ran, except one we just seeded and
+        # the main chat's, which belongs to another user there.
+        needs_copy = req.workspace_key and session.resume_id and (session.forking or not ledger.billed)
+        await self._open_access(
+            req.workspace_key, workspace_sessions.find(session.resume_id) if needs_copy else None)
 
-    async def _move_to_workspace(self, key: str, copy: Path | None) -> None:
-        """Last in :meth:`prepare`: from here the turn has a token, which :meth:`close` ends."""
-        workspace = self.bridge.workspace
-        if workspace is None:
-            raise WorkspaceUnavailable
-        await workspace.ready()
-        self.options = self._access.enter_context(workspace.turn(self.options, key, copy))
+    async def _open_access(self, workspace_key: str | None, copy: Path | None) -> None:
+        """Last in :meth:`prepare`: from here the turn has its passes, which :meth:`close` ends."""
+        workspace = self.bridge.workspace if workspace_key else None
+        if workspace_key:
+            if workspace is None:
+                raise WorkspaceUnavailable
+            await workspace.ready()
+        with ExitStack() as access:
+            options = access.enter_context(self.bridge.proxy.turn_pass(self.options))
+            if workspace:
+                options = access.enter_context(workspace.turn(options, workspace_key, copy))
+            self.options, self._access = options, access.pop_all()
 
     async def _sdk_env(self, *, force_refresh: bool) -> dict:
         turn, req = self.turn, self.req

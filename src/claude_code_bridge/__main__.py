@@ -157,6 +157,7 @@ def main() -> None:
                 proxy_server.base_url,
                 cancel=proxy_server.cancel_request,
                 clear_cancel=proxy_server.clear_request,
+                passes=proxy_server.passes,
             )
             logger.info("Anthropic-compat proxy active at %s", proxy_server.base_url)
 

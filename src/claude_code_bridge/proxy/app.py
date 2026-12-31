@@ -1,9 +1,9 @@
 """FastAPI app factory + uvicorn server lifecycle for the proxy.
 
 The proxy runs in-process as a sibling task to the bridge's Redis consumer
-and health TCP listener. Bound to ``127.0.0.1`` with an ephemeral port so
-only the Claude Agent SDK subprocess spawned by the bridge can reach it;
-the bridge captures the chosen port and injects it as ``ANTHROPIC_BASE_URL``.
+and health TCP listener, on an ephemeral ``127.0.0.1`` port. Bots' shells can
+reach that port too, so it takes model calls only with a turn's pass
+(``turn_pass``), which the bridge puts in the CLI's ``ANTHROPIC_BASE_URL``.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from .request_context import (
     ProxyStatusCallback,
 )
 from .retry import RetryBudgetRegistry
+from .turn_pass import TurnPasses
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ class ProxyServer:
         self._app = create_app(
             status_callback, self._cancellations, egress_callback=egress_callback,
         )
+        self.passes = TurnPasses(self._app)
         self._server: Optional[uvicorn.Server] = None
         self._serve_task: Optional[asyncio.Task[None]] = None
         self._actual_port: Optional[int] = None
@@ -124,7 +126,7 @@ class ProxyServer:
 
     async def start(self) -> None:
         config = uvicorn.Config(
-            app=self._app,
+            app=self.passes,
             host=self._host,
             port=self._requested_port,
             log_level="warning",  # quiet — bridge has its own logger

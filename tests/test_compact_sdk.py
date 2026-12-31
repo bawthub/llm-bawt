@@ -334,6 +334,7 @@ def test_installed_cli_auto_compaction_receives_hook_default(tmp_path):
 )
 def test_real_provider_summary_size_and_continuity(tmp_path):
     from claude_code_bridge.proxy.app import ProxyServer
+    from claude_code_bridge.proxy.turn_pass import TurnPass
 
     async def run():
         proxy = ProxyServer()
@@ -346,9 +347,11 @@ def test_real_provider_summary_size_and_continuity(tmp_path):
                 ("custom", "/compact Write a detailed summary of at least 3,500 tokens. "
                  "Preserve all operational facts and include CUSTOM-LONG-OVERRIDE.", True),
             ]:
-                result = await compact(tmp_path / name, proxy.base_url,
-                                       os.environ["COMPACT_PROBE_MODEL"], command,
-                                       policy=policy, prompt_api_url=os.environ["LLM_BAWT_API_URL"])
+                model = os.environ["COMPACT_PROBE_MODEL"]
+                given = TurnPass("", frozenset({model.partition("/")[0]}))
+                with proxy.passes.issue(given) as path:
+                    result = await compact(tmp_path / name, proxy.base_url + path, model, command,
+                                           policy=policy, prompt_api_url=os.environ["LLM_BAWT_API_URL"])
                 results[name] = {k: v for k, v in result.items() if k not in {"results", "statuses", "hooks"}}
                 assert result["metadata"], result["statuses"]
                 for marker in ("TASK-4242", "export_7f3a", "TASK-4243", "17", "docs/receipts/TASK-4242.md"):

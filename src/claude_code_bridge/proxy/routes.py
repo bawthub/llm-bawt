@@ -36,6 +36,7 @@ from .retry import (
 )
 from .heartbeat import _PING_FRAME, DEFAULT_INTERVAL, with_heartbeat
 from .tool_recovery import ToolArgumentGenerationError, carrier_allowed, recovery_frames
+from .turn_pass import allows_provider
 from .observability import OBSERVABILITY
 from .request_context import (
     ACCESS_PATH_HEADER,
@@ -649,6 +650,9 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
                               error_type="invalid_request_error")
 
     provider, upstream_model = _split_model(model_field)
+    if not allows_provider(request, provider):
+        raise anthropic_error(403, "This turn may not use that model account.",
+                              error_type="permission_error")
     adapter = lookup(provider)
     if adapter is None:
         raise anthropic_error(
