@@ -10,11 +10,11 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..providers.base import HEALTH_UNCONFIGURED
-from ..providers.registry import access_path_connections
-from . import maintenance_default
-from .jobs import job_model
-from .jobs.job_model import LOCAL, ONLINE
+from ...providers.base import HEALTH_UNCONFIGURED
+from ...providers.registry import access_path_connections
+from .. import maintenance_default
+from . import job_model
+from .job_model import LOCAL, ONLINE
 
 _NAMES = {
     "anthropic": "Anthropic", "openai": "OpenAI", "xai": "xAI", "moonshot": "Moonshot AI", "zai": "Z.ai",
@@ -78,8 +78,8 @@ class _Companies:
 
 def outside_ai(config: Any) -> list[dict[str, Any]]:
     """The companies, by name, each with the bots and jobs it serves."""
-    from ..integrations.credential_integrations import CredentialIntegrations
-    from ..runtime_settings import RuntimeSettingsStore, resolve_job_model
+    from ...integrations.credential_integrations import CredentialIntegrations
+    from ...runtime_settings import RuntimeSettingsStore, resolve_job_model
 
     companies, store = _Companies(config), RuntimeSettingsStore(config)
     for bot in maintenance_default._candidate_bots(config):

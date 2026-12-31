@@ -4,7 +4,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from ..dependencies import get_service
-from ..outside_ai import outside_ai
+from ..jobs.outside_ai import outside_ai
 
 router = APIRouter()
 

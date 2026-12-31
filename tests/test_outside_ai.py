@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from llm_bawt.service import outside_ai as oa
+from llm_bawt.service.jobs import outside_ai as oa
 from tests.test_job_model import CLAUDE_BOT, CLOUD_BOT, LOCAL_BOT, World, world  # noqa: F401
 
 
