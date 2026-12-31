@@ -148,14 +148,17 @@ versions = Table(
 
 SAVES_TABLE = "playground_saves"
 #: ``data`` is one JSON object of strings; ``version`` goes up by one with each save.
+#: ``writers`` is the last windows that saved, newest last: ``[client, seq, version]``.
 saves = Table(
     SAVES_TABLE,
     metadata,
     Column("artifact_id", String(40), primary_key=True),
     Column("version", Integer, nullable=False),
     Column("data", Text, nullable=False),
+    Column("writers", Text, nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
+MAX_WRITERS = 20
 #: Characters one page may keep, keys and values together. The viewer tells the
 #: page the same limit (BawtHub ``savedPage.ts``).
 MAX_SAVED_CHARS = 1_000_000
@@ -335,8 +338,14 @@ class PlaygroundStore:
             saves.c.artifact_id == artifact_id)).first()
         return (row[0], json.loads(row[1])) if row is not None else (0, {})
 
-    def save(self, artifact_id: str, user_id: str, changes: dict[str, str | None]) -> int:
-        """Set these keys (None removes one), leave the others, and return the new version."""
+    def save(self, artifact_id: str, user_id: str, changes: dict[str, str | None],
+             client: str, seq: int) -> tuple[int, bool]:
+        """Set these keys (None removes one), leave the others: ``(version, True)``.
+
+        ``seq`` numbers a window's saves. One that arrives after a later one from
+        the same window changes nothing, since a closing window sends again what is
+        still on its way: ``(that later save's version, False)``.
+        """
         c = artifacts.c
         with self.engine.begin() as conn:
             # The lock orders saves from several devices, and a save against a deletion.
@@ -347,15 +356,22 @@ class PlaygroundStore:
             if live[0] is not None:
                 raise SaveRefused("expired")
             version, data = self._saved(conn, artifact_id)
+            writers = json.loads(conn.execute(select(saves.c.writers).where(
+                saves.c.artifact_id == artifact_id)).scalar() or "[]")
+            for writer, last, landed in writers:
+                if writer == client and last >= seq:
+                    return landed, False
             data = {key: value for key, value in {**data, **changes}.items() if value is not None}
             if sum(len(key) + len(value) for key, value in data.items()) > MAX_SAVED_CHARS:
                 raise SaveRefused("too_big")
-            values = {"version": version + 1, "data": json.dumps(data), "updated_at": _now()}
+            writers = [w for w in writers if w[0] != client][1 - MAX_WRITERS:] + [[client, seq, version + 1]]
+            values = {"version": version + 1, "data": json.dumps(data), "writers": json.dumps(writers),
+                      "updated_at": _now()}
             if version:
                 conn.execute(update(saves).where(saves.c.artifact_id == artifact_id).values(**values))
             else:
                 conn.execute(insert(saves).values(artifact_id=artifact_id, **values))
-        return version + 1
+        return version + 1, True
 
     @staticmethod
     def _retire_versions(conn, ids: list[str]) -> None:

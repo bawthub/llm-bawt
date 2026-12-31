@@ -861,20 +861,20 @@ def test_a_page_saves_key_by_key_and_tells_the_users_other_windows(client, frame
     path = f"/v1/playground/{row['id']}/saved"
     assert client.get(path).json() == {"version": 0, "data": {}}
     odd = 'a "tick" \x00 ✓'
-    assert client.post(path, json={"client": "phone", "changes": {"ella": odd, "sam": "0"}}).json() == {"version": 1}
-    assert client.post(path, json={"client": "tablet", "changes": {"sam": None, "__proto__": ""}}).json() == {"version": 2}
+    assert client.post(path, json={"client": "phone", "seq": 1, "changes": {"ella": odd, "sam": "0"}}).json() == {"version": 1}
+    assert client.post(path, json={"client": "tablet", "seq": 1, "changes": {"sam": None, "__proto__": ""}}).json() == {"version": 2}
     assert client.get(path).json() == {"version": 2, "data": {"ella": odd, "__proto__": ""}}
     assert frames[0] == (USER, {"_type": "playground_saved", "user_id": USER, "id": row["id"], "version": 1,
                                 "client": "phone", "changes": {"ella": odd, "sam": "0"}})
     # Too big for a frame: the other windows read it instead.
-    client.post(path, json={"client": "phone", "changes": {"big": "x" * 70_000}})
+    client.post(path, json={"client": "phone", "seq": 2, "changes": {"big": "x" * 70_000}})
     assert frames[-1][1]["changes"] is None and frames[-1][1]["version"] == 3
 
 
 def test_a_page_keeps_its_saves_through_a_revision_and_loses_them_when_deleted_forever(client, frames, pg):
     row, trashed = _send_page(pg), _send_page(pg)
     for item in (row, trashed):
-        pg.store.save(item["id"], USER, {"done": "1"})
+        pg.store.save(item["id"], USER, {"done": "1"}, "phone", 1)
     pg.revise(row["id"], user_id=USER, bot_id="nyx", title="Chores", note=None,
               source=source_from_inline("<p>new</p>", "html"))
     assert pg.store.saved(row["id"]) == (1, {"done": "1"})
@@ -884,18 +884,32 @@ def test_a_page_keeps_its_saves_through_a_revision_and_loses_them_when_deleted_f
     assert pg.store.saved(row["id"]) == pg.store.saved(trashed["id"]) == (0, {})
     path = f"/v1/playground/{row['id']}/saved"
     assert client.get(path).status_code == 410
-    assert client.post(path, json={"client": "phone", "changes": {"done": "1"}}).status_code == 410
+    assert client.post(path, json={"client": "phone", "seq": 1, "changes": {"done": "1"}}).status_code == 410
 
 
 def test_only_the_pages_own_user_saves_and_only_up_to_the_limit(client, frames, pg):
     row = _send_page(pg)
     path = f"/v1/playground/{row['id']}/saved"
-    body = {"client": "phone", "changes": {"done": "1"}}
+    body = {"client": "phone", "seq": 1, "changes": {"done": "1"}}
     assert client.get(path, params={"user": "other"}).status_code == 404
     assert client.post(path, params={"user": "other"}, json=body).status_code == 404
-    pg.store.save(row["id"], USER, {"a": "x" * 999_990})
-    assert client.post(path, json={"client": "phone", "changes": {"b": "y" * 100}}).status_code == 413
-    assert client.post(path, json={"client": "phone", "changes": {"a": None, "b": "y" * 100}}).status_code == 200
+    pg.store.save(row["id"], USER, {"a": "x" * 999_990}, "tablet", 1)
+    assert client.post(path, json={"client": "phone", "seq": 1, "changes": {"b": "y" * 100}}).status_code == 413
+    assert client.post(path, json={"client": "phone", "seq": 1, "changes": {"a": None, "b": "y" * 100}}).status_code == 200
     assert pg.store.saved(row["id"]) == (2, {"b": "y" * 100})
-    assert client.post(path, json={"client": "phone", "changes": {"a": 1}}).status_code == 422
+    assert client.post(path, json={"client": "phone", "seq": 1, "changes": {"a": 1}}).status_code == 422
     assert len(frames) == 1
+
+
+def test_a_save_overtaken_by_a_later_one_from_the_same_window_changes_nothing(client, frames, pg):
+    row = _send_page(pg)
+    path = f"/v1/playground/{row['id']}/saved"
+
+    def save(window, seq, **changes):
+        return client.post(path, json={"client": window, "seq": seq, "changes": changes}).json()["version"]
+    assert save("phone", 2, ella="new", sam="1") == 1
+    assert save("tablet", 1, sam="2") == 2
+    assert save("phone", 1, ella="old") == 1  # where the later one landed
+    assert client.get(path).json() == {"version": 2, "data": {"ella": "new", "sam": "2"}}
+    assert len(frames) == 2
+    assert save("phone", 3, ella="newer") == 3

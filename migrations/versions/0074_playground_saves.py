@@ -22,6 +22,7 @@ TABLES = {
             artifact_id VARCHAR(40) NOT NULL,
             version INTEGER NOT NULL,
             data TEXT NOT NULL,
+            writers TEXT NOT NULL,
             updated_at TIMESTAMPTZ NOT NULL,
             PRIMARY KEY (artifact_id)
         )

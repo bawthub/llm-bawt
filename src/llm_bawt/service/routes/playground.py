@@ -214,24 +214,28 @@ async def save_artifact_data(
     artifact_id: str,
     changes: dict[str, str | None] = Body(..., min_length=1),
     client: str = Body(..., min_length=1, max_length=64),
+    seq: int = Body(..., ge=1),
     user: str | None = Query(None),
 ):
     """Save some of the page's keys (null removes one) and tell the user's other windows.
 
-    ``client`` names the window that saved, which skips its own frame.
+    ``client`` names the window that saved, which skips its own frame, and ``seq``
+    numbers its saves: one overtaken by a later one changes nothing.
     """
     user_id = _resolve_user(user)
 
-    def save() -> int:
+    def save() -> tuple[int, bool]:
         playground = _playground()
         _row_or_404(playground, artifact_id, user_id)
-        return playground.store.save(artifact_id, user_id, changes)
+        return playground.store.save(artifact_id, user_id, changes, client, seq)
 
     try:
-        version = await asyncio.to_thread(save)
+        version, landed = await asyncio.to_thread(save)
     except SaveRefused as refused:
         raise HTTPException(status_code={"not_found": 404, "expired": 410, "too_big": 413}[refused.code],
                             detail=refused.code) from None
+    if not landed:
+        return {"version": version}
     size = sum(len(key) + len(value or "") for key, value in changes.items())
     subscriber = get_service()._redis_subscriber
     if subscriber is not None:
