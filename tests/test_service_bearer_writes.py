@@ -267,6 +267,8 @@ OPEN_WRITES = {
     "POST /v1/sessions/release-agent-sessions",
     # session_continuity
     "POST /v1/sessions/{session_id}/continuity-receipt",
+    # session_presence: ends only an owned private one, as DELETE above can
+    "POST /v1/sessions/{session_id}/presence",
     # approval_policies
     "POST /v1/tool-approval-policies/preview",
     # content_provenance
