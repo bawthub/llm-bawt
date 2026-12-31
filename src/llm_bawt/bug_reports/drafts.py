@@ -85,11 +85,11 @@ def read(conn, receipt: str, user_id: str) -> dict[str, Any]:
 
 
 def announce(engine, receipt: str, *, new: bool = False) -> None:
-    """Show this person's open windows where the report is now. ``new`` opens its popup."""
+    """Show this person's open windows where the report is now, and the text that went. ``new`` opens its popup."""
     from ..redis_clients import publish_ui_event
 
     with engine.connect() as conn:
-        row = conn.execute(text("SELECT user_id, bot_id, title, state FROM bug_report_drafts WHERE receipt = :r"),
+        row = conn.execute(text("SELECT user_id, bot_id, title, state, sent_body FROM bug_report_drafts WHERE receipt = :r"),
                            {"r": receipt}).mappings().first()
     if row:
         publish_ui_event(None, row["user_id"], {"_type": "bug_report_changed", "receipt": receipt, **row, "new": new})
