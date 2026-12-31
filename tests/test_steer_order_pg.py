@@ -92,3 +92,15 @@ def test_a_later_steer_row_never_jumps_the_users_queued_new(gated):
             "SELECT id, status FROM inter_bot_deliveries WHERE id IN (:a, :b)"
         ), {"a": reset, "b": later}).all())
     assert rows == {reset: "QUEUED", later: "QUEUED"}
+
+
+def test_a_send_still_being_steered_fences_until_the_run_takes_it(gated):
+    """TASK-4933: a refused steer goes back to the queue, so a newer one waits for its answer."""
+    bot = gated.bot()
+    _open(gated.store, bot)
+    deliveries, first = _send(gated, bot, "being steered in")
+    claim = deliveries.claim_next(bot, claim_owner="worker", steer_capable=True)
+    assert claim.id == first and claim.status == "STEERING"
+    assert _ahead(gated, bot) == first
+    assert deliveries.mark_transport_accepted(first, claim.claim_token)
+    assert _ahead(gated, bot) is None

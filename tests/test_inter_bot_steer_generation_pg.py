@@ -108,6 +108,11 @@ def test_a_genuinely_ended_target_still_falls_back(rig):
     assert row.target_turn_id == rig.first.turn_id
     assert row.metadata["steer_generation"] == 1
     assert row.attempt_count == 0
+    # TASK-4933: ready again at once, so nothing newer can start before it.
+    with rig.store.engine.connect() as conn:
+        assert conn.execute(sa_text(
+            "SELECT available_at <= now() FROM inter_bot_deliveries WHERE id=:id"
+        ), {"id": row.id}).scalar_one()
 
 
 def test_unsupported_next_waits_then_reserves_one_idle_turn(rig):

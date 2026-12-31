@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.delivery.preclaim import head_candidate
+from llm_bawt.delivery.preclaim import head_candidate, user_bypass_candidate
 from tests.test_delivery_claim_gate_pg import _enqueue
 from tests.test_steer_order_pg import _send
 from tests.support.gates import _open, gated  # noqa: F401  (gated is a fixture)
@@ -120,3 +120,92 @@ def test_a_requeued_running_turn_goes_before_anything_that_waits_for_it(gated, a
     _set(deliveries.engine, again.id, "status='DELIVERED', claim_token=NULL")
     following = deliveries.claim_next(bot, claim_owner="app-new", steer_capable=False)
     assert following is not None and following.id == waiting
+
+
+# ---- TASK-4933: a message waiting for its retry keeps its place ---------------
+
+_IN_RETRY = "available_at=now() + interval '30 seconds', next_retry_at=now() + interval '30 seconds'"
+_RETRY_DUE = "available_at=now(), next_retry_at=now()"
+
+
+def _refused_as_the_reply_ended(gated, bot, *, newer_user="operator"):
+    """The older message is steered into a reply, refused, and waits for its retry; a newer one is ready."""
+    turn = _open(gated.store, bot)
+    deliveries, older = _send(gated, bot, "sent just as the reply ended")
+    claim = deliveries.claim_next(bot, claim_owner="worker", steer_capable=True)
+    assert claim.id == older and claim.status == "STEERING"
+    _, newer = _send(gated, bot, "sent right after it", user=newer_user)
+    with deliveries.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status='ok', ended_at=now() WHERE id=:id"), {"id": turn})
+    deliveries.requeue(older, claim.claim_token, "no_active_run", delay_seconds=30,
+                       reject_steer_target=True, refund_attempt=True)
+    return deliveries, older, newer
+
+
+def test_a_newer_message_waits_for_the_older_ones_retry(gated):
+    bot = gated.bot()
+    deliveries, older, newer = _refused_as_the_reply_ended(gated, bot)
+
+    assert deliveries.claim_next(bot, claim_owner="worker", steer_capable=True) is None
+    assert deliveries.get(newer).status == "QUEUED"
+
+    _set(deliveries.engine, older, _RETRY_DUE)
+    first = deliveries.claim_next(bot, claim_owner="worker", steer_capable=True)
+    assert first.id == older and first.status == "DISPATCHING"
+    _set(deliveries.engine, older, "status='DELIVERED', claim_token=NULL")
+    with deliveries.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE turn_logs SET status='ok', ended_at=now() WHERE id=:id"),
+                     {"id": first.turn_id})
+    second = deliveries.claim_next(bot, claim_owner="worker", steer_capable=True)
+    assert second.id == newer  # once each, in the order sent
+
+
+def test_a_retry_holds_only_its_own_authors_messages(gated):
+    bot = gated.bot()
+    deliveries, _, other = _refused_as_the_reply_ended(gated, bot, newer_user="someone-else")
+    assert _head(deliveries.engine, bot) == other
+
+
+def test_a_bots_earlier_message_still_runs_during_the_retry(gated):
+    bot = gated.bot()
+    deliveries, earlier_bot = _enqueue(gated, bot, "bot delivery")
+    _, older = _send(gated, bot, "older")
+    _, newer = _send(gated, bot, "newer")
+    _set(deliveries.engine, older, _IN_RETRY)
+    assert _head(deliveries.engine, bot) == earlier_bot.id
+    _set(deliveries.engine, older, _RETRY_DUE)
+    assert _head(deliveries.engine, bot) == older
+    assert deliveries.get(newer).status == "QUEUED"
+
+
+@pytest.mark.parametrize("send_now", [False, True])
+def test_passing_a_hold_keeps_the_order_too(gated, send_now):
+    bot = gated.bot()
+    deliveries, older = _send(gated, bot, "older")
+    _, newer = _send(gated, bot, "newer")
+    if send_now:
+        for row in (older, newer):
+            _set(deliveries.engine, row, "metadata_json=metadata_json"
+                 " || '{\"send_now\": {\"user_id\": \"operator\", \"gate_ids\": []}}'::jsonb")
+
+    def bypass():
+        with deliveries.engine.connect() as conn:
+            row = user_bypass_candidate(conn, bot, send_now=send_now)
+        return row and row["id"]
+
+    _set(deliveries.engine, older, _IN_RETRY)
+    assert bypass() is None
+    _set(deliveries.engine, older, _RETRY_DUE)
+    assert bypass() == older
+
+
+def test_send_now_still_passes_the_users_own_waiting_message(gated):
+    """The user picked the newer one, so it goes first."""
+    bot = gated.bot()
+    deliveries, older = _send(gated, bot, "older")
+    _, newer = _send(gated, bot, "newer, sent now")
+    _set(deliveries.engine, older, _IN_RETRY)
+    _set(deliveries.engine, newer, "metadata_json=metadata_json"
+         " || '{\"send_now\": {\"user_id\": \"operator\", \"gate_ids\": []}}'::jsonb")
+    with deliveries.engine.connect() as conn:
+        assert user_bypass_candidate(conn, bot, send_now=True)["id"] == newer
