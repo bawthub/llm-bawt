@@ -48,8 +48,6 @@ from sqlalchemy import text
 
 from agent_bridge.houses import commands_stream, normalize_house
 
-from .. import computer_access
-
 logger = logging.getLogger(__name__)
 
 #: Harnesses whose bridges run in houses today. Other agent backends are
@@ -292,8 +290,14 @@ def _backend(row: Any) -> str:
     return backend
 
 
+def _computer_allowed(conn: Any) -> bool:
+    from ..computer_access import read  # here, so the ops service doesn't load it
+
+    return read(conn)["allowed"]
+
+
 def _require_computer(conn: Any) -> None:
-    if not computer_access.read(conn)["allowed"]:
+    if not _computer_allowed(conn):
         raise HouseMoveRefused("computer_access_off", ACCESS_OFF_MESSAGE)
 
 
@@ -313,7 +317,7 @@ def list_houses(store: Any, slug: str, read_state: StateReader,
         tenants = _tenants(conn)
         from .retirement import reservations
         state = replace(state, retiring=frozenset(reservations(conn)))
-        access_off = not computer_access.read(conn)["allowed"]
+        access_off = not _computer_allowed(conn)
     hidden = _private_bots(store) if private_bots is None else private_bots
     houses = []
     for house in sorted(set(state.pool or ()) | set(state.leases) | set(tenants) | state.retiring):
