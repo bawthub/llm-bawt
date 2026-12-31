@@ -28,7 +28,8 @@ def page_db(monkeypatch):
     with engine.begin() as conn:
         conn.execute(text(
             "CREATE TABLE messages_p_bot (id TEXT, role TEXT, content TEXT, timestamp REAL, "
-            "session_id TEXT, summarized BOOLEAN, author_entity_type TEXT, author_entity_id TEXT)"
+            "session_id TEXT, summarized BOOLEAN, author_entity_type TEXT, author_entity_id TEXT, "
+            "tells_message_id TEXT)"
         ))
         conn.execute(text("CREATE TABLE sessions (id TEXT, bot_id TEXT, user_id TEXT, is_private BOOLEAN DEFAULT FALSE)"))
         conn.execute(text("INSERT INTO sessions (id, bot_id, user_id) VALUES ('a','bot','owner'),('b','bot','other')"))
@@ -72,9 +73,46 @@ def test_page_matches_legacy_visibility_and_pagination(page_db, session, user, b
     assert [r["id"] for r in page] == [r["id"] for r in expected]
     assert (older, newer) == (len(candidates) > 3 and not forward, len(candidates) > 3 and forward)
     assert len(hydrated) == 1 and len(hydrated[0]) <= 3
-    assert len(statements) <= 2  # One scoped cursor lookup at most, then one page.
-    assert "LIMIT" in statements[-1][0]
-    assert statements[-1][1][-1] == 4  # Boundary flag costs one extra row, not a count.
+    assert len(statements) <= 3  # One scoped cursor lookup at most, where the page ends, then the page.
+    assert "LIMIT 1 OFFSET" in statements[-2][0]
+    # A page with more past it is bounded there, never read to the end of history.
+    assert (("m.id <" if forward else "m.id >") in statements[-1][0]) == (len(candidates) > 3)
+
+
+def test_page_brings_every_line_narrator_said_about_its_replies(page_db):
+    """TASK-4865: a sentence is a row, shown inside the reply it tells."""
+    service, _, _, _ = page_db
+    from llm_bawt.utils.db import get_shared_engine
+    engine = get_shared_engine(None)
+    rows = []
+    for turn in range(4):  # Prompt, three lines, the reply, then a last line about it.
+        start = 1000.0 + turn * 10
+        rows.append(dict(id=f"p{turn}", role="user", timestamp=start, tells=None))
+        rows += [dict(id=f"n{turn}{n}", role="assistant", timestamp=start + 1 + n, tells=f"p{turn}") for n in range(3)]
+        rows.append(dict(id=f"r{turn}", role="assistant", timestamp=start + 5, tells=None))
+        rows.append(dict(id=f"n{turn}9", role="assistant", timestamp=start + 6, tells=f"p{turn}"))
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM messages_p_bot"))
+        conn.execute(text("INSERT INTO messages_p_bot (id,role,content,timestamp,session_id,summarized,tells_message_id) "
+                          "VALUES (:id,:role,'',:timestamp,'a',0,:tells)"), rows)
+
+    def page(limit, before=None, after=None):
+        got, older, newer = load_history_page(service, "bot", limit, before, after, None, "owner")
+        assert all("tells_message_id" not in row for row in got)
+        return [row["id"] for row in got], older, newer
+
+    turn = lambda n: [f"p{n}", f"n{n}0", f"n{n}1", f"n{n}2", f"r{n}", f"n{n}9"]
+    # Starts at a prompt: the line after the reply above it stays with that reply.
+    assert page(2) == (turn(3), True, False)
+    assert page(2, before="p3") == (turn(2), True, False)
+    # Starts at a reply: every line about it comes too.
+    assert page(3) == (turn(2)[1:] + turn(3), True, False)
+    assert page(3, before="n20") == (turn(1) + ["p2"], True, False)
+    assert page(2, after="n09") == (turn(1), False, True)
+    assert page(50) == (turn(0) + turn(1) + turn(2) + turn(3), False, False)
+    # Opened at one message: the same rule on both sides.
+    window, older, newer = history_pages._load_window_via_sql(service, "bot", "p2", 1, 1, user_id="owner")
+    assert ([row["id"] for row in window], older, newer) == (turn(1)[1:] + turn(2), True, True)
 
 
 @pytest.mark.parametrize("cursor", ["hidden", "summary", "m00", "nonexistent"])

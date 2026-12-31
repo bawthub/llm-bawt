@@ -14,7 +14,7 @@ def load_history_page(
 
     Continuous history preserves the context manager's unsummarized visibility.
     Explicit threads, like the existing raw reader, include summarized bubbles.
-    Filter BEFORE LIMIT; one extra row replaces a full-history count.
+    Filter BEFORE LIMIT; finding one message past it replaces a full-history count.
     """
     if limit <= 0:
         return None  # Preserve the legacy unlimited-read contract.
@@ -72,20 +72,47 @@ def load_history_page(
             # A blank timestamp cursor resolves to None: legacy history treats
             # that as a default backward tail, even when supplied via `after`.
             forward = bool(after and cursor is not None)
-            direction = "ASC" if forward else "DESC"
-            rows = conn.execute(
-                text(f"SELECT {columns} FROM {table} m WHERE {where} "
-                     f"ORDER BY m.timestamp {direction}, m.id {direction} LIMIT :lim"),
-                {**params, "lim": limit + 1},
-            ).mappings().all()
+            page, more = read_side(conn, table, columns, where, params, limit, forward=forward)
     except HTTPException:
         raise
     except Exception as exc:
         log.warning("History page SQL unavailable for %s: %s", bot_id, exc)
         return None
 
-    more = len(rows) > limit
-    page = [dict(row) for row in rows[:limit]]
-    if not forward:
-        page.reverse()
     return _hydrate_window_authors(page, bot_id), more and not forward, more and forward
+
+
+def read_side(
+    conn, table: str, columns: str, where: str, params: dict, limit: int, *, forward: bool,
+) -> tuple[list[dict], bool]:
+    """The ``limit`` messages nearest the cursor in ``where``, oldest first, and
+    whether there are more past them.
+
+    What Narrator said about a reply (``tells_message_id``) is shown inside it,
+    a row per sentence. Those rows come with their reply and don't count, so a
+    page never cuts a reply's telling short (TASK-4865).
+    """
+    direction, op = ("ASC", ">") if forward else ("DESC", "<")
+    order = f"ORDER BY m.timestamp {direction}, m.id {direction}"
+    past = conn.execute(
+        text(f"SELECT m.timestamp, m.id FROM {table} m WHERE {where} "
+             f"AND m.tells_message_id IS NULL {order} LIMIT 1 OFFSET :lim"),
+        {**params, "lim": limit},
+    ).mappings().first()
+    if past is not None:
+        back = "<" if forward else ">"
+        where += (f" AND (m.timestamp {back} :past_ts OR "
+                  f"(m.timestamp = :past_ts AND m.id {back} :past_id))")
+        params = {**params, "past_ts": past["timestamp"], "past_id": past["id"]}
+    rows = [dict(row) for row in conn.execute(
+        text(f"SELECT {columns}, m.tells_message_id FROM {table} m WHERE {where} {order}"), params,
+    ).mappings()]
+    if not forward:
+        rows.reverse()
+        first = next((i for i, row in enumerate(rows) if not row["tells_message_id"]), 0)
+        # Lines before a prompt tell the reply above it, which is on the next page.
+        if past is not None and rows and rows[first]["role"] == "user":
+            rows = rows[first:]
+    for row in rows:
+        del row["tells_message_id"]
+    return rows, past is not None

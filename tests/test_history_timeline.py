@@ -70,7 +70,7 @@ def window_db(monkeypatch):
     with engine.begin() as conn:
         conn.execute(text(
             "CREATE TABLE messages_p_bot (id TEXT, role TEXT, content TEXT, timestamp REAL, "
-            "session_id TEXT, author_entity_type TEXT, author_entity_id TEXT)"
+            "session_id TEXT, author_entity_type TEXT, author_entity_id TEXT, tells_message_id TEXT)"
         ))
         conn.execute(text("CREATE TABLE sessions (id TEXT, bot_id TEXT, user_id TEXT, is_private BOOLEAN DEFAULT FALSE)"))
         conn.execute(text("INSERT INTO sessions (id, bot_id, user_id) VALUES ('sA', 'bot', 'operator'), ('sB', 'bot', 'other')"))

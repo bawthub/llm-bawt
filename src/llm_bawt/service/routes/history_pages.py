@@ -368,15 +368,16 @@ def _load_window_via_sql(
     external URL) must land on ANY stored non-system/summary message.
 
     Cost is O(before + after), not O(history): one pkey lookup for the
-    anchor, then two ``LIMIT`` range scans on ``(timestamp)`` (or
-    ``(session_id, timestamp)`` when scoped). Each side fetches one extra
-    row so the boundary flags need no count query. Ordering matches the
+    anchor, then two range scans a side on ``(timestamp)`` (or
+    ``(session_id, timestamp)`` when scoped), by ``read_side``, as a history
+    page is read. Ordering matches the
     previous full-table loader exactly: ``timestamp`` then ``id`` in the
     database collation. Authors are hydrated for the returned page only.
     """
     from sqlalchemy import text
     from ...utils.db import get_shared_engine
     from ...memory.postgresql import MESSAGES_PARENT, partition_name
+    from .history_page_query import read_side
 
     engine = get_shared_engine(service.config)
     if engine is None:
@@ -399,17 +400,9 @@ def _load_window_via_sql(
         scope += f" AND {owned_message_scope()}"
     else:
         scope += f" AND {not_private_sql('m.session_id')}"
-    older_sql = text(
-        f"SELECT {columns} FROM {table} m WHERE {scope} "
-        "AND (m.timestamp < :ts OR (m.timestamp = :ts AND m.id < :id)) "
-        "ORDER BY m.timestamp DESC, m.id DESC LIMIT :lim"
-    )
-    newer_sql = text(
-        f"SELECT {columns} FROM {table} m WHERE {scope} "
-        "AND (m.timestamp > :ts OR (m.timestamp = :ts AND m.id > :id)) "
-        "ORDER BY m.timestamp ASC, m.id ASC LIMIT :lim"
-    )
-    base = {"bot_id": bot_id, "user_id": user_id, "session_id": session_id}
+    older_than = f"{scope} AND (m.timestamp < :ts OR (m.timestamp = :ts AND m.id < :id))"
+    newer_than = f"{scope} AND (m.timestamp > :ts OR (m.timestamp = :ts AND m.id > :id))"
+    base ={"bot_id": bot_id, "user_id": user_id, "session_id": session_id}
 
     try:
         with engine.connect() as conn:
@@ -420,17 +413,14 @@ def _load_window_via_sql(
             if anchor is None:
                 raise _WindowAnchorNotFound(message_id)
             cursor = {**base, "ts": anchor["timestamp"], "id": anchor["id"]}
-            older = conn.execute(older_sql, {**cursor, "lim": before + 1}).mappings().all()
-            newer = conn.execute(newer_sql, {**cursor, "lim": after + 1}).mappings().all()
+            older, has_older = read_side(conn, table, columns, older_than, cursor, before, forward=False)
+            newer, has_newer = read_side(conn, table, columns, newer_than, cursor, after, forward=True)
     except _WindowAnchorNotFound:
         raise
     except Exception as e:
         log.warning(f"_load_window_via_sql failed for {bot_id}: {e}")
         return None
 
-    has_older = len(older) > before
-    has_newer = len(newer) > after
-    ordered = [*reversed(older[:before]), anchor, *newer[:after]]
     raw_rows = [
         {
             "id": str(row["id"] or ""),
@@ -441,7 +431,7 @@ def _load_window_via_sql(
             "author_entity_type": row.get("author_entity_type"),
             "author_entity_id": row.get("author_entity_id"),
         }
-        for row in ordered
+        for row in (*older, anchor, *newer)
     ]
     return _hydrate_window_authors(raw_rows, bot_id), has_older, has_newer
 
