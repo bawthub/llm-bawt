@@ -2,19 +2,18 @@
 
 With BawtHub sign-in sessions on, a bot's Playwright browser lands on the
 sign-in page. Bot bridges hold no service token, so this tool asks BawtHub's
-internal port to mint a session for its reserved, non-admin "browser-check"
+internal port for a sign-in link to its reserved, non-admin "browser-check"
 account on the calling bot's behalf. The bot id comes from the trusted turn
 capability, never from a tool argument, so every session is attributed.
 
-The returned cookies are a one-hour bearer for that account only. Inject
-them into the browser (Playwright ``context.addCookies``); don't paste them
-into chat or files.
+The link works once, within a few minutes, and gives the browser that opens it
+a one-hour session as cookies. Only the link is returned: a tool result goes to
+the bot's model provider, and a session cookie must not (TASK-5023).
 
 Configuration (deployment env, not source):
 - ``BAWTHUB_BROWSER_CHECK_INTERNAL_URL``: the BawtHub internal API base whose
   deployment has sign-in on (the frontend's INTERNAL_PORT).
-- ``BAWTHUB_BROWSER_CHECK_ORIGIN``: the origin the browser signs in at; the
-  cookies are scoped to its host.
+- ``BAWTHUB_BROWSER_CHECK_ORIGIN``: the origin the browser signs in at.
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ from .registry import mcp
 from .tool_access import Access
 from .task_association import current_task_turn_context
 
-_MINT_PATH = "/internal/auth/browser-check-session"
+_LINK_PATH = "/internal/auth/browser-check-link"
 
 # TASK-1794: with sign-in sessions off there is nothing to mint, and the UI
 # needs no session. A 401 then means "no user selected", not "sign in".
@@ -76,22 +75,17 @@ def _host(origin: str) -> str | None:
     name="browser_check_session",
     access=Access.NOT_HISTORY,
     description=(
-        "1h non-admin BawtHub session for your UI checks: Playwright cookies; never echo "
-        "them."
+        "1h non-admin BawtHub sign-in for your UI checks: open signInUrl in the test "
+        "browser. Works once, within 5 min. Never print cookies."
     ),
 )
 async def browser_check_session() -> dict[str, Any]:
-    """Mint a 1h non-admin BawtHub browser session for this bot's UI checks.
-
-    Returns Playwright-ready cookies for the configured sign-in origin. Pass
-    them to ``context.addCookies`` before navigating; never echo them.
-    """
+    """A one-use link that signs a test browser in for 1h as a non-admin account."""
     config = _config()
     if config is None:
         return {"error": _NOT_CONFIGURED}
     base, origin = config
-    host = _host(origin)
-    if not host:
+    if not _host(origin):
         return {"error": "BAWTHUB_BROWSER_CHECK_ORIGIN is not an http(s) origin"}
     try:
         bot_id = current_task_turn_context().bot_id
@@ -101,12 +95,12 @@ async def browser_check_session() -> dict[str, Any]:
         return {"error": "a browser-check session needs a trusted bot turn"}
     try:
         async with httpx.AsyncClient(verify=shared_tls(), base_url=base, timeout=10.0, auth=service_auth()) as client:
-            response = await client.post(_MINT_PATH, headers={"X-Agent-Bot-Id": bot_id})
+            response = await client.post(_LINK_PATH, headers={"X-Agent-Bot-Id": bot_id})
             response.raise_for_status()
-            minted = response.json()
+            link = response.json()
     except httpx.HTTPStatusError as error:
         if error.response.status_code == 404:
-            # The mint route answers 404 whenever sessions are off.
+            # The route answers 404 whenever sessions are off.
             return {"error": _MINT_NOT_FOUND, "status": 404}
         try:
             payload = error.response.json()
@@ -116,22 +110,14 @@ async def browser_check_session() -> dict[str, Any]:
         return {"error": str(message or error), "status": error.response.status_code}
     except httpx.HTTPError as error:
         return {"error": f"BawtHub is unreachable: {type(error).__name__}"}
-    cookies = [
-        {
-            "name": c["name"],
-            "value": c["value"],
-            "domain": host,
-            "path": c.get("path") or "/",
-            "expires": c["expires"],
-            "httpOnly": bool(c.get("httpOnly", True)),
-            "secure": bool(c.get("secure", origin.startswith("https:"))),
-            "sameSite": c.get("sameSite") or "Lax",
-        }
-        for c in minted.get("cookies") or []
-    ]
     return {
+        "signInUrl": f"{origin}{link['path']}",
+        "linkExpiresAt": link.get("linkExpiresAt"),
         "origin": origin,
-        "entityId": minted.get("entityId"),
-        "expiresAt": minted.get("expiresAt"),
-        "cookies": cookies,
+        "entityId": link.get("entityId"),
+        "use": (
+            "Open signInUrl once, first: page.goto(signInUrl), or "
+            "context.request.get(signInUrl) in a script. That browser context is "
+            "then signed in for 1h."
+        ),
     }

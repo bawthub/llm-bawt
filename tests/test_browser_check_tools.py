@@ -1,4 +1,4 @@
-"""``browser_check_session`` mints for the trusted turn's bot only (TASK-1659)."""
+"""``browser_check_session`` returns a one-use link for the trusted turn's bot (TASK-1659, TASK-5023)."""
 
 from __future__ import annotations
 
@@ -11,14 +11,10 @@ from llm_bawt.bawthub_auth.service_token import BawtHubServiceAuth
 from llm_bawt.mcp_server import browser_check_tools as bc
 from llm_bawt.task_turn_context import TaskTurnContext
 
-MINTED = {
+LINK = {
     "entityId": "browser-check",
-    "sessionId": "s1",
-    "expiresAt": "2030-01-01T00:00:00.000Z",
-    "cookies": [
-        {"name": "__Secure-better-auth.session_token", "value": "tok.sig", "path": "/",
-         "httpOnly": True, "secure": True, "sameSite": "Lax", "expires": 1893456000},
-    ],
+    "path": "/api/auth/browser-check?t=fixture-token",
+    "linkExpiresAt": "2030-01-01T00:00:00.000Z",
 }
 
 
@@ -39,7 +35,7 @@ def rig(monkeypatch):
             return httpx.Response(401, json={"error": "unauthorized"})
         if state["status"] != 201:
             return httpx.Response(state["status"], json={"error": "nope", "code": "x"})
-        return httpx.Response(201, json=MINTED)
+        return httpx.Response(201, json=LINK)
 
     def context():
         if state["bot"] is None:
@@ -59,20 +55,18 @@ def _call():
     return asyncio.run(bc.browser_check_session())
 
 
-def test_mints_for_the_trusted_bot_and_scopes_cookies_to_the_origin(rig):
+def test_returns_a_link_at_the_origin_for_the_trusted_bot(rig):
     res = _call()
     [req] = rig["requests"]
     assert req.method == "POST"
-    assert str(req.url) == "http://bawthub.test:3002/internal/auth/browser-check-session"
+    assert str(req.url) == "http://bawthub.test:3002/internal/auth/browser-check-link"
     assert req.headers["x-agent-bot-id"] == "fixture-bot"
     assert req.headers["authorization"] == "Bearer fixture-service-token"
     assert res["entityId"] == "browser-check"
     assert res["origin"] == "https://ui.example.test"
-    assert res["cookies"] == [{
-        "name": "__Secure-better-auth.session_token", "value": "tok.sig",
-        "domain": "ui.example.test", "path": "/", "expires": 1893456000,
-        "httpOnly": True, "secure": True, "sameSite": "Lax",
-    }]
+    assert res["signInUrl"] == "https://ui.example.test/api/auth/browser-check?t=fixture-token"
+    assert res["linkExpiresAt"] == "2030-01-01T00:00:00.000Z"
+    assert "cookies" not in res
 
 
 def test_without_a_trusted_turn_nothing_is_requested(rig):
