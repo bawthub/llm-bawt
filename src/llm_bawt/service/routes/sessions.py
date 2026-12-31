@@ -670,12 +670,16 @@ async def end_session(row: dict, bot_id: str, user_id: str) -> None:
         private = is_private_session(session_id)
     except Exception:  # noqa: BLE001 - still drop app memory below
         private = True
-    PRIVATE_PRESENCE.forget(session_id)
-    await asyncio.to_thread(end_private_session, session_id, bot_id if private else None)
-    if row.get("status") != "deleted":
-        ok = await get_storage().sessions.set_session_status(session_id, "deleted", bot_id=bot_id)
-        if not ok:
+    PRIVATE_PRESENCE.ending(session_id)  # before any await: a page reloading now is told it's over
+    try:
+        await asyncio.to_thread(end_private_session, session_id, bot_id if private else None)
+        if row.get("status") != "deleted" and not await get_storage().sessions.set_session_status(
+                session_id, "deleted", bot_id=bot_id):
             raise HTTPException(status_code=500, detail="Delete failed")
+    except BaseException:
+        PRIVATE_PRESENCE.not_ended(session_id)
+        raise
+    if row.get("status") != "deleted":
         await publish_session_updated(bot_id, user_id, {"id": session_id, "status": "deleted"})
 
 

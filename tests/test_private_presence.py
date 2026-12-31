@@ -1,5 +1,6 @@
 """TASK-5072: a private conversation ends when the last page in it goes, even a page that is gone."""
 
+import threading
 import time
 
 import pytest
@@ -48,9 +49,9 @@ def chat(monkeypatch):
     app.include_router(route.router)
     app.include_router(sessions.router)
     with TestClient(app) as client:
-        def say(page, state, session="priv-1", user="user"):
+        def say(page, state, session="priv-1", user="user", **more):
             return client.post(f"/v1/sessions/{session}/presence", params={"bot_id": "bot", "user": user},
-                               json={"page": page, "state": state})
+                               json={"page": page, "state": state, **more})
         say.ended, say.client = ended, client
         yield say
 
@@ -123,3 +124,67 @@ def test_a_saved_conversation_and_someone_elses_are_refused(chat):
     assert chat("a", "left", session="saved-1").status_code == 409
     assert chat("a", "left", user="other").status_code == 404
     assert chat.ended == []
+
+
+def test_a_page_opening_while_it_is_being_deleted_is_told_it_is_over(chat, monkeypatch):
+    deleting, finish = threading.Event(), threading.Event()
+
+    def purge(*_):
+        deleting.set()
+        finish.wait(5)
+
+    monkeypatch.setattr(persistence, "end_private_session", purge)
+    chat("a", "open")
+    chat("a", "closing")
+    assert deleting.wait(5)
+    assert chat.ended == []  # the saved row still says it is live
+    assert chat("reloaded", "open").status_code == 410
+    finish.set()
+    time.sleep(RELOAD)
+    assert chat.ended == ["priv-1"]
+
+
+def test_a_delete_that_failed_can_be_tried_again(chat, monkeypatch):
+    def fail(*_):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(persistence, "end_private_session", fail)
+    chat("a", "closing")
+    time.sleep(RELOAD * 2)
+    assert chat.ended == []
+    monkeypatch.setattr(persistence, "end_private_session", lambda *_: None)
+    assert chat("a", "left", seq=1).json()["ended"] is True
+
+
+def test_leaving_ends_nothing_while_a_tab_the_app_never_heard_from_is_in_it(chat):
+    chat("a", "open", seq=1)
+    assert chat("a", "left", seq=2, elsewhere=True).json()["ended"] is False
+    time.sleep(RELOAD * 2)
+    assert chat.ended == []
+    assert chat("b", "left", seq=1).json()["ended"] is True
+
+
+def test_an_open_that_arrives_after_its_page_left_is_ignored(chat):
+    chat("b", "open", seq=1)
+    chat("a", "left", seq=2)
+    chat("a", "open", seq=1)
+    assert chat("b", "left", seq=2).json()["ended"] is True
+
+
+def test_looking_joins_nobody_and_deletes_nothing_on_the_spot(chat):
+    chat("a", "open")
+    assert chat("new", "look").json() == {"session_id": "priv-1", "ended": False, "open": True}
+    chat("a", "closing")
+    assert chat("new", "look").json()["open"] is False
+    chat("a2", "open")
+    time.sleep(RELOAD * 2)
+    assert chat.ended == []
+
+
+def test_looking_at_one_nobody_is_in_ends_it_after_the_wait(chat):
+    assert chat("new", "look").json() == {"session_id": "priv-1", "ended": False, "open": False}
+    time.sleep(RELOAD * 0.6)
+    chat("new", "look", seq=1)  # looking again doesn't put it off
+    assert chat.ended == []
+    time.sleep(RELOAD)
+    assert chat.ended == ["priv-1"]
