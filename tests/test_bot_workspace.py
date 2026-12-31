@@ -267,6 +267,30 @@ def test_private_sessions_share_nothing_with_the_chat(tmp_path):
         home_of("ada:sam:private:../../etc")
 
 
+def test_the_web_server_is_let_into_project_folders_only(tmp_path, monkeypatch):
+    monkeypatch.setattr("agent_bridge.bot_workspace.users.PRIVATE", tmp_path / "private")
+    me = WorkspaceUser(uid=os.getuid(), gid=os.getgid())
+    places = supervisor.Places(projects=tmp_path, state=tmp_path / "state", turns=tmp_path / "turns",
+                               bridge=os.getuid(), reader=4242)
+    places.state.mkdir()
+    chat, home, _ = places.prepare("ada:sam", me, {})
+    private, _, _ = places.prepare(private_key("ada:sam", "1" * 32), me, {})
+    assert "system.posix_acl_access" in os.listxattr(chat)
+    assert b"\x02\x00\x05\x00" + (4242).to_bytes(4, "little") in os.getxattr(chat, "system.posix_acl_access")
+    assert chat.stat().st_mode & 0o7777 == 0o2770
+    assert not any("posix_acl" in name for path in (private, home, chat.parent) for name in os.listxattr(path))
+    # Nothing made in there passes the permission on.
+    (chat / "app").mkdir()
+    assert not os.listxattr(chat / "app")
+    # The next turn sets the same folder up again.
+    assert places.prepare("ada:sam", me, {})[0].stat().st_mode & 0o7777 == 0o2770
+
+    def unsupported(*_):
+        raise OSError(95, "not supported")
+    monkeypatch.setattr(os, "setxattr", unsupported)
+    places.prepare("ada:sam", me, {})
+
+
 def test_an_ended_private_session_leaves_nothing_there(running, tmp_path, monkeypatch):
     join, _, stopped = running
     monkeypatch.setattr(supervisor, "PRIVATE", tmp_path / "private")

@@ -13,6 +13,7 @@ import shutil
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping
@@ -160,6 +161,8 @@ class Places:
     #: Who owns the project folders: the bridge, so a bot that may use the computer
     #: can still read what it made here.
     bridge: int = 0
+    #: Who else may look into them: the web server, which shows the projects in Repos.
+    reader: int = 0
 
     def prepare(self, session_key: str, user: WorkspaceUser, files: Mapping[str, str]) -> tuple[Path, Path, Path]:
         """The project folder, home and turn folder of one program, ready for ``user``.
@@ -173,6 +176,8 @@ class Places:
         else:
             project.parent.mkdir(mode=0o755, exist_ok=True)
             self.own(project, self.bridge, user.gid, 0o2770)
+            if self.reader:
+                self.let_read(project, self.reader)
             self.state.joinpath("homes").mkdir(mode=0o711, exist_ok=True)
         home = self.own(home_of(session_key, self.state), user.uid, user.uid, 0o700)
         turn = self.turns / str(user.uid)
@@ -222,6 +227,20 @@ class Places:
         if stat.S_IMODE(path.stat().st_mode) != mode:
             raise RuntimeError(f"{path} didn't take its permissions")
         return path
+
+    @staticmethod
+    def let_read(path: Path, uid: int) -> None:
+        """Let ``uid`` list and enter a 2770 folder, and nobody else but its owner and group."""
+        everyone = 0xFFFFFFFF
+        # (kind, permissions, user): owner, that user, group, the most those two get, others.
+        entries = ((0x01, 7, everyone), (0x02, 5, uid), (0x04, 7, everyone), (0x10, 7, everyone), (0x20, 0, everyone))
+        acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
+        try:
+            os.setxattr(path, "system.posix_acl_access", acl)
+        except OSError as error:  # Repos then leaves these projects out; the bot works all the same.
+            log.warning("Repos can't show the projects in %s: %s", path, error)
+        if stat.S_IMODE(path.stat().st_mode) != 0o2770:
+            raise RuntimeError(f"{path} didn't keep its permissions")
 
 
 def private_homes() -> set[str]:
@@ -564,7 +583,7 @@ async def _main() -> None:
     fence.raise_up(door=door, port=int(env["BAWT_WORKSPACE_DOOR_PORT"]))
     refused = frozenset(part for part in env.get("BAWT_WORKSPACE_REFUSED", "").replace(",", " ").split())
     internet = Internet(fence, refused)
-    places = Places(bridge=secret.stat().st_uid)
+    places = Places(bridge=secret.stat().st_uid, reader=int(env.get("BAWT_WORKSPACE_READER") or 0))
     places.state.mkdir(mode=0o711, parents=True, exist_ok=True)
     places.own(SENT, places.bridge, 0, 0o711)
     supervisor = Supervisor(host=door, port=LINK_PORT, secret=secret.read_text().strip(), internet=internet,
