@@ -74,7 +74,7 @@ CARD = {"graphics": "Example GPU", "graphics_usable": True}
 @pytest.mark.parametrize(("local", "kind"), [(False, "graphics"), (True, "faster")])
 def test_nothing_yet_still_gets_a_hello_and_the_model_offer_waits_for_the_end_of_the_tour(env, monkeypatch, local, kind):
     env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
-    monkeypatch.setattr(first_run, "local_model", lambda conn, bot: ("ollama-anthropic", "m") if local else None)
+    monkeypatch.setattr(first_run, "local_model", lambda conn, bot: ("ollama-anthropic", "m", 65536) if local else None)
     monkeypatch.setattr(first_run, "runs_small", lambda config, *model: False)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
@@ -99,7 +99,7 @@ ROOM, NO_ROOM, SLOW = "- Room for a free AI model (GB", "- Room for a free AI mo
 ])
 def test_a_computer_without_a_card_for_it_gets_no_model_offer(env, monkeypatch, facts, told, local):
     env.settings.set_value("global", "*", first_run.FACTS_KEY, facts)
-    monkeypatch.setattr(first_run, "local_model", lambda conn, bot: ("ollama-anthropic", "m") if local else None)
+    monkeypatch.setattr(first_run, "local_model", lambda conn, bot: ("ollama-anthropic", "m", 65536) if local else None)
     monkeypatch.setattr(first_run, "runs_small", lambda config, *model: False)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     said = first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
