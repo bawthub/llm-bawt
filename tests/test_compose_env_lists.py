@@ -140,7 +140,9 @@ _OPTIONAL_NAMES = (
     "LLM_BAWT_MCP_AUTH_MODE_FORCE",
 )
 _FALLBACK = "PYTHONUNBUFFERED=1"
-_FALLBACKS = {"app": _FALLBACK, "local-model-bridge": "PYTHONDONTWRITEBYTECODE=1"}
+_FALLBACKS = {"app": _FALLBACK, "local-model-bridge": "PYTHONDONTWRITEBYTECODE=1",
+              "claude-code-bridge": "UV_LINK_MODE=clone"}
+_USAGE_REPORT_NAMES = ("CHECKPOINT_DISABLE", "CAP_TELEMETRY_DISABLED", "WRANGLER_SEND_METRICS")
 
 
 def _optional_entries(service):
@@ -157,7 +159,8 @@ def test_optional_compose_entries_repeat_a_fixed_assignment():
     }
     assert refs == {("docker-compose.yml", service): [
         f"${{{name}+{name}=}}${{{name}-{_FALLBACKS[service]}}}" for name in names
-    ] for service, names in (("app", _OPTIONAL_NAMES), ("local-model-bridge", _USER_NAMES))}
+    ] for service, names in (("app", _OPTIONAL_NAMES), ("local-model-bridge", _USER_NAMES),
+                             ("claude-code-bridge", _USAGE_REPORT_NAMES))}
     for service, fixed in _FALLBACKS.items():
         assert fixed in _services(ROOT / "docker-compose.yml")[service]["environment"]
 
