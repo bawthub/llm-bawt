@@ -70,12 +70,12 @@ def test_the_first_topic_starts_once(env):
 
 def test_a_companion_says_her_own_hello_and_gets_none_of_the_first_weeks_guidance(env):
     for _ in range(2):
-        first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob(timezone="UTC"), companion=True)
+        first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob(timezone="America/Chicago"), companion=True)
     (hello,) = asked(env)
     assert hello.startswith("[First hello]") and "someone to talk to" in hello and "show me around" not in hello
     assert first_run.week_prompt(env.config, bot_id=BOT, user_id=USER) is None
     assert first_run.view(env.config)["started"] is None
-    assert user_time_zone(env.config, USER) == "UTC"
+    assert user_time_zone(env.config, USER) == "America/Chicago"
 
 
 CARD = {"graphics": "Example GPU", "graphics_usable": True}
