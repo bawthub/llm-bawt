@@ -46,7 +46,7 @@ class ClaudeCodeBridge(
         *,
         backend_name: str = "claude-code",
         app_api_url: str = "",
-        cwd: str = "/app",
+        cwd: str = "/home/bridge/dev",
         permission_mode: str = "bypassPermissions",
         add_dirs: list[str] | None = None,
         request_timeout: float | None = None,

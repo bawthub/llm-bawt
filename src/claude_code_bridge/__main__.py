@@ -110,7 +110,7 @@ def main() -> None:
         publisher=publisher,
         backend_name=backend_name,
         app_api_url=os.getenv("LLM_BAWT_API_URL", ""),
-        cwd=os.getenv("CLAUDE_CODE_CWD", "/app"),
+        cwd=os.getenv("CLAUDE_CODE_CWD", "/home/bridge/dev"),
         permission_mode=os.getenv("CLAUDE_CODE_PERMISSION_MODE", "bypassPermissions"),
         add_dirs=add_dirs,
         request_timeout=float(os.getenv("CLAUDE_CODE_REQUEST_TIMEOUT", "300")),
