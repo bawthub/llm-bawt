@@ -318,6 +318,9 @@ async def responses_to_anthropic_sse(
 
     patch_mode = request_context.apply_patch if request_context is not None else None
     patch_cwd = request_context.patch_cwd if request_context is not None else None
+    # TASK-5024: an apply_patch call is not shown while it is written: it becomes
+    # other tools, with other ids, only once the whole patch is known.
+    preview = request_context.tool_preview if request_context is not None else None
 
     def _emit_patch(block: dict, raw: str) -> Iterator[bytes]:
         """TASK-1976: a complete apply_patch call → native tool_use blocks.
@@ -500,6 +503,8 @@ async def responses_to_anthropic_sse(
             tool_arg_buffers[item_id] = tool_arg_buffers.get(item_id, "") + partial
             # TASK-1966: stall attribution reads the held arguments here.
             block["held_args"] = tool_arg_buffers[item_id]
+            if preview is not None and block["kind"] == "tool":
+                preview.write(block["index"], partial)
             continue
 
         # ── output item closed ──────────────────────────────────────────

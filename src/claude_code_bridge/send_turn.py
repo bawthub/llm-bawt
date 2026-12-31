@@ -75,6 +75,7 @@ class SendTurn:
         # registered so in-process proxy statuses route through it too.
         self.phase = TurnPhaseTracker(self._publish_phase, model=req.model)
         bridge.proxy.phases[self.request_id] = self.phase
+        bridge.proxy.streams[self.request_id] = self.stream_blocks
         self.actual_model: str = req.model  # updated from SystemMessage if available
         # Map tool_use_id -> tool name (the SDK's ToolResultBlock doesn't echo
         # the name, only the id) so we can recognise a Playwright screenshot

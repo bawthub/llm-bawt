@@ -237,6 +237,9 @@ class RunEventTranslator:
             item["arguments"] = event.tool_arguments
         return [self._stamped(item, event)]
 
+    def _tool_withdrawn(self, event) -> list[StreamItem]:
+        return [{"event": "tool_withdrawn", "tool_use_id": event.tool_use_id}]
+
     def _stamped(self, item: dict[str, Any], event) -> dict[str, Any]:
         if self.stamp_tools:
             item["ts"] = event.timestamp.timestamp()
@@ -456,6 +459,7 @@ class RunEventTranslator:
         AgentEventKind.RUN_TERMINAL: _run_terminal,
         AgentEventKind.ERROR: _error,
         AgentEventKind.TOOL_PENDING: _tool_pending,
+        AgentEventKind.TOOL_WITHDRAWN: _tool_withdrawn,
         AgentEventKind.TOOL_START: _tool_start,
         AgentEventKind.TOOL_END: _tool_end,
         AgentEventKind.TOOL_EXECUTING: _tool_executing,

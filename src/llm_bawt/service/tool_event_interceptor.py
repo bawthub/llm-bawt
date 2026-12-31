@@ -352,6 +352,9 @@ class ToolEventInterceptor:
                         self._publish_tts("", end_block=True)
                     self._on_tool_pending(item)
                     continue
+                if evt == "tool_withdrawn":
+                    self._on_tool_withdrawn(item)
+                    continue
                 if evt in ("tool_call", "tool_result"):
                     # A sub-agent's tool runs concurrently with the parent's
                     # text, so it is not a text-block boundary: injecting the
@@ -566,6 +569,21 @@ class ToolEventInterceptor:
         }
         self._pending_rows[tool_use_id] = row
         self.publish(dict(row))
+
+    def _on_tool_withdrawn(self, item: dict) -> None:
+        """TASK-5024: a shown call will never start; its row goes away."""
+        row = self._pending_rows.pop(item.get("tool_use_id") or "", None)
+        if row is None:  # never shown, or it did start
+            return
+        # A call that takes the id over is another call, with its own row.
+        self._pending_call_ids.pop(row["tool_use_id"], None)
+        self.publish({
+            **{key: row[key] for key in (
+                "_type", "turn_id", "trigger_message_id", "bot_id", "user_id",
+                "tool_name", "call_id", "tool_use_id", "parent_tool_use_id")},
+            "event": "tool_withdrawn",
+            "ts": time.time(),
+        })
 
     def _on_tool_call(self, item: dict) -> None:
         text_chars = self.state.text_chars

@@ -14,7 +14,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from agent_bridge.openrouter_routing import serialize_openrouter_provider
 from llm_bawt.providers.account_numbers import is_extra_key_path
@@ -22,6 +22,9 @@ from llm_bawt.providers.account_numbers import is_extra_key_path
 from .skill_catalog import AMBIENT_SCOPE, SKILL_SCOPE_HEADER
 from .strict_tools import STRICT_TOOLS_HEADER
 from .apply_patch import APPLY_PATCH_HEADER
+
+if TYPE_CHECKING:
+    from .tool_preview import ToolPreview
 
 CONVERSATION_HEADER = "X-LLM-Bawt-Conversation-ID"
 BOT_HEADER = "X-LLM-Bawt-Bot-ID"
@@ -151,6 +154,8 @@ class ProxyRequestContext:
     retry_lease: Any = field(default=None, repr=False)
     # Only the dispatch guard may replace a provably withheld tool suffix.
     recover_incomplete_tools: bool = False
+    # TASK-5024: shows the chat a call whose arguments are still held back.
+    tool_preview: ToolPreview | None = field(default=None, repr=False)
     input_tokens: int = 0
     cached_tokens: int = 0
     output_tokens: int = 0

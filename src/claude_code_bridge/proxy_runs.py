@@ -19,7 +19,10 @@ import httpx
 from agent_bridge.events import AgentEventKind
 from agent_bridge.shared_tls import shared_tls
 
+from .proxy.tool_preview import ENDED, SHOWN
+
 if TYPE_CHECKING:
+    from .send_stream_events import StreamBlockState
     from .turn_phase import TurnPhaseTracker
 
 logger = logging.getLogger("claude_code_bridge.bridge")
@@ -43,6 +46,8 @@ class ProxyRuns:
         self.reported_costs: dict[str, float] = {}
         # TASK-1074: one tracker owns a turn's phase, proxied or not.
         self.phases: dict[str, TurnPhaseTracker] = {}
+        # TASK-5024: who shows a turn's calls while the proxy holds them back.
+        self.streams: dict[str, StreamBlockState] = {}
         self._egress_seq: dict[str, int] = {}
         self._egress_tasks: set[asyncio.Task] = set()
         # The request tombstone shared with the proxy.
@@ -61,7 +66,8 @@ class ProxyRuns:
     def forget(self, request_id: str) -> None:
         """Drop everything kept for a turn that ended."""
         self.clear_cancel(request_id)
-        for state in (self.sessions, self.tool_errors, self.reported_costs, self.phases, self._egress_seq):
+        for state in (self.sessions, self.tool_errors, self.reported_costs, self.phases, self.streams,
+                      self._egress_seq):
             state.pop(request_id, None)
 
     def publish_egress(self, request_id: str, capture: dict) -> None:
@@ -114,6 +120,11 @@ class ProxyRuns:
             # per turn and applied to the result's total_cost_usd.
             self.reported_costs[request_id] = (
                 self.reported_costs.get(request_id, 0.0) + float(status["cost_usd"]))
+            return
+        if status.get("state") in (SHOWN, ENDED):
+            stream = self.streams.get(request_id)
+            if stream is not None:
+                stream.on_tool_preview(status)
             return
         cause = status.get("terminal_tool_error")
         if isinstance(cause, str) and cause:

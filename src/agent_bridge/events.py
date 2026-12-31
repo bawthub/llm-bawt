@@ -22,6 +22,9 @@ class AgentEventKind(str, Enum):
     # still streaming). Display-only: lets the UI show the row while long args
     # are composed instead of freezing on the last text character.
     TOOL_PENDING = "tool_pending"
+    # TASK-5024: a call shown by TOOL_PENDING will never start (its response
+    # failed or was replaced), so its row goes away. Carries ``tool_use_id``.
+    TOOL_WITHDRAWN = "tool_withdrawn"
     TOOL_START = "tool_start"
     TOOL_END = "tool_end"
     # TASK-1095: the tool actually began executing (PreToolUse allowed it).

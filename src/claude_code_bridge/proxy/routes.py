@@ -60,6 +60,7 @@ from agent_bridge.transport_policy import normalize_responses_transport
 from .repetition_breaker import RepetitionBreaker, RepetitionLoopError
 from .tool_call_ids import with_unique_id, with_upstream_ids
 from .tool_guard import ToolCallGuard, UnsafeToolCallError
+from .tool_preview import ToolPreview
 
 # Seconds of upstream silence before the proxy injects a keepalive ping.
 # Override with CLAUDE_CODE_BRIDGE_PROXY_PING_INTERVAL (0 disables).
@@ -232,6 +233,7 @@ async def _proxy_iter(
     status_code: int | None = None
     lease = None
     guard = ToolCallGuard()
+    preview = context.tool_preview = ToolPreview(context.report_status)
     breaker = RepetitionBreaker()
     adapter_stream = heartbeat_stream = None
     try:
@@ -327,6 +329,7 @@ async def _proxy_iter(
                 breaker.feed(frame)
                 for safe_chunk in guard.feed(frame, tool_start=tool_start):
                     yield safe_chunk
+                preview.observe(frame)  # only what the guard accepted
             if len(pending) > _MAX_UNFRAMED_BYTES:
                 raise RuntimeError("Proxy SSE frame exceeds safe buffer")
         guard.finish()
@@ -339,6 +342,7 @@ async def _proxy_iter(
         if saw_error:
             status_code = 500
     except ToolArgumentGenerationError as e:
+        preview.withdraw()  # first: a replacement reuses the call id
         slot = guard.replacement_slot()
         allowed = (e.incomplete and slot is not None
                    and carrier_allowed(body, scan_history=lease is None)
@@ -436,6 +440,7 @@ async def _proxy_iter(
         yield final_error_frame(etype, str(e) if reported else f"Proxy error: {e}")
     finally:
         guard.close()
+        preview.withdraw()  # no-op once the calls were released
         # A rejected terminal may leave an adapter pull in flight. Close both
         # wrappers explicitly, including when heartbeat injection is disabled.
         for source in (heartbeat_stream, adapter_stream):

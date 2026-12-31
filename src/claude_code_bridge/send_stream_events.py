@@ -2,19 +2,12 @@
 
 from __future__ import annotations
 
-import time
-
 from agent_bridge.events import AgentEventKind
-from agent_bridge.partial_json import parse_partial_object
+from agent_bridge.partial_json import PartialArgs
 
 from .narration import is_narration, may_narrate
+from .proxy.tool_preview import SHOWN
 from .send_boundaries import separator_before_new_block
-
-# TASK-3670: how often the tool box gets the args the model is still writing,
-# and the input size past which the preview stops (the box already shows a
-# screenful; TOOL_START still carries everything).
-PARTIAL_ARGS_INTERVAL_S = 0.1
-PARTIAL_ARGS_MAX_CHARS = 32_000
 
 
 class StreamBlockState:
@@ -29,8 +22,13 @@ class StreamBlockState:
         self.current_tool_name: str | None = None
         self.current_tool_id: str | None = None
         self.current_tool_input = ""
-        self._partial_args_at = 0.0
-        self._partial_args: dict | None = None
+        self._partial_args = PartialArgs()
+        # TASK-5024: calls the proxy still holds back, by response then call id.
+        # They wait here until this stream has shown everything before them.
+        self._previews: dict[str, dict[str, dict]] = {}
+        self._previewed: dict[str, set[str]] = {}
+        self._preview_seq = 0
+        self._last_closed_index = -1
         # TASK-3873: the model response being streamed. The early tool row names
         # it, so the UI draws that response's divider with the row, not above it
         # once the real start arrives.
@@ -55,6 +53,7 @@ class StreamBlockState:
             self._response_id = response_id if isinstance(response_id, str) and response_id else None
             self._may_narrate = may_narrate(message.get("model") if isinstance(message, dict) else None)
             self._held_thinking = None
+            self._last_closed_index = -1
 
         elif event_type == "content_block_delta":
             delta = event.get("delta", {})
@@ -75,8 +74,9 @@ class StreamBlockState:
             elif delta.get("type") == "signature_delta":
                 self._signature += delta.get("signature") or ""
             elif delta.get("type") == "input_json_delta":
-                self.current_tool_input += delta.get("partial_json", "")
-                seq = self._publish_partial_args(seq)
+                fragment = delta.get("partial_json", "")
+                self.current_tool_input += fragment
+                seq = self._publish_partial_args(fragment, seq)
 
         elif event_type == "content_block_start":
             block = event.get("content_block", {})
@@ -91,8 +91,7 @@ class StreamBlockState:
                 self.current_tool_name = block.get("name", "unknown")
                 self.current_tool_id = block.get("id") or None
                 self.current_tool_input = ""
-                self._partial_args_at = 0.0
-                self._partial_args = None
+                self._partial_args = PartialArgs()
                 # TASK-3378: show the row now; TOOL_START fills in the args
                 # once the model finishes writing them (can take 10+ s).
                 if block.get("id"):
@@ -118,9 +117,52 @@ class StreamBlockState:
                 self.current_tool_name = None
                 self.current_tool_id = None
                 self.current_tool_input = ""
-                self._partial_args = None
+            if isinstance(event.get("index"), int):
+                self._last_closed_index = event["index"]
 
+        if event_type in ("message_start", "content_block_stop"):
+            self._show_previews()
         return seq, model_side_effects
+
+    def on_tool_preview(self, status: dict) -> None:
+        """TASK-5024: a call the proxy holds back, as written so far, or its end.
+
+        Matched by response id: a sub-agent or a side request shares this turn's
+        request id, but its response is never one this stream shows.
+        """
+        response_id = status["response_id"]
+        if status["state"] == SHOWN:
+            self._previews.setdefault(response_id, {})[status["tool_use_id"]] = status
+            self._show_previews()
+            return
+        self._previews.pop(response_id, None)
+        shown = self._previewed.pop(response_id, set())
+        if status["withdrawn"]:
+            for tool_use_id in sorted(shown):
+                self._publish_preview(AgentEventKind.TOOL_WITHDRAWN, tool_use_id=tool_use_id)
+
+    def _show_previews(self) -> None:
+        """Show the waiting calls, once the text written before them is out."""
+        waiting = self._previews.get(self._response_id or "")
+        if not waiting or self._last_closed_index < next(iter(waiting.values()))["first_index"] - 1:
+            return
+        del self._previews[self._response_id]
+        for tool_use_id, call in waiting.items():
+            self._previewed.setdefault(self._response_id, set()).add(tool_use_id)
+            self._publish_preview(
+                AgentEventKind.TOOL_PENDING,
+                tool_name=call["name"],
+                tool_arguments=call["arguments"] or None,
+                tool_use_id=tool_use_id,
+                extra_raw=self._pending_raw(),
+            )
+
+    def _publish_preview(self, kind: AgentEventKind, **fields) -> None:
+        # Published beside the turn's own sequence: numbers below zero keep
+        # every event id of the run unique.
+        self._preview_seq -= 1
+        self.bridge._publish_event(
+            self.request_id, self.session_key, self._preview_seq, kind=kind, **fields)
 
     def _publish_text(self, text: str, seq: int) -> int:
         self.text_parts.append(text)
@@ -150,18 +192,11 @@ class StreamBlockState:
         separator = separator_before_new_block(self.reasoning_tail)
         return self._publish_thinking(separator, seq) if separator else seq
 
-    def _publish_partial_args(self, seq: int) -> int:
+    def _publish_partial_args(self, fragment: str, seq: int) -> int:
         """Re-send TOOL_PENDING with the args written so far (throttled)."""
-        if not self.current_tool_id or len(self.current_tool_input) > PARTIAL_ARGS_MAX_CHARS:
+        partial = self._partial_args.add(fragment)
+        if partial is None or not self.current_tool_id:
             return seq
-        now = time.monotonic()
-        if self._partial_args is not None and now - self._partial_args_at < PARTIAL_ARGS_INTERVAL_S:
-            return seq
-        partial = parse_partial_object(self.current_tool_input)
-        if not partial or partial == self._partial_args:
-            return seq
-        self._partial_args_at = now
-        self._partial_args = partial
         seq += 1
         self.bridge._publish_event(
             self.request_id, self.session_key, seq,

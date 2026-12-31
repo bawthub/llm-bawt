@@ -220,6 +220,8 @@ def narrated_step(event: dict, *, turn_id: str, bot_id: str, user_id: str) -> Ev
     step = str(event["call_id"])
     if event.get("event") == "tool_end":
         return StepEnded(step, "failed" if event.get("is_error") else None)
+    if event.get("event") == "tool_withdrawn":
+        return StepEnded(step)
     if event.get("event") != "tool_start":
         return None
     given = event.get("arguments")

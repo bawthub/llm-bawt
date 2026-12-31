@@ -9,8 +9,15 @@ only: the finished TOOL_START arguments always replace this.
 from __future__ import annotations
 
 import json
+import time
 
 _MAX_TRIMS = 8
+
+# TASK-3670: how often the tool box gets the args the model is still writing,
+# and the input size past which the preview stops (the box already shows a
+# screenful; TOOL_START still carries everything).
+PARTIAL_ARGS_INTERVAL_S = 0.1
+PARTIAL_ARGS_MAX_CHARS = 32_000
 
 
 def _close(text: str) -> tuple[str, str] | None:
@@ -85,3 +92,29 @@ def parse_partial_object(text: str) -> dict | None:
         if len(candidate) <= 1:
             break
     return None
+
+
+class PartialArgs:
+    """One call's input as it is written, parsed at most ten times a second."""
+
+    def __init__(self) -> None:
+        self.latest: dict | None = None
+        self._text = ""
+        self._at = 0.0
+
+    def add(self, text: str) -> dict | None:
+        """The arguments so far when there is something new to show, else None."""
+        if len(self._text) > PARTIAL_ARGS_MAX_CHARS:
+            return None
+        self._text += text
+        if len(self._text) > PARTIAL_ARGS_MAX_CHARS:
+            return None
+        now = time.monotonic()
+        if self.latest is not None and now - self._at < PARTIAL_ARGS_INTERVAL_S:
+            return None
+        partial = parse_partial_object(self._text)
+        if not partial or partial == self.latest:
+            return None
+        self._at = now
+        self.latest = partial
+        return partial

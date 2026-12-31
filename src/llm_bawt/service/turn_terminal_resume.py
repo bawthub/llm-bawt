@@ -47,7 +47,7 @@ CATCH_UP_PAUSE_SECONDS = 0.02
 # settled again because a recorded tool does not prove its own write succeeded;
 # those writes are fenced by generation or message ID, so a repeat changes nothing.
 _ALWAYS_READ = frozenset({
-    Kind.ASSISTANT_DELTA, Kind.REASONING_DELTA, Kind.TOOL_PENDING,
+    Kind.ASSISTANT_DELTA, Kind.REASONING_DELTA, Kind.TOOL_PENDING, Kind.TOOL_WITHDRAWN,
     Kind.TOOL_START, Kind.TOOL_END, Kind.TOOL_EXECUTING, Kind.STEER_LIFECYCLE,
 })
 

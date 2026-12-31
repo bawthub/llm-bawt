@@ -60,7 +60,7 @@ def test_stream_blocks_preserve_order_boundaries_and_side_effects() -> None:
 
 def test_tool_args_stream_into_the_pending_row_throttled(monkeypatch) -> None:
     # TASK-3670: the box shows the command while the model is writing it.
-    import claude_code_bridge.send_stream_events as sse
+    import agent_bridge.partial_json as sse
 
     clock = [100.0]
     monkeypatch.setattr(sse.time, "monotonic", lambda: clock[0])
