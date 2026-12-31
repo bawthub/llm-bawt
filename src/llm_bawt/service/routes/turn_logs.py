@@ -513,6 +513,11 @@ def list_turn_logs(
                     else None
                 ),
                 steer_caps=steer_caps_by_turn.get(row.id),
+                waiting_steers=(
+                    live_phases.waiting_steers(row.id)
+                    if live_phases is not None and getattr(row, "ended_at", None) is None
+                    else None
+                ),
             )
         )
 

@@ -125,3 +125,23 @@ def test_live_phase_expires_after_ttl():
     assert phases.get("t1")["phase"] == "stalled"
     now[0] = 111.0
     assert phases.get("t1") is None
+
+
+def _steer(message_id: str, state: str, **kw) -> dict:
+    return {"_type": "steer_lifecycle", "turn_id": "t1", "message_id": message_id, "state": state, **kw}
+
+
+def test_a_page_opened_mid_turn_gets_the_users_unread_messages():
+    """TASK-5042: a reload keeps a waiting message's Edit, Cancel and Interrupt."""
+    phases = LiveTurnPhases()
+    mine = {"user_authored": True, "can_escalate": True, "can_cancel": True, "origin": "user"}
+    phases.observe(_steer("m1", "queued", **mine))
+    phases.observe(_steer("m2", "queued", **mine))
+    phases.observe(_steer("bot-msg", "queued", origin="bot"))
+    assert phases.waiting_steers("t1") == [
+        {"message_id": m, "origin": "user", "can_escalate": True, "can_cancel": True} for m in ("m1", "m2")]
+    phases.observe(_steer("m1", "started"))
+    phases.observe(_steer("bot-msg", "started"))
+    assert [s["message_id"] for s in phases.waiting_steers("t1")] == ["m2"]
+    phases.observe({"_type": "turn_complete", "turn_id": "t1"})
+    assert phases.waiting_steers("t1") == []

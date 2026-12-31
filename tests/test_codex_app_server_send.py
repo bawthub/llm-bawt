@@ -267,7 +267,7 @@ def test_steer_reaches_the_live_turn_and_abort_interrupts_without_a_kill(tmp_pat
     reply, task = asyncio.run(run())
     assert _rpc_result(bridge, "steer-rpc") == {"ok": True, "detail": "steered", "active_request_id": "active",
                                                 "can_escalate": False, "can_cancel": False}
-    (lifecycle,) = _published(bridge, AgentEventKind.STEER_LIFECYCLE)
+    lifecycle = _published(bridge, AgentEventKind.STEER_LIFECYCLE)[-1]
     assert lifecycle["extra_raw"] == {"message_id": "m-2", "state": "started", "origin": "user",
                                       "steer_rpc_id": "steer-rpc", "run_request_id": "active"}
     assert reply["state"] == "cancelled" and reply["cancelled"] is True
@@ -296,7 +296,7 @@ def test_a_steer_accepted_but_never_shown_is_uncertain(tmp_path, fake_codex):
 
     asyncio.run(run())
     assert _rpc_result(bridge, "steer-rpc")["ok"] is True
-    assert _lifecycle(bridge) == [("m-2", LIFECYCLE_UNCERTAIN)]
+    assert _lifecycle(bridge) == [("m-2", "queued"), ("m-2", LIFECYCLE_UNCERTAIN)]
     assert len(_published(bridge, AgentEventKind.ASSISTANT_DONE)) == 1
 
 
@@ -363,8 +363,10 @@ def test_a_steer_whose_reply_is_lost_stays_ok_and_settles_uncertain(lost):
     assert _rpc_result(bridge, "steer-rpc") == {
         "ok": True, "detail": "steered_unconfirmed", "active_request_id": "active",
         "can_escalate": False, "can_cancel": False}
-    assert _lifecycle(bridge) == [("m-2", LIFECYCLE_UNCERTAIN)] and seq == 1
-    (event,) = _published(bridge, AgentEventKind.STEER_LIFECYCLE)
+    assert _lifecycle(bridge) == [("m-2", "queued"), ("m-2", LIFECYCLE_UNCERTAIN)] and seq == 1
+    queued, event = _published(bridge, AgentEventKind.STEER_LIFECYCLE)
+    # TASK-5042: said as the user's own, so a page opened meanwhile still shows it waiting.
+    assert queued["extra_raw"]["user_authored"] is True and queued["extra_raw"]["can_cancel"] is False
     assert event["extra_raw"]["steer_rpc_id"] == "steer-rpc" and event["extra_raw"]["origin"] == "user"
 
 
@@ -379,7 +381,7 @@ def test_a_lost_steer_later_shown_by_the_turn_is_started_not_uncertain():
         return await bridge._settle_steers(run, SESSION, seq, wait=True)
 
     asyncio.run(scenario())
-    assert _lifecycle(bridge) == [("m-2", "started")]
+    assert _lifecycle(bridge) == [("m-2", "queued"), ("m-2", "started")]
 
 
 @pytest.mark.parametrize(("refusal", "error"), [

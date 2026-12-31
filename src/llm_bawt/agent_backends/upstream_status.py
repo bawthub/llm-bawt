@@ -146,7 +146,9 @@ class LiveTurnPhases:
     """Latest transient phase per in-flight turn, fed by the unified drain.
 
     Also keeps the author ``turn_start`` announced: a turn list can be read
-    before the message row that names its sender is saved.
+    before the message row that names its sender is saved. And the user's own
+    messages the run hasn't read yet, so a page opened meanwhile can still
+    offer their controls (TASK-5042).
     """
 
     def __init__(self, *, ttl: float = LIVE_PHASE_TTL_SECONDS, clock=time.time) -> None:
@@ -155,6 +157,7 @@ class LiveTurnPhases:
         self._lock = threading.Lock()  # drain on the loop, reads in threadpool
         self._phases: dict[str, tuple[float, dict[str, Any]]] = {}
         self._authors: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._steers: dict[str, tuple[float, dict[str, Any]]] = {}  # by message id
 
     def observe(self, event: dict[str, Any]) -> None:
         turn_id = event.get("turn_id")
@@ -172,10 +175,35 @@ class LiveTurnPhases:
             with self._lock:
                 self._authors[turn_id] = (self._clock() + self._ttl, event["author"])
                 self._prune_locked()
+        elif kind == "steer_lifecycle" and event.get("message_id"):
+            self._observe_steer(turn_id, event)
         elif kind == "turn_complete":
             with self._lock:
+                self._steers.pop(turn_id, None)
                 self._phases.pop(turn_id, None)
                 self._authors.pop(turn_id, None)
+
+    def _observe_steer(self, turn_id: str, event: dict[str, Any]) -> None:
+        """Keep a user's message from "queued" until any other state."""
+        message_id = event["message_id"]
+        with self._lock:
+            waiting = dict(self._steers.get(turn_id, (0, {}))[1])
+            if event.get("state") != "queued":
+                waiting.pop(message_id, None)
+            elif event.get("user_authored"):
+                waiting[message_id] = {
+                    "message_id": message_id, "origin": event.get("origin"),
+                    "can_escalate": bool(event.get("can_escalate")), "can_cancel": bool(event.get("can_cancel")),
+                }
+            if waiting:
+                self._steers[turn_id] = (self._clock() + self._ttl, waiting)
+            else:
+                self._steers.pop(turn_id, None)
+            self._prune_locked()
+
+    def waiting_steers(self, turn_id: str) -> list[dict[str, Any]]:
+        """The user's messages this run holds unread, in send order."""
+        return [dict(steer) for steer in (self._read(self._steers, turn_id) or {}).values()]
 
     def get(self, turn_id: str) -> dict[str, Any] | None:
         return self._read(self._phases, turn_id)
@@ -197,6 +225,6 @@ class LiveTurnPhases:
 
     def _prune_locked(self) -> None:
         now = self._clock()
-        for entries in (self._phases, self._authors):
+        for entries in (self._phases, self._authors, self._steers):
             for turn_id in [t for t, (exp, _v) in entries.items() if exp <= now]:
                 del entries[turn_id]

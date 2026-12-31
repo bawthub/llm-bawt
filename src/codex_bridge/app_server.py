@@ -452,6 +452,7 @@ class CodexAppServerRun:
         self.closed = asyncio.Event()
         self.teardown_detail: str | None = None
         self.pending_steers: dict[str, PendingSteer] = {}
+        self.queued_events = 0  # "queued" events published for them
         self.image_dir = image_dir
         # TASK-774: temp image files written for steers; the send removes
         # them when it leaves the turn.

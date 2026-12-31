@@ -29,6 +29,7 @@ from agent_bridge.steer_contract import (
     LIFECYCLE_UNCERTAIN,
     STEER_PRIORITY_UNSUPPORTED,
     STEER_UNFRAMED,
+    USER_AUTHORED_FIELD,
     parse_steer_attachments,
 )
 from .event_ops import CodexEventMixin
@@ -298,7 +299,7 @@ class CodexAppServerMixin:
         return seq
 
     def _publish_steer_lifecycle(self, run: CodexAppServerRun, message_id: str, state: str,
-                                 session_key: str, seq: int) -> int:
+                                 session_key: str, seq: int, **extra: Any) -> int:
         pending = run.pending_steers.get(message_id)
         seq += 1
         self._publish_event(
@@ -310,6 +311,7 @@ class CodexAppServerMixin:
                 "steer_rpc_id": pending.steer_rpc_id if pending else None,
                 "run_request_id": run.request_id,
                 **({"joined_to": pending.joined_to} if pending and pending.joined_to else {}),
+                **extra,
             },
         )
         return seq
@@ -355,6 +357,14 @@ class CodexAppServerMixin:
             logger.info("chat.steer %s: session=%s active_request=%s chars=%d",
                         detail, session_key, active_request_id or "?", len(text))
             pending = run.pending_steers.get(message_id)
+            if (pending and not pending.started and not pending.joined_to
+                    and (origin == "user" or fields.get(USER_AUTHORED_FIELD) == "1")):
+                # TASK-5042: every window, one opened later too, draws the user's
+                # waiting message from this. Numbered below the send's own events.
+                run.queued_events += 1
+                self._publish_steer_lifecycle(
+                    run, message_id, "queued", session_key, -1 - run.queued_events,
+                    user_authored=True, can_escalate=False, can_cancel=False)
             if rpc_id:
                 self._publisher.publish_rpc_result(rpc_id, {
                     **({"joined_to": pending.joined_to} if pending and pending.joined_to else {}),
