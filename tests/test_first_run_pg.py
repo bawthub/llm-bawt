@@ -200,11 +200,20 @@ def test_a_message_gets_the_phone_note_in_the_first_week_and_the_tour_after_it(e
 
 @pytest.mark.parametrize(("message", "ready"), [
     ("Help me get your reports on my phone. The Phone app page says my phone can't open this BawtHub yet, and to run "
-     "this on the BawtHub computer first: bash ~/bawthub/deploy/install.sh configure --managed-https", True),
+     "this on the BawtHub computer first: bash ~/bawthub/deploy/install.sh configure --managed-https", False),
     ("Help me get BawtHub on my phone", True),
+    ("Can I get BawtHub on my phone?", True),
     ("how do I open bawthub\nfrom my new iPhone?", True),
+    ("Hey, can you help me set BawtHub up on my phone too, please?", True),
+    ("I want BawtHub on my phone", True),
     ("Can you send your report to my Android phone", True),
-    ("What does the Phone app page do?", True),
+    ("The phone app page is blank. Can you check why?", False),
+    ("What does the Phone app page do?", False),
+    ("BawtHub won't open on my phone", False),
+    ("Why can't I open BawtHub on my phone?", False),
+    ("I can't get BawtHub on my phone", False),
+    ("How do I get BawtHub on my phone? It says the address is wrong", False),
+    ("Help me get BawtHub on my phone and remind me to call the plumber", False),
     ("Call the plumber on my phone", False),
     ("Make a site that looks good on a phone", False),
     ("What is BawtHub?", False),
@@ -248,7 +257,7 @@ def test_a_reply_to_the_phone_page_gets_the_follow_up_note_without_mentioning_a_
     said(3, "What do I do next?", role="user")  # already saved by the time the note is chosen
     assert note() == note("It's an Android") == note(session=None) == follow_up
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
-    asks = "BawtHub won't open on my phone"
+    asks = "How do I get BawtHub on my phone?"
     assert first_run.ready_reply(env.config, BOT, USER, asks, session_id="chat") is None  # the page didn't settle it
     assert first_run.ready_reply(env.config, BOT, USER, asks, session_id="new") == first_run.PHONE_REPLY
     assert note(session="new") is None and note("It's an Android", "new") == first

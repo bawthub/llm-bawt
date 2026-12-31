@@ -38,11 +38,18 @@ PHONE_FOLLOWUP_KEY = "setup.phone_followup"
 _PHONE = re.compile(r"\b(?:(?:smart|cell)?phones?|iphones?|android|mobile)\b", re.IGNORECASE)
 #: A reply that sent them to the page. A small model often names it and drops the link.
 _PHONE_PAGE = re.compile(r"/settings/phone-app|\bphone app page\b", re.IGNORECASE)
-#: A message that can only be about having BawtHub on a phone, so no model has to work that out.
+#: A whole message that only asks to have BawtHub, or the bot's reports, on a phone. Anything added to it, such
+#: as what went wrong, needs the bot, so this must match all of it.
 _BAWTHUB_ON_PHONE = re.compile(
-    r"(?=.*\byour reports?\b|(?=.*\bbawthub\b).*\b(?:get|open|use|run|install|set ?up|put|sign in|log in)\b)"
-    r".*\b(?:on|onto|to|from|with)\s+(?:my|our|the|a|an)\s+(?:\w+\s+)?"
-    r"(?:(?:smart|cell)?phone|iphone|android)\b(?!['’]s)", re.IGNORECASE | re.DOTALL)
+    r"\s*(?:(?:hi|hey|hello|ok|okay)\b[\s,.!]*)?(?:please\s+)?"
+    r"(?:(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:help\s+(?:me|us)|show\s+(?:me|us)\s+how)\s+(?:to\s+)?"
+    r"|(?:how\s+(?:do|can|would|should)|can|could)\s+(?:i|we)\s+|how\s+to\s+"
+    r"|(?:can|could|would|will)\s+you\s+(?:please\s+)?"
+    r"|(?:i|we)(?:\s+want|\s+need|(?:\s+would|['’]d)\s+like)\s+(?:to\s+)?)?"
+    r"(?:(?:get|open|use|run|install|set\s*up|set|put|send|see|read|sign\s+in\s+to|log\s+in\s+to)\s+)?"
+    r"(?:(?:the\s+)?bawthub(?:\s+app)?|your\s+reports?)\s+(?:(?:up|working|running)\s+)?"
+    r"(?:on|onto|to|from|with)\s+(?:my|our|the|a|an)\s+(?:\w+\s+)?(?:(?:smart|cell)?phone|iphone|android)"
+    r"(?:\s+too|\s+as\s+well)?(?:[\s,]+(?:please|thanks|thank\s+you))?[\s.!?]*", re.IGNORECASE)
 PHONE_REPLY = (
     "The steps for your phone and the address to use are on [the Phone app page](/settings/phone-app)."
     " If you get stuck on one, tell me which step and what you see.")
@@ -349,11 +356,11 @@ def _first_week_now(config, bot_id: str, user_id: str) -> bool | None:
 def ready_reply(config, bot_id: str, user_id: str, message: str, *, session_id: str | None = None) -> str | None:
     """The whole reply BawtHub sends itself, in place of a first-week bot on a local model.
 
-    Only for a short message that plainly asks for BawtHub on a phone. Told to send this same text, a small
+    Only for a message that asks for BawtHub on a phone and nothing else. Told to send this same text, a small
     model still refused, or made up steps, an address or a report, in about half of its replies (TASK-5043).
-    Any other mention of a phone stays the bot's to answer, with ``phone_note``.
+    Any other mention of a phone, a problem with the page included, stays the bot's to answer, with ``phone_note``.
     """
-    if len(message) > 400 or not (_PHONE_PAGE.search(message) or _BAWTHUB_ON_PHONE.match(message)):
+    if not _BAWTHUB_ON_PHONE.fullmatch(message):
         return None
     if not _first_week_now(config, bot_id, user_id):
         return None
