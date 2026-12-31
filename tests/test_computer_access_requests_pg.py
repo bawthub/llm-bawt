@@ -11,10 +11,12 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
+from sqlmodel import Session
 
 from llm_bawt import computer_access
 from llm_bawt.approvals import access_requests as requests
 from llm_bawt.approvals.models import KIND_ORCHESTRATION, NOT_NEEDED_BY, REQ_CANCELLED, REQ_PENDING
+from llm_bawt.runtime_settings import BotProfile
 from llm_bawt.service import approval_resolution
 from llm_bawt.service.user_requests import closed_cards
 from llm_bawt.service.user_requests import computer_access as changes
@@ -190,6 +192,31 @@ def test_not_now_forgets_a_chat_request_and_keeps_a_cards_waiting_off_home(world
     assert left(card) == []
     asyncio.run(changes.set_allowed(True, actor="sam"))
     assert _notices(world) == [("loopy", CARD)]
+
+
+def test_keeping_access_off_answers_everyone_who_waits(world):
+    world.ask(world.turn())
+    on_card = world.turn(task=CARD)
+    world.ask(on_card)
+    state = asyncio.run(changes.set_allowed(False, actor="alex"))
+    assert (state["allowed"], state["decided"], state["requests"]) == (False, True, [])
+    assert world.published[-1]["decided"] is True and world.announced == []
+    asyncio.run(changes.set_allowed(True, actor="alex"))
+    assert _notices(world) == [("loopy", CARD)]
+
+
+def test_during_setup_nothing_is_on_yet_and_an_older_install_is_asked(world):
+    with Session(world.engine) as session:
+        conn = session.connection()
+        for table in ("computer_access", "messages", "bot_profiles"):
+            conn.execute(text(f"DELETE FROM {table}"))
+        fresh = changes.state_of(conn)
+        session.add(BotProfile(slug="loopy", name="Loopy", system_prompt="Help."))
+        session.flush()
+        older = changes.state_of(conn)
+        session.rollback()
+    assert (fresh["allowed"], fresh["decided"]) == (False, False)
+    assert (older["allowed"], older["decided"]) == (True, False)
 
 
 @pytest.mark.parametrize("card, other", [(CARD, "TASK-8"), (None, CARD)])
