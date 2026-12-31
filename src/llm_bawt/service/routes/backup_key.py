@@ -24,8 +24,8 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
-from llm_bawt import backup_key
 from llm_bawt.api_auth.middleware import WEB_SERVER
+from llm_bawt.providers import backup_key
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
 
 from ..dependencies import get_bot_profile_store, get_service

@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .providers import crypto
+from . import crypto
 
 _KEY = re.compile(r"[A-Za-z0-9_-]{43}=")
 

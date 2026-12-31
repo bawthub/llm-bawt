@@ -343,6 +343,9 @@ OPEN_WRITES = {
     # page_handoffs: the same, and only for the user the page waits for
     "POST /v1/admin/page-handoffs/{handoff_id}/input",
     "POST /v1/admin/page-handoffs/{handoff_id}/end",
+    # backup_key: not open; require_web_server takes the bearer, never a bot or another key
+    "POST /v1/internal/backup-key/file",
+    "POST /v1/internal/backup-key/confirm",
     # takes the calling bot's signed turn; asks, never changes the switch
     "POST /v1/computer-access/requests",
 }

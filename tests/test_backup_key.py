@@ -20,10 +20,10 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llm_bawt import backup_key, bot_admin_access
+from llm_bawt import bot_admin_access
 from llm_bawt.api_auth.middleware import WEB_SERVER, Principal
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
-from llm_bawt.providers import crypto
+from llm_bawt.providers import backup_key, crypto
 from llm_bawt.service.routes import all_routers
 from llm_bawt.service.routes import backup_key as route
 from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER
@@ -110,7 +110,8 @@ def test_the_terminal_winning_the_race_keeps_its_key(folder, monkeypatch):
     assert backup_key.recovery_file("home").text.endswith(f"\n{key}\n")
 
 
-@pytest.mark.parametrize("contents", [b"", b"short\n", Fernet.generate_key() + b"\n\n", b"\xff" * 44])
+@pytest.mark.parametrize("contents", [b"", b"short\n", Fernet.generate_key() + b"\n\n", b"\xff" * 44],
+                         ids=["empty", "short", "two newlines", "not text"])
 def test_a_damaged_key_is_an_error_and_never_replaced(folder, contents):
     (folder / "backup.key").write_bytes(contents)
     for use in (lambda: backup_key.recovery_file("home"), backup_key.confirmed_at):
