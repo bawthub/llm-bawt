@@ -304,11 +304,9 @@ def test_user_queue_line_counts_waiting_user_messages():
     assert acn.user_queue_line(SimpleNamespace(connect=broken), "coder-a") == ""
 
 
-def test_a_message_bawthub_answers_itself_is_not_in_the_queue_line(monkeypatch):
+def test_a_message_bawthub_answers_itself_is_not_in_the_queue_line():
     """TASK-5043: a small model answered it from this line, in place of its hello."""
     from datetime import datetime, timezone
-
-    from llm_bawt.service import first_run
 
     def row(message, author="operator", session="chat"):
         return {"message": message, "created_at": datetime.now(timezone.utc), "author_entity_id": author,
@@ -316,17 +314,16 @@ def test_a_message_bawthub_answers_itself_is_not_in_the_queue_line(monkeypatch):
 
     asked = []
 
-    def ready(config, bot_id, user_id, message, *, session_id):
-        asked.append((config, bot_id, user_id, session_id))
+    def own_reply(message, *, session_id):
+        asked.append(session_id)
         return "ready" if message == "on my phone?" else None
 
-    monkeypatch.setattr(first_run, "ready_reply", ready)
-
     def line(*rows):
-        return acn.user_queue_line(SimpleNamespace(connect=lambda: _QueueConn(list(rows))), "coder-a", "operator", "cfg")
+        engine = SimpleNamespace(connect=lambda: _QueueConn(list(rows)))
+        return acn.user_queue_line(engine, "coder-a", "operator", own_reply)
 
     assert line(row("on my phone?")) == ""
-    assert asked == [("cfg", "coder-a", "operator", "chat")]
+    assert asked == ["chat"]
     both = line(row("on my phone?"), row("something else", session=None), row("on my phone?", author="visitor"))
     assert both.startswith("[User messages queued for you: 2, ") and "something else" in both and "phone" not in both
 

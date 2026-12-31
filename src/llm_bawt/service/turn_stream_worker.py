@@ -9,6 +9,7 @@ are inherited from :class:`TurnStreamPublishMixin`.
 from __future__ import annotations
 
 import time
+from functools import partial
 
 from ..avatar.moves import played_in_turn
 from ..calls.handover import with_handover_note
@@ -257,7 +258,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 messages = apply_ended_sides(ctx, llm_bawt, messages)
                 prep.mark("notices")
                 # TASK-2432: the bot's open cards, on every eligible turn.
-                messages = apply_assigned_cards(ctx, messages, system_prompt_pin)
+                from .first_run import ready_reply
+
+                messages = apply_assigned_cards(ctx, messages, system_prompt_pin,
+                                                own_reply=partial(ready_reply, svc.config, bot_id, user_id))
                 prep.mark("cards")
 
             from .scheduled_run_notice import ScheduledRunNotices

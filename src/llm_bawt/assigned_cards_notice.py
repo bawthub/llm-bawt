@@ -18,6 +18,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import Future
 from datetime import datetime, timezone
 from typing import Any
@@ -337,7 +338,7 @@ def render_block(bot_id: str, cards: str, fleet: str) -> str:
 
 def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
                           decision: Any, eligible: bool = True, tz_name: str | None = None,
-                          user_id: str | None = None, config: Any = None) -> str | None:
+                          user_id: str | None = None, own_reply: Callable | None = None) -> str | None:
     """The block for this turn, or None. Never raises."""
     if engine is None or not bot_id or not session_id or not eligible or decision is None:
         return None
@@ -352,7 +353,7 @@ def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
         activity = fleet_activity(engine, rows, roster) if coordinator else None
         jobs = fleet_jobs(engine) if coordinator else None
         cards, fleet = render(rows, bot_id, coordinator, activity=activity, roster=roster, jobs=jobs)
-        waiting = user_queue_line(engine, bot_id, user_id, config)
+        waiting = user_queue_line(engine, bot_id, user_id, own_reply)
         from .service.task_session_route import side_work_lines
 
         side = side_work_lines(engine, bot_id=bot_id, session_id=session_id)
@@ -363,18 +364,18 @@ def assigned_cards_notice(engine, *, bot_id: str | None, session_id: str | None,
         return None
 
 
-def user_queue_line(engine, bot_id: str, user_id: str | None = None, config: Any = None) -> str:
+def user_queue_line(engine, bot_id: str, user_id: str | None = None, own_reply: Callable | None = None) -> str:
     """``[User messages queued for you: N, oldest Xs ...]`` or empty (TASK-3257).
 
     After a restart the user's messages waited minutes behind bot deliveries
     while the bot, on a delivery turn, couldn't see anyone was waiting. The
     first few from ``user_id``, whose turn this is, follow in their own words
     (TASK-4807); a private message or another person's is only counted. One that
-    BawtHub answers itself is left out: a small model answers it here, wrongly,
-    in place of what this turn asked for (TASK-5043).
+    BawtHub answers itself (``own_reply(message, session_id=...)``) is left out:
+    a small model answers it here, wrongly, in place of what this turn asked for
+    (TASK-5043).
     """
     from .retrieval.tool_call_scrub import clip
-    from .service.first_run import ready_reply
     from .sessions.private_prompts import PROMPT_KEY, session_is_private
 
     try:
@@ -388,9 +389,9 @@ def user_queue_line(engine, bot_id: str, user_id: str | None = None, config: Any
                   AND metadata_json->'ordinary_chat' IS NOT NULL
                 ORDER BY ordinal
             """), {"bot": bot_id, "private": PROMPT_KEY}).mappings().all()
-            if config is not None and user_id:
-                rows = [row for row in rows if row["author_entity_id"] != user_id or row["private"] or not ready_reply(
-                    config, bot_id, user_id, row["message"] or "", session_id=row["session_id"])]
+            if own_reply is not None and user_id:
+                rows = [row for row in rows if row["author_entity_id"] != user_id or row["private"]
+                        or not own_reply(row["message"] or "", session_id=row["session_id"])]
             shown = []
             for row in rows:
                 if len(shown) == QUEUED_SHOWN:
@@ -416,7 +417,7 @@ def user_queue_line(engine, bot_id: str, user_id: str | None = None, config: Any
     return "\n".join([line, *said]) + "\n"
 
 
-def apply_assigned_cards(ctx: Any, messages: list, decision: Any) -> list:
+def apply_assigned_cards(ctx: Any, messages: list, decision: Any, *, own_reply: Callable | None = None) -> list:
     """``messages`` with the block on the last user message of an eligible turn."""
     from .user_time_zone import user_time_zone
     from .working_memory.turn import append_to_last_user, is_maintenance_command, scheduler_turn
@@ -429,7 +430,7 @@ def apply_assigned_cards(ctx: Any, messages: list, decision: Any) -> list:
         eligible=not is_maintenance_command(ctx.user_prompt) and scheduler_turn(ctx.svc, ctx.request) is False,
         tz_name=user_time_zone(ctx.svc.config, ctx.user_id),
         user_id=ctx.user_id,
-        config=ctx.svc.config,
+        own_reply=own_reply,
     )
     return append_to_last_user(messages, block) if block else messages
 
