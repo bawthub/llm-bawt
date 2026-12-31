@@ -16,7 +16,8 @@ jobs:
   # atomic push (agent-skills `gate-push`). A master push with that note skips
   # the suite; anything else (a pull request, an ungated or
   # patched SHA, a failed note check, a note that doesn't say which run passed)
-  # runs it. A focused note counts: the full suite runs on the release tip.
+  # runs it. A focused note counts here; a public release needs the full suite
+  # (publish-tenant-app.yml).
   gate-note:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
@@ -28,22 +29,7 @@ jobs:
       - id: note
         env:
           SHA: ${{ github.sha }}
-        run: |
-          set -uo pipefail
-          covered=false
-          if git fetch -q --no-tags --depth=1 origin +refs/notes/bawthub-gate:refs/notes/bawthub-gate 2>/dev/null \
-             && note=$(git notes --ref=bawthub-gate show "$SHA" 2>/dev/null) \
-             && [[ "$note" == "bawthub-gate PASSED "* ]]; then
-            case "$note" in
-              *" focused") covered=true; ran="only focused tests ran at this SHA (the full suite runs on the release tip)" ;;
-              *" gate") covered=true; ran="the full offline suite already passed at this exact SHA" ;;
-              *) ran="the note doesn't say if that run was focused or full" ;;
-            esac
-            echo "::notice::$SHA: $note; $ran; suite skipped here: $covered"
-          else
-            echo "$SHA has no PASSED gate note; running the offline suite"
-          fi
-          echo "covered=$covered" >> "$GITHUB_OUTPUT"
+        run: bash scripts/gate_note.sh "$SHA" >> "$GITHUB_OUTPUT"
 
   # Runs even when a gate note covers the push: the note says tests ran, not lint.
   lint:

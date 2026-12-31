@@ -3,9 +3,11 @@ already passed, and tenant images publish only on demand."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
@@ -31,38 +33,55 @@ def test_the_offline_suite_is_skipped_only_behind_a_passed_gate_note():
     assert jobs["lint"]["steps"][-1] == {"run": "make lint"}
 
 
-def test_the_note_check_reads_only_a_passed_note(tmp_path):
-    script = _load("tests.yml")["jobs"]["gate-note"]["steps"][1]["run"]
+@pytest.mark.parametrize(
+    ("note", "covered", "full", "said"),
+    [
+        (None, False, False, "no PASSED gate note"),
+        ("FAILED g1", False, False, "no PASSED gate note"),
+        ("PASSED g2", False, False, "doesn't say"),
+        # The message never claims a full pass for a focused run.
+        ("PASSED ops-test-run:a1 focused", True, False, "only focused tests ran"),
+        ("PASSED ops-test-run:a1 gate", True, True, "full offline suite already passed"),
+    ],
+)
+def test_the_note_decides_what_a_commit_may_skip_and_ship(tmp_path, note, covered, full, said):
+    """A push skips the suite after either run; a public image build needs the
+    full one (TASK-5086)."""
     origin, clone = tmp_path / "origin", tmp_path / "clone"
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+
+    def run(*args: str) -> str:
+        return subprocess.run([*git, "-C", str(origin), *args], check=True, capture_output=True, text=True).stdout.strip()
+
     subprocess.run([*git, "init", "-q", str(origin)], check=True)
-    subprocess.run([*git, "-C", str(origin), "commit", "-q", "--allow-empty", "-m", "a"], check=True)
-    sha = subprocess.run(["git", "-C", str(origin), "rev-parse", "HEAD"], check=True,
-                         capture_output=True, text=True).stdout.strip()
+    # The commit to build is older than the script, which is only on master.
+    run("commit", "-q", "--allow-empty", "-m", "a")
+    sha = run("rev-parse", "HEAD")
+    (origin / "scripts").mkdir()
+    shutil.copy(WORKFLOWS.parents[1] / "scripts/gate_note.sh", origin / "scripts")
+    run("add", "scripts")
+    run("commit", "-q", "-m", "b")
+    if note:
+        run("notes", "--ref=bawthub-gate", "add", "-m", f"bawthub-gate {note}", sha)
     subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
 
-    def check() -> tuple[str, str]:
-        out = tmp_path / "out"
-        out.write_text("")
-        env = {**os.environ, "SHA": sha, "GITHUB_OUTPUT": str(out)}
-        log = subprocess.run(["bash", "-c", script], cwd=clone, env=env, check=True,
-                             capture_output=True, text=True).stdout
-        return out.read_text().strip(), log
+    def step(script: str) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, "SHA": sha, "GITHUB_SHA": run("rev-parse", "HEAD"), "GITHUB_OUTPUT": str(tmp_path / "out")}
+        return subprocess.run(["bash", "-e", "-c", script], cwd=clone, env=env, capture_output=True, text=True)
 
-    def covered() -> str:
-        return check()[0]
+    push = step(_load("tests.yml")["jobs"]["gate-note"]["steps"][1]["run"])
+    assert push.returncode == 0 and said in push.stderr
+    assert (tmp_path / "out").read_text().split() == [f"covered={covered}".lower(), f"full={full}".lower()]
 
-    assert covered() == "covered=false"
-    notes = [*git, "-C", str(origin), "notes", "--ref=bawthub-gate", "add", "-f", "-m"]
-    subprocess.run([*notes, "bawthub-gate FAILED g1", sha], check=True)
-    assert covered() == "covered=false"
-    subprocess.run([*notes, "bawthub-gate PASSED g2", sha], check=True)
-    assert covered() == "covered=false"  # it doesn't say which run passed
-    # The message never claims a full pass for a focused run.
-    for suite, said in (("focused", "only focused tests ran"), ("gate", "full offline suite already passed")):
-        subprocess.run([*notes, f"bawthub-gate PASSED ops-test-run:a1 {suite}", sha], check=True)
-        result, log = check()
-        assert result == "covered=true" and said in log
+    subprocess.run(["git", "-C", str(clone), "checkout", "-q", sha], check=True)
+    steps = _load("publish-tenant-app.yml")["jobs"]["build"]["steps"]
+    names = [s.get("name") or s.get("uses", "") for s in steps]
+    at = names.index("The full test suite passed at this commit")
+    assert at < next(i for i, name in enumerate(names) if name.startswith("docker/"))
+    assert steps[at]["if"] == "inputs.packages == 'public'"
+    build = step(steps[at]["run"])
+    assert (build.returncode == 0) is full, build.stderr
+    assert ("::error::a public release needs a full test pass" in build.stdout) is not full
 
 
 def test_tenant_images_publish_only_for_a_dispatched_sha_on_master():

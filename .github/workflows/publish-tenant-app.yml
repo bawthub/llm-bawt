@@ -16,7 +16,9 @@ name: Tenant app image
 # TASK-2676: `packages: public` publishes to separate ghcr.io/bawthub/public-*
 # packages and signs each index with GitHub's Sigstore build provenance
 # (identity: this workflow on refs/heads/master). Existing packages are never
-# made public, so the default `private` keeps today's names and pins.
+# made public, so the default `private` keeps today's names and pins. Public
+# packages are what a release ships, so they need a recorded pass of the full
+# suite at that SHA (TASK-5086); private ones, for test installs, don't.
 on:
   pull_request:
     # No image contains these.
@@ -90,6 +92,18 @@ jobs:
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), not $SHA"; exit 1; }
           git merge-base --is-ancestor "$SHA" origin/master || { echo "::error::$SHA is not on master"; exit 1; }
+      # The script comes from master: the SHA may be older than it.
+      - if: inputs.packages == 'public'
+        name: The full test suite passed at this commit
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          passed=$(git show "$GITHUB_SHA:scripts/gate_note.sh" | bash -s -- "$SHA")
+          grep -qx full=true <<< "$passed" || {
+            echo "::error::a public release needs a full test pass, and $SHA has none recorded; run llm-bawt.test-run suite=gate on it, record it with gate-push, then build again"
+            exit 1
+          }
       - uses: docker/setup-buildx-action@v4
       - if: github.event_name == 'workflow_dispatch'
         uses: docker/login-action@v4
