@@ -338,13 +338,14 @@ class PlaygroundStore:
             saves.c.artifact_id == artifact_id)).first()
         return (row[0], json.loads(row[1])) if row is not None else (0, {})
 
-    def save(self, artifact_id: str, user_id: str, changes: dict[str, str | None],
-             client: str, seq: int) -> tuple[int, bool]:
-        """Set these keys (None removes one), leave the others: ``(version, True)``.
+    def save(self, artifact_id: str, user_id: str, client: str,
+             batches: list[tuple[int, dict[str, str | None]]]) -> tuple[int, dict[str, str | None]]:
+        """Set these keys (None removes one), leave the others: the version, and what was set.
 
-        ``seq`` numbers a window's saves. One that arrives after a later one from
-        the same window changes nothing, since a closing window sends again what is
-        still on its way: ``(that later save's version, False)``.
+        ``client`` is one window, and it numbers its batches. It sends one again
+        when it can't tell whether that landed, so a batch numbered no higher than
+        the last that did is skipped: by now another window may have changed its
+        keys. With none left nothing is set, and the version is where the last landed.
         """
         c = artifacts.c
         with self.engine.begin() as conn:
@@ -358,20 +359,22 @@ class PlaygroundStore:
             version, data = self._saved(conn, artifact_id)
             writers = json.loads(conn.execute(select(saves.c.writers).where(
                 saves.c.artifact_id == artifact_id)).scalar() or "[]")
-            for writer, last, landed in writers:
-                if writer == client and last >= seq:
-                    return landed, False
+            last, landed = next(((w[1], w[2]) for w in writers if w[0] == client), (0, version))
+            fresh = sorted((batch for batch in batches if batch[0] > last), key=lambda batch: batch[0])
+            if not fresh:
+                return landed, {}
+            changes = {key: value for _, batch in fresh for key, value in batch.items()}
             data = {key: value for key, value in {**data, **changes}.items() if value is not None}
             if sum(len(key) + len(value) for key, value in data.items()) > MAX_SAVED_CHARS:
                 raise SaveRefused("too_big")
-            writers = [w for w in writers if w[0] != client][1 - MAX_WRITERS:] + [[client, seq, version + 1]]
+            writers = [w for w in writers if w[0] != client][1 - MAX_WRITERS:] + [[client, fresh[-1][0], version + 1]]
             values = {"version": version + 1, "data": json.dumps(data), "writers": json.dumps(writers),
                       "updated_at": _now()}
             if version:
                 conn.execute(update(saves).where(saves.c.artifact_id == artifact_id).values(**values))
             else:
                 conn.execute(insert(saves).values(artifact_id=artifact_id, **values))
-        return version + 1, True
+        return version + 1, changes
 
     @staticmethod
     def _retire_versions(conn, ids: list[str]) -> None:
