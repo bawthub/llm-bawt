@@ -213,6 +213,7 @@ class FakeApi:
     def request(self, method, path, *, body=None, raw=False, headers=None):
         self.calls.append((method, path, body))
         if path.endswith("/exec"):
+            assert body["User"] == "bridge"  # the container's own user may be root
             argv = body["Cmd"]
             if argv[0] == "cat":
                 self._next = (0, self.pubkey if argv[-1].endswith(".pub") else

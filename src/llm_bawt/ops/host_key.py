@@ -50,6 +50,8 @@ EXEC_TIMEOUT_SECONDS = 45
 KILL_AFTER_SECONDS = 5
 LIFECYCLE_MARGIN_SECONDS = 30
 KEY_PATH = "/home/bridge/.ssh/id_ed25519"
+#: The user inside the key container that owns the key.
+KEY_USER = "bridge"
 JOB_ROOT = "/tmp/llm-bawt-host-key"
 _KEYS = frozenset({"action", "op", "key_container"})
 _CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
@@ -338,10 +340,12 @@ _WRITE = 'umask 077; printf %s "$1" > "$2"'
 
 
 def _exec(api, container: str, argv: list[str]) -> tuple[object, str, str]:
+    """Run ``argv`` as the bots' user, never the container's: an installation's bridge
+    starts as root, and its PATH begins in a folder bots can write (TASK-4897)."""
     cid = quote(container, safe="")
     exec_id = api.request("POST", f"/containers/{cid}/exec", body={
         "Cmd": argv, "AttachStdout": True, "AttachStderr": True, "Tty": False,
-        "Env": ["LC_ALL=C"], "WorkingDir": "/tmp"})["Id"]
+        "User": KEY_USER, "Env": ["LC_ALL=C"], "WorkingDir": "/tmp"})["Id"]
     raw = api.request("POST", f"/exec/{exec_id}/start", body={"Detach": False, "Tty": False}, raw=True)
     state = api.request("GET", f"/exec/{exec_id}/json") or {}
     if len(raw) > OUTPUT_LIMIT * 2:

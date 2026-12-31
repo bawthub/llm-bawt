@@ -153,7 +153,15 @@ ARG BRIDGE_UID=1000
 ARG BRIDGE_GID=1000
 RUN groupadd -g "${BRIDGE_GID}" bridge \
     && useradd -m -s /bin/bash -u "${BRIDGE_UID}" -g "${BRIDGE_GID}" bridge \
-    && chown -R bridge:bridge /app /opt/house-tests
+    && chown -R bridge:bridge /opt/house-tests
+# /app stays root's (TASK-4897): bots run as bridge, and the bridge's own code
+# holds the broker secret, so they must not be able to change it.
+#
+# An installation starts this image as root through docker/start-bridge.py, which
+# reads the broker secret from a file mounted in this root-only folder and drops
+# to bridge. USER stays bridge for deployments that don't.
+COPY docker/start-bridge.py /usr/local/libexec/start-bridge.py
+RUN install -d -m 700 /run/bawt-root
 # Pre-create the bridge-owned dirs the compose files mount over, so both
 # mount kinds inherit correct ownership:
 #   ~/.codex  - bind mounts inherit the parent dir's ownership; without this the

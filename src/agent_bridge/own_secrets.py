@@ -8,11 +8,14 @@ and run as the same Linux user, so at startup, before any bot runs, the bridge:
 * makes itself non-dumpable, so the kernel refuses other processes of the same
   user its ``/proc/<pid>/environ`` and memory.
 
-The Codex harness is a bridge process too and needs the secret. It gets it on
-stdin (:func:`payload`), never in an environment a bot could read while it starts.
+That isn't enough while the secret is in the container's environment: Docker gives
+that to ``docker-init`` and every health check too, and a bot can read theirs. So
+an installation doesn't put it there: ``docker/start-bridge.py`` reads it from a
+file only root can reach and hands it over on stdin (TASK-4897). A deployment
+that still sets the variable keeps that gap.
 
-This does not cover what Compose itself exposes: a container's ``docker-init``
-and its health checks still carry the container's environment.
+The Codex harness is a bridge process too and needs the secret. It also gets it on
+stdin (:func:`payload`), never in an environment a bot could read while it starts.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from . import bridge_token
 
 logger = logging.getLogger(__name__)
 
-#: Set on a child bridge process whose parent writes the secret to its stdin.
+#: Set on a bridge process when whatever starts it writes the secret to its stdin.
 STDIN_ENV = "BAWT_BRIDGE_SECRET_ON_STDIN"
 _PR_SET_DUMPABLE = 4
 

@@ -372,7 +372,8 @@ class DockerExecutor(Executor):
         """The key container's validated bot public key line; read-only."""
         try:
             result = self.client.containers.get(spec["key_container"]).exec_run(
-                ["cat", "--", host_key.KEY_PATH + ".pub"], stdout=True, stderr=False)
+                ["cat", "--", host_key.KEY_PATH + ".pub"], stdout=True, stderr=False,
+                user=host_key.KEY_USER)
         except Exception as exc:
             raise ExecutorError("cannot read the bot public key") from exc
         if result.exit_code != 0:

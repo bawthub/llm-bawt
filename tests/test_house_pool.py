@@ -356,7 +356,7 @@ def test_bridge_image_keeps_house_tests_separate_from_harness_environment():
     assert "UV_PROJECT_ENVIRONMENT=/opt/house-tests uv sync --frozen --no-dev" in dockerfile
     assert "--extra dev --extra service --extra mcp --extra search" in dockerfile
     assert "ln -s /opt/house-tests/bin/pytest /usr/local/bin/pytest" in dockerfile
-    assert "chown -R bridge:bridge /app /opt/house-tests" in dockerfile
+    assert "chown -R bridge:bridge /opt/house-tests" in dockerfile
     # The harness venv stays the constraints-pinned one.
     assert dockerfile.index("agent-bridge-constraints.txt") < dockerfile.index("uv sync")
 

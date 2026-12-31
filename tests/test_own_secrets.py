@@ -2,8 +2,13 @@
 from __future__ import annotations
 
 import os
+import re
+import runpy
 import subprocess
 import sys
+from pathlib import Path
+
+import pytest
 
 from agent_bridge.bridge_token import BROKER
 
@@ -88,3 +93,65 @@ def test_the_sidecar_never_puts_the_secret_in_the_childs_environment(monkeypatch
 
     asyncio.run(go())
     assert seen.read_text() == f"{SECRET} False"
+
+
+# TASK-4897: in an installation the secret never enters the container's environment.
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON = "/app/.venv/bin/python"
+
+
+def _start(monkeypatch, command, secret_file, uid=0):
+    entry = runpy.run_path(str(ROOT / "docker/start-bridge.py"))
+    monkeypatch.setitem(entry["main"].__globals__, "SECRET_FILE", str(secret_file))
+    monkeypatch.setattr(os, "geteuid", lambda: uid)
+    seen = {}
+
+    def execve(path, argv, env):
+        seen.update(path=path, argv=argv, env=env, stdin=os.read(0, 4096).decode(), rest=os.read(0, 1))
+
+    monkeypatch.setattr(os, "execve", execve)
+    stdin = os.dup(0)
+    try:
+        entry["main"](command, {"PATH": "/home/bridge/.local/bin", "KEEP": "1"})
+    finally:
+        os.dup2(stdin, 0)
+        os.close(stdin)
+    return seen
+
+
+def test_an_installation_gets_the_secret_on_stdin_and_drops_root(monkeypatch, tmp_path):
+    from agent_bridge.own_secrets import STDIN_ENV
+
+    secret_file = tmp_path / "secret"
+    secret_file.write_text(SECRET)
+    command = [PYTHON, "-m", "claude_code_bridge"]
+    seen = _start(monkeypatch, command, secret_file)
+    assert seen["path"] == "/usr/bin/setpriv"
+    assert {"--reuid=bridge", "--regid=bridge", "--clear-groups"} <= set(seen["argv"])
+    assert seen["argv"][-4:] == ["--", *command]
+    assert seen["stdin"] == f"{SECRET}\n" and seen["rest"] == b""
+    assert seen["env"][STDIN_ENV] == "1" and seen["env"]["KEEP"] == "1"
+    assert SECRET not in " ".join([*seen["env"].values(), *seen["argv"]])
+
+
+@pytest.mark.parametrize(("command", "content", "uid", "message"), [
+    ([PYTHON], None, 0, "cannot read"),
+    ([PYTHON], "\n", 0, "is empty"),
+    ([PYTHON], SECRET, 1000, "must start as root"),
+    # PATH begins in a bot-writable folder, so a bare name could be a bot's file.
+    (["python"], SECRET, 0, "absolute path"),
+    ([], SECRET, 0, "absolute path"),
+])
+def test_it_refuses_to_start_any_other_way(monkeypatch, tmp_path, command, content, uid, message):
+    secret_file = tmp_path / "secret"
+    if content is not None:
+        secret_file.write_text(content)
+    with pytest.raises(SystemExit, match=message):
+        _start(monkeypatch, command, secret_file, uid)
+
+
+def test_the_image_keeps_the_bridges_code_and_the_secrets_folder_roots():
+    dockerfile = (ROOT / "Dockerfile.agent-bridge").read_text()
+    assert not re.search(r"chown[^\n]* /app", dockerfile)
+    assert "COPY docker/start-bridge.py /usr/local/libexec/start-bridge.py" in dockerfile
+    assert "install -d -m 700 /run/bawt-root" in dockerfile
