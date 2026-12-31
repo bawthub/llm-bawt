@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from .bot_workspace.users import private_key
 from .computer_lock import WORKSPACE, is_locked, state_fields, state_from_fields, turn_place
 from .continuity import (
     RESET_SKILLS_FIELD,
@@ -23,6 +24,7 @@ from .continuity import (
 )
 from .openrouter_routing import parse_openrouter_provider
 from .private_home import FIELD as PRIVATE_FIELD
+from .private_home import session_digest
 from .prompt_cache import normalize_prompt_cache_ttl
 from .remote_mcp import FIELD as REMOTE_MCP_FIELD, parse_remote_mcp, remote_mcp_field
 from .room_freeze import ROOM_FREEZE_FIELD, ROOM_FREEZE_STATES
@@ -143,12 +145,16 @@ class ChatSendCommand:
     @property
     def place(self) -> str | None:
         """Where this turn runs; see :func:`turn_place`."""
-        return turn_place(self.computer_locked, private=bool(self.private_session))
+        return turn_place(self.computer_locked)
 
     @property
     def workspace_key(self) -> str | None:
         """The key of the workspace user this turn runs as, or None in the bridge."""
-        return self.session_key if self.place == WORKSPACE else None
+        if self.place != WORKSPACE:
+            return None
+        if self.private_session:
+            return private_key(self.session_key, session_digest(self.bot_slug, self.private_session))
+        return self.session_key
 
     def to_fields(self) -> dict[str, str]:
         """The Redis fields for this command. Unset values are left out."""

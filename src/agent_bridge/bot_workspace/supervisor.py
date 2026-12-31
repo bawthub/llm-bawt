@@ -37,7 +37,19 @@ from .link import (
     send,
     send_line,
 )
-from .users import FIRST_ID, PROJECTS, SENT, STATE, WorkspaceUser, WorkspaceUsers, home_of, name_user, project_of
+from .users import (
+    FIRST_ID,
+    PRIVATE,
+    PROJECTS,
+    SENT,
+    STATE,
+    WorkspaceUser,
+    WorkspaceUsers,
+    home_of,
+    name_user,
+    private_digest,
+    project_of,
+)
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +150,9 @@ class Places:
     state: Path = STATE
     #: Files one turn's program reads.
     turns: Path = Path("/run/bawt-turns")
+    #: Who owns the project folders: the bridge, so a bot that may use the computer
+    #: can still read what it made here.
+    bridge: int = 0
 
     def prepare(self, session_key: str, user: WorkspaceUser, files: Mapping[str, str]) -> tuple[Path, Path, Path]:
         """The project folder, home and turn folder of one program, ready for ``user``.
@@ -145,9 +160,13 @@ class Places:
         Call it with nothing of the user's running: root works in folders the user owned.
         """
         project = project_of(session_key, self.projects)
-        project.parent.mkdir(mode=0o755, exist_ok=True)
-        self.own(project, 0, user.gid, 0o2770)
-        self.state.joinpath("homes").mkdir(mode=0o711, exist_ok=True)
+        if private_digest(session_key):
+            project.parent.mkdir(mode=0o711, parents=True, exist_ok=True)
+            self.own(project, user.uid, user.uid, 0o700)
+        else:
+            project.parent.mkdir(mode=0o755, exist_ok=True)
+            self.own(project, self.bridge, user.gid, 0o2770)
+            self.state.joinpath("homes").mkdir(mode=0o711, exist_ok=True)
         home = self.own(home_of(session_key, self.state), user.uid, user.uid, 0o700)
         turn = self.turns / str(user.uid)
         if turn.exists():
@@ -166,6 +185,14 @@ class Places:
         os.chown(turn, user.uid, user.uid)
         return project, home, turn
 
+    def forget(self, digest: str, uid: int) -> None:
+        """Delete all a private session left. Call it with nothing of ``uid`` running."""
+        # As the user: root must not follow what it put in the shared folders.
+        subprocess.run(["find", "/tmp", "/var/tmp", "/dev/shm", "-xdev", "-user", str(uid), "-delete"],
+                       **_as(uid), env={"PATH": _PATH}, cwd="/", stderr=subprocess.DEVNULL, timeout=60, check=False)
+        shutil.rmtree(self.turns / str(uid), ignore_errors=True)
+        shutil.rmtree(PRIVATE / digest)
+
     @staticmethod
     def own(path: Path, uid: int, gid: int, mode: int) -> Path:
         path.mkdir(exist_ok=True)
@@ -177,6 +204,11 @@ class Places:
         if stat.S_IMODE(path.stat().st_mode) != mode:
             raise RuntimeError(f"{path} didn't take its permissions")
         return path
+
+
+def private_homes() -> set[str]:
+    """The private sessions that still have files here."""
+    return {entry.name for entry in PRIVATE.iterdir()} if PRIVATE.exists() else set()
 
 
 def command_for(user: WorkspaceUser, program: str, argv: Iterable[str], turn: Path) -> list[str]:
@@ -298,13 +330,34 @@ class Supervisor:
             log.info("connected to the bridge")
             telling = asyncio.create_task(self._tell_work(writer))
             while message := await receive_line(reader):
-                task = asyncio.create_task(self._job(str(message["job"])))
+                if "job" in message:
+                    task = asyncio.create_task(self._job(str(message["job"])))
+                else:
+                    # Listed now, before the next message: a session that starts after
+                    # this list was sent isn't on it.
+                    ended = private_homes() - set(message["private"])
+                    task = asyncio.create_task(self._forget(ended))
                 self._jobs.add(task)
                 task.add_done_callback(self._jobs.discard)
         finally:
             if telling:
                 telling.cancel()
             writer.close()
+
+    async def _forget(self, ended: Iterable[str]) -> None:
+        for digest in ended:
+            try:
+                uid = (PRIVATE / digest / "project").stat().st_uid
+                lock = self._user_locks.setdefault(uid, asyncio.Lock())
+                if lock.locked():
+                    continue  # its user is at work; the next list tries again
+                async with lock:
+                    await asyncio.to_thread(stop_all, uid)
+                    await asyncio.to_thread(self._places.forget, digest, uid)
+            except FileNotFoundError:
+                pass  # an earlier list's task got to it
+            except Exception:
+                log.exception("a private session's files are still here")  # the next list tries again
 
     async def _tell_work(self, writer: asyncio.StreamWriter) -> None:
         """The bridge can't see these processes, and ends a turn that does nothing."""
@@ -426,9 +479,9 @@ async def _main() -> None:
     fence.raise_up(door=door, port=int(env["BAWT_WORKSPACE_DOOR_PORT"]))
     refused = frozenset(part for part in env.get("BAWT_WORKSPACE_REFUSED", "").replace(",", " ").split())
     internet = Internet(fence, refused)
-    places = Places()
+    places = Places(bridge=secret.stat().st_uid)
     places.state.mkdir(mode=0o711, parents=True, exist_ok=True)
-    places.own(SENT, secret.stat().st_uid, 0, 0o711)
+    places.own(SENT, places.bridge, 0, 0o711)
     supervisor = Supervisor(host=door, port=LINK_PORT, secret=secret.read_text().strip(), internet=internet,
                             users=WorkspaceUsers(places.state / "users.json"), places=places)
     watching = asyncio.create_task(internet.watch())

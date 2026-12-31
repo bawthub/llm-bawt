@@ -29,7 +29,7 @@ from agent_bridge.bot_workspace.door_pass import (
     serve_passes,
 )
 from agent_bridge.bot_workspace.hub import WorkspaceHub, load_or_make_secret
-from agent_bridge.bot_workspace.users import home_of, project_of
+from agent_bridge.bot_workspace.users import home_of, private_digest, project_of
 
 from .native_auth import GATEWAY_API_KEY, GATEWAY_LOGIN, PROXY_LOGIN
 from .turn_activity import WorkspaceActivityProbe
@@ -91,6 +91,7 @@ def at_the_door(options: ClaudeAgentOptions, *, key: str, door: str, token: str,
     ``copy``: the bridge's copy of the session to resume, when the workspace may not have it.
     """
     project = project_of(key)
+    private_home = Path(options.env["CLAUDE_CONFIG_DIR"]) if private_digest(key) else None
     config = home_of(key) / ".claude"
     env = {
         **options.env,
@@ -113,7 +114,7 @@ def at_the_door(options: ClaudeAgentOptions, *, key: str, door: str, token: str,
         add_dirs=[],
         mcp_servers={name: {"type": "http", "url": f"{door}/mcp-{name}", "headers": {TOKEN_HEADER: token}}
                      for name in _servers(options)},
-        session_store=WorkspaceSessions(),
+        session_store=WorkspaceSessions(private_home),
         # The SDK sends this only to the CLI it knows. Without it, a tool call left over
         # from the last turn can run before our hooks are in place.
         extra_args={**options.extra_args, **({"await-initialize": None} if options.resume else {})},

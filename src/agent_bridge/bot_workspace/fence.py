@@ -9,6 +9,7 @@ Loopback stays open: the kernel answers it before any rule here is read.
 from __future__ import annotations
 
 import ipaddress
+import os
 import subprocess
 from collections.abc import Callable, Iterable, Sequence
 
@@ -46,8 +47,10 @@ def _host(address: str) -> str:
 class Fence:
     """The rules, and the addresses refused on top of the private ranges."""
 
-    def __init__(self, run: Run = _ip) -> None:
+    def __init__(self, run: Run = _ip, *, ipv6: bool | None = None) -> None:
         self._run = run
+        # A kernel without IPv6 has nothing to close there, and refuses the rules.
+        self._ipv6 = os.path.exists("/proc/net/if_inet6") if ipv6 is None else ipv6
         self._refused: set[str] = set()
         self._internet = False
 
@@ -64,9 +67,10 @@ class Fence:
         self._run(["route", "replace", "prohibit", "default", "table", TABLE])
         for network in NOT_PUBLIC:
             self._run(["route", "replace", "prohibit", network, "table", TABLE])
-        self._run(["-6", "route", "replace", "prohibit", "default", "table", TABLE])
+        if self._ipv6:
+            self._run(["-6", "route", "replace", "prohibit", "default", "table", TABLE])
         # Last: a user must never be sent to a half-filled table.
-        for family in ("-4", "-6"):
+        for family in ("-4", "-6") if self._ipv6 else ("-4",):
             self._run([family, "rule", "add", "priority", PRIORITY, "uidrange", USERS, "lookup", TABLE])
         self._run(["-4", "rule", "add", "priority", DOOR_PRIORITY, "uidrange", USERS,
                    "to", _host(door), "ipproto", "tcp", "dport", str(port), "lookup", "main"])

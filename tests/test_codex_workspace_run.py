@@ -142,7 +142,6 @@ def test_a_missing_workspace_is_a_clear_error(tmp_path, monkeypatch):
 
 
 def whole_send(bridge, issued, tmp_path, monkeypatch, **extra):
-    monkeypatch.setenv("BAWT_WORKSPACE", "1")
     bridge._set_thread_session = AsyncMock(return_value=True)
     bridge._turn_snapshot_hook = AsyncMock()
     bridge._model_info = SimpleNamespace(get=AsyncMock(return_value={}))

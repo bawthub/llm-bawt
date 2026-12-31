@@ -9,6 +9,7 @@ from typing import Any
 
 from agent_bridge.events import AgentEventKind
 from agent_bridge.maintenance import is_new_command
+from agent_bridge.private_home import session_home
 
 from .compact_policy import apply_compact_default, is_bare_compact
 from .compact_prompt_lookup import fetch_compact_prompt
@@ -81,6 +82,7 @@ async def prepare_parsed_send(
         inject_seed_framing=request.inject_seed_framing,
         reset_skills=request.reset_skills,
         thread_session_id=request.thread_session_id,
+        private_home=session_home("claude", request.bot_slug, request.private_session),
         workspace_key=request.workspace_key,
         msg_id=msg_id,
         async_redis=async_redis,

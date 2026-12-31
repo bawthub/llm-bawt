@@ -1,4 +1,4 @@
-"""TASK-4511: with computer access off, a bot gets its message's files as text."""
+"""TASK-4511: a bot without tools gets its message's files as text."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from llm_bawt.mcp_server import server as _server  # noqa: F401 - registers the 
 from llm_bawt.mcp_server import attachment_tools
 from llm_bawt.media import file_text as module
 from llm_bawt.media.file_text import NoText, file_text
-from llm_bawt.media.attached_files import locked_turn_files
+from llm_bawt.media.attached_files import files_as_text
 from tests.support.pdf import pdf
 
 ASSET = "ma_" + "0" * 26
@@ -27,7 +27,7 @@ def _file(raw: bytes, name: str, mime: str = "text/plain", **extra) -> dict:
 
 def test_text_csv_and_pdf_are_in_the_message_and_no_path_is_named(tmp_path):
     picture = {"mimeType": "image/webp", "content": "UE5H", "skip_save": True}
-    prompt, left = locked_turn_files("what is due?", [
+    prompt, left = files_as_text("what is due?", [
         picture, _file(b"PNG", "shot.png", "image/png"),
         _file(b"item,due\nroses,17", "a.csv", "text/csv"),
         _file(b"the code word is marigold", "notes.txt"),
@@ -45,18 +45,18 @@ def test_text_csv_and_pdf_are_in_the_message_and_no_path_is_named(tmp_path):
 
 
 def test_a_picture_that_did_not_load_is_named():
-    prompt, left = locked_turn_files("hi", [_file(b"PNG", "shot.png", "image/png")])
+    prompt, left = files_as_text("hi", [_file(b"PNG", "shot.png", "image/png")])
     assert "1 image(s): you can't see them" in prompt and left == []
 
 
 def test_a_cut_stored_file_can_be_read_on_and_a_private_one_cannot(tmp_path):
     long = _file(b"z" * 90_000, "big.csv", asset_id=ASSET)
-    prompt, left = locked_turn_files("hi", [long])
+    prompt, left = files_as_text("hi", [long])
     assert "first 40000 of 90000 characters" in prompt and prompt.count("z") < 40_100
     assert f'attachment_get tool, ref "{ASSET}" and text_from 40000' in prompt and left == []
-    assert "first 3000 of" in locked_turn_files("hi", [long], window=3_000)[0]
-    assert "attachment_get" not in locked_turn_files("hi", [long], private_session=True)[0]
-    prompt, left = locked_turn_files("hi", [{**long, "no_store": True}])
+    assert "first 3000 of" in files_as_text("hi", [long], window=3_000)[0]
+    assert "attachment_get" not in files_as_text("hi", [long], private_session=True)[0]
+    prompt, left = files_as_text("hi", [{**long, "no_store": True}])
     assert "the rest was cut" in prompt and ASSET not in prompt
     # The command still says it is private, so it is sealed; the bridge lists nothing.
     assert any(a.get("no_store") for a in left)

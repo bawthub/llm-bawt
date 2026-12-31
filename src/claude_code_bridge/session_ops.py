@@ -84,6 +84,7 @@ class ClaudeSessionMixin(BridgeSessionMixin):
         context_window: int | None,
         inject_messages: list | None,
         thread_session_id: str | None,
+        private_home: Path | None = None,
         workspace_key: str | None = None,
         msg_id: str,
         async_redis,
@@ -118,7 +119,7 @@ class ClaudeSessionMixin(BridgeSessionMixin):
         seed_stats = await self._seed_new_session(
             bot_slug, model, injected=inject_messages,
             thread_session_id=thread_session_id, framing=inject_seed_framing,
-            workspace_key=workspace_key,
+            private_home=private_home, workspace_key=workspace_key,
         )
         if isinstance(seed_stats, dict) and seed_stats.get("reason") and not seed_stats.get("clean_start"):
             raise RuntimeError(f"new-session seed failed: {seed_stats['reason']}")
@@ -173,7 +174,9 @@ class ClaudeSessionMixin(BridgeSessionMixin):
             projects = workspace_sessions.folder()
         else:
             cwd = self._cwd
-            projects = (private_home or Path.home() / ".claude") / "projects"
+            projects = Path.home() / ".claude" / "projects"
+        if private_home:
+            projects = private_home / "projects"
         proj_dir = projects / project_folder(cwd)
         proj_dir.mkdir(parents=True, exist_ok=True)
         path = proj_dir / f"{session_id}.jsonl"

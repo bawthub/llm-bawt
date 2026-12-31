@@ -31,7 +31,7 @@ ENV = {
 
 
 def options(**overrides):
-    return claude_options(computer_locked=True, workspace=True, task_turn_capability=SECRET,
+    return claude_options(computer_locked=True, task_turn_capability=SECRET,
                           **{"sdk_env": ENV, "stderr": lambda line: None, **overrides})
 
 
@@ -140,11 +140,10 @@ def test_history_for_a_workspace_session_stays_out_of_the_bridges_own(tmp_path, 
     assert not (tmp_path / ".claude" / "projects").exists()
 
 
-@pytest.mark.parametrize("tool, place, refused", [
-    ("Read", True, False), ("Read", False, True),
-    ("mcp__bawthub__ops_run", True, True), ("mcp__other__thing", True, True),
+@pytest.mark.parametrize("tool, refused", [
+    ("Read", False), ("mcp__bawthub__ops_run", True), ("mcp__other__thing", True),
 ])
-def test_what_a_locked_turn_may_call(monkeypatch, tool, place, refused):
+def test_what_a_locked_turn_may_call(monkeypatch, tool, refused):
     class Bridge(ClaudeToolHooksMixin):
         _app_api_url = ""
         watched: list = []
@@ -156,6 +155,6 @@ def test_what_a_locked_turn_may_call(monkeypatch, tool, place, refused):
             self.watched.append(tool)
 
     hook = Bridge()._make_pre_tool_use_hook(
-        request_id="r", session_key=KEY, seq_holder=[0], computer_locked=True, workspace=place)
+        request_id="r", session_key=KEY, seq_holder=[0], computer_locked=True)
     answer = asyncio.run(hook({"tool_name": tool, "tool_input": {}}, "t", None))
     assert (answer != {}) is refused and Bridge.watched == []

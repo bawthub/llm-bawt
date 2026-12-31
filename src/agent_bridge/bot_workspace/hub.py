@@ -5,15 +5,19 @@ import asyncio
 import logging
 import os
 import secrets
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from ..private_home import live_digests
 from .link import HUB_SOCKET, LINK_PORT, MAX_FRAME, private_server, receive_line, same_secret, send_line, splice
 
 log = logging.getLogger(__name__)
 
 #: How long a turn waits for a workspace that is starting or reconnecting.
 WAIT_SECONDS = 20.0
+#: How often the workspace hears which private sessions still exist.
+PRIVATE_SECONDS = 5.0
 
 _Stream = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 
@@ -94,14 +98,25 @@ class WorkspaceHub:
         self.address = writer.get_extra_info("sockname")[0]
         self._connected.set()
         log.info("workspace connected")
+        telling = asyncio.create_task(self._tell_private(writer))
         while said := await receive_line(reader):
             self.work = said.get("work") or {}
+        telling.cancel()
         writer.close()
         if self._workspace is writer:
             self._workspace = None
             self._connected.clear()
             self.work = {}
             log.warning("workspace disconnected")
+
+    @staticmethod
+    async def _tell_private(writer: asyncio.StreamWriter) -> None:
+        """The workspace deletes the files of every private session that isn't named."""
+        with suppress(ConnectionError):  # the reader sees it too, and cleans up
+            while True:
+                # Read and sent in one step, so no turn can start in between and go unnamed.
+                await send_line(writer, {"private": live_digests()})
+                await asyncio.sleep(PRIVATE_SECONDS)
 
     async def _from_relay(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         job = secrets.token_hex(16)

@@ -201,11 +201,13 @@ def computer_open_without_a_database(monkeypatch):
     The real rule locks when it can't read the setting. ``tests/test_computer_lock.py``
     covers it, and any test that supplies an engine still gets it.
     """
+    from llm_bawt import computer_access
     from llm_bawt.agent_backends import agent_bridge
 
-    real = agent_bridge.turn_lock
+    real, place = agent_bridge.turn_lock, computer_access.next_place
     monkeypatch.setattr(agent_bridge, "turn_lock",
                         lambda engine, backend: None if engine is None else real(engine, backend))
+    monkeypatch.setattr(computer_access, "next_place", lambda engine: None if engine is None else place(engine))
 
 
 @pytest.fixture(autouse=True)

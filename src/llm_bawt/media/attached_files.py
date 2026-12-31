@@ -1,6 +1,6 @@
 """The note that carries a message's files to a bot that can't open files.
 
-That is every chat bot, and an agent while computer access is off (TASK-4511):
+That is every chat bot, and an agent on a local model without tools (TASK-4511):
 each file's name, type and size, and the text of text, PDF, Word and Excel files up to a cap.
 """
 
@@ -25,9 +25,9 @@ TEXT_TOOL = "attachment_get"
 _CLOSE_TAG = re.compile(r"</(\s*attached_file)", re.IGNORECASE)
 
 
-def locked_turn_files(prompt: str, attachments: list | None, *, window: Any = None,
+def files_as_text(prompt: str, attachments: list | None, *, window: Any = None,
                       private_session: bool = False) -> tuple[str, list]:
-    """An agent turn's prompt and attachments while computer access is off (TASK-4511).
+    """An agent turn's prompt and attachments when its bot has no tools (TASK-4511).
 
     The bridge would save the files and name paths the bot has no tool to open.
     Their text goes into the prompt instead, and only the pictures the model

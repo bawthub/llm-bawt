@@ -14,7 +14,7 @@ from PIL import Image
 from llm_bawt.mcp_server import server as _server  # noqa: F401  registers the tools
 from llm_bawt.mcp_server import attachment_tools
 from llm_bawt.media.asset_kinds import FULL_SIZE_IMAGE_KIND, IMAGE_KIND, is_tall
-from llm_bawt.media.attached_files import locked_turn_files
+from llm_bawt.media.attached_files import files_as_text
 from llm_bawt.media.tall_pictures import MAX_PARTS, PART_PIXELS, picture_count, picture_parts
 from llm_bawt.service.agent_turn_files import FILE_BACKENDS
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
@@ -167,9 +167,9 @@ def test_a_picture_that_did_not_load_is_still_missed_beside_a_long_one():
     parts = [{"mimeType": "image/webp", "content": "UA==", "skip_save": True},
              {"mimeType": "image/webp", "content": "UA==", "skip_save": True, "continues": True}]
     original = {"mimeType": "image/webp", "content": "UA==", "save_only": True}
-    prompt, _ = locked_turn_files("hi", [*parts, original, original])
+    prompt, _ = files_as_text("hi", [*parts, original, original])
     assert "1 image(s)" in prompt
-    assert locked_turn_files("hi", [*parts, original])[0] == "hi"
+    assert files_as_text("hi", [*parts, original])[0] == "hi"
 
 
 def test_attachment_get_goes_through_a_long_upload(monkeypatch):

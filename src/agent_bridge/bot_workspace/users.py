@@ -6,6 +6,9 @@ kernel keeps one turn's login from another. A bot and person's keys share a grou
 is what lets a side chat work on the main chat's files.
 
 Numbers are never reused: files on the volume outlive the bot that made them.
+
+A private session has a user, home and project folder apart from all of these, on no
+volume. They are deleted when the session ends (TASK-3002).
 """
 from __future__ import annotations
 
@@ -25,6 +28,9 @@ PROJECTS = Path("/workspace")
 #: What people attach. The bridge owns it and nobody can list it: a turn is told the
 #: full name of its own folder there, which can't be guessed.
 SENT = PROJECTS / ".sent"
+#: One folder per private session, named after its digest.
+PRIVATE = Path("/run/bawt-private")
+_PRIVATE_MARK = ":private:"
 
 
 @dataclass(frozen=True)
@@ -42,9 +48,24 @@ def pair_of(session_key: str) -> str:
     return f"{bot}:{person}"
 
 
+def private_key(session_key: str, digest: str) -> str:
+    """The key of a private session in the chat of ``session_key``."""
+    return f"{session_key}{_PRIVATE_MARK}{digest}"
+
+
+def private_digest(session_key: str) -> str | None:
+    """Which private session a key names, or None for an ordinary one."""
+    _, mark, digest = session_key.partition(_PRIVATE_MARK)
+    if mark and not re.fullmatch(r"[0-9a-f]{32}", digest):
+        raise ValueError(f"not a private session: {session_key!r}")
+    return digest or None
+
+
 def home_of(session_key: str, state: Path = STATE) -> Path:
     """The home of a key's user. No two keys share one, and none holds a ``/`` or ``:``."""
     pair_of(session_key)
+    if digest := private_digest(session_key):
+        return PRIVATE / digest / "home"
     return state / "homes" / quote(session_key, safe="")
 
 
@@ -54,6 +75,8 @@ def project_of(session_key: str, projects: Path = PROJECTS) -> Path:
     for name in (bot, person):
         if "/" in name or name.startswith("."):
             raise ValueError(f"not a folder name: {name!r}")
+    if digest := private_digest(session_key):
+        return PRIVATE / digest / "project"
     return projects / bot / person
 
 
@@ -70,6 +93,10 @@ class WorkspaceUsers:
 
     def get(self, session_key: str) -> WorkspaceUser:
         pair = pair_of(session_key)
+        if private_digest(session_key):
+            # A chat's private sessions run one at a time, so they take turns with one
+            # user. It has no group in common with the chat, and no session is on record.
+            session_key = pair = session_key.partition(_PRIVATE_MARK)[0] + _PRIVATE_MARK
         if session_key not in self._uids or pair not in self._gids:
             self._gids.setdefault(pair, self._next())
             self._uids.setdefault(session_key, self._next())
@@ -95,10 +122,16 @@ def name_user(user: WorkspaceUser, session_key: str, home: Path, etc: Path = Pat
     for file, line in (("group", f"{bot}-{user.gid}:x:{user.gid}:"), ("group", f"{name}:x:{user.uid}:"),
                        ("passwd", f"{name}:x:{user.uid}:{user.uid}::{home}:/bin/bash")):
         path = etc / file
-        if line not in path.read_text().splitlines():
-            with path.open("a") as listed:
-                listed.write(f"{line}\n")
+        lines = path.read_text().splitlines()
+        if line not in lines:
+            # Private sessions share a user and each has its own home.
+            kept = [other for other in lines if other.partition(":")[0] != line.partition(":")[0]]
+            fresh = path.with_name(f"{file}.new")
+            fresh.write_text("\n".join([*kept, line, ""]))
+            fresh.chmod(0o644)
+            fresh.replace(path)
     return name
 
 
-__all__ = ["FIRST_ID", "SENT", "WorkspaceUser", "WorkspaceUsers", "home_of", "name_user", "pair_of", "project_of"]
+__all__ = ["FIRST_ID", "PRIVATE", "SENT", "WorkspaceUser", "WorkspaceUsers", "home_of", "name_user", "pair_of",
+           "private_digest", "private_key", "project_of"]

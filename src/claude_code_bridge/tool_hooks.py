@@ -195,7 +195,6 @@ class ClaudeToolHooksMixin:
         remote_mcp: tuple[str, ...] = (),
         cli_env: dict[str, str] | None = None,
         computer_locked: bool = False,
-        workspace: bool = False,
         key_steps: KeySteps | None = None,
     ):
         """Build the per-run PreToolUse hook bound to this turn (TASK-292).
@@ -214,10 +213,9 @@ class ClaudeToolHooksMixin:
             if key_steps is not None:
                 key_steps.note((input_data or {}).get("tool_name"), (input_data or {}).get("tool_input"))
             if computer_locked and not claude_tool_allowed(
-                str((input_data or {}).get("tool_name") or ""), remote_mcp, workspace=workspace,
+                str((input_data or {}).get("tool_name") or ""), remote_mcp,
             ):
-                # The turn starts without these tools; this holds if a CLI
-                # update offers one anyway (TASK-4073).
+                # The MCP server refuses these too, whichever harness calls (TASK-4073).
                 return hook_deny(HELD_MESSAGE)
             decision = await decide(input_data, tool_use_id, context)
             if not hook_denies(decision):

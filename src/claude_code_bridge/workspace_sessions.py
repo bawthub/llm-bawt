@@ -11,6 +11,7 @@ import json
 import re
 from pathlib import Path
 
+from agent_bridge.private_home import claude_transcripts
 from claude_agent_sdk.types import SessionKey, SessionStore, SessionStoreEntry
 
 _FOLDER_NAME = re.compile(r"[A-Za-z0-9._-]{1,255}")
@@ -29,23 +30,26 @@ def find(session_id: str) -> Path | None:
     """The copy of ``session_id``, if it runs in the workspace."""
     if not _FOLDER_NAME.fullmatch(session_id):
         return None
-    return next(iter(folder().glob(f"*/{session_id}.jsonl")), None)
+    return next(iter([*folder().glob(f"*/{session_id}.jsonl"), *claude_transcripts(session_id)]), None)
 
 
-def _place(key: SessionKey) -> Path:
+def _place(root: Path, key: SessionKey) -> Path:
     # The names come from a program a bot controls.
     parts = [key["project_key"], key["session_id"], *key.get("subpath", "").split("/")]
     parts = parts if key.get("subpath") else parts[:2]
     if any(not _FOLDER_NAME.fullmatch(part) or part in (".", "..") for part in parts):
         raise ValueError("not a session's name")
-    return folder().joinpath(*parts[:-1], f"{parts[-1]}.jsonl")
+    return root.joinpath(*parts[:-1], f"{parts[-1]}.jsonl")
 
 
 class WorkspaceSessions(SessionStore):
-    """What the SDK hands each reported line to."""
+    """What the SDK hands each reported line to. A private session's go in its own home."""
+
+    def __init__(self, private_home: Path | None = None) -> None:
+        self._root = private_home / "projects" if private_home else folder()
 
     async def append(self, key: SessionKey, entries: list[SessionStoreEntry]) -> None:
-        await asyncio.to_thread(self._append, _place(key), entries)
+        await asyncio.to_thread(self._append, _place(self._root, key), entries)
 
     @staticmethod
     def _append(path: Path, entries: list[SessionStoreEntry]) -> None:

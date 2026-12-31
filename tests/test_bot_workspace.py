@@ -10,13 +10,21 @@ from pathlib import Path
 
 import pytest
 
-from agent_bridge import turn_files
+from agent_bridge import private_home, turn_files
 from agent_bridge.bot_workspace import hub as hub_module
 from agent_bridge.bot_workspace import supervisor
 from agent_bridge.bot_workspace.fence import NOT_PUBLIC, TABLE, Fence, FenceError
 from agent_bridge.bot_workspace.hub import WorkspaceHub
 from agent_bridge.bot_workspace.relay import private_arguments, start_message
-from agent_bridge.bot_workspace.users import WorkspaceUser, WorkspaceUsers, home_of, name_user, pair_of
+from agent_bridge.bot_workspace.users import (
+    WorkspaceUser,
+    WorkspaceUsers,
+    home_of,
+    name_user,
+    pair_of,
+    private_key,
+    project_of,
+)
 from claude_code_bridge.turn_activity import WorkspaceActivityProbe
 
 
@@ -59,7 +67,7 @@ class Kernel:
 @pytest.fixture
 def up():
     kernel = Kernel()
-    fence = Fence(kernel)
+    fence = Fence(kernel, ipv6=True)
     fence.raise_up(door="172.30.0.2", port=8700)
     return kernel, fence
 
@@ -89,6 +97,12 @@ def test_a_changed_address_swaps_and_an_unknown_one_closes_the_internet(up):
     assert not kernel.reaches("1.1.1.1") and not fence.internet
     fence.refuse_own(["203.0.113.8"])
     assert kernel.reaches("1.1.1.1") and not kernel.reaches("203.0.113.8")
+
+
+def test_a_kernel_without_ipv6_is_not_asked_for_its_rules():
+    asked = []
+    Fence(lambda argv: asked.append(argv[0]), ipv6=False).raise_up(door="172.30.0.2", port=8700)
+    assert "-6" not in asked and "-4" in asked
 
 
 def test_a_rule_that_fails_is_an_error_not_an_open_fence():
@@ -242,6 +256,40 @@ def test_skills_are_linked_and_a_folder_of_the_bots_own_stays(running, tmp_path,
     assert asyncio.run(join(check)) == [b"one", b"two", b"two"]
 
 
+def test_private_sessions_share_nothing_with_the_chat(tmp_path):
+    users = WorkspaceUsers(tmp_path / "users.json")
+    chat, one, two = "ada:sam", private_key("ada:sam", "1" * 32), private_key("ada:sam", "2" * 32)
+    assert users.get(one) == users.get(two) and users.get(one).gid != users.get(chat).gid
+    assert users.get(one).uid != users.get(chat).uid
+    assert len({home_of(k) for k in (chat, one, two)} | {project_of(k) for k in (chat, one, two)}) == 6
+    assert "1" * 32 not in (tmp_path / "users.json").read_text()
+    with pytest.raises(ValueError):
+        home_of("ada:sam:private:../../etc")
+
+
+def test_an_ended_private_session_leaves_nothing_there(running, tmp_path, monkeypatch):
+    join, _, stopped = running
+    monkeypatch.setattr(supervisor, "PRIVATE", tmp_path / "private")
+    monkeypatch.setattr(supervisor, "FIRST_ID", 0)
+    monkeypatch.setattr(private_home, "ROOT", tmp_path / "bridge")
+    monkeypatch.setattr(hub_module, "PRIVATE_SECONDS", 0.05)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: None)  # `find` over this machine's own /tmp
+    live = Path(private_home.claude_env("ada", "s-1")["CLAUDE_CONFIG_DIR"])
+    for name in (live.name, "e" * 32):
+        (tmp_path / "private" / name / "project").mkdir(parents=True)
+
+    async def check(hub):
+        while (tmp_path / "private" / ("e" * 32)).exists():
+            await asyncio.sleep(0.02)
+        assert (tmp_path / "private" / live.name).exists()
+        private_home.end("claude", "ada", "s-1")
+        while (tmp_path / "private" / live.name).exists():
+            await asyncio.sleep(0.02)
+
+    asyncio.run(join(check))
+    assert stopped
+
+
 def test_homes_are_apart_and_fit_in_a_search_path():
     keys = ("ada:sam", "ada:sam:side", "ada:s:am", "ada%3Asam:x")
     homes = {str(home_of(key)) for key in keys}
@@ -314,11 +362,32 @@ def test_a_user_is_listed_by_name_once(tmp_path):
     assert (tmp_path / "group").read_text().count("ada-20000:x:20000:") == 1
 
 
+def test_a_shared_user_is_listed_with_its_latest_home(tmp_path):
+    for file in ("passwd", "group"):
+        (tmp_path / file).write_text("root:x:0:0\n")
+    user = WorkspaceUser(20_005, 20_005)
+    for home in ("/h/1", "/h/2"):
+        name_user(user, "ada:sam:private:x", Path(home), tmp_path)
+    assert (tmp_path / "passwd").read_text().splitlines() == ["root:x:0:0", "ada-20005:x:20005:20005::/h/2:/bin/bash"]
+
+
+def test_a_private_sessions_attachments_go_with_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(private_home, "SENT", tmp_path / "sent")
+    monkeypatch.setattr(private_home, "ROOT", tmp_path / "bridge")
+    (tmp_path / "sent").mkdir()
+    private_home.claude_env("ada", "s-1")
+    turn, root = turn_files.workspace_turn_files("claude", "ada", "s-1")
+    turn_files.save_turn_files([{"mimeType": "text/plain", "content": "aGk=", "save_only": True}], turn, root)
+    assert (root / turn).exists() and root.stat().st_mode & 0o044 == 0
+    private_home.end("claude", "ada", "s-1")
+    assert list((tmp_path / "sent").iterdir()) == []
+
+
 def test_attached_files_go_where_only_the_turn_finds_them(tmp_path, monkeypatch):
-    monkeypatch.setattr(turn_files, "SENT", tmp_path)
+    monkeypatch.setattr(private_home, "SENT", tmp_path)
     names = set()
     for _ in range(2):
-        turn, root = turn_files.workspace_turn_files()
+        turn, root = turn_files.workspace_turn_files("claude", "ada", None)
         _, note = turn_files.save_turn_files(
             [{"mimeType": "text/plain", "content": "aGk=", "filename": "a.txt", "save_only": True}], turn, root)
         path = tmp_path / turn / "a.txt"

@@ -27,7 +27,7 @@ import time
 import warnings
 from collections.abc import AsyncIterable
 
-from agent_bridge.computer_lock import CLAUDE_TOOLS, claude_mcp_servers
+from agent_bridge.computer_lock import claude_mcp_servers
 from agent_bridge.events import AgentEventKind
 from agent_bridge.mcp_call_context import LOCAL_MODEL_HEADER, MCP_TASK_TURN_CONTEXT_ENV
 from claude_agent_sdk import ClaudeAgentOptions, StreamEvent
@@ -339,15 +339,11 @@ class ClaudeStreamMixin:
         run_id: str | None = None,
         fork_session: bool = False,
         computer_locked: bool = False,
-        workspace: bool = False,
-        slash_command: bool = False,
     ) -> ClaudeAgentOptions:
         """Construct per-attempt options with isolated capability and MCP headers.
 
-        ``computer_locked``: this turn may not touch the computer (TASK-4073).
-        ``workspace``: it runs in the bots' workspace, so it keeps its shell and files.
-        ``slash_command``: the message is a CLI command, which a verbatim
-        prompt would not run.
+        ``computer_locked``: this turn may not touch the computer (TASK-4073), so it
+        runs in the bots' workspace, without the servers that reach the home network.
         """
         # Shell helpers resolve Git attribution using this opaque bearer. The SDK
         # merges env over os.environ, so an absent capability must explicitly
@@ -359,9 +355,6 @@ class ClaudeStreamMixin:
         if computer_locked:
             mcp_servers = claude_mcp_servers(mcp_servers)
             lock_options = {"strict_mcp_config": True}  # no servers from the CLI's own files
-            if not workspace:
-                # Verbatim, or the CLI reads the file behind any "@/path" in a message.
-                lock_options |= {"tools": list(CLAUDE_TOOLS), "verbatim_prompts": not slash_command}
         # TASK-3162: route the browser through the local proxy so the run's
         # Playwright session is closed at teardown (the CLI never closes it).
         playwright = mcp_servers.get("playwright")
@@ -417,7 +410,7 @@ class ClaudeStreamMixin:
             add_dirs=self._add_dirs if self._add_dirs else [],
             stderr=stderr,
             env=sdk_env,
-            settings=claude_skill_settings(selection, settings_path, shell=workspace or not computer_locked),
+            settings=claude_skill_settings(selection, settings_path),
             **lock_options,
             effort=bot_effort,
             # Opt into summarized reasoning text. On Opus 4.7+ the

@@ -335,7 +335,7 @@ class BridgeSessionResetMixin:
 
         metadata = row.get("session_metadata") or {}
         bc = getattr(getattr(llm_bawt, "client", None), "_bot_config", None) or {}
-        place = next_place(getattr(self._turn_log_store, "engine", None), sid)
+        place = next_place(getattr(self._turn_log_store, "engine", None))
         resume = resolve_agent_session_key(
             metadata,
             backend_name,

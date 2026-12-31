@@ -22,7 +22,7 @@ SEED = '[{"role":"user","content":"retained context"}]'
 def _reset_turn():
     return {
         "request_id": "turn-request", "session_key": SESSION,
-        "model": MODEL, "message": "Do the supplied task",
+        "model": MODEL, "message": "Do the supplied task", "computer_open": "1",
         "thread_session_id": "fresh-thread", "thread_resume_id": "stale-sdk",
         "trigger_message_id": "message-turn-request",
         "bridge_reset_action": "reset_follow_up",

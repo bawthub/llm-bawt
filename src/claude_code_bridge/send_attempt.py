@@ -273,7 +273,6 @@ class SendAttempt:
                 remote_mcp=req.remote_mcp,
                 cli_env=sdk_env,
                 computer_locked=req.computer_locked,
-                workspace=bool(req.workspace_key),
                 key_steps=turn.key_steps,
             ),
             post_tool_use_cb=bridge._make_post_tool_use_hook(
@@ -289,8 +288,6 @@ class SendAttempt:
             remote_mcp=req.remote_mcp,
             run_id=self._browser_key,
             computer_locked=req.computer_locked,
-            workspace=bool(req.workspace_key),
-            slash_command=self._maintenance,
         )
 
     def _log_stderr(self, line: str) -> None:

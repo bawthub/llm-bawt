@@ -11,7 +11,6 @@ import signal
 import sys
 
 from agent_bridge.bridge_shell import wait_for_shutdown
-from agent_bridge.computer_lock import has_workspace
 from agent_bridge.publisher import RedisPublisher
 from agent_bridge.health_http import serve_health
 
@@ -20,7 +19,7 @@ from .bridge import ClaudeCodeBridge
 from .codex_sidecar import CodexSidecar, enabled as codex_sidecar_enabled
 from .proxy import ProxyServer
 from .sdk_internals import log_sdk_layout
-from .workspace_turn import Workspace
+from .workspace_turn import SECRET_FILE_ENV, Workspace
 
 
 async def _health_server(bridge: ClaudeCodeBridge, publisher: RedisPublisher, port: int) -> None:
@@ -161,7 +160,7 @@ def main() -> None:
             )
             logger.info("Anthropic-compat proxy active at %s", proxy_server.base_url)
 
-        if has_workspace():
+        if os.getenv(SECRET_FILE_ENV):
             bridge.workspace = Workspace.from_env()
             await bridge.workspace.start()
 

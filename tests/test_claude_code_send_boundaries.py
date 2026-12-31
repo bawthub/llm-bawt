@@ -252,6 +252,7 @@ class _SendHarness(ClaudeSendMixin, ClaudeCommandMixin, ClaudeEventMixin, Change
             "session_key": SESSION,
             "model": MODEL,
             "message": "hello",
+            "computer_open": "1",
             "thread_resume_id": resume_id,
             "trigger_message_id": f"message-{request_id}",
             **fields,

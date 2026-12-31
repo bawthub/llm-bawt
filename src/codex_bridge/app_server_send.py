@@ -21,7 +21,6 @@ from typing import Any
 
 from agent_bridge.abort_contract import ABORT_TEARDOWN_BOUND_S, AbortState
 from agent_bridge.abort_rpc import cancel_request_handler
-from agent_bridge.computer_lock import codex_sandbox
 from agent_bridge.events import AgentEventKind
 from agent_bridge.steer_contract import (
     ATTACHMENTS_FIELD,
@@ -109,7 +108,6 @@ class CodexAppServerMixin:
         reset_evidence: Any,
         config_overrides: tuple[str, ...],
         codex_home: Path | None,
-        computer_locked: bool = False,
         cwd: str | None = None,
     ) -> tuple[int, bool]:
         """Run one turn on ``client`` and tear it down; returns ``(seq, aborted)``.
@@ -126,7 +124,7 @@ class CodexAppServerMixin:
         try:
             options: dict[str, Any] = {
                 "model": model, "approvalPolicy": "never",
-                "sandbox": codex_sandbox(computer_locked),
+                "sandbox": "danger-full-access",
             }
             if cwd:
                 options["cwd"] = cwd
