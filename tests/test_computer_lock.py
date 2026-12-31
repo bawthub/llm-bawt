@@ -278,9 +278,11 @@ def test_the_notice_names_the_request_tool_and_skips_commands():
     assert with_notice("hi", None) == "hi"
 
 
-def test_the_notices_command_hands_a_project_over(tmp_path):
-    """TASK-5078: another bot clones it with its history, and nobody can list where it is."""
-    command = re.search(r"`(git fetch [^`]+)`", prompt_text(access.NOTICE_KEY, None, FOLDER)).group(1)
+def test_the_notices_commands_hand_a_project_to_one_bot(tmp_path):
+    """TASK-5078: the other bot clones it with its history, and no third bot can read it."""
+    notice = prompt_text(access.NOTICE_KEY, None, FOLDER)
+    inbox_command = re.search(r"`(d=\$\(mktemp [^`]+)`", notice).group(1)
+    command = re.search(r"`(git fetch [^`]+)`", notice).group(1)
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}
 
     def sh(script, cwd):
@@ -290,15 +292,19 @@ def test_the_notices_command_hands_a_project_over(tmp_path):
     sh(f"git init -q -b main full && cd full && {commit} one && git switch -q -c feature && {commit} two", tmp_path)
     # Bots often clone only the last commit, and a bundle of that alone can't be cloned.
     sh(f"git clone -q --depth 1 file://{tmp_path}/full mine", tmp_path)
-    bundle = Path(sh(command, tmp_path / "mine"))
+    inbox = Path(sh(inbox_command, tmp_path))
     try:
-        assert bundle.parent.stat().st_mode & 0o777 == 0o711 and bundle.stat().st_mode & 0o004
+        bundle = Path(sh(command.replace("INBOX", str(inbox)), tmp_path / "mine"))
+        # Anyone may add a file and nobody else list them; each file goes to the folder's
+        # group, which is the receiving bot's own, and is closed to all others.
+        assert bundle.parent == inbox and inbox.stat().st_mode & 0o7777 == 0o3733
+        assert bundle.stat().st_mode & 0o777 == 0o640 and bundle.stat().st_gid == inbox.stat().st_gid
         sh(f"git clone -q {bundle} theirs", tmp_path)
         log = "git log --format='%H %s'"
         assert sh(log, tmp_path / "theirs") == sh(log, tmp_path / "full")
         assert sh("git branch --show-current", tmp_path / "theirs") == "feature"
     finally:
-        shutil.rmtree(bundle.parent)
+        shutil.rmtree(inbox)
 
 
 FOLDER = {"folder": "/workspace/bot-7/operator"}
