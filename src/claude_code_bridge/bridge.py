@@ -88,6 +88,7 @@ class ClaudeCodeBridge(
         self._pending_question_futures: dict[str, tuple[str, asyncio.Future[str | dict]]] = {}
         # Where locked turns run, on an install that has it; set before the first command.
         self.workspace: Workspace | None = None
+        self._forgetting = asyncio.Lock()
         # Load MCP servers from settings file
         self._mcp_servers = self._load_mcp_servers()
 

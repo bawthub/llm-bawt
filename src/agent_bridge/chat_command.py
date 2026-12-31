@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .bot_workspace.users import private_key
+from .bot_workspace.users import private_key, workspace_key
 from .computer_lock import WORKSPACE, is_locked, state_fields, state_from_fields, turn_place
 from .continuity import (
     RESET_SKILLS_FIELD,
@@ -131,6 +131,8 @@ class ChatSendCommand:
     # TASK-4073: only computer_lock.OPEN lets this turn use the computer; unset
     # or any other value keeps it off. Read it through computer_locked.
     computer_access: str | None = None
+    # TASK-5002: the name of the bot's files in the workspace, where a locked turn runs.
+    workspace_bot: str | None = None
     #: Names of fields that arrived with a value this reader had to drop.
     invalid: frozenset[str] = field(default=frozenset(), repr=False)
 
@@ -152,9 +154,12 @@ class ChatSendCommand:
         """The key of the workspace user this turn runs as, or None in the bridge."""
         if self.place != WORKSPACE:
             return None
+        if self.workspace_bot is None:
+            raise ValueError("the app named no workspace for this turn; are it and the bridge the same version?")
+        key = workspace_key(self.session_key, self.workspace_bot)
         if self.private_session:
-            return private_key(self.session_key, session_digest(self.bot_slug, self.private_session))
-        return self.session_key
+            return private_key(key, session_digest(self.bot_slug, self.private_session))
+        return key
 
     def to_fields(self) -> dict[str, str]:
         """The Redis fields for this command. Unset values are left out."""
@@ -168,7 +173,7 @@ class ChatSendCommand:
             "system_prompt", "model", "backend", "bot_id", "user_id", "trigger_message_id",
             "effort", "subagent_model", "responses_transport", "local_base_url",
             "responses_apply_patch", "prompt_cache_ttl", "thread_session_id",
-            "task_turn_capability", "access_path_provider",
+            "task_turn_capability", "access_path_provider", "workspace_bot",
         ):
             value = getattr(self, name)
             if value:
@@ -348,6 +353,7 @@ class ChatSendCommand:
             injected_skills=fields.get(INJECTED_FIELD),
             room_freeze=fields.get(ROOM_FREEZE_FIELD),
             computer_access=state_from_fields(fields),
+            workspace_bot=fields.get("workspace_bot"),
             invalid=frozenset(invalid),
         )
 

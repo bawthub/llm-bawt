@@ -31,6 +31,15 @@ from llm_bawt.tools.executor import ToolExecutor
 from llm_bawt.tools.parser import ToolCall
 from tests.bridge_command_support import command_for
 
+@pytest.fixture(autouse=True)
+def _number(monkeypatch):
+    """What the bot's files go by; the table is PostgreSQL's (test_workspace_names_pg)."""
+    from llm_bawt.agent_backends import agent_bridge
+
+    for module in (access, agent_bridge):
+        monkeypatch.setattr(module, "name_for", lambda engine, bot: {"sample": "bot-7"}[bot])
+
+
 FIELDS = {"request_id": "r", "session_key": "sample:operator", "bot_id": "sample",
           "message": "hello", "model": "test-model"}
 
@@ -156,12 +165,12 @@ def claude_options(**overrides):
 
 
 @pytest.mark.parametrize("state, private, key", [
-    ("locked", None, "a:b"), (None, None, "a:b"), ("open", None, None), ("open", "private-1", None),
-    ("locked", "private-1", private_key("a:b", session_digest("a", "private-1"))),
+    ("locked", None, "bot-7:b"), (None, None, "bot-7:b"), ("open", None, None), ("open", "private-1", None),
+    ("locked", "private-1", private_key("bot-7:b", session_digest("a", "private-1"))),
 ])
 def test_every_locked_turn_runs_in_the_workspace(state, private, key):
     command = ChatSendCommand(session_key="a:b", message="hi", request_id="r", bot_id="a",
-                              computer_access=state, private_session=private)
+                              computer_access=state, private_session=private, workspace_bot="bot-7")
     assert command.workspace_key == key and command.place == ("workspace" if key else None)
 
 
@@ -245,12 +254,13 @@ def test_every_agent_turn_carries_the_lock_to_its_bridge(engine, monkeypatch, al
     assert sent["message"] == "/compact" and sent["attachments"] == [attachment]
     list(backend.stream_raw("hello", config))
     assert sent["computer_access"] == (lock.OPEN if allowed else lock.LOCKED)
+    assert sent["workspace_bot"] == (None if allowed else "bot-7")
     assert sent["message"].endswith("hello") and (sent["message"] == "hello") is allowed
 
 
 def test_the_notice_names_the_request_tool_and_skips_commands():
     notice = prompt_text(access.NOTICE_KEY, None, FOLDER)
-    assert "/workspace/sample/operator" in notice
+    assert "/workspace/bot-7/operator" in notice
     assert "computer_access_request" in notice
     assert with_notice("hi", lock.LOCKED) == f"{notice}\n\nhi"
     assert with_notice("hi", lock.LOCKED, backend="local") == "hi"  # it has no tools, so no workspace
@@ -258,7 +268,7 @@ def test_the_notice_names_the_request_tool_and_skips_commands():
     assert with_notice("hi", None) == "hi"
 
 
-FOLDER = {"folder": "/workspace/sample/operator"}
+FOLDER = {"folder": "/workspace/bot-7/operator"}
 
 
 def with_notice(prompt, state, *, engine=None, backend="claude-code", session="sample:operator"):

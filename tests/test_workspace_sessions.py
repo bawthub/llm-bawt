@@ -14,7 +14,7 @@ SID = "11111111-2222-3333-4444-555555555555"
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     monkeypatch.setattr(ws.Path, "home", lambda: tmp_path)
-    return ws.WorkspaceSessions()
+    return ws.WorkspaceSessions("sample-a:alice")
 
 
 def test_reported_lines_are_kept_in_order_and_found_by_id(store):

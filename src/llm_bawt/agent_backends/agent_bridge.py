@@ -30,6 +30,7 @@ from agent_bridge.computer_lock import OPEN
 from agent_bridge.events import AgentEventKind
 from agent_bridge.logfmt import bind_log_context, carry_log_context
 from agent_bridge.steer_contract import LIFECYCLE_REJECTED, LIFECYCLE_STARTED, LIFECYCLE_UNCERTAIN
+from agent_bridge.user_scope import session_bot
 
 from .base import AgentBackend
 from .bridge_command import _number, bridge_command
@@ -51,6 +52,7 @@ from ..service.turn_stream_context import (
     STREAM_IDLE_ITEM,
 )
 from ..utils.config import Config
+from ..workspace_files import name_for
 
 logger = logging.getLogger(__name__)
 
@@ -355,6 +357,7 @@ class AgentBridgeBackend(AgentBackend):
         # plainly that it was the system, before the agent reads it as a person.
         room_freeze = None
         computer_state = None
+        workspace_bot = None
         if resume is None:
             prompt = with_cutoff_notice(
                 prompt, engine=_turn_log_engine(),
@@ -375,6 +378,8 @@ class AgentBridgeBackend(AgentBackend):
             # TASK-4073: while computer access is off, the bridge runs the turn in
             # the bots' workspace, which can't reach the computer.
             computer_state = turn_lock(_turn_log_engine(), self.name)
+            if computer_state is not None and self.name != "local":  # a local model has no files
+                workspace_bot = name_for(_turn_log_engine(), session_bot(session_key))
             prompt = with_access_notice(
                 prompt, computer_state, engine=_turn_log_engine(), backend=self.name,
                 bot_id=str(config.get("bot_id") or "").strip() or None,
@@ -410,7 +415,7 @@ class AgentBridgeBackend(AgentBackend):
                 config, backend=self.name, prompt=prompt, session_key=session_key,
                 request_id=request_id, attachments=attachments,
                 trigger_message_id=trigger_message_id, room_freeze=room_freeze,
-                computer_access=OPEN if computer_state is None else computer_state,
+                computer_access=OPEN if computer_state is None else computer_state, workspace_bot=workspace_bot,
                 seed_framing=seed_framing, remote_mcp=remote_mcp,
                 private_session=_private_session(config.get("thread_session_id")),
                 on_house_fallback=house_fallback_for(config),

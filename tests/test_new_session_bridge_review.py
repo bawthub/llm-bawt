@@ -18,7 +18,7 @@ def test_reset_follow_up_does_not_run_task_after_continuity_seed_failure(monkeyp
         monkeypatch.setattr("claude_code_bridge.send_handler.ClaudeSDKClient", provider)
         await harness._handle_send({
             "request_id": "turn-request", "session_key": SESSION,
-            "model": MODEL, "message": "Do the supplied task",
+            "model": MODEL, "message": "Do the supplied task", "workspace_bot": "bot",
             "thread_session_id": "fresh-thread", "thread_resume_id": "stale-sdk",
             "trigger_message_id": "message-turn-request",
             "bridge_reset_action": "reset_follow_up",

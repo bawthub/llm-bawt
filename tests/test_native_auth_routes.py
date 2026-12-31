@@ -449,7 +449,7 @@ def test_catalog_native_endpoint_sends_no_access_path_provider(monkeypatch):
 
 def _send(harness, **fields):
     return harness._handle_send({
-        "request_id": "turn-request", "session_key": SESSION, "model": "claude-opus-5-5",
+        "request_id": "turn-request", "session_key": SESSION, "workspace_bot": "bot-7", "model": "claude-opus-5-5",
         "message": "hello", "trigger_message_id": "message-turn-request",
         "thread_resume_id": "sdk-session", **fields,
     }, "send-turn-request", harness.redis)

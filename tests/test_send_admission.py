@@ -37,7 +37,7 @@ CLAUDE_SENDS = {
 
 
 def _claude_fields(request_id, **extra):
-    return {"request_id": request_id, "session_key": SESSION, "model": MODEL,
+    return {"request_id": request_id, "session_key": SESSION, "workspace_bot": "bot-7", "model": MODEL,
             "message": "hello", "trigger_message_id": f"message-{request_id}", **extra}
 
 

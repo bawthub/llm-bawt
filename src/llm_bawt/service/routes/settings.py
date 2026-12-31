@@ -1347,13 +1347,16 @@ def _guarded_purge_or_raise(config, slug: str, manifest_digest: str | None, *, d
     ``throwaway`` (TASK-3321) purges with no preview digest; the executor
     refuses a bot older than the throwaway window (409 not_throwaway).
     """
+    from ... import workspace_files
     from ...bot_purge_execute import PurgeRefused, execute_bot_purge
     from ...utils.db import get_shared_engine
 
     try:
         mode = {"throwaway": True} if throwaway else {}
-        return execute_bot_purge(get_shared_engine(config), slug, manifest_digest=manifest_digest,
-                                 delete_profile=delete_profile, **mode)
+        result = execute_bot_purge(get_shared_engine(config), slug, manifest_digest=manifest_digest,
+                                   delete_profile=delete_profile, **mode)
+        workspace_files.say_again()
+        return result
     except ValueError as exc:  # invalid slug
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except PurgeRefused as exc:

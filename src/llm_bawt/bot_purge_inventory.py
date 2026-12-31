@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SCOPE_VERSION = "bot-purge/13"
+SCOPE_VERSION = "bot-purge/14"
 
 
 @dataclass(frozen=True)
@@ -84,6 +84,7 @@ DELETED = (
     owned("agent_content_turns"), owned("agent_content_write_decisions"),
     owned("chat_pending_questions"), owned("computer_access_requests"),
     owned("key_add_requests"),
+    owned("bot_workspaces", reason="Its folder and homes in the bots' workspace go with this name."),
     # Spoken-reply audio rows (TASK-3321); their media assets lose their last
     # reference and the media GC collects them after its grace period.
     owned("response_audio"),

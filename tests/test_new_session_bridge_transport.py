@@ -137,7 +137,7 @@ def test_claude_request_parses_the_reset_skills_field():
     from agent_bridge.continuity import RESET_SKILLS_FIELD
     from agent_bridge.chat_command import ChatSendCommand
 
-    fields = {"request_id": "r", "session_key": "bot:test", "message": "/new",
+    fields = {"request_id": "r", "session_key": "bot:test", "workspace_bot": "bot-7", "message": "/new",
               "bridge_reset_action": "reset_only", "thread_session_id": "s",
               RESET_SKILLS_FIELD: json.dumps(SKILLS)}
     assert ChatSendCommand.from_fields(fields).reset_skills == SKILLS
@@ -240,7 +240,7 @@ def test_stream_client_forwards_reset_skills_with_the_reset():
 
 
 def test_preflight_recognizes_structured_follow_up_without_command_text():
-    fields = {"request_id": "req", "session_key": "bot:test", "bot_id": "test",
+    fields = {"request_id": "req", "session_key": "bot:test", "workspace_bot": "bot-7", "bot_id": "test",
               "model": "fixture", "message": "Do task", "thread_session_id": "new",
               "bridge_reset_action": "reset_follow_up"}
     bridge = SimpleNamespace(
@@ -282,7 +282,7 @@ def test_successful_follow_up_done_carries_reset_evidence_not_replacement_text()
 
 
 def test_preflight_rejects_structured_reset_on_explicit_thread():
-    fields = {"request_id": "req", "session_key": "bot:test", "bot_id": "test",
+    fields = {"request_id": "req", "session_key": "bot:test", "workspace_bot": "bot-7", "bot_id": "test",
               "model": "fixture", "message": "hello", "explicit_thread": "1",
               "thread_session_id": "archived", "bridge_reset_action": "reset_follow_up"}
     with pytest.raises(ValueError, match="Invalid structured reset"):

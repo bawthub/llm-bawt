@@ -5,6 +5,7 @@ import json
 import logging
 
 from agent_bridge.abort_contract import ABORT_TEARDOWN_BOUND_S, STOP_SWEEP_BOUND_S, AbortState
+from agent_bridge.bot_workspace import gone
 from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.steer_contract import (
     ATTACHMENTS_FIELD,
@@ -19,6 +20,7 @@ from agent_bridge.steer_contract import (
 )
 
 logger = logging.getLogger("claude_code_bridge.bridge")
+_GONE_RETRY_SECONDS = 30.0
 
 
 class ClaudeCommandMixin(BridgeShell):
@@ -41,10 +43,30 @@ class ClaudeCommandMixin(BridgeShell):
             # TASK-292: the user approved a gated tool. Store a one-shot allow
             # so the re-issued call on the continuation turn sails through.
             "approval.grant": self._handle_approval_grant,
+            gone.ACTION: self._handle_gone,
         }
 
     def _on_listening(self, redis_url: str) -> None:
         self.approvals.listen_for_reloads(redis_url)
+        self._forget_task = asyncio.create_task(self._forget_deleted_bots(self._redis))
+
+    async def _handle_gone(self, fields: dict, msg_id: str, async_redis) -> None:
+        await self._ack(async_redis, msg_id)  # a restart looks again by itself
+        await self._forget_deleted_bots(async_redis)
+
+    async def _forget_deleted_bots(self, async_redis) -> None:
+        """Delete the files of the bots the app says were deleted (TASK-5002)."""
+        if self.workspace is None:
+            return
+        async with self._forgetting:  # one at a time, so an earlier list is never saved last
+            while True:
+                try:
+                    if (said := await async_redis.get(gone.KEY)) is not None:
+                        await asyncio.to_thread(self.workspace.forget, gone.load(said))
+                    return
+                except Exception:
+                    logger.exception("A deleted bot's files are still here")
+                    await asyncio.sleep(_GONE_RETRY_SECONDS)
 
     async def _handle_approval_grant(self, fields: dict, msg_id: str, async_redis) -> None:
         """Store a one-shot allow from an approval.grant command, then ACK."""

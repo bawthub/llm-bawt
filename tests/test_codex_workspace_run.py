@@ -27,6 +27,7 @@ DOOR = "http://172.30.0.2:8790"
 SECRET = "real-secret"
 ENVIRONMENT = {"LLM_BAWT_TASK_TURN_CONTEXT": SECRET, "LLM_BAWT_MCP_REQUEST_CONTEXT": SECRET,
                "SOME_NEW_VARIABLE": SECRET, "CODEX_HOME": "/bridge/only"}
+PLACED = "bot-7:user"  # SESSION, by the name of its bot's files
 REAL = pytest.mark.real_process(reason="runs the fake codex app-server as a child process")
 
 
@@ -147,8 +148,8 @@ def whole_send(bridge, issued, tmp_path, monkeypatch, **extra):
     bridge._model_info = SimpleNamespace(get=AsyncMock(return_value={}))
 
     async def check():
-        await _send(bridge, SimpleNamespace(xack=AsyncMock()), computer_access="locked", thread_session_id="t-1",
-                    **extra)
+        await _send(bridge, SimpleNamespace(xack=AsyncMock()), computer_access="locked", workspace_bot="bot-7",
+                    thread_session_id="t-1", **extra)
         await settled(issued)
 
     with_passes(issued, tmp_path, monkeypatch, check)
@@ -171,11 +172,11 @@ def test_a_locked_turn_runs_there_with_its_shell(tmp_path, fake_codex, monkeypat
     assert bridge._set_thread_session.await_args.kwargs["place"] == WORKSPACE
     start = next(m for m in fake.read_log(tmp_path / "received.jsonl") if m.get("method") == "thread/start")
     assert start["params"]["sandbox"] == "danger-full-access"
-    assert start["params"]["cwd"] == str(project_of(SESSION))
+    assert start["params"]["cwd"] == str(project_of(PLACED))
     arguments = argv.read_text()
     assert "shell_tool" not in arguments and "enabled=false" not in arguments.replace("analytics.enabled=false", "") \
         .replace("feedback.enabled=false", "").replace("bundled.enabled=false", "")
-    assert str(home_of(SESSION)) in arguments
+    assert str(home_of(PLACED)) in arguments
     fake.assert_matches_schema(tmp_path)
 
 

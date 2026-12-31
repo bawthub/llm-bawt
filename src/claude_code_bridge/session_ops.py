@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -178,7 +179,6 @@ class ClaudeSessionMixin(BridgeSessionMixin):
         if private_home:
             projects = private_home / "projects"
         proj_dir = projects / project_folder(cwd)
-        proj_dir.mkdir(parents=True, exist_ok=True)
         path = proj_dir / f"{session_id}.jsonl"
 
         briefing = self._render_seed_briefing(messages, framing.briefing)
@@ -217,9 +217,11 @@ class ClaudeSessionMixin(BridgeSessionMixin):
             },
             **common,
         }
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(json.dumps(user_entry) + "\n")
-            f.write(json.dumps(asst_entry) + "\n")
+        with workspace_sessions.writing(workspace_key) if workspace_key else nullcontext():
+            proj_dir.mkdir(parents=True, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(json.dumps(user_entry) + "\n")
+                f.write(json.dumps(asst_entry) + "\n")
         logger.info(
             "Seed transcript written: %s (%d context msgs)",
             path, len(messages),

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from claude_agent_sdk import ClaudeAgentOptions
 
+from agent_bridge.bot_workspace import gone as deleted_bots
 from agent_bridge.bot_workspace import relay
 from agent_bridge.bot_workspace.door_pass import (
     MCP_CALLS,
@@ -34,7 +35,7 @@ from agent_bridge.bot_workspace.users import home_of, private_digest, project_of
 from .native_auth import GATEWAY_API_KEY, GATEWAY_LOGIN, PROXY_LOGIN
 from .turn_activity import WorkspaceActivityProbe
 from .workspace_door import DOOR_PORT, Door
-from .workspace_sessions import WorkspaceSessions, project_folder
+from .workspace_sessions import WorkspaceSessions, forget_bots, project_folder
 
 SECRET_FILE_ENV = "BAWT_WORKSPACE_SECRET_FILE"
 _MODEL_CALLS = frozenset({("POST", "v1/messages"), ("POST", "v1/messages/count_tokens")})
@@ -115,7 +116,7 @@ def at_the_door(options: ClaudeAgentOptions, *, key: str, door: str, token: str,
         add_dirs=[],
         mcp_servers={name: {"type": "http", "url": f"{door}/mcp-{name}", "headers": {TOKEN_HEADER: token}}
                      for name in _servers(options)},
-        session_store=WorkspaceSessions(private_home),
+        session_store=WorkspaceSessions(key, private_home),
         # The SDK sends this only to the CLI it knows. Without it, a tool call left over
         # from the last turn can run before our hooks are in place.
         extra_args={**options.extra_args, **({"await-initialize": None} if options.resume else {})},
@@ -125,7 +126,9 @@ def at_the_door(options: ClaudeAgentOptions, *, key: str, door: str, token: str,
 class Workspace:
     """This bridge's side of the bots' workspace."""
 
-    def __init__(self, hub: WorkspaceHub, door: Door, *, door_port: int = DOOR_PORT) -> None:
+    def __init__(self, hub: WorkspaceHub, door: Door, *, door_port: int = DOOR_PORT,
+                 gone: Path | None = None) -> None:
+        self._gone = gone
         self._hub = hub
         self._door = door
         self._door_port = door_port
@@ -134,9 +137,18 @@ class Workspace:
 
     @classmethod
     def from_env(cls) -> Workspace:
-        return cls(WorkspaceHub(load_or_make_secret(Path(os.environ[SECRET_FILE_ENV]))), Door())
+        secret = Path(os.environ[SECRET_FILE_ENV])
+        return cls(WorkspaceHub(load_or_make_secret(secret)), Door(), gone=secret.with_name(deleted_bots.FILE))
+
+    def forget(self, names: frozenset[str]) -> None:
+        """Delete what these bots left, here now and there within seconds of being up."""
+        assert self._gone is not None
+        deleted_bots.keep(names, self._gone)
+        forget_bots(names)
 
     async def start(self) -> None:
+        if self._gone:  # take no copies of theirs before the next list comes
+            await asyncio.to_thread(forget_bots, deleted_bots.read(self._gone))
         # The SDK takes one path, so the relay gets a file of its own to start from.
         self._programs = Path(tempfile.mkdtemp(prefix="bawt-relay-"))
         program = self._program

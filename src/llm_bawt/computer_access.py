@@ -15,8 +15,11 @@ from typing import Any
 
 from sqlalchemy import text
 
-from agent_bridge.bot_workspace.users import project_of
+from agent_bridge.bot_workspace.users import project_of, workspace_key
 from agent_bridge.computer_lock import LOCKED, turn_place
+from agent_bridge.user_scope import session_bot
+
+from .workspace_files import name_for
 
 logger = logging.getLogger(__name__)
 
@@ -166,5 +169,8 @@ def with_access_notice(prompt: str, state: str | None, *, engine, backend: str, 
         key = UNLOCKED_NOTICE_KEY
     else:
         return prompt
-    folder = "a temporary folder, deleted when this private session ends" if private else str(project_of(session_key))
+    if private:
+        folder = "a temporary folder, deleted when this private session ends"
+    else:
+        folder = str(project_of(workspace_key(session_key, name_for(engine, session_bot(session_key)))))
     return f"{prompt_text(key, bot_id, {'folder': folder})}\n\n{prompt}"

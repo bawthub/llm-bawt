@@ -5,7 +5,10 @@ bridge runs one turn at a time per key, so two running turns never share a user,
 kernel keeps one turn's login from another. A bot and person's keys share a group, which
 is what lets a side chat work on the main chat's files.
 
-Numbers are never reused: files on the volume outlive the bot that made them.
+There the bot goes by a name of its own, not its ID (:func:`workspace_key`), so its files
+stay its own when it is renamed and never become another bot's (TASK-5002).
+
+User numbers are never reused either: a deleted bot's files may go a little later.
 
 A private session has a user, home and project folder apart from all of these, on no
 volume. They are deleted when the session ends (TASK-3002).
@@ -15,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -46,6 +50,17 @@ def pair_of(session_key: str) -> str:
     if not bot.strip() or not person.strip():
         raise ValueError(f"session key names no bot and person: {session_key!r}")
     return f"{bot}:{person}"
+
+
+def workspace_key(session_key: str, name: str) -> str:
+    """``session_key`` with the name of the bot's files in place of its ID."""
+    pair_of(session_key)
+    return f"{name}:{session_key.partition(':')[2]}"
+
+
+def name_of(key: str) -> str:
+    """The name in a :func:`workspace_key`."""
+    return key.partition(":")[0]
 
 
 def private_key(session_key: str, digest: str) -> str:
@@ -93,6 +108,8 @@ class WorkspaceUsers:
         saved = json.loads(path.read_text()) if path.exists() else {}
         self._uids: dict[str, int] = dict(saved.get("users", {}))
         self._gids: dict[str, int] = dict(saved.get("groups", {}))
+        #: The highest number given out so far, which outlives the bot that had it.
+        self._last: int = max(FIRST_ID - 1, saved.get("last", 0), *self._uids.values(), *self._gids.values())
 
     def get(self, session_key: str) -> WorkspaceUser:
         pair = pair_of(session_key)
@@ -106,13 +123,26 @@ class WorkspaceUsers:
             self._save()
         return WorkspaceUser(self._uids[session_key], self._gids[pair])
 
+    def of_bot(self, name: str) -> dict[str, int]:
+        """One bot's keys and their users."""
+        return {key: uid for key, uid in self._uids.items() if name_of(key) == name}
+
+    def drop(self, keys: Iterable[str]) -> None:
+        """Forget these keys. Call it once their files are gone."""
+        for key in keys:
+            self._uids.pop(key, None)
+        used = {pair_of(key) for key in self._uids} | set(self._uids)
+        self._gids = {pair: gid for pair, gid in self._gids.items() if pair in used}
+        self._save()
+
     def _next(self) -> int:
-        return max((FIRST_ID - 1, *self._uids.values(), *self._gids.values())) + 1
+        self._last += 1
+        return self._last
 
     def _save(self) -> None:
         fresh = self._path.with_suffix(".new")
         with open(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
-            json.dump({"users": self._uids, "groups": self._gids}, file)
+            json.dump({"users": self._uids, "groups": self._gids, "last": self._last}, file)
             file.flush()
             os.fsync(file.fileno())
         fresh.replace(self._path)
@@ -136,5 +166,5 @@ def name_user(user: WorkspaceUser, session_key: str, home: Path, etc: Path = Pat
     return name
 
 
-__all__ = ["FIRST_ID", "PRIVATE", "SENT", "WorkspaceUser", "WorkspaceUsers", "home_of", "name_user", "pair_of",
-           "private_digest", "private_key", "project_of"]
+__all__ = ["FIRST_ID", "PRIVATE", "SENT", "WorkspaceUser", "WorkspaceUsers", "home_of", "name_of", "name_user",
+           "pair_of", "private_digest", "private_key", "project_of", "workspace_key"]

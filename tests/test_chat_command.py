@@ -27,6 +27,7 @@ FULL = dict(
     secondary_route={"model": "claude-sample", "access_path": "claude_oauth",
                      "access_path_provider": None, "endpoint_id": 7},
     private_session="priv-1", room_freeze="locked", computer_access="locked",
+    workspace_bot="bot-7",
 )
 # Sent as a manifest and refs, read as the raw field; see their own tests.
 RAW_WHEN_READ = {"skill_selection", "injected_skills"}

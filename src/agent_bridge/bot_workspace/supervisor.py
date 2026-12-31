@@ -15,12 +15,14 @@ import socket
 import stat
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ..skill_selection import legacy_claude_skill_roots
+from . import gone as deleted_bots
 from .fence import Fence
 from .link import (
     CHUNK,
@@ -46,6 +48,7 @@ from .users import (
     WorkspaceUser,
     WorkspaceUsers,
     home_of,
+    name_of,
     name_user,
     private_digest,
     project_of,
@@ -191,11 +194,22 @@ class Places:
 
     def forget(self, digest: str, uid: int) -> None:
         """Delete all a private session left. Call it with nothing of ``uid`` running."""
-        # As the user: root must not follow what it put in the shared folders.
+        self.sweep(uid)
+        shutil.rmtree(PRIVATE / digest)
+
+    def sweep(self, uid: int) -> None:
+        """Delete what ``uid`` left in the folders everyone shares."""
+        # As the user: root must not follow what it put there.
         subprocess.run(["find", "/tmp", "/var/tmp", "/dev/shm", "-xdev", "-user", str(uid), "-delete"],
                        **_as(uid), env={"PATH": _PATH}, cwd="/", stderr=subprocess.DEVNULL, timeout=60, check=False)
         shutil.rmtree(self.turns / str(uid), ignore_errors=True)
-        shutil.rmtree(PRIVATE / digest)
+
+    def forget_bot(self, keys: Iterable[str]) -> None:
+        """Delete the project folders and homes of one bot's keys. Call it with none of them running."""
+        for key in keys:
+            for folder in (project_of(key, self.projects).parent, home_of(key, self.state)):
+                if folder.exists():
+                    shutil.rmtree(folder)
 
     @staticmethod
     def own(path: Path, uid: int, gid: int, mode: int) -> Path:
@@ -323,7 +337,8 @@ class Internet:
 
 class Supervisor:
     def __init__(self, *, host: str, port: int, secret: str, internet: Internet, users: WorkspaceUsers,
-                 places: Places = Places(), program: Callable[[str], str] = find_program) -> None:
+                 places: Places = Places(), program: Callable[[str], str] = find_program,
+                 gone: Path | None = None) -> None:
         self._host = host
         self._port = port
         self._secret = secret
@@ -333,6 +348,9 @@ class Supervisor:
         self._program = program
         self._jobs: set[asyncio.Task[None]] = set()
         self._user_locks: dict[int, asyncio.Lock] = {}
+        #: Where the bridge keeps the list of deleted bots.
+        self._gone = gone
+        self._tidying = asyncio.Lock()
         #: The user and first process of each running program, by key.
         self._running: dict[str, tuple[int, int]] = {}
 
@@ -351,7 +369,7 @@ class Supervisor:
                     # Listed now, before the next message: a session that starts after
                     # this list was sent isn't on it.
                     ended = private_homes() - set(message["private"])
-                    task = asyncio.create_task(self._forget(ended))
+                    task = asyncio.create_task(self._tidy(ended))
                 self._jobs.add(task)
                 task.add_done_callback(self._jobs.discard)
         finally:
@@ -373,6 +391,46 @@ class Supervisor:
                 pass  # an earlier list's task got to it
             except Exception:
                 log.exception("a private session's files are still here")  # the next list tries again
+
+    async def _tidy(self, ended: Iterable[str]) -> None:
+        await self._forget(ended)
+        if self._tidying.locked():
+            return  # an earlier list's task is still at it
+        async with self._tidying:
+            for name in self._deleted():
+                if users := self._users.of_bot(name):
+                    try:
+                        await self._forget_bot(users)
+                        log.info("files of deleted bot %s deleted", name)
+                    except Exception:
+                        log.exception("a deleted bot's files are still here")  # the next list tries again
+
+    def _deleted(self) -> frozenset[str]:
+        return deleted_bots.read(self._gone) if self._gone else frozenset()
+
+    async def _forget_bot(self, users: Mapping[str, int]) -> None:
+        """Delete all a deleted bot left, whatever it is doing. No program of it starts any more."""
+        async with AsyncExitStack() as held:
+            for uid in users.values():
+                await held.enter_async_context(self._stopped(uid))
+                await asyncio.to_thread(self._places.sweep, uid)
+            await asyncio.to_thread(self._places.forget_bot, users)
+            self._users.drop(users)
+
+    @asynccontextmanager
+    async def _stopped(self, uid: int) -> AsyncIterator[None]:
+        """``uid`` runs nothing in this block."""
+        lock = self._user_locks.setdefault(uid, asyncio.Lock())
+        while True:
+            await asyncio.to_thread(stop_all, uid)
+            with suppress(TimeoutError):  # a program that was about to start is stopped next time
+                await asyncio.wait_for(lock.acquire(), 1)
+                break
+        try:
+            await asyncio.to_thread(stop_all, uid)
+            yield
+        finally:
+            lock.release()
 
     async def _tell_work(self, writer: asyncio.StreamWriter) -> None:
         """The bridge can't see these processes, and ends a turn that does nothing."""
@@ -419,6 +477,9 @@ class Supervisor:
         await asyncio.to_thread(stop_all, user.uid)
         async with self._user_locks.setdefault(user.uid, asyncio.Lock()):
             await asyncio.to_thread(stop_all, user.uid)
+            # Asked with the lock held: whoever deletes the bot's files needs it too.
+            if name_of(key) in self._deleted():
+                raise RuntimeError("this bot was deleted")
             project, home, turn = self._places.prepare(key, user, start["files"])
             await asyncio.to_thread(link_skills, user, home, legacy_claude_skill_roots()[0])
             if session := start.get("session"):
@@ -507,7 +568,8 @@ async def _main() -> None:
     places.state.mkdir(mode=0o711, parents=True, exist_ok=True)
     places.own(SENT, places.bridge, 0, 0o711)
     supervisor = Supervisor(host=door, port=LINK_PORT, secret=secret.read_text().strip(), internet=internet,
-                            users=WorkspaceUsers(places.state / "users.json"), places=places)
+                            users=WorkspaceUsers(places.state / "users.json"), places=places,
+                            gone=secret.with_name(deleted_bots.FILE))
     watching = asyncio.create_task(internet.watch())
     while not watching.done():
         try:
