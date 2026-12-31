@@ -17,7 +17,9 @@ class PresenceRequest(BaseModel):
     page: str = Field(min_length=1, max_length=64, description="Random id of one page load")
     state: PageState
     seq: int = Field(default=0, ge=0, description="Counts up with each word from this page")
-    elsewhere: bool = Field(default=False, description="Leaving, while another tab of this browser is in it")
+    others: dict[str, int] = Field(
+        default_factory=dict, max_length=50,
+        description="Pages of this browser still in it, each with its seq on coming in")
 
 
 @router.post("/v1/sessions/{session_id}/presence", tags=["Sessions"])
@@ -34,7 +36,7 @@ async def note_presence(
     try:
         ended = await PRIVATE_PRESENCE.note(
             session_id, body.page, body.state, lambda: end_session(row, bot, owner),
-            seq=body.seq, elsewhere=body.elsewhere)
+            seq=body.seq, others=body.others)
     except ConversationEnded:
         raise HTTPException(status_code=410, detail="Session deleted") from None
     return {"session_id": session_id, "ended": ended, "open": PRIVATE_PRESENCE.is_open(session_id)}

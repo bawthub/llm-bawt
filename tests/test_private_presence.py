@@ -156,12 +156,25 @@ def test_a_delete_that_failed_can_be_tried_again(chat, monkeypatch):
     assert chat("a", "left", seq=1).json()["ended"] is True
 
 
-def test_leaving_ends_nothing_while_a_tab_the_app_never_heard_from_is_in_it(chat):
-    chat("a", "open", seq=1)
-    assert chat("a", "left", seq=2, elsewhere=True).json()["ended"] is False
+def test_leaving_keeps_it_for_a_tab_the_app_never_heard_from(chat):
+    chat("a", "closing", seq=1)  # a refresh, whose wait is still running below
+    chat("b", "open", seq=1)
+    assert chat("b", "left", seq=2, others={"c": 2}).json() == {"session_id": "priv-1", "ended": False, "open": True}
     time.sleep(RELOAD * 2)
     assert chat.ended == []
-    assert chat("b", "left", seq=1).json()["ended"] is True
+    assert chat("c", "left", seq=3).json()["ended"] is True
+
+
+def test_what_a_page_said_since_it_came_in_counts_over_what_another_saw(chat):
+    chat("a", "open", seq=1)
+    chat("c", "left", seq=3)
+    assert chat("a", "left", seq=2, others={"c": 2}).json()["ended"] is True
+
+
+def test_a_tab_that_left_and_came_back_unheard_keeps_it(chat):
+    chat("a", "open", seq=1)
+    chat("c", "left", seq=3)
+    assert chat("a", "left", seq=2, others={"c": 5}).json()["ended"] is False
 
 
 def test_an_open_that_arrives_after_its_page_left_is_ignored(chat):

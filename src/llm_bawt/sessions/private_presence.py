@@ -19,7 +19,7 @@ import asyncio
 import logging
 import time
 from math import inf
-from typing import Awaitable, Callable, Literal
+from typing import Awaitable, Callable, Literal, Mapping
 
 logger = logging.getLogger(__name__)
 
@@ -46,15 +46,20 @@ class PrivatePresence:
         self._ended: set[str] = set()
 
     async def note(
-        self, session_id: str, page: str, state: PageState, end: End, *, seq: int = 0, elsewhere: bool = False,
+        self, session_id: str, page: str, state: PageState, end: End, *, seq: int = 0,
+        others: Mapping[str, int] | None = None,
     ) -> bool:
         """Record what a page said. True when that ended the conversation.
 
         ``seq`` orders one page's words, which can arrive out of order.
-        ``elsewhere``: the leaving page sees another tab still in it, which the
-        server may not have heard from, so its leaving ends nothing."""
+        ``others``: pages the leaving one sees still in it, each with the number
+        it had on coming in. One the server hasn't heard from since is open."""
         if session_id in self._ended:
             raise ConversationEnded(session_id)
+        for other, came_in in (others or {}).items():
+            known = self._pages.setdefault(session_id, {})
+            if other != page and (other not in known or known[other][0] < came_in):
+                known[other] = (came_in, inf)
         pages, now = self._pages.setdefault(session_id, {}), time.monotonic()
         if page in pages and seq < pages[page][0]:
             return False
@@ -64,8 +69,6 @@ class PrivatePresence:
             pages[page] = (seq, now + self._reload)
         elif state == "left":
             pages[page] = (seq, 0.0)
-            if elsewhere:
-                return False
         elif self._lapse(session_id) <= now:
             pages[page] = (seq, now + self._reload)
         return await self._end_if_empty(session_id, end)
