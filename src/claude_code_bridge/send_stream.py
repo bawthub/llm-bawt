@@ -27,7 +27,7 @@ import time
 import warnings
 from collections.abc import AsyncIterable
 
-from agent_bridge.computer_lock import CLAUDE_TOOLS, claude_mcp_servers
+from agent_bridge.computer_lock import claude_mcp_servers
 from agent_bridge.events import AgentEventKind
 from agent_bridge.mcp_call_context import LOCAL_MODEL_HEADER, MCP_TASK_TURN_CONTEXT_ENV
 from claude_agent_sdk import ClaudeAgentOptions, StreamEvent
@@ -45,7 +45,7 @@ from claude_code_bridge.tool_events import normalize_tool_result
 
 from .background_tasks import LEVEL_SUBTYPE
 from .context_env import compact_window_env, prompt_cache_ttl_env, proxy_context_window_env
-from .native_auth import LegacyNativeRoute, NativeAuthRoute
+from .native_auth import PROXY_LOGIN, LegacyNativeRoute, NativeAuthRoute
 from .proxy.request_context import (
     ProxyRequestContext,
     custom_header_env,
@@ -227,10 +227,7 @@ class ClaudeStreamMixin:
         sdk_env.update(hook_prompts_env(HOOK_PROMPT_KEYS))
         if use_proxy:
             sdk_env["ANTHROPIC_BASE_URL"] = self.proxy.base_url  # type: ignore[assignment]
-            # The SDK still requires *some* auth token to send; the
-            # proxy ignores it. Use a sentinel that obviously isn't
-            # a real Anthropic key so logs don't confuse anyone.
-            sdk_env["ANTHROPIC_AUTH_TOKEN"] = "proxy-routed"
+            sdk_env["ANTHROPIC_AUTH_TOKEN"] = PROXY_LOGIN
             # CLAUDE_CODE_OAUTH_TOKEN takes precedence over
             # ANTHROPIC_AUTH_TOKEN inside the CLI; clear it so
             # the SDK doesn't fall back to api.anthropic.com.
@@ -342,13 +339,11 @@ class ClaudeStreamMixin:
         run_id: str | None = None,
         fork_session: bool = False,
         computer_locked: bool = False,
-        slash_command: bool = False,
     ) -> ClaudeAgentOptions:
         """Construct per-attempt options with isolated capability and MCP headers.
 
-        ``computer_locked``: this turn may not touch the computer (TASK-4073).
-        ``slash_command``: the message is a CLI command, which a verbatim
-        prompt would not run.
+        ``computer_locked``: this turn may not touch the computer (TASK-4073), so it
+        runs in the bots' workspace, without the servers that reach the home network.
         """
         # Shell helpers resolve Git attribution using this opaque bearer. The SDK
         # merges env over os.environ, so an absent capability must explicitly
@@ -359,12 +354,7 @@ class ClaudeStreamMixin:
         lock_options: dict = {}
         if computer_locked:
             mcp_servers = claude_mcp_servers(mcp_servers)
-            lock_options = {
-                "tools": list(CLAUDE_TOOLS),
-                "strict_mcp_config": True,  # no servers from the CLI's own files
-                # Otherwise the CLI reads the file behind any "@/path" in a message.
-                "verbatim_prompts": not slash_command,
-            }
+            lock_options = {"strict_mcp_config": True}  # no servers from the CLI's own files
         # TASK-3162: route the browser through the local proxy so the run's
         # Playwright session is closed at teardown (the CLI never closes it).
         playwright = mcp_servers.get("playwright")
@@ -394,6 +384,9 @@ class ClaudeStreamMixin:
             claude_skill_settings,
         )
 
+        from .context_hooks import context_hooks
+
+        context = context_hooks({**os.environ, **sdk_env}, self._app_api_url)
         selection = ManagedSelection.from_field(skill_selection)
         skill_denials = claude_skill_denials(selection)
         if skill_denials:
@@ -417,7 +410,7 @@ class ClaudeStreamMixin:
             add_dirs=self._add_dirs if self._add_dirs else [],
             stderr=stderr,
             env=sdk_env,
-            settings=claude_skill_settings(selection, settings_path, shell=not computer_locked),
+            settings=claude_skill_settings(selection, settings_path),
             **lock_options,
             effort=bot_effort,
             # Opt into summarized reasoning text. On Opus 4.7+ the
@@ -444,7 +437,9 @@ class ClaudeStreamMixin:
                         matcher=None,
                         hooks=[post_tool_use_cb],
                     ),
+                    *context.pop("PostToolUse"),
                 ],
+                **context,
                 "PostToolUseFailure": [
                     HookMatcher(matcher=None, hooks=[(self._make_external_failure_hook(remote_mcp) if remote_mcp
                                                  else self._make_external_failure_hook())]),

@@ -193,7 +193,7 @@ def test_pre_tool_use_hook_gates_dangerous_bash():
 def test_a_locked_turn_is_refused_a_computer_tool_before_any_approval():
     b = _bridge()
     _publish_with(b, lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not ask")))
-    call = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_use_id": "x"}
+    call = {"tool_name": "mcp__bawthub__ops_run", "tool_input": {}, "tool_use_id": "x"}
 
     def decide(locked):
         hook = b._make_pre_tool_use_hook(

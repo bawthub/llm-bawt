@@ -733,12 +733,17 @@ class ServiceLLMBawt(BaseLLMBawt):
         # Build context with system prompt, memory, and history. context_suffix
         # (e.g. the TASK-391 attachment manifest) rides the OUTBOUND user
         # message only — the clean ``prompt`` was already persisted above.
-        from .first_run import phone_note, week_prompt
+        from .first_run import phone_note, tour_note, week_prompt
 
         first_week = week_prompt(self.config, bot_id=self.bot_id, user_id=self.user_id)
-        if first_week and (note := phone_note(
-                self.config, self.bot_id, self.user_id, prompt,
-                session_id=history_write_session_id or _thread_override)):
+        if first_week:  # it holds the tour already
+            note = phone_note(self.config, self.bot_id, self.user_id, prompt,
+                              session_id=history_write_session_id or _thread_override)
+        else:
+            asked = Message(role="user", content=prompt)
+            note = tour_note(self.config, self.bot_id, self.user_id, [asked] if self._prompt_bot_type == "agent"
+                             else [*self.history_manager.messages, asked])
+        if note:
             context_suffix = f"{context_suffix}\n\n{note}" if context_suffix else note
         messages = self._build_context_messages(
             prompt, context_suffix=context_suffix, context_prefix=context_prefix,

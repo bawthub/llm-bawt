@@ -4,8 +4,8 @@
 caller's own user, and only while that user has the switch on in the companion
 app. See :mod:`llm_bawt.computer_control`.
 
-``computer_access_request`` (TASK-4073) asks the user to let bots run commands
-and read files on the computer BawtHub runs on. See :mod:`llm_bawt.computer_access`.
+``computer_access_request`` (TASK-4073) asks the user to let bots work on the
+computer BawtHub runs on instead of in their own workspace. See :mod:`llm_bawt.computer_access`.
 """
 from __future__ import annotations
 
@@ -136,9 +136,9 @@ async def computer_use(
     return [await keep_picture(image, bot_id, caller.user_id, current_private_session) | info, Image(data=image, format="jpeg")]
 
 
-_ALREADY_ON = ("Computer access is already on, and any notice that it is off is out of date. Do the job now with "
-               "your command and file tools. Only if you truly don't have them (access came on after this turn "
-               "started), say you'll do it as soon as they send another message.")
+_ALREADY_ON = ("Computer access is already on, and any notice that it is off is out of date. If your commands still "
+               "run in your workspace, access came on after this turn started: say you'll do it as soon as they "
+               "send another message.")
 
 
 class AccessRequestResult(BaseModel):
@@ -149,8 +149,8 @@ class AccessRequestResult(BaseModel):
 @mcp.tool(
     access=Access.NOT_HISTORY,  # TASK-4073: asks the caller's own user; never changes the switch
     description=(
-        "Computer access off? Asks the user in chat to turn it on. purpose: one plain "
-        "line. Then end your turn; their answer comes as a message."
+        "Need the user's computer or home network while access is off? Asks them in chat to "
+        "turn it on. purpose: one plain line. Then end your turn; their answer comes as a message."
     ),
     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
 )
@@ -182,4 +182,5 @@ async def computer_access_request(
         return AccessRequestResult(status="unavailable")
     card = f" {reply['task']} is under “Needs you” until then; leave its status." if reply.get("task") else ""
     return AccessRequestResult(status="requested", next_step=(
-        f"The user has it in chat and on Home.{card} End your turn; you get a turn when they allow it."))
+        "The request is in the user's chat with you in the BawtHub app and on its Home page; in a terminal they see "
+        f"a link to it, not buttons.{card} End your turn; you get a turn when they allow it."))

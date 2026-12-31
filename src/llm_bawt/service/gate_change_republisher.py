@@ -44,6 +44,7 @@ REPUBLISH_BATCH = 500
 _WAITING = (
     "SELECT id, ordinal FROM inter_bot_deliveries"
     " WHERE status='QUEUED'"
+    " AND (CAST(:bot AS text) IS NULL OR target_bot_id=:bot)"
     " AND ordinal > :after ORDER BY ordinal LIMIT :limit"
 )
 _NEXT_EXPIRY = "SELECT min(expires_at) FROM system_gates WHERE released_at IS NULL AND expires_at > now()"
@@ -59,13 +60,16 @@ def next_expiry_wait(engine, *, now: datetime | None = None) -> float | None:
     return max(0.0, (expires - now).total_seconds()) + EXPIRY_SLACK_SECONDS
 
 
-def republish_waiting(dispatcher: Any) -> int:
-    """Announce the lifecycle of every QUEUED row a chat shows again and wake the dispatcher."""
+def republish_waiting(dispatcher: Any, bot_id: str | None = None) -> int:
+    """Announce the lifecycle of every QUEUED row a chat shows again and wake the dispatcher.
+
+    With ``bot_id``, only that bot's rows: a live call started or stopped holding them.
+    """
     store = dispatcher.store
     announced, after = 0, -1
     while True:  # keyset pages, so every waiting row relabels (review r1 B2)
         with store.engine.connect() as conn:
-            page = conn.execute(sa_text(_WAITING), {"after": after, "limit": REPUBLISH_BATCH}).all()
+            page = conn.execute(sa_text(_WAITING), {"after": after, "limit": REPUBLISH_BATCH, "bot": bot_id}).all()
         for delivery_id, ordinal in page:
             after = ordinal
             record = store.get(delivery_id)

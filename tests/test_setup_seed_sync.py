@@ -202,7 +202,8 @@ def test_without_a_starter_personality_the_bot_is_held(prompt, problem):
 @pytest.mark.parametrize("text", [
     "You were the first agent on this site.", "You have been here longer than anyone.",
     "You've been running this place since day one.", "You used to be a chatbot.", "You are the original assistant.",
-    "You were called Solo until March 3, 2025, so older messages use that name.", "Your old name was Solo."])
+    "You were called Solo until March 3, 2025, so older messages use that name.", "Your old name was Solo.",
+    "You started as a test bot, named yourself and stayed."])
 def test_a_personality_that_tells_its_own_history_is_recognised(text):
     assert personality_problem(text) == "tells the bot's own history"
 

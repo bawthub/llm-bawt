@@ -6,7 +6,7 @@ state has its own table because every runtime setting can be written by a bot
 over ``/v1/settings``; the only writer after setup is the signed-in route
 (``service/routes/computer_access.py``).
 
-What a locked turn loses is decided in ``agent_bridge.computer_lock``.
+What a locked turn can reach is decided in ``agent_bridge.computer_lock``.
 """
 from __future__ import annotations
 
@@ -15,12 +15,15 @@ from typing import Any
 
 from sqlalchemy import text
 
-from agent_bridge.computer_lock import LOCKED
+from agent_bridge.bot_workspace.users import project_of
+from agent_bridge.computer_lock import LOCKED, turn_place
 
 logger = logging.getLogger(__name__)
 
 NOTICE_KEY = "agents.computer_locked_notice"
 UNLOCKED_NOTICE_KEY = "agents.computer_unlocked_notice"
+#: ``changed_by`` of the row a new install starts with, before anyone has chosen.
+SETUP = "setup"
 #: The state couldn't be read: the turn is locked, but nothing is said about it.
 UNKNOWN = "unknown"
 #: Backends whose turns the lock covers. ``local`` runs a model with no tools.
@@ -32,7 +35,7 @@ class BackendNotLockable(RuntimeError):
 
 
 def read(conn) -> dict[str, Any]:
-    """``{allowed, changed_at, changed_by}``."""
+    """``{allowed, changed_at, changed_by, decided}``; ``decided`` once a person has chosen."""
     return _state(conn.execute(text("SELECT allowed, changed_at, changed_by FROM computer_access")))
 
 
@@ -44,36 +47,45 @@ def hold(conn) -> dict[str, Any]:
 def _state(result) -> dict[str, Any]:
     row = result.mappings().first()
     if row is None:
-        return {"allowed": True, "changed_at": None, "changed_by": None}
+        return {"allowed": True, "changed_at": None, "changed_by": None, "decided": False}
     return {"allowed": bool(row["allowed"]), "changed_at": row["changed_at"].isoformat(),
-            "changed_by": row["changed_by"]}
+            "changed_by": row["changed_by"], "decided": row["changed_by"] != SETUP}
 
 
 def lock_new_install(conn) -> None:
     """Start a new install locked, in the transaction that creates its first bot."""
     conn.execute(text(
-        "INSERT INTO computer_access (id, allowed, changed_by) VALUES (1, false, 'setup')"
-        " ON CONFLICT (id) DO NOTHING"))
+        "INSERT INTO computer_access (id, allowed, changed_by) VALUES (1, false, :setup)"
+        " ON CONFLICT (id) DO NOTHING"), {"setup": SETUP})
+
+
+def is_new_install(conn, besides: str = "") -> bool:
+    """Whether this install has never had a bot, other than ``besides``."""
+    return conn.execute(text(
+        "SELECT NOT EXISTS (SELECT 1 FROM bot_profiles WHERE slug <> :slug)"
+        " AND NOT EXISTS (SELECT 1 FROM messages)"), {"slug": besides}).scalar_one()
 
 
 def lock_if_new(conn, slug: str) -> None:
     """Start locked when ``slug`` is the first bot this install has ever had."""
     if conn.dialect.name != "postgresql":
         return
-    first = conn.execute(text(
-        "SELECT NOT EXISTS (SELECT 1 FROM bot_profiles WHERE slug <> :slug)"
-        " AND NOT EXISTS (SELECT 1 FROM messages)"), {"slug": slug}).scalar_one()
-    if first:
+    if is_new_install(conn, besides=slug):
         lock_new_install(conn)
 
 
 def set_allowed(conn, allowed: bool, *, actor: str) -> dict[str, Any]:
-    """Record a signed-in person's choice; turns already running keep theirs."""
+    """Record a signed-in person's choice; turns already running keep theirs.
+
+    Repeating a choice keeps who made it and when; the first one counts even if
+    it changes nothing, so "keep it off" is an answer.
+    """
     conn.execute(text(
         "INSERT INTO computer_access (id, allowed, changed_by) VALUES (1, :allowed, :actor)"
         " ON CONFLICT (id) DO UPDATE SET allowed = EXCLUDED.allowed,"
         " changed_by = EXCLUDED.changed_by, changed_at = now()"
-        " WHERE computer_access.allowed <> EXCLUDED.allowed"), {"allowed": allowed, "actor": actor})
+        " WHERE computer_access.allowed <> EXCLUDED.allowed OR computer_access.changed_by = :setup"),
+        {"allowed": allowed, "actor": actor, "setup": SETUP})
     return read(conn)
 
 
@@ -93,6 +105,11 @@ def tools_held() -> bool:
     from .utils.db import get_shared_engine
 
     return lock_state(get_shared_engine(Config())) is not None
+
+
+def next_place(engine) -> str | None:
+    """Where an agent turn would run now (``computer_lock.turn_place``)."""
+    return turn_place(lock_state(engine) is not None)
 
 
 def turn_lock(engine, backend: str) -> str | None:
@@ -132,8 +149,8 @@ def _just_unlocked(engine, bot_id: str | None, session_key: str) -> bool:
 
 
 def with_access_notice(prompt: str, state: str | None, *, engine, backend: str, bot_id: str | None,
-                       session_key: str, reset_action: str | None = None) -> str:
-    """``prompt``, prefixed with what the bot can't do while locked, or that it can again.
+                       session_key: str, reset_action: str | None = None, private: bool = False) -> str:
+    """``prompt``, prefixed with where the bot works while locked, or that it is on the computer again.
 
     The locked notices stay in the chat's history, so without the second a bot
     keeps believing them after a person turns access on (TASK-4632).
@@ -141,12 +158,13 @@ def with_access_notice(prompt: str, state: str | None, *, engine, backend: str, 
     from .prompts.text import prompt_text
     from .turn_cutoff_notice import is_session_command
 
-    if is_session_command(prompt, reset_action):
-        return prompt
+    if backend == "local" or is_session_command(prompt, reset_action):
+        return prompt  # a local model has no tools either way
     if state == LOCKED:
         key = NOTICE_KEY
-    elif state is None and backend != "local" and _just_unlocked(engine, bot_id, session_key):
+    elif state is None and _just_unlocked(engine, bot_id, session_key):
         key = UNLOCKED_NOTICE_KEY
     else:
         return prompt
-    return f"{prompt_text(key, bot_id, {})}\n\n{prompt}"
+    folder = "a temporary folder, deleted when this private session ends" if private else str(project_of(session_key))
+    return f"{prompt_text(key, bot_id, {'folder': folder})}\n\n{prompt}"

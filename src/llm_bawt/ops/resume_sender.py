@@ -234,8 +234,8 @@ class QuiesceResumeSender:
 
     @staticmethod
     def _facts(job) -> dict[str, Any]:
-        return {"job_id": job.id, "operation": job.operation_slug, "state": job.state,
-                "error_text": job.error_text or None}
+        facts = {"job_id": job.id, "operation": job.operation_slug, "state": job.state}
+        return {**facts, "error_text": job.error_text} if job.error_text else facts
 
     @staticmethod
     def _note(member: dict[str, Any]) -> dict[str, Any]:

@@ -11,6 +11,10 @@ lists it, so it is never returned after its expiry.
 TASK-3871: a signed-in person may view a bot secret (``reveal``); each view
 is recorded by name, person and time in ``bot_secret_reveals``, never the value.
 
+TASK-4735: a bot secret also says what it is for, the bot that asked for it and
+the person who saved it. ``edit`` changes any of value, purpose and expiry and
+leaves the rest as it was.
+
 Values are encrypted with the provider-credential Fernet envelope
 (``providers.crypto``). They live in their own table, not in
 ``runtime_settings``: the generic ``/v1/settings`` routes list and overwrite
@@ -46,7 +50,9 @@ BOT_PREFIX = "bot/"
 _BOT_SHORT_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 # TASK-3871: short-lived copies a bot script stores for the user to view.
 SHARED_PREFIX = "show-"
+_SHARED_NAME = re.compile(re.escape(SHARED_PREFIX) + r"[0-9a-f]{16}")
 MAX_VALUE_CHARS = 8192
+MAX_PURPOSE_CHARS = 300
 # ON CONFLICT DO NOTHING is the create-if-absent fence; both dialects have it.
 _UPSERT_DIALECTS = {"postgresql": postgresql, "sqlite": sqlite}
 
@@ -58,7 +64,12 @@ _secrets = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Column("expires_at", DateTime(timezone=True), nullable=True),
+    Column("purpose", Text, nullable=True),
+    Column("asked_by", String(255), nullable=True),
+    Column("added_by", String(255), nullable=True),
 )
+_INFO = (_secrets.c.name, _secrets.c.created_at, _secrets.c.updated_at, _secrets.c.expires_at,
+         _secrets.c.purpose, _secrets.c.asked_by, _secrets.c.added_by)
 _reveals = Table(
     "bot_secret_reveals", _metadata,
     Column("id", String(32), primary_key=True),
@@ -74,12 +85,27 @@ class SecretUnreadable(Exception):
 
 @dataclass(frozen=True)
 class BotSecretInfo:
-    """A bot secret's name and dates. Never carries the value."""
+    """A bot secret's name, dates, purpose and origin. Never carries the value."""
 
     name: str  # short name, without ``bot/``
     created_at: datetime
     updated_at: datetime
     expires_at: datetime | None
+    purpose: str | None = None
+    asked_by: str | None = None  # the bot whose form it was saved in
+    added_by: str | None = None  # the person who saved it
+
+
+@dataclass(frozen=True)
+class SecretNote:
+    """What a save says about a bot secret; an unset field keeps what is stored."""
+
+    purpose: str | None = None
+    asked_by: str | None = None
+    added_by: str | None = None
+
+    def values(self) -> dict[str, str]:
+        return {key: value for key, value in vars(self).items() if value}
 
 
 def valid_bot_secret_name(short_name: str) -> bool:
@@ -159,30 +185,49 @@ class BawtHubAuthSecretStore:
         except Exception as error:  # noqa: BLE001 - any decrypt failure is unreadable
             raise SecretUnreadable(name) from error
 
-    def create_if_absent(self, name: str, value: str) -> bool:
+    def create_if_absent(self, name: str, value: str, expires_at: datetime | None = None,
+                         note: SecretNote = SecretNote()) -> bool:
         """Store ``value`` unless ``name`` exists. True when this call created it."""
-        _require_name(name)
+        _require_bot_fields(name, expires_at, note)
         with self.engine.begin() as conn:
-            return self._insert(conn, name, value, None)
+            self._purge_expired(conn)
+            return self._insert(conn, name, value, expires_at, note)
 
-    def put(self, name: str, value: str, expires_at: datetime | None = None) -> bool:
+    def put(self, name: str, value: str, expires_at: datetime | None = None,
+            note: SecretNote = SecretNote()) -> bool:
         """Create or replace ``name``. True when this call created it.
 
         ``expires_at`` applies to bot secrets only and replaces any earlier
         expiry; ``None`` keeps the secret until it is deleted.
         """
-        _require_name(name)
-        if expires_at is not None and not is_bot_secret(name):
-            raise ValueError("only bot secrets expire")
+        _require_bot_fields(name, expires_at, note)
         with self.engine.begin() as conn:
             self._purge_expired(conn)
-            if self._insert(conn, name, value, expires_at):
+            if self._insert(conn, name, value, expires_at, note):
                 return True
             conn.execute(
                 update(_secrets).where(_secrets.c.name == name)
-                .values(value_enc=_encrypt(value), updated_at=self._now(), expires_at=expires_at)
+                .values(value_enc=_encrypt(value), updated_at=self._now(), expires_at=expires_at, **note.values())
             )
             return False
+
+    def edit(self, name: str, changes: dict[str, object]) -> BotSecretInfo | None:
+        """Change only the given ``value``, ``purpose`` and ``expires_at`` of a bot secret.
+
+        ``updated_at`` moves with the value alone, so it says how old the value is.
+        ``None`` when the secret isn't stored.
+        """
+        if not is_bot_secret(name):
+            raise ValueError("only bot secrets can be edited")
+        columns = {key: changes[key] for key in ("purpose", "expires_at") if key in changes}
+        if "value" in changes:
+            columns |= {"value_enc": _encrypt(str(changes["value"])), "updated_at": self._now()}
+        with self.engine.begin() as conn:
+            self._purge_expired(conn)
+            if columns:
+                conn.execute(update(_secrets).where(_secrets.c.name == name).values(**columns))
+            row = conn.execute(select(*_INFO).where(_secrets.c.name == name)).one_or_none()
+        return _info(row) if row else None
 
     def info(self, name: str) -> BotSecretInfo | None:
         """A bot secret's dates, or ``None`` when it isn't stored (or has expired)."""
@@ -190,21 +235,18 @@ class BawtHubAuthSecretStore:
             raise ValueError("unknown secret name")
         with self.engine.begin() as conn:
             self._purge_expired(conn)
-            row = conn.execute(
-                select(_secrets.c.name, _secrets.c.created_at, _secrets.c.updated_at, _secrets.c.expires_at)
-                .where(_secrets.c.name == name)
-            ).one_or_none()
+            row = conn.execute(select(*_INFO).where(_secrets.c.name == name)).one_or_none()
         return _info(row) if row else None
 
     def list_bot(self) -> list[BotSecretInfo]:
-        """Every unexpired bot secret, by name. Values are never read."""
+        """Every unexpired bot secret, by name, without the short-lived copies ``share`` makes.
+        Values are never read."""
         with self.engine.begin() as conn:
             self._purge_expired(conn)
             rows = conn.execute(
-                select(_secrets.c.name, _secrets.c.created_at, _secrets.c.updated_at, _secrets.c.expires_at)
-                .where(_secrets.c.name.like(BOT_PREFIX + "%")).order_by(_secrets.c.name)
+                select(*_INFO).where(_secrets.c.name.like(BOT_PREFIX + "%")).order_by(_secrets.c.name)
             ).all()
-        return [_info(row) for row in rows if is_bot_secret(row.name)]
+        return [_info(row) for row in rows if is_bot_secret(row.name) and not _is_shared_copy(row)]
 
     def delete(self, name: str) -> bool:
         """Delete a bot secret. True when one was deleted."""
@@ -220,18 +262,27 @@ class BawtHubAuthSecretStore:
             _secrets.c.expires_at <= self._now(),
         ))
 
-    def _insert(self, conn, name: str, value: str, expires_at: datetime | None) -> bool:
+    def _insert(self, conn, name: str, value: str, expires_at: datetime | None,
+                note: SecretNote = SecretNote()) -> bool:
         now = self._now()
         dialect = _UPSERT_DIALECTS[conn.dialect.name]
         statement = dialect.insert(_secrets).values(
             name=name, value_enc=_encrypt(value), created_at=now, updated_at=now, expires_at=expires_at,
+            **note.values(),
         ).on_conflict_do_nothing(index_elements=[_secrets.c.name])
         return conn.execute(statement).rowcount == 1
 
 
+def _is_shared_copy(row) -> bool:
+    """``share`` always sets an expiry and never says who saved it; anything else is listed whatever its name."""
+    return (_SHARED_NAME.fullmatch(row.name[len(BOT_PREFIX):]) is not None
+            and row.expires_at is not None and row.added_by is None)
+
+
 def _info(row) -> BotSecretInfo:
     return BotSecretInfo(name=row.name[len(BOT_PREFIX):], created_at=_aware(row.created_at),
-                         updated_at=_aware(row.updated_at), expires_at=_aware(row.expires_at))
+                         updated_at=_aware(row.updated_at), expires_at=_aware(row.expires_at),
+                         purpose=row.purpose, asked_by=row.asked_by, added_by=row.added_by)
 
 
 def _aware(value: datetime | None) -> datetime | None:
@@ -244,6 +295,12 @@ def _aware(value: datetime | None) -> datetime | None:
 def _require_name(name: str) -> None:
     if not valid_secret_name(name):
         raise ValueError("unknown secret name")
+
+
+def _require_bot_fields(name: str, expires_at: datetime | None, note: SecretNote) -> None:
+    _require_name(name)
+    if (expires_at is not None or note.values()) and not is_bot_secret(name):
+        raise ValueError("only bot secrets expire or carry a purpose")
 
 
 def _encrypt(value: str) -> str:

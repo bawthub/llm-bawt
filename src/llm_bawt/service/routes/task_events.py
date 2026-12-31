@@ -316,6 +316,8 @@ class NotificationChangedEvent(BaseModel):
     read: NotificationReadScope | None = None
     # {botId: {INFO|WARNING|CRITICAL: count}}: the full unread aggregate.
     unread_by_bot: dict[str, dict[str, int]]
+    # Entries that were deleted, by id.
+    removed: list[RowId] = Field(default_factory=list, max_length=MAX_NOTIFICATION_ITEMS)
     # A changed row this event can't carry (BawtHub stores longer text than the
     # caps above): windows reload the bell instead of losing it.
     reload: bool = False
@@ -463,6 +465,10 @@ class AvatarModelChangedEvent(BaseModel):
 
     The user picked another avatar on one device; their open viewers on every
     device switch to it. Only ``user_id``'s windows.
+
+    TASK-4741: ``scope`` says what changed: the user's ``default`` avatar,
+    ``bot``'s own ``pin`` (null ``modelPath``: unpinned), or what ``bot`` wears
+    just for ``now`` (nothing saved).
     """
 
     model_config = _ROWS
@@ -470,10 +476,20 @@ class AvatarModelChangedEvent(BaseModel):
     type: Literal["avatar_model_changed"] = Field(alias="_type")
     user_id: UserId
     at: int = Field(ge=0)
-    modelPath: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    modelPath: Annotated[str, StringConstraints(min_length=1, max_length=500)] | None
+    scope: Literal["default", "pin", "now"] = "default"
+    bot: Annotated[str, StringConstraints(min_length=1, max_length=128)] | None = None
+
+    @model_validator(mode="after")
+    def _scope_names_its_bot(self) -> "AvatarModelChangedEvent":
+        if (self.scope == "default") != (self.bot is None):
+            raise ValueError("pin and now name a bot; default doesn't")
+        if self.modelPath is None and self.scope != "pin":
+            raise ValueError("only a removed pin has no modelPath")
+        return self
 
     def to_event(self) -> dict:
-        event = self.model_dump(mode="json", by_alias=True)
+        event = self.model_dump(mode="json", by_alias=True, exclude_unset=True)
         event["_type"] = "avatar_model_changed"
         return event
 

@@ -318,6 +318,7 @@ async def _steer_active_turn(
         raise HTTPException(status_code=409, detail="Active bridge run is not ready")
 
     from ..agent_backends.agent_bridge import get_agent_subscriber
+    from .inter_bot_steer_lifecycle import settle_side_chats
     from ..steer_capabilities import CANCEL_QUEUED, ESCALATE, IMAGES, steer_refusal
     # TASK-1243: the run's own pinned capabilities, never the bot's current backend.
     if caps is None:
@@ -388,6 +389,20 @@ async def _steer_active_turn(
     # TASK-4901: a private message has no saved row to add another to.
     join = bool(readmit) and steer_request_id is None and not message.startswith("/") and not (
         await asyncio.to_thread(persistence_for_session, session_id)).private
+    if control is None:
+        # TASK-4904: what an ended side chat said, for the model only. Last, so
+        # nothing below refuses the message before the bridge has it.
+        from .session_lifecycle.side_chat_carry import carry_into_running_turn
+
+        side_chats = await asyncio.to_thread(
+            carry_into_running_turn, service, bot_id=bot_id, user_id=user_id, session_id=session_id,
+            turn_id=turn.id, message_id=request.message_id)
+        if side_chats:
+            wire_message = "\n\n".join(filter(None, [wire_message, side_chats]))
+            framing = await asyncio.to_thread(
+                _steer_framing, wire_message, origin=framing_origin, priority=request.priority,
+                bot_id=bot_id, user_id=user_id, spoken=spoken,
+            )
     try:
         for attempt in range(attempts):
             await asyncio.to_thread(
@@ -433,11 +448,15 @@ async def _steer_active_turn(
         raise HTTPException(status_code=504, detail=str(exc)) from exc
     if not result.get("ok"):
         detail = str(result.get("error") or result.get("detail") or "steer failed")
+        await settle_side_chats(engine, bot_id, user_id, request.message_id, started=False)
         # TASK-1344: ``run_finishing`` is definite too; the run already gave its
         # final result, so callers send the message as a fresh turn.
         status = 409 if detail in STEER_DEFINITE_409 else 502
         raise HTTPException(status_code=status, detail=detail)
 
+    if request.priority == "now":
+        # The run was handed it at once, and no lifecycle follows.
+        await settle_side_chats(engine, bot_id, user_id, request.message_id, started=True)
     if author.entity_type == "user":
         # Composer steers and the user's own durable deliveries alike.
         await _dismiss_live_question_for_message(service, turn.id, bot_id, user_id)

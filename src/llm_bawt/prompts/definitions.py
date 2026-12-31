@@ -591,11 +591,13 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.computer_locked_notice",
         title="Agent Computer Access Off Notice",
         category="agent_execution",
+        required_vars=("folder",),
         metadata={
             "notes": (
                 "Prefixed to every agent turn while computer access is off, the state a "
-                "new install starts in. It only explains: the tools are taken away in "
-                "code (agent_bridge.computer_lock), whatever this says. TASK-4073."
+                "new install starts in. It only explains: the bot runs in its workspace, "
+                "which can't reach the computer, whatever this says. {folder} is where "
+                "its project files are. TASK-4073, TASK-4939."
             ),
         },
     ),
@@ -603,11 +605,13 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="agents.computer_unlocked_notice",
         title="Agent Computer Access Back On Notice",
         category="agent_execution",
+        required_vars=("folder",),
         metadata={
             "notes": (
                 "Prefixed to a chat's first agent turn after computer access is turned "
                 "on, because the chat still holds the notices that it was off. Repeats "
-                "until one turn ends normally. TASK-4632."
+                "until one turn ends normally. {folder} is where the bot's files from "
+                "its workspace are. TASK-4632, TASK-4939."
             ),
         },
     ),
@@ -898,8 +902,8 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="deliveries.failure_notice",
         title="Delegated Delivery Failure Notice",
         category="agent_execution",
-        required_vars=("worker_bot_id", "task_id", "delivery_id", "original_delivery_id",
-                       "failed_turn_id", "initiating_turn_id", "delivery_status", "turn_status",
+        required_vars=("worker_bot_id", "task_id", "delivery_id",
+                       "failed_turn_id", "turn_status",
                        "error_code", "existing_retry_delivery_id"),
         metadata={"notes": (
             "System-authored failure callback to the verified initiating durable session. "
@@ -1031,7 +1035,9 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         metadata={"notes": (
             "TASK-2700: prefix of the system delivery sent to a card's owner when a turn "
             "ends and the card (IN_PROGRESS or WAITING) has no next event. JSON with the "
-            "card, its status and what is missing is appended. It must ask for the next "
+            "card, its status and what is missing is appended. The steps live in the "
+            "agent-system skill's Card checks section, added here only for a bot whose "
+            "conversation lacks it (TASK-4936). One line asking for the next "
             "step now, a next event, or a status naming who acts. Used verbatim; a blank "
             "body falls back to the seed. Target-bot overrides supported."
         )},
@@ -1069,7 +1075,9 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "TASK-4685: prefix of the system delivery sent to a card's coordinator each time "
             "the card enters REVIEW, and once when a bot finishes work a person asked another "
             "bot for without a REVIEW. JSON with the card, its result and reviews is appended, "
-            "plus asked_by, asked_bot and answer when a person is waiting. It must ask for the "
+            "plus asked_by, asked_bot and answer when a person is waiting. The steps live in the "
+            "agent-system skill's Card checks section, added here only for a bot whose "
+            "conversation lacks it (TASK-4936). One line asking for the "
             "card to be closed, sent back or passed to the user, and for the person's result to "
             "reach the chat they asked in. Used verbatim; a blank body falls back to the seed. "
             "Target-bot overrides supported."
@@ -1084,7 +1092,8 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             "to another bot because a person asked it to, once that bot finishes the card "
             "without reporting back. Only for an install with no usable coordinator; otherwise "
             "tasks.review_notice goes to one (TASK-4685). JSON with the card and the finished "
-            "answer is appended. "
+            "answer is appended, after the agent-system skill's Card checks steps when the bot's "
+            "conversation lacks them (TASK-4936). "
             "It must ask for the result itself in the assigner's own chat. Used verbatim; a "
             "blank body falls back to the seed. Target-bot overrides supported."
         )},
@@ -1457,10 +1466,31 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="setup.first_week",
         title="Setup: First Week",
         category="setup",
-        required_vars=("facts", "voice"),
+        required_vars=("facts", "tour"),
         metadata={"notes": (
             "Added to the coordinator's system prompt for seven days after setup (TASK-4073). "
-            "facts is what the installer's own check recorded."
+            "facts is what the installer's own check recorded. tour is setup.tour, or setup.tour_small."
+        )},
+    ),
+    "setup.tour": PromptDefinition(
+        key="setup.tour",
+        title="Setup: Tour",
+        category="setup",
+        required_vars=("voice", "offer"),
+        metadata={"notes": (
+            "The tour of BawtHub, done as one real job (TASK-4916). Part of setup.first_week, and follows a message "
+            "that asks for the tour (/tour, \"show me around\") for any bot after that. voice says whether calls work "
+            "here. offer is the free-model offer for the end of the first week's tour, or empty."
+        )},
+    ),
+    "setup.tour_small": PromptDefinition(
+        key="setup.tour_small",
+        title="Setup: Tour on a Very Small Model",
+        category="setup",
+        required_vars=("voice",),
+        metadata={"notes": (
+            "In place of setup.tour for a bot on a very small local model, which can't be relied on to do a job "
+            "(TASK-4916). It is never offered."
         )},
     ),
     "setup.phone_note": PromptDefinition(
@@ -1485,11 +1515,21 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="setup.first_hello",
         title="Setup: First Hello",
         category="setup",
-        required_vars=("then", "ending"),
+        required_vars=("then",),
         metadata={"notes": (
             "Asks the coordinator for its first message (TASK-4786): inside the first report's request, or by "
-            "itself when setup picked no report. then is what follows the hello, ending the offer it closes with. "
-            "How to do that job, and a yes that comes later, are in setup.first_week."
+            "itself when setup picked no report. then is what follows the hello. "
+            "The tour it offers is setup.tour."
+        )},
+    ),
+    "setup.first_hello_small": PromptDefinition(
+        key="setup.first_hello_small",
+        title="Setup: First Hello on a Very Small Model",
+        category="setup",
+        required_vars=("then", "ending"),
+        metadata={"notes": (
+            "In place of setup.first_hello for a bot on a very small local model. It offers no tour (TASK-4916). "
+            "then is what follows the hello, ending the paragraph that says how to change the model."
         )},
     ),
     "media.prompt_expansion.video": PromptDefinition(
@@ -1499,7 +1539,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         required_vars=("prompt", "duration", "aspect_ratio"),
         metadata={
             "notes": (
-                "Studio's magic button (TASK-958) sends this to the global "
+                "The Media menu's magic button (TASK-958) sends this to the global "
                 "maintenance_model to turn a short idea into a detailed "
                 "text-to-video prompt. {prompt} is the user's text, {duration} "
                 "the clip seconds, {aspect_ratio} e.g. 16:9."

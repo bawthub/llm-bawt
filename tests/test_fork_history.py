@@ -171,7 +171,7 @@ def _binding(metadata):
                           bot=SimpleNamespace(slug="b"), user_id="u",
                           client=SimpleNamespace(_bot_config={}))
     return BridgeSessionResetMixin._resolve_thread_sdk_key(
-        SimpleNamespace(), llm, {"thread_session_id": "fork"}, "claude-code")
+        SimpleNamespace(_turn_log_store=None), llm, {"thread_session_id": "fork"}, "claude-code")
 
 
 def test_a_released_thread_reopens_from_its_own_history(monkeypatch):

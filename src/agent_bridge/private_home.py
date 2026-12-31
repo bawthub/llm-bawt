@@ -26,8 +26,11 @@ import os
 import shutil
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Iterable
+
+from .bot_workspace.users import SENT
 
 logger = logging.getLogger(__name__)
 
@@ -63,13 +66,28 @@ class PrivateSessionEnded(RuntimeError):
     """The private session ended; its turn must not run."""
 
 
+def session_digest(bot: str, session_id: str) -> str:
+    """The name a private session's files go by, which doesn't tell which session it is."""
+    return hashlib.sha256(f"{bot or '_'}\0{session_id}".encode()).hexdigest()[:32]
+
+
 def _dir_for(kind: str, bot: str, session_id: str) -> Path:
-    digest = hashlib.sha256(f"{bot}\0{session_id}".encode()).hexdigest()[:32]
-    return ROOT / kind / bot / digest
+    return ROOT / kind / bot / session_digest(bot, session_id)
+
+
+def live_digests() -> list[str]:
+    """The private sessions that haven't ended. The bots' workspace deletes the rest (TASK-4939)."""
+    return sorted({path.name for path in ROOT.glob("*/*/*")})
+
+
+def _sent(kind: str, digest: str) -> Path:
+    return SENT / f"private-{kind}-{digest}"
 
 
 def _remove(path: Path) -> None:
+    """Delete one private home, and what was attached to its turns in the workspace."""
     shutil.rmtree(path, ignore_errors=True)
+    shutil.rmtree(_sent(path.parent.parent.name, path.name), ignore_errors=True)
 
 
 def _sweep_idle(kind: str, now: float) -> None:
@@ -152,6 +170,16 @@ def files_root(kind: str, bot: str, session_id: str | None) -> Path | None:
     return home / "attachments" if home else None
 
 
+def sent_root(kind: str, bot: str, session_id: str | None) -> Path:
+    """Where the attachments of a turn in the bots' workspace are saved."""
+    if not session_id:
+        return SENT
+    root = _sent(kind, session_digest(bot, session_id))
+    with suppress(OSError):  # a file that can't be saved is reported as one
+        root.mkdir(mode=0o711, exist_ok=True)  # the turn is told its folder's name; nobody can list them
+    return root
+
+
 def claude_transcripts(session_id: str) -> list[Path]:
     """The transcripts of a Claude SDK session that ran in a private home."""
     return list(ROOT.glob(f"claude/*/*/projects/*/{session_id}.jsonl"))
@@ -206,7 +234,9 @@ async def sweep_forever(kind: str, interval: float = SWEEP_SECONDS) -> None:
 def reset_all(kind: str) -> None:
     """Bridge start: no private session survives a restart."""
     with _lock:
-        _remove(ROOT / kind)
+        shutil.rmtree(ROOT / kind, ignore_errors=True)
+        for sent in SENT.glob(f"private-{kind}-*"):
+            shutil.rmtree(sent, ignore_errors=True)
         for path in [p for p in _ended if (ROOT / kind) in p.parents]:
             _ended.pop(path, None)
 

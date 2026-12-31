@@ -50,7 +50,7 @@ def _client(deadline: Deadline, refused: frozenset[str] = frozenset()) -> httpx.
                         timeout=READ_SECONDS, trust_env=False)
 
 
-def _own_public_address(deadline: Deadline) -> str:
+def own_public_address(deadline: Deadline) -> str:
     """The public address this network's requests come from. Without it nothing is opened.
 
     Asked for every page, never remembered: a home's address changes when its
@@ -110,7 +110,7 @@ def open_public_page(url: str) -> PublicPage:
     if not url.lower().startswith(("http://", "https://")):
         raise WebFetchError(f"Invalid URL: {url}")
     deadline = Deadline(TOTAL_SECONDS)
-    refused = frozenset({_own_public_address(deadline)})
+    refused = frozenset({own_public_address(deadline)})
     try:
         with _client(deadline, refused) as http, final_response(http, url) as response:
             if response.status_code != 200:

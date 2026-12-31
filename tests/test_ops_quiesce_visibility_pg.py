@@ -304,4 +304,4 @@ def test_the_app_receipt_loop_announces_a_cancelled_jobs_receipt(rig, monkeypatc
     assert emitted == [(delivery["id"], "QUEUED")] and woke
     assert rig.row(job_id)["receipt_callback_delivery_id"] == delivery["id"]
     sent = json.loads(delivery["message"].split("\n", 1)[1])
-    assert (sent["id"], sent["state"]) == (job_id, JOB_CANCELLED)
+    assert (sent["job_id"], sent["state"]) == (job_id, JOB_CANCELLED)

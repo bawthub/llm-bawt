@@ -134,10 +134,11 @@ async def _bell(row: dict) -> None:
 @mcp.tool(
     access=Access.NOT_HISTORY,
     description=(
-        "Send the user an artifact (chat card + Playground). Revise any artifact by "
-        "`bh-playground pull`, Edit, `push`, then asset_id+replaces; content+format only for "
-        "a small first send. App UI mockups: put <meta name=bawthub-styles content=app> in "
-        "the HTML for the app's CSS. Don't open/screenshot one you sent."
+        "Send the user an artifact (chat card + Playground). Its localStorage is saved on all "
+        "their devices. Revise any: `bh-playground pull`, Edit, `push`, asset_id+replaces; "
+        "content+format: small first sends only. App UI mockups: "
+        "<meta name=bawthub-styles content=app> adds the app's CSS. "
+        "Look before calling it ready: playground_read picture=true."
     ),
 )
 async def playground_send(
@@ -174,8 +175,9 @@ async def playground_send(
     The receipt's ``link`` opens this artifact. To point the user at it in a
     later reply, write it as a Markdown link: ``[Title](link)``.
 
-    Don't open or screenshot an artifact you sent: opening marks it read for
-    the user, and the chat card is the delivery. ``bh-playground pull`` doesn't.
+    Before telling the user a page is ready, look at it once with
+    ``playground_read(id, picture=true)``. Unlike opening it in a browser, that
+    doesn't mark it read for them; nor does ``bh-playground pull``.
     """
     bot_id = (bot_id or "").strip().lower()
     title = (title or "").strip()
@@ -219,8 +221,9 @@ async def playground_send(
               "link": playground_bell.artifact_link(row["id"]),
               "title": row["title"], "note": row["note"], "sender_bot_id": row["sender_bot_id"],
               "revised_by_bot_id": row.get("revised_by_bot_id"), "task_id": row.get("task_id"),
-              "notice": "Don't open or screenshot an artifact you sent; the chat card is the "
-                        "delivery. To revise it: bh-playground pull, Edit, push, replaces."}
+              "notice": ("Before telling the user it's ready, look at it once: playground_read with this "
+                         "id and picture=true. " if row["kind"] == "html" else "")
+                        + "To revise it: bh-playground pull, Edit, push, replaces."}
     if warning:
         result["warning"] = warning
     return result
@@ -250,6 +253,10 @@ def _summary(row: dict) -> dict:
            "sender_bot_id": view["sender_bot_id"], "kind": view["kind"],
            "date": view["updated_at"] or view["created_at"],
            "revised_by_bot_id": view["revised_by_bot_id"]}
+    # TASK-4946: a builder sees the yes is there, and whose, without asking again.
+    named = {entry["revision"]: entry for entry in view["approvals"]}
+    out["approvals"] = [{"revision": n, "approved_by": named[n]["by"], "at": named[n]["at"]} if n in named
+                        else {"revision": n, "approved_by": "not recorded"} for n in view["approved_revisions"]] or None
     return {key: value for key, value in out.items() if value is not None}
 
 
@@ -445,7 +452,8 @@ async def playground_read(
     see. ``picture`` shows the top of a page, document or text as the user sees
     it, ``width`` pixels wide (390 is a phone). To read a long one, pass ``part``:
     it comes as labelled parts, top to bottom, at most 8 a call from there on. PDFs, video and other files return their title and note.
-    ``next_offset`` continues a long text. Read-only: nothing is marked read
+    ``next_offset`` continues a long text. ``approvals`` says who approved which
+    revision: ``user``, or the bot that did. Read-only: nothing is marked read
     or changed.
     """
     try:

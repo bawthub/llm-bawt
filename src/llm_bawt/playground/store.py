@@ -31,6 +31,10 @@ grace period.
 Pictures (TASK-4756). What a revision looks like, drawn once for the bots that
 read it, is a blob recorded in ``playground_retired_blobs`` from the start,
 with the day it may go; a revision or a deletion brings that day forward.
+
+Saves (TASK-4926). What an HTML page keeps for itself, one ``playground_saves``
+row per artifact: string keys and values, like a browser's ``localStorage``.
+Revisions share it; it goes when the artifact is deleted forever.
 """
 
 from __future__ import annotations
@@ -101,6 +105,9 @@ artifacts = Table(
     Column("task_id", String(32)),
     #: Revisions the user approved (TASK-3801), a JSON list; null when none.
     Column("approved_revisions", Text),
+    #: Who approved each and when (TASK-4946): JSON ``{"1": {"by", "at"}}``, ``by``
+    #: being ``user`` or a bot's slug. Older approvals are not in it.
+    Column("approval_log", Text),
     Index(f"idx_{TABLE_NAME}_user_created", "user_id", "created_at"),
     Index(f"idx_{TABLE_NAME}_opened_live", "opened_at"),
 )
@@ -139,12 +146,29 @@ versions = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 
+SAVES_TABLE = "playground_saves"
+#: ``data`` is one JSON object of strings; ``version`` goes up by one with each save.
+#: ``writers`` is the last windows that saved, newest last: ``[client, seq, version]``.
+saves = Table(
+    SAVES_TABLE,
+    metadata,
+    Column("artifact_id", String(40), primary_key=True),
+    Column("version", Integer, nullable=False),
+    Column("data", Text, nullable=False),
+    Column("writers", Text, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+MAX_WRITERS = 20
+#: Characters one page may keep, keys and values together. The viewer tells the
+#: page the same limit (BawtHub ``savedPage.ts``).
+MAX_SAVED_CHARS = 1_000_000
+
 #: Columns safe to return to any reader: never content or the view token.
 PUBLIC_COLUMNS = (
     "id", "user_id", "sender_bot_id", "title", "note", "kind", "mime", "filename",
     "size_bytes", "created_at", "opened_at", "expired_at", "archived_at", "trashed_at",
     "revision", "updated_at", "revised_by_bot_id", "task_id",
-    "approved_revisions",
+    "approved_revisions", "approval_log",
 )
 VERSION_COLUMNS = ("revision", "author_bot_id", "title", "note", "kind", "mime", "filename",
                    "size_bytes", "created_at")
@@ -192,6 +216,8 @@ def public_view(row: dict[str, Any]) -> dict[str, Any]:
             out[name] = value.isoformat()
     out["revision"] = out["revision"] or 1
     out["approved_revisions"] = json.loads(out["approved_revisions"] or "[]")
+    log = json.loads(out.pop("approval_log") or "{}")
+    out["approvals"] = [{"revision": n, **log[str(n)]} for n in out["approved_revisions"] if str(n) in log]
     out["status"] = status_of(row)
     out["folder"] = folder_of(row)
     return out
@@ -211,6 +237,14 @@ class OpenRefused(Exception):
 
 class ReviseRefused(Exception):
     """A revision can't land: ``not_found``, ``trashed`` or ``expired``."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class SaveRefused(Exception):
+    """A page's save can't land: ``not_found``, ``expired`` or ``too_big``."""
 
     def __init__(self, code: str):
         super().__init__(code)
@@ -293,6 +327,55 @@ class PlaygroundStore:
             ).mappings().first()
         return {**dict(row), "id": artifact_id} if row is not None else None
 
+    def saved(self, artifact_id: str) -> tuple[int, dict[str, str]]:
+        """What the page saved, with its version; ``(0, {})`` before its first save."""
+        with self.engine.connect() as conn:
+            return self._saved(conn, artifact_id)
+
+    @staticmethod
+    def _saved(conn, artifact_id: str) -> tuple[int, dict[str, str]]:
+        row = conn.execute(select(saves.c.version, saves.c.data).where(
+            saves.c.artifact_id == artifact_id)).first()
+        return (row[0], json.loads(row[1])) if row is not None else (0, {})
+
+    def save(self, artifact_id: str, user_id: str, client: str,
+             batches: list[tuple[int, dict[str, str | None]]]) -> tuple[int, dict[str, str | None]]:
+        """Set these keys (None removes one), leave the others: the version, and what was set.
+
+        ``client`` is one window, and it numbers its batches. It sends one again
+        when it can't tell whether that landed, so a batch numbered no higher than
+        the last that did is skipped: by now another window may have changed its
+        keys. With none left nothing is set, and the version is where the last landed.
+        """
+        c = artifacts.c
+        with self.engine.begin() as conn:
+            # The lock orders saves from several devices, and a save against a deletion.
+            live = conn.execute(select(c.expired_at).where(
+                c.id == artifact_id, c.user_id == user_id).with_for_update()).first()
+            if live is None:
+                raise SaveRefused("not_found")
+            if live[0] is not None:
+                raise SaveRefused("expired")
+            version, data = self._saved(conn, artifact_id)
+            writers = json.loads(conn.execute(select(saves.c.writers).where(
+                saves.c.artifact_id == artifact_id)).scalar() or "[]")
+            last, landed = next(((w[1], w[2]) for w in writers if w[0] == client), (0, version))
+            fresh = sorted((batch for batch in batches if batch[0] > last), key=lambda batch: batch[0])
+            if not fresh:
+                return landed, {}
+            changes = {key: value for _, batch in fresh for key, value in batch.items()}
+            data = {key: value for key, value in {**data, **changes}.items() if value is not None}
+            if sum(len(key) + len(value) for key, value in data.items()) > MAX_SAVED_CHARS:
+                raise SaveRefused("too_big")
+            writers = [w for w in writers if w[0] != client][1 - MAX_WRITERS:] + [[client, fresh[-1][0], version + 1]]
+            values = {"version": version + 1, "data": json.dumps(data), "writers": json.dumps(writers),
+                      "updated_at": _now()}
+            if version:
+                conn.execute(update(saves).where(saves.c.artifact_id == artifact_id).values(**values))
+            else:
+                conn.execute(insert(saves).values(artifact_id=artifact_id, **values))
+        return version + 1, changes
+
     @staticmethod
     def _retire_versions(conn, ids: list[str]) -> None:
         """Content deleted forever: version blobs go to the sweep, rows go now."""
@@ -303,7 +386,19 @@ class PlaygroundStore:
             conn.execute(insert(retired_blobs).values(
                 blob_key=blob_key, artifact_id=artifact_id, retired_at=now))
         conn.execute(versions.delete().where(versions.c.artifact_id.in_(ids)))
+        conn.execute(saves.delete().where(saves.c.artifact_id.in_(ids)))
         PlaygroundStore._retire_pictures(conn, ids)
+
+    @staticmethod
+    def retire_sent_by(conn, bot_id: str) -> None:
+        """Retire all that a bot's artifacts hold, on the caller's transaction, which deletes their rows."""
+        c, now = artifacts.c, _now()
+        rows = conn.execute(select(c.id, c.blob_key).where(c.sender_bot_id == bot_id).with_for_update()).all()
+        for artifact_id, blob_key in rows:
+            if blob_key is not None:
+                conn.execute(insert(retired_blobs).values(
+                    blob_key=blob_key, artifact_id=artifact_id, retired_at=now))
+        PlaygroundStore._retire_versions(conn, [row[0] for row in rows])
 
     @staticmethod
     def _retire_pictures(conn, ids: list[str]) -> None:
@@ -423,8 +518,13 @@ class PlaygroundStore:
             row = conn.execute(select(*artifacts.c).where(*mine)).mappings().first()
         return dict(row) if row is not None else None
 
-    def approve(self, artifact_id: str, user_id: str, revision: int) -> dict[str, Any] | None:
-        """Record that the user approved ``revision``; None when not found.
+    def approve(self, artifact_id: str, user_id: str, revision: int, *, by: str | None = None,
+                correct: bool = False) -> dict[str, Any] | None:
+        """Record that ``revision`` is approved; None when not found.
+
+        ``by`` is who approved it, ``user`` or a bot's slug; None when unknown.
+        The first approval keeps its name, unless ``correct`` says it was really
+        someone else's (TASK-4946: the user's yes, first recorded as a bot's).
 
         Approving the latest revision also archives the artifact (TASK-4547);
         an earlier one's approval leaves the newer one waiting in the Inbox.
@@ -441,10 +541,14 @@ class PlaygroundStore:
             if not 1 <= revision <= (row["revision"] or 1):
                 raise ValueError("unknown_revision")
             approved = set(json.loads(row["approved_revisions"] or "[]"))
-            if revision in approved:
+            log = json.loads(row["approval_log"] or "{}")
+            new = revision not in approved
+            if not new and not (correct and by and log.get(str(revision), {}).get("by") != by):
                 return dict(row)
             values = {"approved_revisions": json.dumps(sorted(approved | {revision}))}
-            if revision == (row["revision"] or 1):
+            if by:
+                values["approval_log"] = json.dumps({**log, str(revision): {"by": by, "at": _now().isoformat()}})
+            if new and revision == (row["revision"] or 1):
                 values["archived_at"] = row["archived_at"] or _now()
             notify_in_transaction(conn)
             conn.execute(update(artifacts).where(*mine).values(**values))
@@ -508,6 +612,15 @@ class PlaygroundStore:
                        artifacts.c.expired_at.is_(None))
             ).all()
         return [r[0] for r in rows]
+
+    def gone(self) -> dict[str, str]:
+        """Artifacts in Trash or deleted forever, each with its user."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(artifacts.c.id, artifacts.c.user_id)
+                .where(or_(artifacts.c.trashed_at.is_not(None), artifacts.c.expired_at.is_not(None)))
+            ).all()
+        return {artifact_id: user_id for artifact_id, user_id in rows}
 
     def pending_blob_deletes(self, limit: int = 500) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:

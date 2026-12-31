@@ -27,7 +27,7 @@ def test_user_message_with_tagged_stdout():
 @pytest.mark.parametrize("ack", [
     "Compacted",
     "Compacted (ctrl+o to see full summary)",
-    "Compacted PreCompact [python -m claude_code_bridge.compact_hook] completed successfully",
+    "Compacted PreCompact [callback] completed successfully: Write a concise continuity summary.",
 ])
 def test_compact_acknowledgement_is_not_reply_text(ack):
     """The bridge's own "Compacted: X → Y" line is the reply (TASK-3781)."""

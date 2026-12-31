@@ -29,7 +29,7 @@ from agent_bridge.abort_contract import ABORT_RPC_TIMEOUT_S
 from agent_bridge.computer_lock import OPEN
 from agent_bridge.events import AgentEventKind
 from agent_bridge.logfmt import bind_log_context, carry_log_context
-from agent_bridge.steer_contract import LIFECYCLE_UNCERTAIN
+from agent_bridge.steer_contract import LIFECYCLE_REJECTED, LIFECYCLE_STARTED, LIFECYCLE_UNCERTAIN
 
 from .base import AgentBackend
 from .bridge_command import _number, bridge_command
@@ -372,20 +372,21 @@ class AgentBridgeBackend(AgentBackend):
                 prompt, room_freeze, bot_id=str(config.get("bot_id") or "").strip() or None,
                 reset_action=config.get("bridge_reset_action"),
             )
-            # TASK-4073: while computer access is off, the bridge starts the turn
-            # without the tools that reach the computer.
+            # TASK-4073: while computer access is off, the bridge runs the turn in
+            # the bots' workspace, which can't reach the computer.
             computer_state = turn_lock(_turn_log_engine(), self.name)
             prompt = with_access_notice(
                 prompt, computer_state, engine=_turn_log_engine(), backend=self.name,
                 bot_id=str(config.get("bot_id") or "").strip() or None,
                 session_key=session_key, reset_action=config.get("bridge_reset_action"),
+                private=bool(_private_session(config.get("thread_session_id"))),
             )
-            # TASK-4511: the bot can't open files then, so it gets their text.
-            if computer_state is not None and attachments and not is_session_command(
+            # TASK-4511: a model without tools can't open files, so it gets their text.
+            if self.name == "local" and attachments and not is_session_command(
                     prompt, config.get("bridge_reset_action")):
-                from ..media.attached_files import locked_turn_files
+                from ..media.attached_files import files_as_text
 
-                prompt, attachments = locked_turn_files(
+                prompt, attachments = files_as_text(
                     prompt, attachments, window=_number(config.get("context_window")),
                     private_session=bool(_private_session(config.get("thread_session_id"))))
 
@@ -526,7 +527,8 @@ class AgentBridgeBackend(AgentBackend):
             execution.check_cancelled()
             # A worker detached before publication never starts the run.
             execution.check_detached()
-        if not run.config.get("house"):
+        command = run.command()
+        if not run.config.get("house") or command.get("computer_access") != OPEN:
             # TASK-2692: a mansion turn nobody reads would hang until the
             # inactivity timeout; refuse it now.
             from agent_bridge.consumer_liveness import (
@@ -540,7 +542,7 @@ class AgentBridgeBackend(AgentBackend):
 
         if execution is not None:
             await asyncio.to_thread(execution.begin_publication)
-        await sub.send_command(**run.command())
+        await sub.send_command(**command)
         if execution is not None and execution.dispatched():
             # Stop won while send_command was in flight. Publish AFTER
             # chat.send so cancellation cannot overtake it.
@@ -587,6 +589,13 @@ class AgentBridgeBackend(AgentBackend):
         meta = event_meta(event)
         message_id, state, proof = meta.get("message_id"), meta.get("state"), meta.get("proof")
         bot_id, user_id = run.config.get("bot_id"), run.config.get("user_id")
+        if message_id and bot_id and user_id and state in LIFECYCLE_STARTED | LIFECYCLE_REJECTED:
+            # TASK-4904: before the run can end, so the next turn knows what main has.
+            from ..service.inter_bot_steer_lifecycle import settle_side_chats
+            from ..utils.db import get_shared_engine
+
+            await settle_side_chats(get_shared_engine(self._config), str(bot_id), str(user_id),
+                                    str(message_id), started=state in LIFECYCLE_STARTED)
         if meta.get("origin") == "bot":
             # TASK-1300: settle the steered delivery row.
             await _settle_bot_steer(meta, run.execution)

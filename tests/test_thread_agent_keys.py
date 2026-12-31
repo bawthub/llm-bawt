@@ -65,6 +65,15 @@ class TestResolveAgentSessionKey:
         }
         assert resolve_agent_session_key(meta, "codex", "other-model") is None
 
+    @pytest.mark.parametrize("backend, key", [("claude-code", "claude_code"), ("codex", "codex")])
+    def test_a_session_resumes_only_where_it_began(self, backend, key):
+        bridge = {"agent_session_keys": {key: "sid"}}
+        workspace = bridge | {"agent_session_key_places": {key: "workspace"}}
+        assert resolve_agent_session_key(bridge, backend) == "sid"
+        assert resolve_agent_session_key(bridge, backend, place="workspace") is None
+        assert resolve_agent_session_key(workspace, backend, place="workspace") == "sid"
+        assert resolve_agent_session_key(workspace, backend) is None
+
     def test_legacy_model_scalar_only_applies_to_matching_provider(self):
         meta = {
             "agent_session_keys": {"claude_code": "sid-cc", "codex": "sid-cx"},
@@ -649,7 +658,7 @@ def live_thread(private_app_pg):
 
 @pytest.mark.integration
 class TestAgentKeyEndpointLiveDB:
-    def _put(self, env, backend="claude-code", key="sid-live-1", model="m1"):
+    def _put(self, env, backend="claude-code", key="sid-live-1", model="m1", place=None):
         from llm_bawt.service.routes.sessions import (
             AgentSessionKeyRequest,
             put_agent_session_key,
@@ -659,7 +668,7 @@ class TestAgentKeyEndpointLiveDB:
             put_agent_session_key(
                 env.thread_id,
                 AgentSessionKeyRequest(
-                    backend=backend, session_key=key, model=model
+                    backend=backend, session_key=key, model=model, place=place
                 ),
                 bot_id=env.bot,
             )
@@ -715,6 +724,14 @@ class TestAgentKeyEndpointLiveDB:
             resolve_agent_session_key(meta, "claude-code", "other-model")
             == "sid-unmodeled"
         )
+
+    def test_a_new_key_does_not_keep_the_old_keys_place(self, live_thread):
+        self._put(live_thread, key="sid-ws", place="workspace")
+        meta = live_thread.manager.get_session(live_thread.thread_id)["session_metadata"]
+        assert resolve_agent_session_key(meta, "claude-code", place="workspace") == "sid-ws"
+        self._put(live_thread, key="sid-bridge")
+        meta = live_thread.manager.get_session(live_thread.thread_id)["session_metadata"]
+        assert resolve_agent_session_key(meta, "claude-code") == "sid-bridge"
 
     def test_routing_key_rejected(self, live_thread):
         from fastapi import HTTPException

@@ -26,7 +26,7 @@ from agent_bridge import bawt_secret, bridge_token
 from agent_bridge.approval import ApprovalPolicy
 from llm_bawt import task_turn_context
 from llm_bawt.bawthub_auth import TOKEN_ENV, TOKEN_FILE_ENV
-from llm_bawt.bawthub_auth.secret_store import BawtHubAuthSecretStore, is_bot_secret, valid_secret_name
+from llm_bawt.bawthub_auth.secret_store import BawtHubAuthSecretStore, SecretNote, is_bot_secret, valid_secret_name
 from llm_bawt.mcp_server import secret_tools
 from llm_bawt.service import bridge_gate
 from llm_bawt.providers import crypto
@@ -184,6 +184,82 @@ def test_list_and_delete_need_service_token(client, store):
     assert client.put("/v1/internal/bot-secrets/t", json={"value": "w"}).status_code == 401
     assert client.delete("/v1/internal/bot-secrets/t").status_code == 401
     assert store.get("bot/t") == "v"
+
+
+# --- purpose, origin and edits (TASK-4735) -------------------------------------
+
+BOT_URL = "/v1/internal/bot-secrets"
+
+
+def test_a_save_says_what_it_is_for_and_who_it_came_from(client):
+    client.put(f"{BOT_URL}/wiki?user_id=example-user", headers=AUTH,
+               json={"value": "fixture-v", "purpose": " Post notes ", "asked_by": "helper"})
+    client.put(f"{BOT_URL}/old", headers=AUTH, json={"value": "fixture-v"})
+    old, wiki = client.get(BOT_URL, headers=AUTH).json()["secrets"]
+    assert (wiki["purpose"], wiki["asked_by"], wiki["added_by"]) == ("Post notes", "helper", "example-user")
+    assert (old["purpose"], old["asked_by"], old["added_by"]) == (None, None, None)
+
+    # A new value alone keeps what was said about it.
+    client.put(f"{BOT_URL}/wiki", headers=AUTH, json={"value": "fixture-w"})
+    assert client.get(BOT_URL, headers=AUTH).json()["secrets"][1]["purpose"] == "Post notes"
+
+
+def test_create_only_never_replaces_a_name_in_use(client, store):
+    body = {"value": "fixture-new", "create_only": True}
+    assert client.put(f"{BOT_URL}/t", headers=AUTH, json=body).json()["created"] is True
+    store.put("bot/t", "fixture-kept")
+    assert client.put(f"{BOT_URL}/t", headers=AUTH, json=body).status_code == 409
+    assert store.get("bot/t") == "fixture-kept"
+
+
+def test_create_only_takes_a_name_whose_secret_expired(store, clock):
+    store.put("bot/t", "old", clock.now + timedelta(minutes=1))
+    clock.now += timedelta(minutes=2)
+    assert store.create_if_absent("bot/t", "new") is True
+
+
+def test_an_edit_changes_only_what_it_is_given(client, store, clock):
+    expires = clock.now + timedelta(days=30)
+    store.put("bot/t", "fixture-old", expires)
+    saved = clock.now
+    clock.now += timedelta(days=1)
+
+    edited = client.patch(f"{BOT_URL}/t", headers=AUTH, json={"purpose": "Log in"}).json()
+    assert edited["purpose"] == "Log in"
+    info = store.info("bot/t")
+    assert (info.expires_at, info.updated_at) == (expires, saved)
+    assert store.get("bot/t") == "fixture-old"
+
+    replaced = client.patch(f"{BOT_URL}/t", headers=AUTH, json={"value": "fixture-new"})
+    assert "fixture-new" not in replaced.text and replaced.json()["purpose"] == "Log in"
+    info = store.info("bot/t")
+    assert (info.expires_at, info.updated_at) == (expires, clock.now)
+    assert store.get("bot/t") == "fixture-new"
+
+    assert client.patch(f"{BOT_URL}/t", headers=AUTH, json={"expires_in_seconds": None}).json()["expires_at"] is None
+
+
+def test_an_edit_is_refused_without_the_bearer_a_name_or_a_valid_body(client, store):
+    store.put("bot/t", "fixture-kept")
+    store.put("oidc/x", "v")
+    assert client.patch(f"{BOT_URL}/t", json={"purpose": "x"}).status_code == 401
+    for name in ("gone", "Upper", "oidc%2Fx"):
+        assert client.patch(f"{BOT_URL}/{name}", headers=AUTH, json={"purpose": "x"}).status_code == 404, name
+    for body in ({"value": ""}, {"purpose": "x" * 301}, {"expires_in_seconds": 1}, {"other": 1}):
+        assert client.patch(f"{BOT_URL}/t", headers=AUTH, json=body).status_code == 422, body
+    assert store.get("bot/t") == "fixture-kept"
+    assert client.put(f"{URL}/oidc/x", headers=AUTH, json={"value": "w", "purpose": "x"}).status_code == 422
+
+
+def test_copies_made_to_show_are_not_listed(client, store, clock):
+    shared = store.share("v", clock.now + timedelta(hours=1))
+    store.put("bot/show-room", "v")
+    assert [i.name for i in store.list_bot()] == ["show-room"]
+    # One a person saved is listed even when its name looks like a copy's.
+    store.put("bot/show-0123456789abcdef", "v")
+    store.put("bot/show-fedcba9876543210", "v", clock.now + timedelta(hours=1), SecretNote(added_by="alice"))
+    assert [i.name for i in store.list_bot()] == ["show-0123456789abcdef", "show-fedcba9876543210", "show-room"]
+    assert store.info(f"bot/{shared}") is not None
 
 
 # --- bot read route ----------------------------------------------------------

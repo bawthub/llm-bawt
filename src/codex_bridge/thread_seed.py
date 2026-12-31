@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_bridge.computer_lock import codex_sandbox
 from agent_bridge.continuity import SeedFraming, render_seed_briefing
 
 from .app_server import APP_SERVER_VERSION, METHOD_NOT_FOUND, AppServerError, close_and_reap
@@ -37,13 +36,14 @@ def seed_items(messages: list[dict], framing: SeedFraming) -> list[dict]:
 async def seed_thread(
     bridge: Any, environment: dict[str, str], overrides: tuple[str, ...], *,
     model: str, cwd: str | None, messages: list[dict], framing: SeedFraming,
-    timeout: float | None, computer_locked: bool = False,
+    timeout: float | None,
+    program: str | None = None,
 ) -> str:
     """Start a thread, inject the seed, and return the new provider thread id."""
-    client = await bridge._open_app_server(environment, overrides)
+    client = await bridge._open_app_server(environment, overrides, program)
     try:
         options: dict[str, Any] = {
-            "model": model, "approvalPolicy": "never", "sandbox": codex_sandbox(computer_locked),
+            "model": model, "approvalPolicy": "never", "sandbox": "danger-full-access",
         }
         if cwd:
             options["cwd"] = cwd

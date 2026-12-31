@@ -46,7 +46,14 @@ def test_notification_rows_go_only_to_the_owning_users_stream(monkeypatch):
     subscriber.publish_global_config_event.assert_not_awaited()
     user_id, event = subscriber.publish_user_rows_event.await_args.args
     assert user_id == "user-a"
-    assert event == {**NOTIFICATION, "read": None, "reload": False}
+    assert event == {**NOTIFICATION, "read": None, "removed": [], "reload": False}
+
+
+def test_deleted_entries_are_named_by_id(monkeypatch):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="3-3"))
+    body = {**NOTIFICATION, "items": [], "removed": [ROW["id"]]}
+    assert _client(monkeypatch, subscriber).post("/v1/events/notification-changed", json=body).status_code == 202
+    assert subscriber.publish_user_rows_event.await_args.args[1]["removed"] == [ROW["id"]]
 
 
 def test_a_row_too_long_to_carry_is_sent_as_a_reload(monkeypatch):
@@ -181,6 +188,24 @@ def test_a_picked_avatar_goes_only_to_the_owning_users_stream(monkeypatch):
     assert subscriber.publish_user_rows_event.await_args.args == ("user-a", AVATAR_MODEL)
     assert client.post("/v1/events/avatar-model-changed", json={**AVATAR_MODEL, "modelPath": ""}).status_code == 422
     assert subscriber.publish_user_rows_event.await_count == 1
+
+
+@pytest.mark.parametrize("extra, accepted", [
+    ({"scope": "pin", "bot": "sample"}, True),
+    ({"scope": "pin", "bot": "sample", "modelPath": None}, True),
+    ({"scope": "now", "bot": "sample"}, True),
+    ({"scope": "now", "bot": "sample", "modelPath": None}, False),
+    ({"scope": "pin"}, False),
+    ({"bot": "sample"}, False),
+    ({"modelPath": None}, False),
+])
+def test_an_avatar_change_for_one_bot_names_it(monkeypatch, extra, accepted):
+    subscriber = SimpleNamespace(publish_user_rows_event=AsyncMock(return_value="6-2"))
+    body = {**AVATAR_MODEL, **extra}
+    status = _client(monkeypatch, subscriber).post("/v1/events/avatar-model-changed", json=body).status_code
+    assert status == (202 if accepted else 422)
+    if accepted:
+        assert subscriber.publish_user_rows_event.await_args.args == ("user-a", body)
 
 
 def test_clip_tuning_goes_only_to_the_owning_users_stream(monkeypatch):

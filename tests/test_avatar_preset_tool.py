@@ -53,6 +53,7 @@ async def test_omitting_preset_lists_the_callers_presets(hub):
     ({"preset": "  Sweater "}, {"preset": "Sweater"}),
     ({"avatar": " moss fox "}, {"avatar": "moss fox"}),
     ({"avatar": "MossFox", "preset": "Dress"}, {"avatar": "MossFox", "preset": "Dress"}),
+    ({"avatar": "MossFox", "set_default": True}, {"avatar": "MossFox", "setDefault": True}),
 ])
 async def test_names_change_the_avatar_or_preset(hub, asked, sent):
     result = await avatar_preset_tools.avatar_preset(bot_id="sample", **asked)
@@ -61,6 +62,13 @@ async def test_names_change_the_avatar_or_preset(hub, asked, sent):
     assert json.loads(request.content) == sent
     # Saved is all it knows; whether the avatar is on screen comes from ui_navigate.
     assert "ui_navigate path=/avatar" in result["message"]
+
+
+@pytest.mark.anyio
+async def test_a_change_that_isnt_the_default_is_reported_as_just_for_now(hub):
+    hub.body = {"avatar": "MossFox", "just_for_now": True, "presets": []}
+    message = (await avatar_preset_tools.avatar_preset(bot_id="sample", avatar="MossFox"))["message"]
+    assert "just for now" in message and not message.startswith("Saved")
 
 
 @pytest.mark.anyio

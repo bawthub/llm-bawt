@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
-from agent_bridge.skill_codex import codex_config_overrides, codex_skills
+from agent_bridge.skill_codex import codex_config_overrides, codex_skills, skills_in
 from agent_bridge.skill_selection import (
     CLAUDE_DEFAULT_SETTING_SOURCES,
     SELECTION_FIELD,
@@ -127,6 +127,14 @@ def test_codex_unmanaged_gets_no_overrides_and_full_selection_denies_only_bundle
     assert {i["name"] for i in only_unselectable["config"]} == {"ext:alpha", "ext:delta", "ünï"}
     empty_home = {"HOME": codex_env["HOME"] + "-none", "CODEX_HOME": codex_env["CODEX_HOME"] + "-none"}
     assert codex_config_overrides(every, env=empty_home) == ["skills.bundled.enabled=false"]
+
+
+def test_codex_elsewhere_is_confined_to_the_skills_found_there(tmp_path):
+    for ref, name in (("kept", "kept"), ("other", "Other name")):
+        (tmp_path / ref).mkdir()
+        (tmp_path / ref / "SKILL.md").write_text(f"---\nname: {name}\ndescription: d\n---\n")
+    found = codex_config_overrides(ManagedSelection(("kept",), "sha"), skills=skills_in(tmp_path))
+    assert found == ["skills.bundled.enabled=false", 'skills.config=[{name="Other name",enabled=false}]']
 
 
 # ── app → command ───────────────────────────────────────────────────────────

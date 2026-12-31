@@ -21,9 +21,34 @@ A, B = "a" * 32, "b" * 32
 
 
 @pytest.fixture(autouse=True)
-def short_waits(monkeypatch):
-    monkeypatch.setattr(control, "CLAIM_SECONDS", 0.3)
-    monkeypatch.setattr(control, "RESULT_SECONDS", 0.3)
+def long_waits(monkeypatch):
+    """No reply can come too late on a slow machine; ``_time_out`` ends a wait on purpose."""
+    monkeypatch.setattr(control, "CLAIM_SECONDS", 60)
+    monkeypatch.setattr(control, "RESULT_SECONDS", 60)
+
+
+class _Redis(fakeredis.aioredis.FakeRedis):
+    """Lets a test end one waiter's wait, after it has read the replies already sent."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.out_of_time: set[asyncio.Task] = set()
+
+    async def blpop(self, keys, timeout):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            # Read before the pop: a reply sent before the wait was ended still counts.
+            last = asyncio.current_task() in self.out_of_time or loop.time() >= deadline
+            got = await super().blpop(keys, timeout=0.01)
+            if got or last:
+                return got
+
+
+async def _time_out(client, waiter) -> dict:
+    """The outcome once nobody sends anything more."""
+    client.out_of_time.add(waiter)
+    return await waiter
 
 
 async def _event(client, n=1) -> dict:
@@ -53,7 +78,7 @@ def _ask(client, **kwargs):
 
 
 def _run(scenario):
-    asyncio.run(scenario(fakeredis.aioredis.FakeRedis(decode_responses=True)))
+    asyncio.run(scenario(_Redis(decode_responses=True)))
 
 
 def test_claimed_then_done_and_later_actions_stay_on_that_computer():
@@ -66,11 +91,11 @@ def test_claimed_then_done_and_later_actions_stay_on_that_computer():
         assert (await waiter)["image"] == JPEG
         waiter = _ask(client)
         assert (await _event(client, 2))["computer"] == "desk"
-        assert (await waiter)["status"] == "no_client"
+        assert (await _time_out(client, waiter))["status"] == "no_client"
         # It went away, so the next call may find another computer.
         waiter = _ask(client)
         assert (await _event(client, 3))["computer"] is None
-        await waiter
+        await _time_out(client, waiter)
     _run(scenario)
 
 
@@ -95,7 +120,7 @@ def test_another_user_or_bot_cannot_answer():
         event = await _event(client)
         assert not await _reply(client, event, "claimed", user="other")
         assert not await _reply(client, event, "claimed", bot="byte")
-        assert (await waiter)["status"] == "no_client"
+        assert (await _time_out(client, waiter))["status"] == "no_client"
     _run(scenario)
 
 
@@ -109,17 +134,20 @@ def test_a_switched_off_computer_does_not_hide_one_that_is_on():
         assert (await waiter)["status"] == "done"
         waiter = _ask(client)
         assert await _reply(client, await _event(client, 2), "off", B)
-        assert (await waiter)["status"] == "off"
+        assert (await _time_out(client, waiter))["status"] == "off"
     _run(scenario)
 
 
-def test_a_claim_without_a_result_is_unconfirmed_and_a_late_claim_is_refused():
+def test_a_claim_without_a_result_is_unconfirmed_and_a_late_claim_is_refused(monkeypatch):
+    # The one test where the real limits run out. Nothing it sends has to beat them.
     async def scenario(client):
+        monkeypatch.setattr(control, "RESULT_SECONDS", 0.05)
         waiter = _ask(client)
         event = await _event(client)
         assert await _reply(client, event, "claimed")
         assert (await waiter)["status"] == "unconfirmed"
         assert not await _reply(client, event, "done")
+        monkeypatch.setattr(control, "CLAIM_SECONDS", 0.05)
         waiter = _ask(client)
         event = await _event(client, 2)
         await waiter
@@ -211,8 +239,9 @@ async def _start(client, bot, at="desk", **kwargs):
 
 async def _act(client, bot, at="desk", **kwargs):
     waiter, event, accepted = await _start(client, bot, at, **kwargs)
-    if accepted:
-        await _reply(client, event, "done", bot=bot, computer=at)
+    if not accepted:
+        return await _time_out(client, waiter)
+    await _reply(client, event, "done", bot=bot, computer=at)
     return await waiter
 
 
@@ -226,7 +255,7 @@ def test_a_second_bot_is_refused_and_told_who_has_the_computer():
         assert (await _act(client, "vex"))["status"] == "done"
         for kwargs in ({}, {"computer": "desk"}, {"computer": "DESK"}):
             waiter, _, accepted = await _start(client, "byte", **kwargs)
-            outcome = await waiter
+            outcome = await _time_out(client, waiter)
             assert not accepted
             assert (outcome["status"], outcome["held_by"], outcome["computer"]) == ("busy", "vex", "desk")
         assert (await _act(client, "vex"))["status"] == "done"
@@ -247,7 +276,7 @@ def test_two_bots_at_the_same_moment_only_one_gets_it():
         accepted = await asyncio.gather(*(
             _reply(client, e, "claimed", bot=b, computer="desk") for b, e in zip(bots, events, strict=True)))
         assert sum(accepted) == 1
-        outcomes = [o["status"] for o in await asyncio.gather(*waiters)]
+        outcomes = [o["status"] for o in await asyncio.gather(*(_time_out(client, w) for w in waiters))]
         assert sorted(outcomes) == ["busy", "busy", "busy", "unconfirmed"]
     _run(scenario)
 
@@ -269,11 +298,11 @@ def test_each_action_renews_the_hold_and_it_runs_out_without_one():
         key = control.hold_key(USER, "desk")
         waiter, event, _ = await _start(client, "vex")
         since = json.loads(await client.get(key))["since"]
-        await client.expire(key, 5)
+        await client.expire(key, 60)
         await _reply(client, event, "done", computer="desk")
         await waiter
         assert await client.ttl(key) > 100
-        await client.expire(key, 5)
+        await client.expire(key, 60)
         await _start(client, "vex")
         assert await client.ttl(key) > 100
         assert json.loads(await client.get(key))["since"] == since
@@ -305,7 +334,7 @@ def test_stop_and_access_off_free_the_computer(status, fields, free):
         await _act(client, "vex")
         waiter, event, _ = await _start(client, "vex")
         await _reply(client, event, status, computer="desk", **fields)
-        await waiter
+        await _time_out(client, waiter)
         assert (await _act(client, "byte"))["status"] == ("done" if free else "busy")
     _run(scenario)
 
@@ -322,7 +351,7 @@ def test_a_late_off_leaves_a_newer_bots_hold_alone(status):
         # The user switches it on again and another bot takes it.
         assert (await _act(client, "byte"))["status"] == "done"
         assert await _reply(client, event, status, computer="desk", on=False)
-        await waiter
+        await _time_out(client, waiter)
         assert (await _act(client, "nova"))["held_by"] == "byte"
     _run(scenario)
 
@@ -344,7 +373,7 @@ def test_a_claim_still_being_checked_counts_as_later_than_a_request_asked_meanwh
         monkeypatch.setitem(globals(), "_turn_ended", slow_check)
         assert (await _act(client, "byte"))["status"] == "done"
         assert await _reply(client, late["event"], "off", bot="nova", computer="desk")
-        await late["waiter"]
+        await _time_out(client, late["waiter"])
         assert json.loads(await client.get(control.hold_key(USER, "desk")))["bot_id"] == "byte"
     _run(scenario)
 

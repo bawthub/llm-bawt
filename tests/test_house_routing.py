@@ -10,6 +10,7 @@ import pytest
 
 from agent_bridge import houses
 from agent_bridge.command_publisher import CommandPublisherMixin
+from agent_bridge.computer_lock import LOCKED, OPEN
 from agent_bridge.houses import (
     EPOCH_FIELD,
     HouseSlot,
@@ -184,11 +185,24 @@ def test_live_house_gets_new_commands_with_epoch_and_turn_record():
     redis = FakeRedis()
     redis.kv[lease_key("h1", "claude-code")] = "7"
     run(Publisher(redis).send_command("al:operator", "hi", "req_1", backend="claude-code", bot_id="al",
-                                      house="h1"))
+                                      computer_access=OPEN, house="h1"))
     assert list(redis.streams) == [H1]
     assert redis.streams[H1][0][EPOCH_FIELD] == "7"
     assert redis.kv[houses.turn_request_key("req_1")] == H1
     assert redis.kv[houses.turn_session_key("claude-code", "al:operator")] == H1
+
+
+@pytest.mark.parametrize("access", [LOCKED, None])
+def test_a_turn_for_the_workspace_and_its_follow_ups_skip_the_house(access):
+    redis = FakeRedis()
+    redis.kv[lease_key("h1", "claude-code")] = "7"
+    sub = subscriber(redis)
+    run(sub.send_command("al:operator", "hi", "req_1", backend="claude-code", bot_id="al",
+                         computer_access=access, house="h1"))
+    run(sub.send_steer(session_key="al:operator", message="more", message_id="m1",
+                       backend="claude-code", target_request_id="req_1", timeout_s=1))
+    assert [f["action"] for f in redis.streams[MANSION]] == ["chat.send", "chat.steer"]
+    assert H1 not in redis.streams
 
 
 def test_lease_is_per_backend():
@@ -215,7 +229,7 @@ def test_follow_ups_follow_the_turn():
     redis = FakeRedis()
     redis.kv[lease_key("h1", "claude-code")] = "1"
     sub = subscriber(redis)
-    run(sub.send_command("al:operator", "hi", "req_1", backend="claude-code", bot_id="al", house="h1"))
+    run(sub.send_command("al:operator", "hi", "req_1", backend="claude-code", bot_id="al", computer_access=OPEN, house="h1"))
     run(sub.send_steer(session_key="al:operator", message="more", message_id="m1",
                        backend="claude-code", target_request_id="req_1", timeout_s=1))
     run(sub.send_tool_result("al:operator", "tu_1", "x", backend="claude-code", request_id="req_1"))
@@ -306,7 +320,7 @@ def test_mansion_heartbeat_preserves_republished_house_route(phase):
 
             async def publish_retry(self):
                 self.retry_pending = False
-                await Publisher(self).send_command(session, "hi", request, backend=backend, house="h1")
+                await Publisher(self).send_command(session, "hi", request, backend=backend, computer_access=OPEN, house="h1")
                 self.ttl[key] = 23  # distinct from the mansion renewal TTL
 
             async def expire(self, target, ttl):
@@ -327,7 +341,7 @@ def test_mansion_heartbeat_preserves_republished_house_route(phase):
         await slot.start(redis)
         slot._task.cancel()
         slot.GRACE_S = 0
-        await Publisher(redis).send_command(session, "hi", request, backend=backend, house="h1")
+        await Publisher(redis).send_command(session, "hi", request, backend=backend, computer_access=OPEN, house="h1")
         assert await follow_up_stream(redis, request_id=request) == MANSION
         slot.track({"request_id": request, "session_key": session})
         if phase != "cleanup":
@@ -359,8 +373,8 @@ def test_killed_house_never_double_executes():
 
         # A turn runs in the house, and another send is queued behind it.
         pub = Publisher(redis)
-        await pub.send_command("al:operator", "a", "req_a", backend="claude-code", house="h1")
-        await pub.send_command("al:operator", "b", "req_b", backend="claude-code", house="h1")
+        await pub.send_command("al:operator", "a", "req_a", backend="claude-code", computer_access=OPEN, house="h1")
+        await pub.send_command("al:operator", "b", "req_b", backend="claude-code", computer_access=OPEN, house="h1")
         sent_a, sent_b = redis.streams[H1]
         assert await gate_send(slot, sent_a, "1-0", redis, group="g", publisher=done)
         queue.live.add(("al:operator", "req_a"))
@@ -374,7 +388,7 @@ def test_killed_house_never_double_executes():
         async def notify(*args):
             notices.append(args)
 
-        await pub.send_command("al:operator", "c", "req_c", backend="claude-code", house="h1",
+        await pub.send_command("al:operator", "c", "req_c", backend="claude-code", computer_access=OPEN, house="h1",
                                on_house_fallback=notify)
         assert [f["request_id"] for f in redis.streams[MANSION]] == ["req_c"]
         assert len(notices) == 1
@@ -391,7 +405,7 @@ def test_killed_house_never_double_executes():
         reborn._task.cancel()
 
         # A republish of the same request id can't land anywhere new.
-        await pub.send_command("al:operator", "b", "req_b", backend="claude-code", house="h1")
+        await pub.send_command("al:operator", "b", "req_b", backend="claude-code", computer_access=OPEN, house="h1")
         assert len(redis.streams[H1]) == 2
     run(go())
 
@@ -423,10 +437,10 @@ def test_retry_keeps_the_first_route():
     """F1: a deduplicated retry after the house comes up must not move r1."""
     redis = FakeRedis()
     pub = Publisher(redis)
-    run(pub.send_command("al:operator", "hi", "r1", backend="claude-code", house="h1"))
+    run(pub.send_command("al:operator", "hi", "r1", backend="claude-code", computer_access=OPEN, house="h1"))
     assert redis.kv[houses.turn_request_key("r1")] == MANSION
     redis.kv[lease_key("h1", "claude-code")] = "1"
-    run(pub.send_command("al:operator", "hi", "r1", backend="claude-code", house="h1"))
+    run(pub.send_command("al:operator", "hi", "r1", backend="claude-code", computer_access=OPEN, house="h1"))
     assert list(redis.streams) == [MANSION]
     assert run(follow_up_stream(redis, request_id="r1")) == MANSION
 
@@ -436,9 +450,9 @@ def test_fallback_turn_does_not_inherit_a_stale_session_record():
     redis = FakeRedis()
     pub = Publisher(redis)
     redis.kv[lease_key("h1", "claude-code")] = "1"
-    run(pub.send_command("al:operator", "a", "r_old", backend="claude-code", house="h1"))
+    run(pub.send_command("al:operator", "a", "r_old", backend="claude-code", computer_access=OPEN, house="h1"))
     run(redis.delete(lease_key("h1", "claude-code")))
-    run(pub.send_command("al:operator", "b", "r_new", backend="claude-code", house="h1"))
+    run(pub.send_command("al:operator", "b", "r_new", backend="claude-code", computer_access=OPEN, house="h1"))
     assert run(follow_up_stream(redis, request_id="r_new", backend="claude-code",
                                 session_key="al:operator")) == MANSION
     # A request record is authoritative even when a session record disagrees.

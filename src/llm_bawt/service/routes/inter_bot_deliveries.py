@@ -23,6 +23,7 @@ from ...delivery.send import (  # noqa: F401  (re-exported for importers and tes
     _gate_disposition,
     _target_context_window,
 )
+from ...message_authorship import AuthorReference
 from ...request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
 from ..dependencies import get_service
 from .bot_visibility import current_view
@@ -220,9 +221,13 @@ def list_deliveries(
 def _refuse_hidden(record) -> None:
     """A message from or to a bot this person can't see is one they never sent."""
     view = current_view()
-    if view.limited:
-        for bot in filter(None, (record.sender_bot_id, record.target_bot_id)):
-            view.require(bot, "Delivery not found")
+    if not view.limited:
+        return
+    view.require(record.target_bot_id, "Delivery not found")
+    # What a person sends themselves has no sender bot, only a placeholder name (TASK-5006).
+    own = record.author == AuthorReference.user(view.person)
+    if not own or view.is_private(record.sender_bot_id):
+        view.require(record.sender_bot_id, "Delivery not found")
 
 
 def _resolve_user_attachments(views: list[dict]) -> None:
@@ -272,7 +277,8 @@ class SendNowRequest(BaseModel):
 async def send_now_delivery(delivery_id: str, body: SendNowRequest):
     """Send a message waiting in ``user_id``'s chat without waiting its turn.
 
-    Any of them may join the reply running now (TASK-3718, TASK-4824). Only a
+    Any of them may join the reply running now (TASK-3718, TASK-4824), and
+    passes the user's live call, starting a turn if the bot is idle. Only a
     QUEUED ordinary-chat row ``user_id`` authored also passes a live gate
     (TASK-1749): a busy bot takes it as a ``now`` steer; an idle bot starts a turn the gate
     rosters, so a pending restart waits for it.

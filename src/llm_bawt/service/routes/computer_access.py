@@ -1,7 +1,8 @@
 """Turn bots' use of the computer on or off (TASK-4073).
 
 ``GET /v1/admin/computer-access`` answers ``{allowed, changed_at,
-changed_by, requests}``; ``PUT`` sets ``{allowed, actor}``; ``POST /dismiss``
+changed_by, decided, requests, host}``, with ``host`` the login bots get
+(:mod:`..user_requests.computer_host`); ``PUT`` sets ``{allowed, actor}``; ``POST /dismiss``
 turns down one request and adds ``dismissed``, whether there was one. Every open
 window gets the new state as ``computer_access_changed``.
 
@@ -15,6 +16,7 @@ for a signed-in person. They are checked against the bearer directly, never thro
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -23,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from ...task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError, open_task_turn_context
+from ..user_requests import computer_host
 from ..user_requests import computer_access as changes
 from .service_auth import NO_STORE, check_service_bearer, read_body
 
@@ -51,7 +54,8 @@ class RequestDismissal(BaseModel):
 
 @router.get("")
 async def get_computer_access() -> JSONResponse:
-    return JSONResponse(await run_in_threadpool(changes.read_state), headers=NO_STORE)
+    state, host = await asyncio.gather(run_in_threadpool(changes.read_state), computer_host.read())
+    return JSONResponse({**state, "host": host}, headers=NO_STORE)
 
 
 @router.put("")

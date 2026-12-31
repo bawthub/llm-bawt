@@ -619,9 +619,11 @@ _CONFIG_SEEDS: list[dict[str, Any]] = [{
           "/run/llm-bawt-bridge-tokens", "/run/llm-bawt-api-key",
           # TASK-2707: the app's skill-source store, read-only.
           "/var/lib/bawthub/skill-sources",
+          # TASK-4939: the bots' workspace, and the secret shared with it.
+          "/run/bawt-workspace", "/workspace",
           # TASK-2842: Compose secret files.
           "/run/secrets/ANTHROPIC_API_KEY", "/run/secrets/LLM_BAWT_REDIS_URL", "/run/secrets/LOCAL_ANTHROPIC_API_KEY"],
-         ["ANTHROPIC_API_KEY", "BAWT_WT_DEV_ROOT", "BRIDGE_BOT_SECRETS_TOKEN_FILE", "BRIDGE_BROKER_TOKEN_FILE", "BRIDGE_GIT_CREDENTIAL_TOKEN_FILE",
+         ["ANTHROPIC_API_KEY", "BAWT_WORKSPACE_SECRET_FILE", "BAWT_WT_DEV_ROOT", "BRIDGE_BOT_SECRETS_TOKEN_FILE", "BRIDGE_BROKER_TOKEN_FILE", "BRIDGE_GIT_CREDENTIAL_TOKEN_FILE",
           "BRIDGE_VAULT_TOKEN_FILE", "CLAUDE_CODE_BAWTHUB_MCP_URL", "CLAUDE_CODE_BRIDGE_LOG_LEVEL", "CLAUDE_CODE_CRAWL4AI_MCP_URL",
           "CLAUDE_CODE_CWD", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_PERMISSION_MODE",
           "CLAUDE_CODE_PLAYWRIGHT_MCP_URL", "CLAUDE_CODE_SKILLS_PATH",

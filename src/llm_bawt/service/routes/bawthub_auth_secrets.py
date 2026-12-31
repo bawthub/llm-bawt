@@ -20,6 +20,10 @@ TASK-3928: ``POST /v1/bot-secrets/{name}/show`` gives a script the receipt the
 ``secret_show`` tool returns, after the same checks. It carries no value. When an
 approval policy covers ``secret_show``, the script is refused and the bot has to
 call the tool, where the approval happens.
+
+TASK-4735: a save may say what a bot secret is for and which bot asked, and
+``create_only`` refuses a name in use instead of replacing it.
+``PATCH /v1/internal/bot-secrets/{name}`` changes only the fields it is given.
 """
 
 from __future__ import annotations
@@ -35,9 +39,11 @@ from starlette.responses import JSONResponse
 from agent_bridge.approval import evaluate
 from llm_bawt.bawthub_auth.secret_store import (
     BOT_PREFIX,
+    MAX_PURPOSE_CHARS,
     MAX_VALUE_CHARS,
     BawtHubAuthSecretStore,
     BotSecretInfo,
+    SecretNote,
     SecretUnreadable,
     is_bot_secret,
     is_create_only,
@@ -76,6 +82,18 @@ class SecretWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     value: str = Field(min_length=1, max_length=MAX_VALUE_CHARS)
     # TASK-2942: bot secrets only; omitted or null keeps it until deleted.
+    expires_in_seconds: int | None = Field(default=None, ge=60, le=MAX_EXPIRES_IN_SECONDS)
+    # TASK-4735: bot secrets only.
+    purpose: str | None = Field(default=None, max_length=MAX_PURPOSE_CHARS)
+    asked_by: str | None = Field(default=None, max_length=255)
+    create_only: bool = False
+
+
+class SecretEdit(BaseModel):
+    """An omitted field stays as it is; a null expiry means never."""
+    model_config = ConfigDict(extra="forbid")
+    value: str = Field(default="", min_length=1, max_length=MAX_VALUE_CHARS)
+    purpose: str | None = Field(default=None, max_length=MAX_PURPOSE_CHARS)
     expires_in_seconds: int | None = Field(default=None, ge=60, le=MAX_EXPIRES_IN_SECONDS)
 
 
@@ -121,12 +139,16 @@ async def get_secret(name: str, store: BawtHubAuthSecretStore = Depends(get_secr
     return JSONResponse({"name": name, "value": value}, headers=NO_STORE)
 
 
-async def _read_write(request: Request) -> SecretWrite:
+def _expiry(seconds: int | None) -> datetime | None:
+    return datetime.now(UTC) + timedelta(seconds=seconds) if seconds is not None else None
+
+
+async def _read_body(request: Request, model: type[BaseModel]):
     # Parsed here, not as a declared body parameter: FastAPI decodes a declared
     # body before router dependencies run, so malformed JSON would answer 422
     # ahead of the bearer check. Errors never echo the submitted value.
     try:
-        return SecretWrite.model_validate_json(await request.body())
+        return model.model_validate_json(await request.body())
     except ValidationError as error:
         detail = error.errors(include_url=False, include_input=False, include_context=False)
         raise HTTPException(422, detail, headers=NO_STORE) from None
@@ -135,18 +157,24 @@ async def _read_write(request: Request) -> SecretWrite:
 @router.put("/{name:path}")
 async def put_secret(name: str, request: Request,
                      store: BawtHubAuthSecretStore = Depends(get_secret_store)):
-    name = _known(name)
-    body = await _read_write(request)
-    if body.expires_in_seconds is not None and not is_bot_secret(name):
-        raise HTTPException(422, "only bot secrets expire", headers=NO_STORE)
+    return await _save(_known(name), request, store)
+
+
+async def _save(name: str, request: Request, store: BawtHubAuthSecretStore, user_id: str | None = None):
+    body = await _read_body(request, SecretWrite)
+    if body.model_fields_set - {"value"} and not is_bot_secret(name):
+        raise HTTPException(422, "only bot secrets expire or carry a purpose", headers=NO_STORE)
     if is_create_only(name):
         if not await run_in_threadpool(store.create_if_absent, name, body.value):
             raise HTTPException(409, "exists", headers=NO_STORE)
         logger.info("bawthub-auth secret %s created", name)
         return JSONResponse({"name": name, "created": True}, status_code=201, headers=NO_STORE)
-    expires_at = (datetime.now(UTC) + timedelta(seconds=body.expires_in_seconds)
-                  if body.expires_in_seconds is not None else None)
-    created = await run_in_threadpool(store.put, name, body.value, expires_at)
+    expires_at = _expiry(body.expires_in_seconds)
+    note = SecretNote(purpose=(body.purpose or "").strip(), asked_by=body.asked_by, added_by=user_id)
+    save = store.create_if_absent if body.create_only else store.put
+    created = await run_in_threadpool(save, name, body.value, expires_at, note)
+    if body.create_only and not created:
+        raise HTTPException(409, "exists", headers=NO_STORE)
     logger.info("bawthub-auth secret %s %s", name, "created" if created else "replaced")
     result: dict = {"name": name, "created": created}
     if is_bot_secret(name):
@@ -171,6 +199,9 @@ def secret_info_json(info: BotSecretInfo) -> dict:
         "created_at": info.created_at.isoformat(),
         "updated_at": info.updated_at.isoformat(),
         "expires_at": info.expires_at.isoformat() if info.expires_at else None,
+        "purpose": info.purpose,
+        "asked_by": info.asked_by,
+        "added_by": info.added_by,
     }
 
 
@@ -189,8 +220,32 @@ async def list_bot_secrets(store: BawtHubAuthSecretStore = Depends(get_secret_st
 # ``{name:path}`` as ``{name}``, so its route contract can't match ``bot/<name>``.
 @list_router.put("/v1/internal/bot-secrets/{short_name}")
 async def put_bot_secret(short_name: str, request: Request,
+                         user_id: str | None = Query(default=None, min_length=1, max_length=255),
                          store: BawtHubAuthSecretStore = Depends(get_secret_store)):
-    return await put_secret(BOT_PREFIX + short_name, request, store)
+    """Save one. BawtHub's proxy fills in ``user_id`` with the person it signed in."""
+    return await _save(_known(BOT_PREFIX + short_name), request, store, user_id)
+
+
+@list_router.patch("/v1/internal/bot-secrets/{short_name}")
+async def edit_bot_secret(short_name: str, request: Request,
+                          store: BawtHubAuthSecretStore = Depends(get_secret_store)):
+    """Change only the given fields. Answers with names and dates, never the value."""
+    name = BOT_PREFIX + short_name
+    if not is_bot_secret(name):
+        raise HTTPException(404, "not_found", headers=NO_STORE)
+    body = await _read_body(request, SecretEdit)
+    changes: dict = {}
+    if "value" in body.model_fields_set:
+        changes["value"] = body.value
+    if "purpose" in body.model_fields_set:
+        changes["purpose"] = (body.purpose or "").strip() or None
+    if "expires_in_seconds" in body.model_fields_set:
+        changes["expires_at"] = _expiry(body.expires_in_seconds)
+    info = await run_in_threadpool(store.edit, name, changes)
+    if info is None:
+        raise HTTPException(404, "not_found", headers=NO_STORE)
+    logger.info("bot secret %s edited (%s)", short_name, ", ".join(sorted(changes)) or "nothing")
+    return JSONResponse(secret_info_json(info), headers=NO_STORE)
 
 
 @list_router.delete("/v1/internal/bot-secrets/{short_name}")

@@ -182,6 +182,8 @@ def render_compose(config: object, base_compose: Path) -> dict:
             "env_file": [pool["frontend_env_file"]],
             "environment": {
                 "BAWT_HOUSE": house_id,
+                # Turns for the bots' workspace go through the mansion.
+                "BAWT_WORKSPACE_SECRET_FILE": "",
                 "CODEX_HOME": "/home/bridge/.codex",
                 # Never inherit the obsolete mansion model fallback. Requests
                 # carry their model from the bot/endpoint configuration.

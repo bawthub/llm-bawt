@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 
+from ..avatar.moves import played_in_turn
 from ..calls.handover import with_handover_note
 from ..core.base import uses_tool_loop
 from ..delivery.reply_channel import append_request_reply_channel_note
@@ -464,8 +465,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             # have a non-empty response. Misses (no match above the
             # similarity threshold) leave progress.animation as None —
             # the frontend then stays on its idle animation rather than
-            # forcing an awkward fallback gesture.
-            if _run_classifier and progress.text and not progress.animation:
+            # forcing an awkward fallback gesture. A move the bot already
+            # played itself this turn isn't followed by a second one (TASK-4985).
+            if (_run_classifier and progress.text and not progress.animation
+                    and not played_in_turn(progress.tool_calls)):
                 try:
                     from .animation_classifier import classify_animation
                     picked = classify_animation(progress.text, _animations)

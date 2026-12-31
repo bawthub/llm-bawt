@@ -620,7 +620,8 @@ class PostgreSQLShortTermManager(ShortTermMessageReadsMixin, ShortTermMessageMut
             res = conn.execute(
                 text("""
                     UPDATE sessions
-                    SET session_metadata = session_metadata || jsonb_build_object(
+                    SET session_metadata = (session_metadata
+                            #- ARRAY['agent_session_key_places', CAST(:name AS text)]) || jsonb_build_object(
                         'agent_session_keys',
                             (session_metadata->'agent_session_keys') - CAST(:name AS text),
                         'agent_session_key_models',

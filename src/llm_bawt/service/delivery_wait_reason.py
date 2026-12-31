@@ -1,11 +1,13 @@
 """Why a QUEUED delivery is still waiting (TASK-1676).
 
-A queued message waits for one of two things: the target's running turn,
-or a live system gate (an ops quiesce hold, or an operator freeze). The chat
-UI labels the wait, so every QUEUED surface (the composer receipt, the
-hydrate rows, the lifecycle event) carries the same readout::
+A queued message waits for the target's running turn, a live system gate (an
+ops quiesce hold, or an operator freeze) or, unless it is the user's own, their
+live call (:mod:`..delivery.live_call_hold`). The chat UI labels the wait, so
+every QUEUED surface (the composer receipt, the hydrate rows, the lifecycle
+event) carries the same readout::
 
-    {"kind": "turn_running" | "system_hold", "gate": "quiesce" | "freeze" | "user_stop" | None}
+    {"kind": "turn_running" | "system_hold" | "live_call",
+     "gate": "quiesce" | "freeze" | "user_stop" | None}
 
 It asks the gate exactly as the delivery claim does: the ``delivery_claim``
 actor, with the target's user-Stop hold exempt for the user's own chat, since
@@ -20,6 +22,7 @@ import logging
 from typing import Any, Iterable
 
 from ..delivery.held import is_held_message
+from ..delivery.live_call_hold import waits_for_call
 from ..delivery.turn_gates import DENY, GateActor, GateBlock, gate_blocks
 from ..delivery.user_stop_hold import hold_owner
 
@@ -27,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 TURN_RUNNING = "turn_running"
 SYSTEM_HOLD = "system_hold"
+LIVE_CALL = "live_call"
 GATE_QUIESCE = "quiesce"
 GATE_FREEZE = "freeze"
 GATE_USER_STOP = "user_stop"
@@ -61,6 +65,13 @@ def _own_chat(record: Any) -> bool:
     return bool((record.metadata or {}).get("ordinary_chat"))
 
 
+def _for_record(reason: dict[str, Any], record: Any) -> dict[str, Any]:
+    """``reason``, or the live call when no gate holds ``record`` but the call does."""
+    if reason["kind"] == TURN_RUNNING and waits_for_call({**vars(record), "metadata_json": record.metadata}):
+        return {"kind": LIVE_CALL, "gate": None}
+    return reason
+
+
 def is_waiting(record: Any) -> bool:
     """Does ``record`` get a wait reason: a QUEUED chat send or held message?"""
     return record.status == "QUEUED" and (_own_chat(record) or is_held_message(record))
@@ -85,7 +96,7 @@ def annotate_rows(engine, records: list[Any], views: list[dict[str, Any]], *,
         logger.warning("could not read delivery wait reasons", exc_info=True)
         return views
     for record, view in waiting:
-        view["wait_reason"] = reasons[(record.target_bot_id, _own_chat(record))]
+        view["wait_reason"] = _for_record(reasons[(record.target_bot_id, _own_chat(record))], record)
     return views
 
 
@@ -94,4 +105,4 @@ def record_wait_reason(engine, record: Any) -> dict[str, Any] | None:
     if engine is None or not is_waiting(record):
         return None
     with engine.connect() as conn:
-        return wait_reason(conn, record.target_bot_id, own_chat=_own_chat(record))
+        return _for_record(wait_reason(conn, record.target_bot_id, own_chat=_own_chat(record)), record)

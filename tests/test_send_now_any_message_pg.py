@@ -7,6 +7,7 @@ before it. What the turn can't take is refused at the click and stays queued.
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text as sa_text
@@ -15,6 +16,8 @@ from llm_bawt.delivery import live_call_hold
 from llm_bawt.delivery.gate_steer_escalation import SENT_INTO_TURN_KEY, SendNowRefused, stamp_send_now
 from llm_bawt.delivery.turn_gates import GateScope, release_gates
 from llm_bawt.delivery.user_stop_hold import hold_owner
+from llm_bawt.service.delivery_wait_reason import annotate_rows, record_wait_reason
+from llm_bawt.service.gate_change_republisher import republish_waiting
 from tests.support.gates import _activate, _spec
 from tests.test_turn_admission_pg import _voice_queue, _voice_send
 
@@ -28,6 +31,13 @@ def chat(rig, monkeypatch):
     _, rig.deliveries, rig.queue = _voice_queue(rig)
     monkeypatch.setattr(rig.deliveries.config, "DEFAULT_USER", rig.user, raising=False)  # whose a row naming nobody is
     return rig
+
+
+@pytest.fixture
+def on_call(chat):
+    live_call_hold.hold(chat.bot, "call", 60)
+    yield
+    live_call_hold.hold(chat.bot, "call", 0)
 
 
 def _own(chat, message):
@@ -152,7 +162,7 @@ def test_what_the_reply_cannot_take_is_refused_and_stays_queued(chat):
 
 
 @pytest.mark.integration
-def test_a_bots_message_never_passes_a_hold_a_stop_or_a_live_call(chat):
+def test_a_bots_message_never_passes_a_hold_or_a_stop(chat, on_call):
     row = _from_bot(chat, "callback")
     owners = [f"job-{uuid.uuid4().hex}", hold_owner(chat.bot)]
     for owner in owners:
@@ -160,10 +170,75 @@ def test_a_bots_message_never_passes_a_hold_a_stop_or_a_live_call(chat):
         assert _refused(chat, row) == (409, "system_held")
         with chat.engine.begin() as conn:
             release_gates(conn, owner_id=owner)
-    live_call_hold.hold(chat.bot, "call", 60)
-    try:
-        assert _refused(chat, row) == (409, "system_held")
-    finally:
-        live_call_hold.hold(chat.bot, "call", 0)
     assert SENT_INTO_TURN_KEY not in chat.deliveries.payload(row)
     assert _send_now(chat, row)["steer"] is True
+
+
+@pytest.mark.integration
+def test_on_a_call_the_chosen_message_joins_the_reply_and_the_rest_wait(chat, on_call):
+    first, chosen = _from_bot(chat, "first"), _from_bot(chat, "chosen")
+    assert _claim(chat) is None
+
+    assert _send_now(chat, chosen)["steer"] is True
+    claimed = _claim(chat)
+
+    assert (claimed.id, claimed.status, claimed.target_turn_id) == (chosen, "STEERING", chat.turn_id)
+    assert _claim(chat) is None
+    assert chat.deliveries.get(first).status == "QUEUED"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("sender", [None, "system"])
+def test_on_a_call_the_chosen_message_starts_an_idle_bot_alone(chat, on_call, monkeypatch, sender):
+    monkeypatch.setattr("llm_bawt.delivery.batch.enabled", lambda conn, target: True)
+    first, chosen, last = _from_bot(chat, "first"), _from_bot(chat, "chosen", sender=sender), _from_bot(chat, "last")
+    _end_turn(chat)
+    assert _claim(chat) is None  # the call holds them all
+
+    _send_now(chat, chosen)
+    claimed = _claim(chat)
+
+    assert (claimed.id, claimed.status) == (chosen, "DISPATCHING")
+    assert {chat.deliveries.get(row).status for row in (first, last)} == {"QUEUED"}
+
+
+@pytest.mark.integration
+def test_on_a_call_a_held_message_says_so_until_it_is_chosen(chat, on_call):
+    """The page shows a message as queued, with Send now, only when told it waits."""
+    own, held, chosen = _own(chat, "mine"), _from_bot(chat, "held"), _from_bot(chat, "chosen")
+    _send_now(chat, chosen)
+    rows = [chat.deliveries.get(row) for row in (own, held, chosen)]
+    turn, call = {"kind": "turn_running", "gate": None}, {"kind": "live_call", "gate": None}
+
+    assert [record_wait_reason(chat.engine, row) for row in rows] == [turn, call, turn]
+    views = annotate_rows(chat.engine, rows, [{} for _ in rows], held=True)
+    assert [view["wait_reason"] for view in views] == [turn, call, turn]
+
+    _activate(chat.deliveries, _spec("job:test-live-call", GateScope.for_bots(chat.bot)))  # a gate outranks the call
+    assert record_wait_reason(chat.engine, rows[1]) == {"kind": "system_hold", "gate": "quiesce"}
+    with chat.engine.begin() as conn:
+        release_gates(conn, owner_id="job:test-live-call")
+
+    announced = []
+    dispatcher = SimpleNamespace(store=chat.deliveries, announce_lifecycle=announced.append, wake=lambda: None)
+    assert republish_waiting(dispatcher, chat.bot) == len(announced) == 3
+    assert republish_waiting(dispatcher, "someone-else") == 0
+
+
+@pytest.mark.integration
+def test_on_a_call_a_reply_that_ended_first_does_not_lose_the_click(chat, on_call):
+    first, chosen = _from_bot(chat, "first"), _from_bot(chat, "chosen")
+    _send_now(chat, chosen)
+    _end_turn(chat)
+    claimed = _claim(chat)
+    assert (claimed.id, claimed.status) == (chosen, "DISPATCHING")
+    assert chat.deliveries.get(first).status == "QUEUED"
+
+
+@pytest.mark.integration
+def test_on_a_call_the_users_own_words_still_go_before_a_chosen_message(chat, on_call):
+    chosen = _from_bot(chat, "chosen")
+    _end_turn(chat)
+    _send_now(chat, chosen)
+    own = _own(chat, "mine")
+    assert _claim(chat).id == own

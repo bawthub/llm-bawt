@@ -224,6 +224,15 @@ def test_relay_refuses_unlisted_routes(relay, method, path):
     assert not SENT and access.recent_calls() == []
 
 
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize(("method", "path"), [("POST", "repos"), ("POST", "repos/clone"), ("GET", "repos/tracked")])
+def test_a_bot_is_told_projects_list_themselves_in_repos(env, relay, on, method, path):
+    env[access.SETTING_KEY] = on
+    res = relay.request(method, f"/v1/bawthub/api/{path}", json={}, headers=TURN)
+    assert res.status_code == 403 and "lists itself" in res.json()["detail"]
+    assert not SENT
+
+
 def test_relay_lets_a_bot_change_only_an_outfits_description(relay):
     url = "/v1/bawthub/api/avatar/presets/p1"
     refused = relay.put(url, json={"description": "Red coat", "meshVisibility": {}}, headers=TURN)

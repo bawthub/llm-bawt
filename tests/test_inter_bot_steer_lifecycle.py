@@ -352,6 +352,23 @@ def test_the_run_stream_requeues_only_a_stop_swept_user_steer(monkeypatch):
     assert ("m2", "cancelled", "cli_terminal") in forwarded
 
 
+def test_the_run_stream_says_which_messages_main_took(monkeypatch):
+    """TASK-4904: whoever sent it, a started message gave main its side chat and a
+    withdrawn one did not; ``queued`` and ``uncertain`` settle nothing."""
+    seen = []
+
+    async def settle(_engine, bot_id, user_id, message_id, *, started):
+        seen.append((bot_id, user_id, message_id, started))
+
+    monkeypatch.setattr(lifecycle, "settle_side_chats", settle)
+    _stop_stream(monkeypatch, [
+        ("user", "queued", None), ("user", "started", None), ("bot", "started", None),
+        ("user", "cancelled", "stop_sweep"), ("user", "uncertain", "teardown"),
+    ], lambda *_a, **_kw: None)
+    assert seen == [("byte", "operator", "m2", True), ("byte", "operator", "m3", True),
+                    ("byte", "operator", "m4", False)]
+
+
 def test_a_failed_stop_readmission_is_forwarded_uncertain_not_cancelled(monkeypatch):
     """Review B2: the CLI already withdrew it, so a failed admission must keep
     the client's recovery status instead of a silent cancel."""

@@ -1,5 +1,18 @@
 {
   "version": 1,
-  "rules": {},
-  "files": {}
+  "rules": {
+    "rfc1918": {
+      "reason": "The standard private ranges themselves, which the workspace fence refuses. Not an installation's addresses.",
+      "removal_task": "TASK-4939"
+    }
+  },
+  "files": {
+    "src/agent_bridge/bot_workspace/fence.py": {
+      "rfc1918": {
+        "2a64f3b48ee3ce7bcf7f170b8ec6287a": 1,
+        "477db9dcbb0d4f18a0086d371d6ef48d": 1,
+        "80e87e30aace1678148afc598f47b446": 1
+      }
+    }
+  }
 }

@@ -154,7 +154,7 @@ RULES: tuple[Rule, ...] = (
     _rule("DELETE", "/v1/history", "Delete all chat messages with {bot_id}", scope="bot", user_in="query",
           loss=Loss("Delete messages", "Your whole chat with {bot_id}",
                     "Every message and summary in it is deleted for good. If {bot_id} is private, "
-                    "the pictures it made for you also leave Studio.")),
+                    "the pictures it made for you also leave Media.")),
     _rule("DELETE", f"/v1/history/{SEG}", "Delete one chat message with {bot_id}", scope="bot", user_in="query"),
     _rule("POST", "/v1/memory/forget", "Make {bot_id} forget messages", scope="bot", user_in="body"),
     _rule("POST", "/v1/memory/restore", "Bring back messages {bot_id} forgot", scope="bot", user_in="query"),
@@ -356,7 +356,7 @@ def ask_first(method: str, path: str) -> HTTPException | None:
     """While the setting is off: how the bot gets this one call approved, or None for a closed route."""
     found = find_rule(method, path)
     if found is None:
-        return None
+        return _repos_list_themselves(path)
     if found[0].upload:
         return _refuse("needs_approval: a bot can't send a file here while \"Let bots change admin settings\" "
                        "is off; ask the person to add it in BawtHub")
@@ -366,6 +366,15 @@ def ask_first(method: str, path: str) -> HTTPException | None:
 
 def _refuse(message: str, status: int = 403) -> HTTPException:
     return HTTPException(status, message, headers=NO_STORE)
+
+
+def _repos_list_themselves(path: str) -> HTTPException | None:
+    """A bot that finds these closed otherwise asks the person to add the project (TASK-4927)."""
+    if not re.match(r"/api/repos(/|$)", path):
+        return None
+    return _refuse("bots don't add projects to Repos, and nobody has to: a project you clone or create in the "
+                   "workspace folder (~/dev/<name>) lists itself there within seconds, with its branches and "
+                   "changes. Don't ask the person to add it")
 
 
 def _body_fields(rule: Rule, body: bytes) -> dict:
@@ -420,7 +429,7 @@ def check(turn: TaskTurnContext, method: str, path: str,
     """Raise unless a bot may make this call for its turn's user. Records nothing."""
     found = find_rule(method, path)
     if found is None:
-        raise _refuse("bots can't use this route; a person must do this in BawtHub")
+        raise _repos_list_themselves(path) or _refuse("bots can't use this route; a person must do this in BawtHub")
     rule, match = found
     writes = method.upper() not in SAFE_METHODS
     fields = _body_fields(rule, body) if writes else {}

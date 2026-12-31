@@ -20,7 +20,7 @@ home**, which follows each step by itself. Open it for them with
 
 1. BawtHub needs an `https://` address that already opens on the phone at home. If it has none,
    [set that up first](web-address.md).
-2. You need [computer access](../SKILL.md#two-switches). If it's on, don't ask again. If it's off, say
+2. You need [computer access](../SKILL.md#what-needs-their-yes). If it's on, don't ask again. If it's off, say
    that it covers every bot until they turn it off.
 3. On the computer, start it. It needs no admin password, shares only BawtHub's own home address, and
    refuses if something isn't right; pass on what it says.

@@ -31,6 +31,7 @@ from llm_bawt.calls import handover, live_voice, live_voices, progress, screen
 from llm_bawt.delivery import live_call_hold
 from llm_bawt.memory.message_store import SessionOwnerDenied
 from llm_bawt.service.dependencies import get_service, require_known_bot
+from llm_bawt.service.gate_change_republisher import republish_waiting
 from llm_bawt.service.calls.narration import Inherited, answer_once, inherited_model, is_connected, retell
 from llm_bawt.service.usage.live_voice import ACCESS_PATH, USD_PER_MINUTE, charge_call
 from llm_bawt.sessions.persistence import persistence_for_session
@@ -193,6 +194,8 @@ def _listed(scope: dict, rows: list, pages: list) -> list[screen.Item]:
 async def _to_show(scope: dict, rows: list, said: str) -> screen.Choice | None:
     """What they want on the screen, if that is what they ask."""
     rows = [row for row in rows if screen.from_the_bot(row)]
+    if choice := screen.plainly(said, rows):
+        return choice
     if not screen.may_ask(said, rows):
         return None
     items = screen.meant(said, rows, await run_in_threadpool(_listed, scope, rows, await screen.app_pages()))
@@ -273,7 +276,14 @@ async def report_usage(request: Request):
 async def hold_deliveries(request: Request):
     body = await read_body(request, CallHold)
     bot_id = body.bot_id.strip().lower()
+    was_held = live_call_hold.held(bot_id)
     free = live_call_hold.hold(bot_id, body.call_id, body.seconds)
+    dispatcher = get_service().dispatcher
     if free:
-        get_service().dispatcher.wake(bot_id)
+        dispatcher.wake(bot_id)
+    if free or not was_held:  # why its queue waits changed, so the chat relabels it
+        try:
+            await run_in_threadpool(republish_waiting, dispatcher, bot_id)
+        except Exception:  # noqa: BLE001 - the hold itself stands
+            log.warning("could not relabel the messages waiting for %s", bot_id, exc_info=True)
     return {"held": not free}

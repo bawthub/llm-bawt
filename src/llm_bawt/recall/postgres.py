@@ -56,6 +56,11 @@ _POOL_SHORT = """GREATEST((SELECT count(*) FROM focused),
                            (SELECT count(*) FROM exact_rows)) < :limit"""
 
 
+# The large searches get one long attempt. Two attempts of half the time lost a
+# cold search that needed just over half, and threw away what it had read (TASK-4935).
+SLOW_SEARCH_MS = 8000
+
+
 def delivery_authors(scope: RecallScope) -> list[str]:
     return sorted(scope.allowed_bot_ids - scope.excluded_bot_ids - {scope.bot_id})
 
@@ -98,13 +103,17 @@ class RecallDatabase:
 
     def read(self, statement: str, params: dict, timeout_ms: int = 2000,
              retry_transient: bool = True) -> list[dict]:
-        """Read once, retrying exactly once on a transient database error."""
+        """Read once, retrying exactly once on a transient database error.
+
+        A search that already had ``SLOW_SEARCH_MS`` isn't repeated for running out of it.
+        """
         try:
             return self._read_once(statement, params, timeout_ms)
         except RecallError:
             raise
         except Exception as error:
-            if not retry_transient or not is_transient_db_error(error):
+            timed_out = db_sqlstate(error) == "57014" and timeout_ms >= SLOW_SEARCH_MS
+            if not retry_transient or timed_out or not is_transient_db_error(error):
                 raise
             logger.warning("recall db read retrying class=%s sqlstate=%s",
                            type(error).__name__, db_sqlstate(error))
@@ -123,6 +132,10 @@ class RecallDatabase:
                 # At the 4 MB default a large match list turns approximate, and
                 # PostgreSQL works out the words of every row in it again.
                 connection.execute(text("SET LOCAL work_mem = '32MB'"))
+                # Matches are scattered over a table much larger than the cache.
+                # Fetching their pages ahead, not one by one, more than halved
+                # a cold tool_args search (TASK-4935).
+                connection.execute(text("SET LOCAL effective_io_concurrency = 64"))
                 return [dict(row) for row in connection.execute(text(statement), params).mappings()]
 
     async def scope(self, context) -> RecallScope:
@@ -215,7 +228,7 @@ class MessageSource(PostgresSource):
     max_records = MAX_SOURCE_RECORDS * (1 + MAX_FOLLOW_ONS_PER_HIT)
     # Every searchable bot's whole history in one statement: an exact literal
     # with common trigrams rechecks thousands of long messages (TASK-2738).
-    timeout_ms = 4000
+    timeout_ms = SLOW_SEARCH_MS
     clock = staticmethod(time.time)
 
     async def search(self, query: str, scope: RecallScope, task_ids: tuple[str, ...]) -> list[Evidence]:

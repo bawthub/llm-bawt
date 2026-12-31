@@ -47,8 +47,9 @@ class CommandPublisherMixin:
         fields = command.to_fields()
 
         # TASK-2077: decided once, here. No house -> the mansion, unchanged.
+        # The bots' workspace is joined to the mansion, so its turns go there (TASK-4939).
         stream = COMMANDS_STREAM
-        if house:
+        if house and not command.workspace_key:
             stream, epoch = await route_new_command(
                 self._pub_redis, house=house, backend=command.backend, bot_id=command.bot_id,
                 notify=on_house_fallback,

@@ -15,8 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, create_engine
 
-from claude_code_bridge.bootstrap import _ensure_compact_hook
-from claude_code_bridge.compact_hook import guidance_for_hook
+from claude_code_bridge.context_hooks import compact_guidance
 from claude_code_bridge.compact_prompt_lookup import COMPACT_PROMPT_KEY, fetch_compact_prompt
 from tests.bridge_send_helpers import prepare_send
 from llm_bawt.prompts.synced_defaults import shipped_body
@@ -81,9 +80,8 @@ def _save(client, body):
 
 
 def _hook(*, custom=None):
-    return guidance_for_hook({"trigger": "auto", "custom_instructions": custom},
-                             lookup=lambda url: fetch_compact_prompt(url),
-                             api_url="http://registry.test")
+    return compact_guidance({"trigger": "auto", "custom_instructions": custom}, "http://registry.test",
+                            lookup=lambda url: fetch_compact_prompt(url))
 
 
 def _preflight(bridge, message):
@@ -101,7 +99,6 @@ def test_editor_save_immediately_updates_explicit_and_auto_existing_session(regi
     assert len(entries) == 1
     assert entries[0]["body"] == COMPACT_SUMMARY_DEFAULT
     assert entries[0]["source"] == "code_default"
-    assert "compact_hook" in _ensure_compact_hook({})["hooks"]["PreCompact"][0]["hooks"][0]["command"]
 
     bridge = SimpleNamespace(
         _app_api_url="http://registry.test", _trigger_message_ids={},

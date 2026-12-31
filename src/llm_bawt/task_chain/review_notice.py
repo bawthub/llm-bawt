@@ -25,23 +25,25 @@ from typing import Any
 
 from sqlalchemy import text
 
-from ..delivery.notice import send_system_notice, with_facts
+from ..delivery.notice import send_system_notice
 from ..delivery.record import DeliveryRecord
 from ..delivery.steer_only import NOT_NEEDED_PREFIX
 from ..delivery.user_request import user_request_id
-from ..prompts.text import prompt_text
 from ..turn_task import _TASK_TOOL_SQL, resolve_turn_tasks
 from . import prompts
 from .event_notices import cancel_untouched, read_facts, untouched_rows
 from .evidence import RESULT_KIND, REVIEW_KIND
 from .rules import card_key, card_refs, coordinator_of, owner
+from .steps import notice_text
 
 logger = logging.getLogger(__name__)
 
 #: Statuses that end the worker's part: done, or waiting on someone else.
 FINISHED = ("REVIEW", "NEEDS_USER", "COMPLETED", "BLOCKED")
-#: Longest answer a notice carries; the card has the rest.
-ANSWER_CHARS = 12_000
+#: Longest answer a notice carries: the person who asked is given the result from it.
+ANSWER_CHARS = 2_000
+#: The start of the card's own notes; whoever checks the card reads the rest there.
+RESPONSE_CHARS = 1_000
 #: How many of a card's handoffs are searched for the one a person asked for.
 HANDOFFS_SEARCHED = 10
 
@@ -102,8 +104,7 @@ _ASSIGNING_TURN = text(f"""
     ORDER BY t.created_at DESC LIMIT 1
 """)
 
-# Everything the worker said on the card since it was handed over: the turn that
-# closes a card often says only that, after an earlier one gave the answer. What
+# Everything the worker said on the card since it was handed over, oldest first. What
 # it said to anyone but the person who asked stays with them (TASK-4689).
 # ``after_tools`` is where in the reply its last tool call sat, in UTF-16 units; a
 # subagent's calls don't split the worker's own text.
@@ -148,7 +149,7 @@ class Waiting:
     handoff: str
     person: str
     asked: str
-    answer: str
+    answers: tuple[str, ...]
     handed_at: datetime
 
 
@@ -181,7 +182,7 @@ def person_waiting(engine, card: Mapping[str, Any], protected: Callable[[str], b
             return None
         replies = conn.execute(_REPLIES, {"turns": [t.turn_id for t in turns], "person": row["person"]}).all()
     return Waiting(handoff=row["id"], person=row["person"], asked=asked,
-                   answer="\n\n".join(final_message(*reply) for reply in replies),
+                   answers=tuple(final_message(*reply) for reply in replies),
                    handed_at=row["created_at"])
 
 
@@ -191,15 +192,18 @@ def _review_line(review: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _facts(card: Mapping[str, Any], waiting: Waiting | None, reviews: Iterable[Mapping[str, Any]] = ()) -> dict[str, Any]:
-    response, answer = str(card.get("response") or "").strip(), waiting.answer if waiting else ""
+    response, answers = str(card.get("response") or "").strip(), waiting.answers if waiting else ()
+    # The turn that closes a card often says only that, after an earlier one gave
+    # the answer. The card's own notes hold it then; without any, every message goes.
+    answer = "\n\n".join(answers[-1:] if response or card.get("outcome") else answers)
     facts = {"task": card_key(card), "title": card.get("title"), "status": card.get("status"),
-             "done_by": owner(card), "outcome": card.get("outcome"), "response": response[:ANSWER_CHARS],
+             "done_by": owner(card), "outcome": card.get("outcome"), "response": response[:RESPONSE_CHARS],
              "blocked_reason": card.get("blockedReason"), "reviews": [_review_line(r) for r in reviews]}
     if waiting:
         # The end of a long answer: the last thing the worker said is the result.
         facts |= {"asked_by": waiting.person, "asked_bot": waiting.asked, "answer": answer[-ANSWER_CHARS:]}
     facts = {key: value for key, value in facts.items() if value not in (None, "", [])}
-    if max(len(response), len(answer)) > ANSWER_CHARS:
+    if len(response) > RESPONSE_CHARS or len(answer) > ANSWER_CHARS:
         facts["cut_short"] = True
     return facts
 
@@ -217,9 +221,10 @@ class ReviewNotices:
 
     def _send(self, bot: str, prompt_key: str, facts: dict, waiting: Waiting | None, *,
               key: str, kind: str, entry: str | None = None) -> DeliveryRecord:
+        user = waiting.person if waiting else None
         record, _ = send_system_notice(
-            self.store, bot, with_facts(prompt_text(prompt_key, bot), facts), key=key, kind=kind,
-            user=waiting.person if waiting else None, task_id=facts["task"],
+            self.store, bot, notice_text(self.store, bot, prompt_key, facts, user), key=key, kind=kind,
+            user=user, task_id=facts["task"],
             metadata={"task_chain": {"kind": kind, **({"handoff": waiting.handoff} if waiting else {}),
                                      **({"entry": entry} if entry else {})}},
             announce=self.announce)

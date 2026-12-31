@@ -64,6 +64,12 @@ def dismiss(conn, *, turn_id: str, user_id: str) -> bool:
     return bool(forgot.rowcount or put_off.rowcount)
 
 
+def dismiss_all(conn) -> None:
+    """A person kept access off: :func:`dismiss` for everything that waits."""
+    conn.execute(text("DELETE FROM computer_access_requests WHERE task_ref = ''"))
+    conn.execute(text("UPDATE computer_access_requests SET dismissed_at = now() WHERE dismissed_at IS NULL"))
+
+
 def drop(conn, *, bot_id: str, user_id: str, turn_id: str) -> bool:
     """Forget the request that turn made."""
     return bool(conn.execute(text(

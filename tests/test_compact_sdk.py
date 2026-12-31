@@ -22,8 +22,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage
-from claude_code_bridge.bootstrap import _ensure_compact_hook
 from claude_code_bridge.compact_policy import apply_compact_default, is_bare_compact
+from claude_code_bridge.context_hooks import context_hooks
 from claude_code_bridge.compact_prompt_lookup import COMPACT_PROMPT_KEY, fetch_compact_prompt
 from claude_code_bridge.send_stream import ClaudeStreamMixin
 from llm_bawt.prompts.synced_defaults import shipped_body
@@ -90,7 +90,7 @@ async def compact(root, base_url, model, command, *, policy=True, hook_enabled=N
 
     async def precompact(data, _tool, _context):
         hooks.append(data)
-        return {}  # Observe only; no invented PreCompact instruction output.
+        return {}
 
     env = {
         "HOME": str(home), "CLAUDE_CONFIG_DIR": str(config),
@@ -102,15 +102,14 @@ async def compact(root, base_url, model, command, *, policy=True, hook_enabled=N
         "CLAUDE_CODE_SUBAGENT_MODEL": model,
         "LLM_BAWT_API_URL": prompt_api_url or "",
     }
-    settings_path = root / "hook-settings.json"
-    if hook_enabled:
-        settings_path.write_text(json.dumps(_ensure_compact_hook({})))
     options = ClaudeAgentOptions(
         model=model, cwd=str(work), resume=session, env=env,
         tools=[], mcp_servers={}, strict_mcp_config=True, setting_sources=[],
-        settings=str(settings_path) if hook_enabled else None,
         system_prompt="Summarize the isolated fixture; preserve operational continuity.",
-        hooks={"PreCompact": [HookMatcher(hooks=[precompact])]},
+        hooks={"PreCompact": [
+            HookMatcher(hooks=[precompact]),
+            *(context_hooks({}, prompt_api_url)["PreCompact"] if hook_enabled else ()),
+        ]},
         cli_path=os.environ.get("COMPACT_PROBE_CLI"),
     )
     guidance = None
@@ -247,7 +246,7 @@ def test_installed_cli_receives_policy_and_persists_complete_summary(
 
 
 def test_installed_cli_auto_compaction_receives_hook_default(tmp_path):
-    """Exercise the actual command hook on a fake usage-triggered auto compact."""
+    """The bridge's own hooks on a fake usage-triggered auto compact."""
     requests = []
     app = FastAPI()
     edited_guidance = "AUTO EDIT: preserve TASK-4242 and all unverified integration details."
@@ -286,8 +285,6 @@ def test_installed_cli_auto_compaction_receives_hook_default(tmp_path):
             rows = [json.loads(line) for line in transcript.read_text().splitlines()]
             rows[-1]["message"]["usage"] = {"input_tokens": 180000, "output_tokens": 100}
             transcript.write_text("".join(json.dumps(row) + "\n" for row in rows))
-            settings = tmp_path / "settings.json"
-            settings.write_text(json.dumps(_ensure_compact_hook({})))
             env = {
                 "HOME": str(home), "CLAUDE_CONFIG_DIR": str(config),
                 "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{sock.getsockname()[1]}",
@@ -300,7 +297,7 @@ def test_installed_cli_auto_compaction_receives_hook_default(tmp_path):
             options = ClaudeAgentOptions(
                 model="claude-sonnet-4-6", cwd=str(work), resume=session, env=env,
                 tools=[], mcp_servers={}, strict_mcp_config=True, setting_sources=[],
-                settings=str(settings),
+                hooks=context_hooks({}, f"http://127.0.0.1:{sock.getsockname()[1]}"),
                 system_prompt="Preserve continuity in the isolated fixture.",
                 cli_path=os.environ.get("COMPACT_PROBE_CLI"),
             )
@@ -317,6 +314,8 @@ def test_installed_cli_auto_compaction_receives_hook_default(tmp_path):
             assert any(row.get("subtype") == "compact_boundary" for row in rows)
             assert all(not m.is_error for m in first + second if isinstance(m, ResultMessage))
             assert sum(edited_guidance in json.dumps(req) for req in requests) == 1
+            # The reminder that loaded skills are gone reaches the next request.
+            assert json.dumps(shipped_body("bridge.skills_dropped"))[1:-1] in json.dumps(requests[-1])
             assert len(prompt_reads) == 1
             assert all(COMPACT_SUMMARY_DEFAULT not in json.dumps(req) for req in requests)
         finally:

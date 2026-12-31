@@ -4,7 +4,8 @@
 collects what the words can mean, a small model picks from that list by number, and
 :func:`act` moves the caller's window through the same events ``ui_navigate`` and
 ``call_action`` send. The model never writes an address, and anything it doesn't
-answer in the exact form goes to the bot as an ordinary message.
+answer in the exact form goes to the bot as an ordinary message. "Go back" and
+"close that" alone need no model: :func:`plainly`.
 
 Choosing changes nothing, so a choice the caller talks over is simply dropped.
 """
@@ -53,6 +54,14 @@ _NAMES_NOTHING = frozenset(
     "a an the that this it and or of for in on to from with me my you your we our i is was one page chat bot app show open"
     " go back take bring pull put up let see close please can could now again just".split())
 _ANSWER = re.compile(r"(open|ask) (\d{1,3})(?: (\d{1,3}))?|back|close", re.IGNORECASE)
+#: What people say around a request without asking for anything more.
+_FILLER = r"(?:(?:ok|okay|alright|all right|right|hey|so|um|uh|and|now|then|just|please|thanks|thank you|real quick" \
+          r"|(?:can|could|would|will) you|let us|lets|i want to|id like to|go ahead and|for me) )*"
+_BARE = re.compile(
+    rf"{_FILLER}(?:(?P<back>(?:(?:go|take me|bring me|get me) back|go to the (?:previous|last) (?:page|screen))"
+    r"(?: (?:a|one) (?:page|screen)| to (?:where i was|the (?:previous|last) (?:page|screen)))?)"
+    r"|(?:close|dismiss) (?:it|this|that|(?:(?:the|this|that) )?(?:popup|pop up|window|dialog))) "
+    rf"{_FILLER}")
 
 
 @dataclass(frozen=True)
@@ -90,12 +99,26 @@ def _plain(words: str, limit: int = MAX_LABEL) -> str:
     return " ".join(re.sub(r"[\[\]()<>*`]", " ", words).split())[:limit].strip()
 
 
+def _just_asked(rows: list[Any], now: float) -> bool:
+    """Whether the chat ends with a question they may be answering."""
+    last = rows[-1] if rows else None
+    return (last is not None and _field(last, "role") == "assistant" and _content(last).rstrip().endswith("?")
+            and now - float(_field(last, "timestamp") or 0) < QUESTION_SECONDS)
+
+
 def _asked_which(rows: list[Any], now: float) -> bool:
     """Whether the call itself has just asked which one they mean."""
-    last = rows[-1] if rows else None
-    return (last is not None and is_screen_line(_field(last, "id") or _field(last, "db_id"))
-            and _field(last, "role") == "assistant" and _content(last).endswith("?")
-            and now - float(_field(last, "timestamp") or 0) < QUESTION_SECONDS)
+    return _just_asked(rows, now) and is_screen_line(_field(rows[-1], "id") or _field(rows[-1], "db_id"))
+
+
+def plainly(said: str, rows: list[Any]) -> Choice | None:
+    """"Go back" and "close that" when they say nothing more. The model gave half of these
+    to the bot, more or fewer by the bot's name (TASK-5012)."""
+    words = " ".join(re.findall(r"\w+", re.sub(r"['’]", "", said.lower())))
+    match = _BARE.fullmatch(f"{words} ")
+    if match is None or _just_asked(rows, time.time()):
+        return None
+    return Choice(do="back" if match["back"] else "close")
 
 
 def may_ask(said: str, rows: list[Any]) -> bool:
@@ -115,6 +138,8 @@ def _from_chat(rows: Iterable[Any], bot_id: str, titles: dict[str, str]) -> list
         found: list[tuple[int, Item]] = []
         for m in _LINK.finditer(content):
             if path := nav.clean_path(m[2]):
+                if "/playground?" in path and (artifact := _ARTIFACT.search(path)):
+                    path = _artifact_path(artifact[0])  # an older link names the page's old address
                 found.append((m.start(), Item(_plain(m[1]), _around(content, *m.span()), path)))
         for m in _ARTIFACT.finditer(content):
             found.append((m.start(), Item(titles.get(m[0], "the Playground item"), _around(content, *m.span()),
@@ -132,7 +157,7 @@ def _from_chat(rows: Iterable[Any], bot_id: str, titles: dict[str, str]) -> list
 
 
 def _artifact_path(artifact_id: str) -> str:
-    return f"/bots/playground?open={artifact_id}"
+    return f"/media/playground?open={artifact_id}"
 
 
 def listed(rows: list[Any], *, bot_id: str, artifacts: list[dict[str, Any]], pages: list[dict[str, str]],

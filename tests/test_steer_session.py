@@ -439,3 +439,32 @@ def test_active_list_keeps_bot_wide_busy_rows_with_nullable_owned_session(rig, m
     assert listing.call_args.kwargs["bot_id"] == "target"
     assert listing.call_args.kwargs["active_only"] is True
     assert "session_id" not in listing.call_args.kwargs
+
+
+@pytest.mark.parametrize("priority,reply,settled", [
+    ("next", {"ok": True}, []),  # accepted is not taken: its own ``started`` settles it
+    ("now", {"ok": True}, [True]),
+    ("next", {"ok": False, "error": "run_finishing"}, [False]),
+])
+def test_a_steer_brings_what_an_ended_side_chat_said(rig, monkeypatch, priority, reply, settled):
+    """TASK-4904: the model gets it; history and the chat keep the user's own words."""
+    from llm_bawt.service.session_lifecycle import side_chat_carry
+
+    rig.turn.agent_steer_caps = "next,now"
+    rig.sub.send_steer.return_value = reply
+    carried, seen = [], []
+    monkeypatch.setattr(side_chat_carry, "carry_into_running_turn",
+                        lambda _service, **kw: carried.append(kw) or "SIDE WORDS")
+    monkeypatch.setattr(side_chat_carry, "settle_running_message",
+                        lambda _engine, **kw: seen.append((kw["message_id"], kw["started"])))
+    monkeypatch.setattr(steer_turn, "_steer_framing", lambda message, **_kw: {"framed_message": message})
+    if reply["ok"]:
+        run(rig, priority=priority)
+        assert rig.memory.add_message.call_args.args[1] == "correct"
+    else:
+        with pytest.raises(HTTPException, match="run_finishing"):
+            run(rig, priority=priority)
+    assert rig.sub.send_steer.await_args.kwargs["framed_message"] == "correct\n\nSIDE WORDS"
+    assert carried == [{"bot_id": "target", "user_id": "operator", "session_id": "durable-A",
+                        "turn_id": "turn", "message_id": "message"}]
+    assert seen == [("message", started) for started in settled]

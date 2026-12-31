@@ -79,6 +79,7 @@ SETTINGS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "claude-code-bridge": {
         TENANT_SETS: (
+            "BAWT_WORKSPACE_SECRET_FILE",
             "BRIDGE_BOT_SECRETS_TOKEN_FILE", "BRIDGE_GIT_CREDENTIAL_TOKEN_FILE",
             "CLAUDE_CODE_BAWTHUB_MCP_URL", "CLAUDE_CODE_SKILLS_PATH", "CRAWL4AI_API_TOKEN_FILE",
             "ENABLE_TOOL_SEARCH", "LLM_BAWT_API_KEY_FILE", "LLM_BAWT_API_URL",

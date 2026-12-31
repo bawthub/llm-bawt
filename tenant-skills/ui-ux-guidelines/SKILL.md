@@ -7,9 +7,16 @@ description: "BawtHub UX rules for building, mocking up or reviewing any screen:
 
 The operator judges a screen by using it, not by whether it renders. Most rejected UI work looked fine at one width and in one state, and failed in the others. Build for how it is used.
 
-Component patterns (composer, call bar, sheets, menus, toolbars, buttons, saving) live in [BawtHub's design system](../bawthub/references/design-system.md#app-ui-conventions--what-a-ux-review-checks-against-task-2996); copy the nearest existing pattern. Follow [agent-system](../agent-system/SKILL.md) for mockup approval. Wording, labels and chip text alone ship after UX review without a mockup, including in chat. Check that the meaning, behavior and layout stay intact at every width. New layouts, moving or removing parts, or changing message width, spacing or height still need the operator's yes. Link a mockup by its exact Playground item (`/bots/playground?open=pg_…`) or message (`/chat/<bot>?message=<message_id>`), never a bare chat. Data refresh rules are in [bawthub](../bawthub/SKILL.md). This skill is the *why* and the checks.
+Component patterns (composer, call bar, sheets, menus, toolbars, buttons, saving) live in [BawtHub's design system](../bawthub/references/design-system.md#app-ui-conventions--what-a-ux-review-checks-against-task-2996). Follow [agent-system](../agent-system/SKILL.md) for mockup approval. Wording, labels and chip text alone ship on your own check, without a mockup or UX review, including in chat. Check that the meaning, behavior and layout stay intact at every width. UI the operator didn't ask for, major design changes and any change to message width, spacing or height need their yes first. Link a mockup by its exact Playground item (`/bots/playground?open=pg_…`) or message (`/chat/<bot>?message=<message_id>`), never a bare chat. Data refresh rules are in [bawthub](../bawthub/SKILL.md). This skill is the *why* and the checks.
 
-**Mockups use the app's real components.** In a Playground page, write [mockup tags](references/mockup-tags.md) (`<bh-page>`, `<bh-message>`, `<bh-tool-card>`…), which draw them for you. For a component without a tag, or in an inline card, open its source, copy its JSX as HTML with the class strings unchanged (icons are the real lucide paths), and turn on the app's CSS: an inline ```html-card styles="app"``` fence, or `<meta name="bawthub-styles" content="app">` in a Playground page. The tag alone does nothing for markup that has its own class names. Your own CSS is only for the mockup page's scaffolding (widths side by side, a state picker), or for the one thing the mockup proposes to change, named in its note. Compare a screenshot with the real screen before sending.
+**Mockups use the app's real components.** In a Playground page, write [mockup tags](references/mockup-tags.md) (`<bh-page>`, `<bh-message>`, `<bh-tool-card>`…), which draw them for you. For a component without a tag, or in an inline card, open its source, copy its JSX as HTML with the class strings unchanged (icons are the real lucide paths), and turn on the app's CSS: an inline ```html-card styles="app"``` fence, or `<meta name="bawthub-styles" content="app">` in a Playground page. The tag alone does nothing for markup that has its own class names. Your own CSS is only for the mockup page's scaffolding (widths side by side, a state picker), or for the one thing the mockup proposes to change, named in its note. Before saying a mockup is ready, look at it once with `<mcp>playground_read(id, picture=true)` and compare it with the real screen.
+
+**Menus and buttons, mockups included.** Before drawing either, read [Menu layers](../bawthub/references/design-system.md#menu-layers-section-bar-and-page-header-row-task-2168).
+
+- Copy the control already on that screen, or the nearest one in the app, before inventing one.
+- The section bar (a section's pages, under the top bar) holds plain items, never raised buttons.
+- A group of pages in it drops down on hover, click or tap.
+- Every menu is an `AnchoredPopover` with `floating-glass-surface`.
 
 ## Principles
 
@@ -66,6 +73,7 @@ Screenshots are the proof, so they must show the hard cases:
 
 - Every width from principle 1 that the change affects, at least 390 and 1440, plus split screen at 1440 for pages.
 - Every state the change touches: empty, populated with realistic long content, open menu, running, finished, after reload, error. A live sequence shows rows arriving at the bottom.
+- For a new or restyled control, one picture of it next to the nearest existing one, both in the same state (two menus, both open). Compare shape, join, spacing and headings; fix any difference nobody asked for before calling it done.
 - Judged against the approved mockup (the card's Design spec) and the operator's words for each width, not "nothing overlaps".
 - Name any visible change the card didn't ask for in the delivery.
 

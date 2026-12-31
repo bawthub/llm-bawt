@@ -5,7 +5,9 @@ socket appears in ``socket_dir`` on this host, for example through an SSH
 tunnel. Workers have no network, so a mounted socket is the only way there. A
 run goes to it when it answers and has no queue of runs, and runs on this
 host otherwise, or again on this host when the machine is lost partway. A run
-that has to wait for room here goes there as soon as it can take one. The
+that has to wait for room here goes there as soon as it can take one, and one
+that waits there with no test started comes back once this host has room; a run
+moves once at most, so it never goes back and forth. The
 commit and the images travel over the same socket, so that machine needs
 Docker and nothing else: no checkout, no registry login, no credentials.
 """
@@ -27,11 +29,11 @@ SOCKET = f"{MOUNT}/docker.sock"
 PING_SECONDS = 5
 #: One silent request to it, such as an image load. A dead tunnel closes sooner.
 REQUEST_SECONDS = 600
-#: Kept for the machine's own system. It runs nothing but tests.
+#: Kept for the machine's own system. It runs nothing but tests, and the limits
+#: of the jobs there never add up to more than the rest: jobs reach 5.5 of 7 GB,
+#: and what they leave is the file cache. Granting 1.5 times its memory left no
+#: cache, and every run read from disk instead of working (TASK-4950).
 HEADROOM_MB = 1024
-#: Memory limits granted per MB it has. Gate jobs peak at half of theirs (4.1 of
-#: 8 GB, measured in TASK-4163), and no live service shares the machine.
-MEMORY_OVERCOMMIT = 1.5
 #: Runs that may wait for room there before the next one stays on this host. One
 #: gate alone has jobs waiting, so a single waiter does not mean full.
 MAX_WAITING_RUNS = 2
@@ -148,7 +150,7 @@ class TestHost:
         self.cpus, self.memory_mb = info.get("NCPU"), (info.get("MemTotal") or 0) // (1024 * 1024)
         self.ledger = test_run.AdmissionLedger(
             Path(lock_root) / f"host-{name}", jobs_root=Path(lock_root).parent, host=name,
-            capacity_mb=int(self.memory_mb * MEMORY_OVERCOMMIT), headroom_mb=HEADROOM_MB)
+            capacity_mb=self.memory_mb, headroom_mb=HEADROOM_MB)
 
     def refusal(self) -> str | None:
         """Why a new run can't go there now, or None."""
@@ -166,9 +168,37 @@ class TestHost:
         return result.get("verdict") != "FAILED" or any(exits) or None in exits or _get(self.api, "/info") is None
 
 
+def claim(ledger, api, spec: dict, suite: str, job_id: str) -> bool:
+    """Reserve what this run needs to begin on ``ledger``'s host, if all of it
+    fits there now: its export, its dependencies and its largest test. The run
+    finds them granted when it gets there, so two runs never move for the same
+    room. Holds nothing when it says no."""
+    import os
+
+    def full(_seconds):
+        raise test_run.Stopped("no room now")
+    tests = [job for job in spec["suites"][suite] if not job.get("warn_only")]
+    if not tests:
+        return False
+    largest = max(tests, key=lambda job: test_run.job_need(job)["memory_mb"])
+    needs = {"export": {"memory_mb": test_run.EXPORT_MEMORY_MB, "cpus": test_run.EXPORT_CPUS},
+             largest["name"]: test_run.job_need(largest)}
+    if spec.get("deps"):
+        needs["deps"] = {"memory_mb": test_run.DEPS_MEMORY_MB, "cpus": test_run.DEPS_CPUS}
+    try:
+        for name, need in needs.items():
+            ledger.reserve(f"{job_id}:{name}", job_id, **need, host_cpus=os.cpu_count() or 4, sleep=full,
+                           alive=lambda other: test_run.job_alive(api, other),
+                           usage=lambda: test_run.unit_usage_mb(api))
+    except (test_run.Stopped, test_run.AdmissionRefused):
+        ledger.release_job(job_id)
+        return False
+    return True
+
+
 def run(local, remote, snapshot: dict, job_id: str, receipt: dict, *, lock_root, checkpoint=None) -> str:
-    """Run on the test host when it can take the job, else on this host, moving
-    there if it gets room while the run still waits here."""
+    """Run on the test host when it can take the job, else on this host. A run
+    that waits on either moves to the other when that has room, once."""
     spec = test_run.validate_spec(snapshot["spec"])
 
     def here(room_elsewhere=None):
@@ -181,8 +211,7 @@ def run(local, remote, snapshot: dict, job_id: str, receipt: dict, *, lock_root,
     def probe():
         host = TestHost(spec["test_host"]["name"], remote, lock_root)
         reason = host.refusal()
-        if getattr(local, "deadline_passed", False):  # A broad except may have eaten the signal.
-            raise TimeoutError("operation execution deadline exceeded")
+        check_deadline()
         return host, reason
 
     def prepare(pinned_spec, commit, volumes):
@@ -192,28 +221,46 @@ def run(local, remote, snapshot: dict, job_id: str, receipt: dict, *, lock_root,
             ship_image(local, remote, test_run.PG_IMAGE)
         return {**pinned_spec, "repo_volume": ship_source(local, remote, pinned_spec, commit, job_id)}
 
+    def check_deadline():
+        if getattr(local, "deadline_passed", False):  # A broad except may have eaten the signal.
+            raise TimeoutError("operation execution deadline exceeded")
+
+    def room_here(begun):
+        ledger = test_run.AdmissionLedger(lock_root, jobs_root=Path(lock_root).parent)
+        ready = not begun and claim(ledger, local, spec, snapshot["resolved_args"]["suite"], job_id)
+        check_deadline()
+        if ready and begun:  # A test started there meanwhile, so it stays there.
+            ledger.release_job(job_id)
+            return False
+        return ready
+
     host, reason = probe()
+    come_back = room_here
     if reason is not None:
         receipt["test_host_skipped"] = {"name": host.name, "reason": reason}
         try:
-            return here(lambda: probe()[1] is None) + f"\nran on this host: {host.name} was {reason}"
+            return here(lambda _begun: probe()[1] is None) + f"\nran on this host: {host.name} was {reason}"
         except test_run.Moved:
             for stale in ("test_host_skipped", "test_run_cleanup"):  # The next run here reaps what is left.
                 receipt.pop(stale, None)
             receipt["test_host_moved"] = {"name": host.name, "was": reason}
             host, _ = probe()
+            come_back = None
     try:
         return test_run.run_worker(remote, snapshot, job_id, receipt, lock_root=lock_root, checkpoint=checkpoint,
-                                   host_cpus=host.cpus, ledger=host.ledger, prepare=prepare
+                                   host_cpus=host.cpus, ledger=host.ledger, prepare=prepare,
+                                   room_elsewhere=come_back
                                    ) + f"\nran on {host.name}"
     except test_run.Cancelled:
         raise
+    except test_run.Moved:
+        reason = "full while this host had room"
+        receipt.pop("test_run_cleanup", None)  # Its next run reaps what is left there.
     except Exception as exc:
         if getattr(local, "deadline_passed", False) or not host.lost(receipt.get("test_run") or {}):
             raise
         reason = f"lost during the run ({str(exc).strip().splitlines()[0][:200] if str(exc).strip() else type(exc).__name__})"
         receipt.pop("test_run_cleanup", None)  # Its next run reaps what is left there.
-    if getattr(local, "deadline_passed", False):
-        raise TimeoutError("operation execution deadline exceeded")
+    check_deadline()
     receipt["test_host_skipped"] = {"name": host.name, "reason": reason}
     return here() + f"\nran on this host: {host.name} was {reason}"

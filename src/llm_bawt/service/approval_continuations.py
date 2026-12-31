@@ -19,6 +19,7 @@ from ..approvals.models import (
 from ..approvals.request_store import _continuation_id
 from ..delivery.retry import bridge_command_never_sent
 from ..ops.approved_admission import ops_receipt_is_error
+from ..ops.receipt_facts import receipt_facts
 from ..sessions.persistence import is_private_session
 from ..mcp_result_envelope import (
     MCP_RESULT_ENVELOPE_PREFIX, append_reset_guidance, format_mcp_result_envelope,
@@ -61,7 +62,8 @@ def build_mcp_result_prompt(payload: dict[str, Any], *, bot_id: str | None = Non
 
 def continuation_payload_from_row(row, *, result_override: Any = None) -> dict[str, Any]:
     if result_override is not None:
-        result = result_override
+        # The tool card keeps the full record; the bot's chat gets the short facts.
+        result = receipt_facts(result_override)
     else:
         try:
             result = json.loads(row.result_json or "null")

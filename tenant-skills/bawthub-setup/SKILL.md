@@ -1,6 +1,6 @@
 ---
 name: bawthub-setup
-description: Set up BawtHub for the user after it's installed. Use when they want it away from home or on their phone, an https address or their own domain, phone notifications, email, search or GitHub connected, an MCP server, access to another computer, a different voice, a local model, backups, monitors or updates. Says what you do, what only they can do, and what works.
+description: Set up BawtHub for the user after it's installed. Use when they want it away from home or on their phone, an https address or their own domain, phone notifications, email, search or GitHub connected, an MCP server, access to another computer, a different voice, a local model, a project of theirs taken over, backups, monitors or updates. Says what you do, what only they can do, and what works.
 ---
 
 # Set up BawtHub for the user
@@ -48,6 +48,7 @@ rights (Docker works), or give them the one command to run themselves.
 | Better web search | The same form, with `provider="tavily"` or `"brave"`. If it answers `invalid_provider` or there is no `provider` option (v0.1.228 and older), send them to **Settings › Integrations › Search**. Then search once to prove it | Get a key and paste it |
 | Email | Ask for the address, then `<mcp>secret_request` with `email=` it ([how](../bawthub-mcp/references/ops-media.md#secrets-from-the-user)). Then `<mcp>email_search(limit=1)` to prove it. v0.1.229 and older don't have this form: use **Settings › Integrations › Email** | Make an app password at their mail provider and type it in that form |
 | GitHub | Check that a private repository opens afterwards | **Settings › Integrations › Code hosting**. If it asks for a token: a [fine-grained one](https://github.com/settings/personal-access-tokens/new), only their repositories, **Contents: Read** or **Read and write** |
+| Take over or start a project | Clone or create it as `~/dev/<name>`, never in a temporary folder. It then lists itself in **Repos** within seconds of the clone or the first `git add`; don't tell them to add it. v0.1.230 and older don't do this and bots can't add it there: offer the update first | Connect GitHub if the project is private. On v0.1.230 and older without the update: **Repos › Add repository › Browse folders** |
 | MCP server | [Steps below](#mcp-server) | Sign in, if the server needs it |
 | Another computer | [Steps below](#another-computer) | Put the bots' key on it, confirm its fingerprint |
 | Your voice | `<mcp>bots_profile_patch` with `default_voice`, on your own profile | Pick from **Settings › Voices** if they want to listen first |

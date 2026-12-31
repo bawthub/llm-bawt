@@ -401,7 +401,7 @@ def maybe_build_session_seed(
     _explicit = bool(_binding.get("explicit_thread"))
     from agent_bridge.maintenance import is_new_command, parse_new_command
 
-    from .session_lifecycle.side_chat_carry import FreshMain
+    from .session_lifecycle.side_chat_carry import started_fresh
 
     _is_new = is_new_command(user_prompt)
     _command = parse_new_command(user_prompt)
@@ -413,7 +413,7 @@ def maybe_build_session_seed(
     # its provider key exists, honor the receipt exactly once: retained mode
     # seeds from the archived predecessor; clean mode explicitly seeds [].
     if not _resume_id and _reset_policy == "reset_without_history":
-        FreshMain(service, llm_bawt, bot_id, _binding).settle([])
+        started_fresh(service, llm_bawt, bot_id, _binding, None)
         return []
     if not _resume_id and _reset_policy == "reset_retain_history":
         seed = build_context_seed(
@@ -461,7 +461,7 @@ def maybe_build_session_seed(
     if not continuity_on:
         if not _thread_id or (_resume_id and not _is_new):
             return None
-        FreshMain(service, llm_bawt, bot_id, _binding).settle([])
+        started_fresh(service, llm_bawt, bot_id, _binding, None)
         return []
 
     # Warm active thread: the bridge resumes its canonical per-thread SDK
@@ -476,10 +476,10 @@ def maybe_build_session_seed(
     # exchange and makes live delivery disagree with the preview. Explicit
     # historical-thread hydration and reset_retain_history remain scoped in
     # their dedicated branches above.
-    fresh = FreshMain(service, llm_bawt, bot_id, _binding)
     seed = build_context_seed(
         bot_id, model, service, llm_bawt=llm_bawt, history_scope=history_scope,
         seed_size=_seed_size,
-    )
-    fresh.settle(seed.get("messages", []))
-    return seed.get("messages", [])
+    ).get("messages", [])
+    # A /new given a size leaves the rest behind on purpose.
+    started_fresh(service, llm_bawt, bot_id, _binding, seed if _seed_size is None else None)
+    return seed

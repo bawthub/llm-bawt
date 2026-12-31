@@ -13,14 +13,16 @@ frame), and every content response except PDF carries ``CSP: sandbox`` and
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 from urllib.parse import quote
 
-from fastapi import APIRouter, Body, Header, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Body, Header, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 
 from ...playground.service import get_playground, trash_days
-from ...playground.store import OpenRefused, public_view
+from ...playground.store import OpenRefused, SaveRefused, public_view
 from ..dependencies import get_service
 from .bot_visibility import current_view
 from .sessions import _resolve_user
@@ -193,6 +195,62 @@ def artifact_versions(artifact_id: str, user: str | None = Query(None)):
     return {"items": items}
 
 
+@router.get("/{artifact_id}/saved")
+def artifact_saved(artifact_id: str, user: str | None = Query(None)):
+    """What the page saved for itself (TASK-4926)."""
+    user_id = _resolve_user(user)
+    playground = _playground()
+    if _row_or_404(playground, artifact_id, user_id)["expired_at"] is not None:
+        raise HTTPException(status_code=410, detail="expired")
+    version, data = playground.store.saved(artifact_id)
+    return {"version": version, "data": data}
+
+
+#: A bigger save goes out without its content, and open windows read it instead.
+MAX_SAVED_CHARS_IN_EVENT = 64_000
+
+
+class SavedBatch(BaseModel):
+    seq: int = Field(ge=1)
+    changes: dict[str, str | None] = Field(min_length=1)
+
+
+@router.post("/{artifact_id}/saved")
+async def save_artifact_data(
+    artifact_id: str,
+    client: str = Body(..., min_length=1, max_length=64),
+    batches: list[SavedBatch] = Body(..., min_length=1, max_length=100),
+    user: str | None = Query(None),
+):
+    """Save some of the page's keys (null removes one) and tell the user's other windows.
+
+    ``client`` names the window that saved, which skips its own frame. It numbers
+    its batches and may send one again: one that already landed is skipped.
+    """
+    user_id = _resolve_user(user)
+
+    def save() -> tuple[int, dict[str, str | None]]:
+        playground = _playground()
+        _row_or_404(playground, artifact_id, user_id)
+        return playground.store.save(artifact_id, user_id, client, [(b.seq, b.changes) for b in batches])
+
+    try:
+        version, changes = await asyncio.to_thread(save)
+    except SaveRefused as refused:
+        raise HTTPException(status_code={"not_found": 404, "expired": 410, "too_big": 413}[refused.code],
+                            detail=refused.code) from None
+    if not changes:
+        return {"version": version}
+    size = sum(len(key) + len(value or "") for key, value in changes.items())
+    subscriber = get_service()._redis_subscriber
+    if subscriber is not None:
+        # Best effort: a window that misses it reads the page's data on its next resync.
+        await subscriber.publish_user_rows_event(user_id, {
+            "_type": "playground_saved", "user_id": user_id, "id": artifact_id, "version": version,
+            "client": client, "changes": changes if size <= MAX_SAVED_CHARS_IN_EVENT else None})
+    return {"version": version}
+
+
 PREVIEW_TEXT_CHARS = {"text": 1200, "markdown": 1200, "html": 200_000}
 PREVIEW_IMAGE_BYTES = 8 * 1024 * 1024
 
@@ -234,6 +292,7 @@ def close_artifact(artifact_id: str, user: str | None = Query(None)):
 
 @router.post("/batch")
 def batch(
+    background: BackgroundTasks,
     view: str = Body(...),
     action: str = Body(...),
     ids: list[str] = Body(..., min_length=1),
@@ -246,22 +305,29 @@ def batch(
     }
     if action not in allowed.get(view, ()) or len(set(ids)) != len(ids):
         raise HTTPException(status_code=400, detail="invalid_selection")
-    if not _playground().batch(_resolve_user(user), view, ids, action):
+    playground = _playground()
+    if not playground.batch(_resolve_user(user), view, ids, action):
         raise HTTPException(status_code=409, detail="selection_changed")
+    if action == "trash":
+        background.add_task(playground.bells.run)
     return {"count": len(ids)}
 
 
 @router.post("/{artifact_id}/state")
 def set_state(
     artifact_id: str,
+    background: BackgroundTasks,
     action: str = Body(..., embed=True, pattern="^(read|unread|archive|unarchive|trash|restore)$"),
     user: str | None = Query(None),
 ):
     """Mailbox actions: read/unread, archive/unarchive, trash/restore."""
     user_id = _resolve_user(user)
-    row = _playground().store.set_state(artifact_id, user_id, action)
+    playground = _playground()
+    row = playground.store.set_state(artifact_id, user_id, action)
     if row is None:
         raise HTTPException(status_code=404, detail="not_found")
+    if action == "trash":  # the only way to a deletion, so its bell entry goes here
+        background.add_task(playground.bells.run)
     return public_view(row)
 
 
@@ -269,11 +335,14 @@ def set_state(
 def approve(
     artifact_id: str,
     revision: int = Body(..., embed=True, ge=1),
+    approved_by: str | None = Body(None, embed=True, min_length=1, max_length=64),
+    correct: bool = Body(False, embed=True),
     user: str | None = Query(None),
 ):
-    """Record the user's approval of one revision; approving it again is a no-op."""
+    """Record the approval of one revision, by ``user`` or a bot's slug; approving it again is a no-op."""
     try:
-        row = _playground().store.approve(artifact_id, _resolve_user(user), revision)
+        row = _playground().store.approve(artifact_id, _resolve_user(user), revision,
+                                          by=approved_by, correct=correct)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if row is None:

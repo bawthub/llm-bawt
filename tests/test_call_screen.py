@@ -23,19 +23,25 @@ def items(rows=(), **given):
 
 def test_the_latest_thing_in_the_chat_is_first_and_each_place_is_there_once():
     found = items([
-        row("assistant", f"[Header](/bots/playground?open={HEADER}) for TASK-12"),
+        row("assistant", f"[Header](/media/playground?open={HEADER}) for TASK-12"),
         row("assistant", f"Here it is: {PALETTE}", "m2"),
         row("assistant", '```html-card title="Before and after" styles="app"\n<p>\n```', "m3"),
     ], artifacts=[{"id": PALETTE, "title": "Palette [options]", "note": None}], pages=PAGES, bots={"sam": "Sam"})
     assert [(i.label, i.path or i.task) for i in found] == [
         ("Before and after", "/chat/rowan?message=m3"),
-        ("Palette options", f"/bots/playground?open={PALETTE}"),
-        ("Header", f"/bots/playground?open={HEADER}"),
+        ("Palette options", f"/media/playground?open={PALETTE}"),
+        ("Header", f"/media/playground?open={HEADER}"),
         ("TASK-12", "TASK-12"),
         ("Chat", "/chat/rowan"),
         ("Models", "/settings/models"),
         ("Sam's chat", "/chat/sam"),
     ]
+
+
+def test_an_older_link_to_a_playground_item_is_the_same_place():
+    found = items([row("assistant", f"[Palette](/bots/playground?open={PALETTE})")],
+                  artifacts=[{"id": PALETTE, "title": "Palette", "note": None}])
+    assert [i.path for i in found] == [f"/media/playground?open={PALETTE}"]
 
 
 def test_a_card_and_a_page_say_what_they_are():
@@ -91,6 +97,27 @@ def test_a_link_out_of_the_app_is_never_listed():
 ])
 def test_only_words_that_may_ask_for_the_screen_cost_a_models_time(said, asks):
     assert screen.may_ask(said, [row("assistant", "Which do you want?", at=time.time())]) is asks
+
+
+@pytest.mark.parametrize(("said", "do"), [
+    *((said, "back") for said in (
+        "Go back.", "Just go back.", "Okay, go back.", "Can you go back please?", "Let's go back.", "Let’s go back",
+        "Take me back", "go back a page", "Go back to where I was.", "Go to the previous page.", "Go back now, thanks")),
+    *((said, "close") for said in ("Close that.", "Just close it", "Can you close that popup please?", "close the window")),
+    *((said, None) for said in (
+        "Go back to the first version of that heading.", "go back and redo step 3", "Go back to what you were doing",
+        "Take me back to our chat", "Don't go back", "I'll go back", "Close that card as done", "Close that card",
+        "Close the window on the left and restart it", "Did you go back?", "close", "thanks", "")),
+])
+def test_go_back_and_close_that_alone_need_no_model(said, do):
+    """TASK-5012: the model left "just go back" to a busy bot, depending on the bot's name."""
+    choice = screen.plainly(said, [row("assistant", "It's open.", at=time.time())])
+    assert (choice and choice.do) == do
+
+
+def test_go_back_may_answer_what_the_bot_just_asked():
+    asked = lambda ago: [row("assistant", "Keep this heading, or go back?", at=time.time() - ago)]  # noqa: E731
+    assert screen.plainly("go back", asked(5)) is None and screen.plainly("go back", asked(600)).do == "back"
 
 
 def test_the_answer_to_our_own_question_is_looked_at_for_a_while():

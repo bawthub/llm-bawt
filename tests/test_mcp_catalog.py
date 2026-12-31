@@ -21,7 +21,7 @@ from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 from llm_bawt.mcp_server.server import mcp
 from llm_bawt.mcp_server.tool_access import Access
 
-PRELOAD_TOKEN_CEILING = 4870  # TASK-4657/4660: web_browse and call_action
+PRELOAD_TOKEN_CEILING = 5000  # TASK-4657/4660: web_browse and call_action; TASK-4946: approved_by; TASK-4931: task labels (4,972)
 
 
 def _description(name):
@@ -261,7 +261,8 @@ async def test_catalog_token_budgets():
     # Both totals leave about 5% headroom, so an ordinary new tool or field needs no
     # edit here. Raise one only on purpose, saying what the growth buys in the commit.
     # TASK-4657: `web_browse` replaces writing browser code or shell commands for every step.
-    assert sum(descriptions) <= 6800, f"Descriptions grew to {sum(descriptions)} tokens"
+    # TASK-4985: `avatar_animation` lets a bot wave or nod when asked (measured 6,809).
+    assert sum(descriptions) <= 7100, f"Descriptions grew to {sum(descriptions)} tokens"
     definitions = [{"name": f"mcp__bawthub__{t.name}", "description": t.description or "", "input_schema": t.input_schema} for t in tools]
     total = len(encoder.encode(json.dumps(definitions, ensure_ascii=False, separators=(",", ":"))))
     # TASK-4660: `call_action` lets a bot hang up and work the app when asked on a call (measured 18,467).

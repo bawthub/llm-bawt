@@ -75,6 +75,9 @@ def _state_fields(task: dict) -> dict:
     # TASK-1380: an archived task is finished and off the board.
     if task.get("archivedAt") is not None:
         fields["archivedAt"] = task.get("archivedAt")
+    # TASK-4931: free-form labels, on a card that has any.
+    if task.get("labels"):
+        fields["labels"] = task.get("labels")
     return fields
 
 

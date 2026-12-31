@@ -439,6 +439,9 @@ services:
       # TASK-2072: bawt-wt defaults to the host-identical root (mounted below),
       # so new worktrees' gitdir links also resolve on the host.
       - BAWT_WT_DEV_ROOT=${HOME}/dev
+      # TASK-4939: turns without computer access run in the workspace service.
+      # The bridge makes this secret on its first start.
+      - BAWT_WORKSPACE_SECRET_FILE=/run/bawt-workspace/secret
       # -- From .env (TASK-1476) --
       - CLAUDE_CODE_CWD
       - CLAUDE_CODE_PERMISSION_MODE
@@ -450,7 +453,10 @@ services:
       # The LAN host's names and address are deployment data (.env); see .env.docker.
       - "${LAN_HOST_NAME:-lan-host}:${LAN_HOST_IP:-host-gateway}"
       - "${LAN_HOST_FQDN:-lan-host.lan}:${LAN_HOST_IP:-host-gateway}"
+    networks: [default, workspace]
     volumes:
+      - workspace-link:/run/bawt-workspace
+      - workspace-files:/workspace
       # TASK-2842: raw secret files from the root-only compose-secrets volume;
       # the env holds only NAME_FILE.
       - type: bind
@@ -522,6 +528,40 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  # TASK-4939: where bots work while computer access is off. Its root process sets
+  # routing rules inside this container, then runs each bot as its own user without
+  # capabilities. Those rules are what keeps bots in: no host mount, no token volume
+  # and no other network here. BawtHub's tenant compose has the same service.
+  workspace:
+    <<: *agent-bridge-image
+    command: ["python", "-m", "agent_bridge.bot_workspace.supervisor"]
+    user: "0"
+    init: true
+    dns_search: ["."]
+    networks: [workspace]
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETUID, SETGID, SETPCAP, KILL, CHOWN, DAC_OVERRIDE, FOWNER, FSETID]
+    environment:
+      # TASK-1474: bytecode stays out of the ./src mount (see the app).
+      - PYTHONPYCACHEPREFIX=/tmp/llm-bawt-pycache
+      - BAWT_WORKSPACE_BRIDGE=claude-code-bridge
+      - BAWT_WORKSPACE_DOOR_PORT=8790
+      - BAWT_WORKSPACE_SECRET_FILE=/run/bawt-workspace/secret
+      # Public addresses to refuse besides the one this network is seen as (.env).
+      - BAWT_WORKSPACE_REFUSED=${BAWT_WORKSPACE_REFUSED:-}
+      - CLAUDE_CODE_SKILLS_PATH=/opt/bawthub/skills
+      - SKILL_SOURCES_CURRENT=/var/lib/bawthub/skill-sources/current
+    volumes:
+      - workspace-link:/run/bawt-workspace:ro
+      - workspace-files:/workspace
+      - workspace-state:/var/lib/bawt-workspace
+      - skill-sources:/var/lib/bawthub/skill-sources:ro
+    depends_on:
+      claude-code-bridge:
+        condition: service_started
+    # Also how it follows a bridge that came back with another address.
+    restart: unless-stopped
 
   local-model-bridge:
     # TASK-276: local GPU inference (gguf via llama-cpp + vLLM) runs here,
@@ -809,7 +849,15 @@ services:
         exec /tmp/entrypoint.sh
     restart: unless-stopped
 
+networks:
+  # Only the bridge and the bots' workspace.
+  workspace:
+
 volumes:
+  # The bots' own files and homes, and the secret both sides share (TASK-4939).
+  workspace-files:
+  workspace-state:
+  workspace-link:
   skill-sources:
   bridge-ssh:
   # TASK-1472: fixed name so BawtHub's separate compose project can mount it

@@ -14,8 +14,8 @@ architecture. MCP names below are stable; harnesses may prefix `mcp__bawthub__`.
 3. Begin actual work with `<mcp>tasks_associate_current(task_id)` or
    `<mcp>tasks_update(..., status="IN_PROGRESS", bot_id=<self>, associate_current_turn=true)`.
    Mentioned/quoted task text alone does not authorize linking.
-4. Maintain steps and record review (Tier 0: self-check), pushed attributable
-   commit, and test/live-check receipts in `response`; set `outcome` to the
+4. Maintain steps and record review (Tier 0: self-check), attributable
+   commit (pushed only where the work [ends there](../../agent-system/SKILL.md)), and test/live-check receipts in `response`; set `outcome` to the
    plain-language change. Verify objective UI acceptance yourself on dev
    (Playwright, phone and desktop width), record it and attach the screenshots
    (`add_image_urls=[<asset_id>, ...]` from each screenshot result). Then set `REVIEW`:
@@ -129,6 +129,47 @@ re-capture with Playwright.
   to replacing the whole list.
 - Upload URLs must be on BawtHub's domain or an internal service name (`app`);
   an upload-looking path on any other host is refused.
+
+### Acceptance screenshots
+
+- On a device or install bots can reach, verify with its logs, its API or DB and in-container tests.
+- Dev requires sign-in: first call `<mcp>browser_check_session` and add its cookies
+  ([how](ops-media.md)).
+- Take them with `browser_take_screenshot` and no `filename`, or no `asset_id` comes back.
+  Attach each `asset_id` with `add_image_urls`, `image_role="result"` and a caption: what,
+  width, preview/dev. A new round adds `replace_current_results=true`.
+- For a local image file you produced (adb screencap, rendered frame; not a chat attachment),
+  get its `asset_id` with the call below. Both headers are required; a missing one returns 401.
+
+```sh
+curl -sF file=@<path> -H "X-LLM-Bawt-Task-Turn-Context: $LLM_BAWT_TASK_TURN_CONTEXT" \
+  -H "X-Entity-Id: <you>" "$LLM_BAWT_API_URL/v1/uploads?source=agent_attachment"
+```
+
+## Design spec
+
+An approved mockup, or one whose hour is up, goes on the build card with
+`<mcp>tasks_update(add_spec_artifacts=[{id, revision, caption}])`; `revision` is the one they
+approved or were last sent. The builder pulls that exact file with `bh-playground pull`.
+
+## Links for the operator
+
+Any link for them (`check_links`, Look-at, `<mcp>ui_navigate`) opens the exact thing. Phones get a link.
+
+- A card: its popup, `<mcp>ui_navigate(task="TASK-N")` with no path. It opens over whatever page
+  they are on; not `/tasks/tasks/TASK-N`.
+- A Playground item: `/bots/playground?open=pg_…`, e.g. a mockup sent with `<mcp>playground_send`.
+  Pass `task_id` there when it belongs to a card, so their replies name it.
+- A message: `/chat/<bot>?message=<message_id>`, never a bare `/chat/<bot>`.
+- Any other page: `<mcp>ui_navigate(path=...)`.
+
+## Chain check
+
+When a bot's turn ends and one of its `IN_PROGRESS`/`WAITING` cards has no next event, the owner
+gets a chain notice. If its next idle turn end leaves the card chainless, one coordinator is told.
+A next event is a running turn, queued delivery, card-tagged wake-up, ops job, pending approval,
+or a `WAITING` status naming its event or who acts. A succeeded release or restart operation wakes
+the owner of every card `WAITING` on that kind of event; check it is yours before resuming.
 
 ## Board focus and archive
 

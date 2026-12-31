@@ -1,1 +1,1 @@
-[Ops job receipt: an operation you started finished while your turn was ended for it. The JSON below is its final receipt. Do not re-run the operation. Report the outcome, check the target's health if it ran, and continue any work it was blocking.]
+[Ops job receipt: a job you started has ended; the short facts are below. It already ran, so don't re-run it to get the result. Act on the outcome and carry on. <mcp>ops_job_status has the full record.]

@@ -1,4 +1,7 @@
-"""Bell entry for a new Playground artifact; best-effort.
+"""Bell entries for Playground artifacts; best-effort.
+
+An artifact in Trash or deleted forever has no entry: opening it would only
+show an error (TASK-4997). Restoring one brings back the artifact, not its entry.
 
 BawtHub's internal route upserts on the artifact id, so a retry can't add a
 second entry. A new version is posted with its ``revision``: BawtHub adds no
@@ -8,15 +11,23 @@ entry for it, and puts an approved item back on the home page's Look at list
 from __future__ import annotations
 
 import logging
+import threading
+from itertools import batched
 
 import httpx
+from agent_bridge.shared_tls import shared_tls
 
+from ..bawthub_auth import service_auth
 from ..integrations import notify_bell
+from ..service_urls import internal_url
+from .store import PlaygroundStore
 
 logger = logging.getLogger(__name__)
 
 BELL_PATH = "/internal/notifications/playground"
-LINK = "/bots/playground"  # BawtHub pins the bell link to this page regardless
+REMOVE_PATH = "/internal/notifications/playground/remove"
+REMOVE_BATCH = 500  # BawtHub's cap per call
+LINK = "/media/playground"  # BawtHub pins the bell link to this page regardless
 
 
 def artifact_link(artifact_id: str) -> str:
@@ -43,3 +54,37 @@ async def record_artifact_bell(http: httpx.AsyncClient, *, artifact_id: str, bot
 
 def bell_http() -> httpx.AsyncClient:
     return notify_bell.bell_http()
+
+
+class BellCleaner:
+    """Removes the entries of artifacts that are in Trash or deleted forever.
+
+    It works from what the store holds, not from one action, so the scheduled
+    sweep repairs a failed call and clears entries older than this rule.
+    """
+
+    def __init__(self, store: PlaygroundStore):
+        self._store = store
+        self._removed: set[str] = set()
+        self._lock = threading.Lock()
+
+    def run(self) -> None:
+        with self._lock:
+            by_user: dict[str, list[str]] = {}
+            for artifact_id, user_id in self._store.gone().items():
+                if artifact_id not in self._removed:
+                    by_user.setdefault(user_id, []).append(artifact_id)
+            if not by_user:
+                return
+            try:
+                with remove_http() as http:
+                    for user_id, ids in by_user.items():
+                        for chunk in batched(ids, REMOVE_BATCH):
+                            http.post(REMOVE_PATH, json={"userId": user_id, "artifactIds": chunk}).raise_for_status()
+                            self._removed.update(chunk)
+            except httpx.HTTPError as error:  # the next sweep tries again
+                logger.warning("playground bell entries not removed: %s", type(error).__name__)
+
+
+def remove_http() -> httpx.Client:
+    return httpx.Client(verify=shared_tls(), base_url=internal_url(), timeout=5.0, auth=service_auth())

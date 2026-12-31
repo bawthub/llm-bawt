@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -13,6 +15,7 @@ from sqlalchemy import update
 from llm_bawt.bot_access import BotAccessError
 from llm_bawt.media.object_store import BlobBackendUnavailable, FsBlobBackend
 from llm_bawt.mcp_server import playground_tools
+from llm_bawt.playground import bell as pg_bell
 from llm_bawt.playground import service as pg_service
 from llm_bawt.playground.mockup_css import own_css_warning
 from llm_bawt.playground.service import (
@@ -30,6 +33,22 @@ from tests.store_tables import create_store_tables
 
 USER = "user-1"
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 64
+
+
+@pytest.fixture(autouse=True)
+def bell(monkeypatch):
+    """BawtHub's side of removing bell entries: what it was asked, and the status it answers."""
+    seen = SimpleNamespace(removed=[], status=200)
+
+    def answer(request):
+        if seen.status == 200:
+            body = json.loads(request.content)
+            seen.removed.append((body["userId"], sorted(body["artifactIds"])))
+        return httpx.Response(seen.status, json={})
+
+    monkeypatch.setattr(pg_bell, "remove_http", lambda: httpx.Client(
+        base_url="http://bell.test", transport=httpx.MockTransport(answer)))
+    return seen
 
 
 @pytest.fixture
@@ -154,6 +173,36 @@ def test_sweep_purges_only_old_trash(pg):
     assert not _blob_path(pg, old).exists()
     assert _blob_path(pg, recent).exists() and _blob_path(pg, read).exists()
     assert pg.store.get(read["id"], USER)["expired_at"] is None
+
+
+def test_trashing_removes_the_bell_entry_once(client, pg, bell):
+    a, b, kept = (_send_png(pg)["id"] for _ in range(3))
+
+    def act(action):
+        return client.post(f"/v1/playground/{a}/state", json={"action": action})
+
+    assert act("read").status_code == 200 and bell.removed == []
+    assert act("trash").status_code == 200
+    assert bell.removed == [(USER, [a])]
+    act("restore")
+    client.post("/v1/playground/batch", json={"view": "inbox", "action": "trash", "ids": [a, b]})
+    assert bell.removed[1:] == [(USER, [b])], "a restored item has no entry to remove again"
+    assert pg.store.get(kept, USER)["trashed_at"] is None
+
+
+def test_sweep_removes_entries_a_failed_call_left(client, pg, bell):
+    mine, theirs = _send_png(pg)["id"], _send_png(pg, user="other")["id"]
+    pg.store.set_state(theirs, "other", "trash")
+    assert pg.store.mark_expired(theirs)[1]
+    bell.status = 503
+    assert client.post(f"/v1/playground/{mine}/state", json={"action": "trash"}).status_code == 200
+    pg.sweep(30)
+    assert bell.removed == []
+    bell.status = 200
+    pg.sweep(30)
+    assert sorted(bell.removed) == sorted([(USER, [mine]), ("other", [theirs])])
+    pg.sweep(30)
+    assert len(bell.removed) == 2, "an entry already removed is not asked about again"
 
 
 def test_failed_blob_delete_is_retried_by_the_sweep(pg, monkeypatch):
@@ -333,6 +382,32 @@ def test_approving_a_revision_sticks_and_a_new_one_starts_unapproved(client, pg)
     assert pg.store.approve(row["id"], "intruder", 1) is None
 
 
+def test_an_approval_keeps_who_gave_it_until_it_is_corrected(client, pg):
+    """TASK-4946."""
+    row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>one</p>"))
+    path = f"/v1/playground/{row['id']}"
+
+    def approve(**body):
+        seen = client.post(f"{path}/approve", json={"revision": 1, **body}).json()
+        assert seen["approved_revisions"] == [1]
+        return [entry["by"] for entry in seen["approvals"]]
+
+    assert approve(approved_by="scout") == ["scout"]
+    assert approve(approved_by="user") == ["scout"], "approving again changes nothing"
+    client.post(f"{path}/state", json={"action": "unarchive"})
+    assert approve(approved_by="user", correct=True) == ["user"]
+    seen = client.get(path).json()
+    assert seen["folder"] == "inbox", "a corrected name doesn't archive it again"
+    assert seen["approvals"][0]["revision"] == 1 and seen["approvals"][0]["at"]
+
+
+def test_an_approval_without_a_name_stays_unnamed(client, pg):
+    row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>one</p>"))
+    path = f"/v1/playground/{row['id']}/approve"
+    assert client.post(path, json={"revision": 1}).json()["approvals"] == []
+    assert client.post(path, json={"revision": 1, "approved_by": "scout"}).json()["approvals"] == []
+
+
 def test_approving_the_latest_revision_archives_it_until_a_new_one_arrives(client, pg):
     """TASK-4547."""
     row = pg.send(user_id=USER, bot_id="vex", title="Mock", note=None, source=_inline("<p>one</p>"))
@@ -444,11 +519,13 @@ def test_tool_sends_inline_for_the_signed_caller(tool, pg, monkeypatch):
     result = _run(bot_id="Vex", title="Notes", content="# Hi", format="markdown")
     assert result["status"] == "unopened" and result["kind"] == "markdown"
     assert result["title"] == "Notes" and result["sender_bot_id"] == "vex"
-    assert "Don't open or screenshot" in result["notice"] and "bh-playground pull" in result["notice"]
-    assert "Don't open or screenshot" in playground_tools.playground_send.__doc__
+    assert "picture=true" not in result["notice"] and "bh-playground pull" in result["notice"]
+    page = _run(bot_id="vex", title="Page", content="<p>Hi</p>", format="html")
+    tool.remove(page["id"])
+    assert "playground_read" in page["notice"] and "picture=true" in page["notice"]
     assert "bh-playground pull" in playground_tools.playground_send.__doc__
     # TASK-3034: the receipt links this artifact, for reuse in a later reply.
-    assert result["link"] == f"/bots/playground?open={result['id']}"
+    assert result["link"] == f"/media/playground?open={result['id']}"
     assert "[Title](link)" in playground_tools.playground_send.__doc__
     assert tool == [result["id"]]
     assert pg.store.get(result["id"], USER)["sender_bot_id"] == "vex"
@@ -806,3 +883,86 @@ def test_tool_warns_about_a_made_up_mockup_and_still_sends_it(tool, pg, monkeypa
     pushed = _run(bot_id="vex", title="Mockup", asset_id="ma_1", replaces=sent["id"])
     assert pushed["revision"] == 3 and "warning" in pushed
     assert "warning" not in _run(bot_id="vex", title="Notes", content=made_up, format="text")
+
+
+# -- What a page saves (TASK-4926) ---------------------------------------------
+
+
+def _send_page(pg, user=USER):
+    return pg.send(user_id=user, bot_id="vex", title="Chores", note=None,
+                   source=source_from_inline("<p>chores</p>", "html"))
+
+
+@pytest.fixture
+def frames(client, monkeypatch):
+    sent = []
+
+    async def publish(user_id, event):
+        sent.append((user_id, event))
+
+    service = SimpleNamespace(config=None, _redis_subscriber=SimpleNamespace(publish_user_rows_event=publish))
+    monkeypatch.setattr(routes, "get_service", lambda: service)
+    return sent
+
+
+def test_a_page_saves_key_by_key_and_tells_the_users_other_windows(client, frames, pg):
+    row = _send_page(pg)
+    path = f"/v1/playground/{row['id']}/saved"
+    assert client.get(path).json() == {"version": 0, "data": {}}
+    odd = 'a "tick" \x00 ✓'
+    assert client.post(path, json={"client": "phone", "batches": [{"seq": 1, "changes": {"ella": odd, "sam": "0"}}]}).json() == {"version": 1}
+    assert client.post(path, json={"client": "tablet", "batches": [{"seq": 1, "changes": {"sam": None, "__proto__": ""}}]}).json() == {"version": 2}
+    assert client.get(path).json() == {"version": 2, "data": {"ella": odd, "__proto__": ""}}
+    assert frames[0] == (USER, {"_type": "playground_saved", "user_id": USER, "id": row["id"], "version": 1,
+                                "client": "phone", "changes": {"ella": odd, "sam": "0"}})
+    # Too big for a frame: the other windows read it instead.
+    client.post(path, json={"client": "phone", "batches": [{"seq": 2, "changes": {"big": "x" * 70_000}}]})
+    assert frames[-1][1]["changes"] is None and frames[-1][1]["version"] == 3
+
+
+def test_a_page_keeps_its_saves_through_a_revision_and_loses_them_when_deleted_forever(client, frames, pg):
+    row, trashed = _send_page(pg), _send_page(pg)
+    for item in (row, trashed):
+        pg.store.save(item["id"], USER, "phone", [(1, {"done": "1"})])
+    pg.revise(row["id"], user_id=USER, bot_id="nyx", title="Chores", note=None,
+              source=source_from_inline("<p>new</p>", "html"))
+    assert pg.store.saved(row["id"]) == (1, {"done": "1"})
+    pg.expire(row["id"], USER)
+    pg.store.set_state(trashed["id"], USER, "trash")
+    assert pg.batch(USER, "trash", [trashed["id"]], "delete")
+    assert pg.store.saved(row["id"]) == pg.store.saved(trashed["id"]) == (0, {})
+    path = f"/v1/playground/{row['id']}/saved"
+    assert client.get(path).status_code == 410
+    assert client.post(path, json={"client": "phone", "batches": [{"seq": 1, "changes": {"done": "1"}}]}).status_code == 410
+
+
+def test_only_the_pages_own_user_saves_and_only_up_to_the_limit(client, frames, pg):
+    row = _send_page(pg)
+    path = f"/v1/playground/{row['id']}/saved"
+    body = {"client": "phone", "batches": [{"seq": 1, "changes": {"done": "1"}}]}
+    assert client.get(path, params={"user": "other"}).status_code == 404
+    assert client.post(path, params={"user": "other"}, json=body).status_code == 404
+    pg.store.save(row["id"], USER, "tablet", [(1, {"a": "x" * 999_990})])
+    assert client.post(path, json={"client": "phone", "batches": [{"seq": 1, "changes": {"b": "y" * 100}}]}).status_code == 413
+    assert client.post(path, json={"client": "phone", "batches": [{"seq": 1, "changes": {"a": None, "b": "y" * 100}}]}).status_code == 200
+    assert pg.store.saved(row["id"]) == (2, {"b": "y" * 100})
+    assert client.post(path, json={"client": "phone", "batches": [{"seq": 1, "changes": {"a": 1}}]}).status_code == 422
+    assert len(frames) == 1
+
+
+def test_a_batch_sent_again_lands_once_and_never_over_a_later_change(client, frames, pg):
+    row = _send_page(pg)
+    path = f"/v1/playground/{row['id']}/saved"
+
+    def save(window, *batches):
+        body = {"client": window, "batches": [{"seq": seq, "changes": changes} for seq, changes in batches]}
+        return client.post(path, json=body).json()["version"]
+    # Closing: the second request carries the first, and overtakes it.
+    assert save("phone", (1, {"ella": "old", "zoe": "1"}), (2, {"ella": "new"})) == 1
+    assert save("tablet", (1, {"ella": "theirs"})) == 2
+    assert save("phone", (1, {"ella": "old", "zoe": "1"})) == 1  # where it landed
+    assert len(frames) == 2
+    # Closing again, when the first of the two had landed.
+    assert save("phone", (2, {"ella": "new"}), (3, {"sam": "1"})) == 3
+    assert frames[-1][1]["changes"] == {"sam": "1"}
+    assert client.get(path).json() == {"version": 3, "data": {"ella": "theirs", "zoe": "1", "sam": "1"}}

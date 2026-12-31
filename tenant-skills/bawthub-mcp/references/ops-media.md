@@ -137,8 +137,8 @@ can't read images gets a notice instead. SVGs, PDFs, video and other files retur
 their title and note. It never marks an item read. A private bot's items are visible only to that bot. To edit
 an item, use `bh-playground pull` below.
 
-To see what a page looks like, add `picture=true` with its `id` (`width=390` for a phone,
-default 1280). That returns the top of the page, saved when it was sent, so it is quick.
+Look once at any page you send before telling the user it's ready: add `picture=true`
+with its `id` (`width=390` for a phone, default 1280). That returns the top of the page, saved when it was sent, so it is quick.
 To read all of a long page, pass `part=1`: it comes as full-width parts, top to bottom,
 at most 8 a call, each labelled "Part 2 of 5"; when the result has `next_part`, pass it
 as `part` for the rest. Uploads in the page that you may not see are left out and counted

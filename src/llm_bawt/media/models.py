@@ -284,7 +284,7 @@ class MediaModelStore:
         """Take a model out of the library. What it already made stays."""
         row = self.get(row_id)
         if row.provider == "local-video":
-            raise MediaModelInUse(f"{row.display_name} is installed on this computer. Remove it in Studio → Video.")
+            raise MediaModelInUse(f"{row.display_name} is installed on this computer. Remove it in Media → Video.")
         current = self.default(row.kind)
         if current and current.id == row_id:
             raise MediaModelInUse(f"{row.display_name} is the default {WORD[row.kind]} model. "

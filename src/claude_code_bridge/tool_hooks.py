@@ -215,8 +215,7 @@ class ClaudeToolHooksMixin:
             if computer_locked and not claude_tool_allowed(
                 str((input_data or {}).get("tool_name") or ""), remote_mcp,
             ):
-                # The turn starts without these tools; this holds if a CLI
-                # update offers one anyway (TASK-4073).
+                # The MCP server refuses these too, whichever harness calls (TASK-4073).
                 return hook_deny(HELD_MESSAGE)
             decision = await decide(input_data, tool_use_id, context)
             if not hook_denies(decision):
@@ -249,7 +248,8 @@ class ClaudeToolHooksMixin:
                 # so a tree's start snapshot precedes the command's effects.
                 # Attribution must never change whether a tool runs.
                 try:
-                    await self._observe_tool_for_turn_snapshot(request_id, session_key, input_data)
+                    if not computer_locked:  # a locked turn's files are in the workspace
+                        await self._observe_tool_for_turn_snapshot(request_id, session_key, input_data)
                 except Exception:
                     logger.debug("turn snapshot observe failed", exc_info=True)
                 # TASK-1095: the CLI fires PreToolUse immediately before running

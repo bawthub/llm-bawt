@@ -20,7 +20,7 @@ class BridgeSessionMixin(McpToolContextMixin):
 
     async def _set_thread_session(
         self, thread_session_id: str, bot_id: str, sdk_session_id: str, model: str,
-        *, required: bool = False,
+        *, place: str | None = None, required: bool = False,
     ) -> bool:
         """Persist an SDK session id onto its bawthub thread.
 
@@ -28,6 +28,8 @@ class BridgeSessionMixin(McpToolContextMixin):
         app's ``PUT /v1/sessions/{id}/agent-session-key`` endpoint. This is
         the ONLY session-key write path (TASK-638); the scalar
         ``agent_backend_config.session_key`` is retired.
+
+        ``place``: where the session runs, which is the only place it resumes.
 
         Returns whether it was stored; with ``required`` a failure raises.
         """
@@ -42,6 +44,7 @@ class BridgeSessionMixin(McpToolContextMixin):
                         "backend": self.HARNESS,
                         "session_key": sdk_session_id,
                         "model": model,
+                        **({"place": place} if place else {}),
                     },
                 )
                 resp.raise_for_status()

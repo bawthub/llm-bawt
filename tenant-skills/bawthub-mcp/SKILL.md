@@ -60,6 +60,11 @@ results; that is not a successful empty search. Give the specific BawtHub setup
 path and what the user needs, and help with authorized non-secret setup when
 possible. Direct credentials to the app's secure entry form, never chat.
 
+Only name a setup path that [bawthub-setup](../bawthub-setup/SKILL.md) lists or
+you have seen. **BawtHub has no calendar connection**: no setting, no tool. When a
+request includes their calendar, say in that reply that you can't read it yet, do
+the rest, and don't offer to connect one or ask which one they use.
+
 Offer a useful fallback without hiding the blocker. If the user asked for a
 specific source, label any fallback separately and explain what it cannot
 verify. Do not bypass approvals, billing controls, or access restrictions.

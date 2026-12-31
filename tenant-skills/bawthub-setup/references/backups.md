@@ -2,7 +2,7 @@
 
 BawtHub has no backup button. The copies it makes before each update hold only the databases, stay on
 the same computer, and are deleted as newer ones arrive. If the user asks for backups, you set up a
-nightly job on the computer. That needs [computer access](../SKILL.md#two-switches) and no admin password.
+nightly job on the computer. That needs [computer access](../SKILL.md#what-needs-their-yes) and no admin password.
 
 **Ask one thing first:** where should the copy go? A backup on the same disk doesn't survive a dead disk
 or a stolen computer. Another computer you can reach over SSH, a NAS folder or a plugged-in drive all
