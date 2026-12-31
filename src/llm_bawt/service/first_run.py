@@ -17,6 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from agent_bridge.context_limits import short_on_room
+
 from ..integrations.home_audio import voice_on
 from ..prompts.text import prompt_text
 from ..topic_reports import store as reports
@@ -122,6 +124,19 @@ TOO_SMALL = (
     " “Who runs what” and choose the new model.")
 
 
+def _short_on_room(config, bot_id: str) -> bool:
+    """Whether the bot's local model has too little room for the full tour and a chat."""
+    from ..utils.db import get_shared_engine
+
+    with get_shared_engine(config).connect() as conn:
+        window = conn.execute(text(
+            "SELECT COALESCE(e.context_window_override, m.default_context_window) FROM bot_profiles b"
+            " JOIN model_endpoints e ON e.id = b.endpoint_id JOIN models m ON m.id = e.model_id"
+            " JOIN access_paths a ON a.id = e.access_path_id WHERE b.slug = :bot AND a.vendor = 'local'"),
+            {"bot": bot_id}).scalar()
+    return short_on_room(window)
+
+
 def _own_model(config, bot_id: str) -> tuple[bool, bool]:
     """Whether the bot's model runs on this computer, and whether it is a very small one."""
     from ..utils.db import get_shared_engine
@@ -132,7 +147,8 @@ def _own_model(config, bot_id: str) -> tuple[bool, bool]:
 
 
 def tour(config, bot_id: str, user_id: str) -> str:
-    """How this bot shows someone around. A very small model can't do a job on the way, so it only tells.
+    """How this bot shows someone around. A very small model can't do a job on the way, and a local one
+    with a small window has no room for it, so those only tell.
 
     The first week's tour closes by offering to look for a free AI model, on a computer with a graphics
     card known to run a useful one. Nothing starts until the person says yes.
@@ -142,7 +158,7 @@ def tour(config, bot_id: str, user_id: str) -> str:
     settings = get_runtime_settings_store(config)
     voice = {"voice": "Voice is on here." if voice_on(config) else "Voice is off here."}
     local, small = _own_model(config, bot_id)
-    if small:
+    if small or (local and _short_on_room(config, bot_id)):
         return prompt_text(TOUR_SMALL_KEY, bot_id, voice, config=config)
     offered = in_first_week(settings, bot_id, user_id) and card_runs_a_model(install_facts(config))
     return prompt_text(TOUR_KEY, bot_id, {**voice, "offer": (

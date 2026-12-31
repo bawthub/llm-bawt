@@ -11,10 +11,12 @@ Writes are refused when they would:
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
+from agent_bridge.context_limits import short_on_room
 from agent_bridge.skill_sources import AmbientSource, SkillSource, SkillSourceError
 
 from ..bot_tags.facade import BotTags, TagSnapshot
@@ -38,6 +40,7 @@ from .store import SkillAssignmentStore
 PER_SKILL_CAP_KEY = "skills_skill_token_cap"
 TOTAL_CAP_KEY = "skills_total_token_cap"
 MAX_POSITION = 10_000
+logger = logging.getLogger(__name__)
 #: Databases (by URL) this process has seen migrated. The migration is
 #: one-way, so a hit skips the per-request schema check.
 _MIGRATED: set[str] = set()
@@ -80,22 +83,38 @@ def caps_from_settings(config) -> Caps:
                 total=int(resolve_global_runtime_setting(config, TOTAL_CAP_KEY)))
 
 
+def on_small_local_model(config, bot) -> bool:
+    """Whether the bot's own model runs on the user's computer with little room."""
+    endpoint = getattr(bot, "endpoint_id", None)
+    if endpoint is None or bot.bot_type != "agent":
+        return False
+    try:
+        model = config.resolve_model(endpoint, harness=getattr(bot, "harness", None), default={}) or {}
+        return model.get("access_path_provider") == "local" and short_on_room(model.get("context_window"))
+    except (LookupError, ValueError, TypeError) as exc:
+        logger.warning("skills: could not read the model of %s (%s)", bot.slug, type(exc).__name__)
+        return False
+
+
 class SkillService:
     def __init__(self, engine, *, list_bots: Callable[[], Iterable[Any]],
                  caps: Callable[[], Caps], source: SkillSource | None = None,
-                 tags: BotTags | None = None):
+                 tags: BotTags | None = None,
+                 small_local_model: Callable[[Any], bool] = lambda _bot: False):
         self.store = SkillAssignmentStore(engine)
         self.source = source or AmbientSource()
         self._list_bots = list_bots
         self._caps = caps
         self._tags = tags or BotTags(engine)
+        self._small_local_model = small_local_model
 
     @classmethod
     def from_config(cls, engine, config) -> SkillService:
         from ..bots import BotManager
 
         return cls(engine, list_bots=lambda: BotManager(config).list_bots(),
-                   caps=lambda: caps_from_settings(config))
+                   caps=lambda: caps_from_settings(config),
+                   small_local_model=lambda bot: on_small_local_model(config, bot))
 
     # -- shared reads ------------------------------------------------------
 
@@ -146,7 +165,8 @@ class SkillService:
         return True
 
     def _resolve(self, world: _World, slug: str, caps: Caps) -> SkillResolution:
-        return resolve(world.facts(slug), world.rows, self.source, caps)
+        facts = replace(world.facts(slug), small_local_model=self._small_local_model(world.bots[slug]))
+        return resolve(facts, world.rows, self.source, caps)
 
     def resolve_bot(self, slug: str) -> SkillResolution | None:
         """This bot's resolution, or None when it is unknown."""

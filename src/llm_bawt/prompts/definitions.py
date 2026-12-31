@@ -1490,7 +1490,8 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         required_vars=("voice",),
         metadata={"notes": (
             "In place of setup.tour for a bot on a very small local model, which can't be relied on to do a job "
-            "(TASK-4916). It is never offered."
+            "(TASK-4916), or on a local one with under 64K of context, which has no room for one (TASK-5044). "
+            "It is never offered."
         )},
     ),
     "setup.phone_note": PromptDefinition(

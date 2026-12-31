@@ -15,7 +15,10 @@ below exist once:
 - an unreadable (empty) catalog applies no disable: hiding every skill is the
   worse failure, and the listing filter is hygiene, not a sandbox;
 - injected bodies are admitted in (position, ref) order under a per-skill and
-  a total token cap; the rest are skipped ``over_cap``.
+  a total token cap; the rest are skipped ``over_cap``;
+- a bot on a small local model gets no skill a tag or global row injects: not in
+  its prompt, nor (but for :data:`KEPT_LISTED`) in its list, where loading one
+  would fill the chat instead (TASK-5044). Its own bot rows still apply.
 """
 from __future__ import annotations
 
@@ -47,6 +50,10 @@ SOURCE_MISSING = "source_missing"
 OVER_CAP = "over_cap"
 NO_EFFECT = "no_effect"  # an enable with no disable under it
 CATALOG_UNREADABLE = "catalog_unreadable"
+TOO_BIG_FOR_LOCAL_MODEL = "too_big_for_local_model"
+
+#: The bridge refuses a commit until this one is loaded (``skill_hooks.git_gate``).
+KEPT_LISTED = frozenset({"git-commits"})
 
 
 @dataclass(frozen=True)
@@ -56,6 +63,8 @@ class BotFacts:
     harness: str | None  # Bot.agent_backend
     tags: frozenset[str]
     private: bool
+    #: Runs on a local model whose window the injected skills would mostly fill.
+    small_local_model: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,7 +124,8 @@ class SkillResolution:
 
     @property
     def disabled(self) -> frozenset[str]:
-        return frozenset(e.ref for e in self.entries if e.applied and e.mode == DISABLE)
+        return frozenset(e.ref for e in self.entries if (e.applied and e.mode == DISABLE) or (
+            e.reason == TOO_BIG_FOR_LOCAL_MODEL and e.ref in self.catalog and e.ref not in KEPT_LISTED))
 
     @property
     def catalog_unreadable(self) -> bool:
@@ -204,7 +214,11 @@ def resolve(facts: BotFacts, rows: Iterable[Assignment], source: SkillSource,
     winners, disabled_rank = _effective_rows(facts, rows)
     blanket = _skip_reason(facts)
     order = sorted(winners.values(), key=lambda r: (r.position, r.skill_ref))
-    needs_catalog = blanket is None and any(r.mode == DISABLE for r in order)
+
+    def dropped(row: Assignment) -> bool:
+        return facts.small_local_model and row.mode == INJECT and row.scope_type != BOT
+
+    needs_catalog = blanket is None and any(r.mode == DISABLE or dropped(r) for r in order)
     # A partial listing (one root unreadable) would hide that root's skills,
     # so it counts as unreadable too: no disables apply.
     catalog = (tuple(e.ref for e in source.list())
@@ -231,6 +245,9 @@ def resolve(facts: BotFacts, rows: Iterable[Assignment], source: SkillSource,
             overrides = disabled_rank.get(row.skill_ref, -1) > _SCOPE_RANK[row.scope_type]
             reason = SOURCE_MISSING if not present else (None if overrides else NO_EFFECT)
             entries.append(ResolvedSkill(**base, applied=present, reason=reason))
+            continue
+        if dropped(row):
+            entries.append(ResolvedSkill(**base, applied=False, reason=TOO_BIG_FOR_LOCAL_MODEL))
             continue
         skill = source.get(row.skill_ref)
         body = source.read_body(row.skill_ref) if skill is not None else None

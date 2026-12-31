@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from agent_bridge.skill_sources import SkillBody, SkillEntry, SkillSource
 from llm_bawt.skills.harness import capabilities_for
@@ -12,6 +15,7 @@ from llm_bawt.skills.resolver import (
     OVER_CAP,
     PROTECTED_BOT,
     SOURCE_MISSING,
+    TOO_BIG_FOR_LOCAL_MODEL,
     UNSUPPORTED_HARNESS,
     Assignment,
     BotFacts,
@@ -19,6 +23,8 @@ from llm_bawt.skills.resolver import (
     newly_over_cap,
     resolve,
 )
+
+from llm_bawt.skills.service import on_small_local_model
 
 CAPS = Caps(per_skill=100, total=150)
 
@@ -300,3 +306,39 @@ def test_a_partly_unreadable_catalog_applies_no_disable(tmp_path):
 
     assert resolution.catalog_unreadable is True
     assert resolution.manifest() is None
+
+
+def test_a_small_local_model_neither_carries_nor_lists_the_shared_injected_skills():
+    rows = [Assignment("global", "*", "a", "inject"), _tag("coder", "git-commits", "inject"),
+            _bot("own", "inject"), _tag("coder", "email", "enable")]
+    source = _Source({"a": 10, "git-commits": 10, "own": 10, "email": 10})
+
+    got = resolve(_facts(small_local_model=True), rows, source, CAPS)
+    assert [e.ref for e in got.injected] == ["own"]
+    assert _by_ref(got)["a"].reason == TOO_BIG_FOR_LOCAL_MODEL
+    # The commit gate asks for git-commits, so it can still be loaded.
+    manifest = got.manifest()
+    assert manifest["disabled"] == ["a"]
+    assert [e["ref"] for e in manifest["entries"]] == ["email", "git-commits", "own"]
+
+    larger = resolve(_facts(), rows, source, CAPS)
+    assert {e.ref for e in larger.injected} == {"a", "git-commits", "own"} and larger.manifest() is None
+
+
+def test_an_unreadable_catalog_still_keeps_the_bodies_out_of_a_small_local_prompt():
+    class Unreadable(_Source):
+        def complete(self):
+            return False
+
+    got = resolve(_facts(small_local_model=True), [_tag("coder", "a", "inject")], Unreadable({"a": 10}), CAPS)
+    assert got.injected == () and got.manifest() is None
+
+
+@pytest.mark.parametrize("provider, window, small", [
+    ("local", 32768, True), ("local", 49152, True), ("local", 65536, False),
+    ("local", None, False), ("anthropic", 32768, False)])
+def test_small_local_model_is_the_bots_own_endpoint_and_window(provider, window, small):
+    config = SimpleNamespace(resolve_model=lambda ref, harness=None, default=None: {
+        "access_path_provider": provider, "context_window": window})
+    bot = SimpleNamespace(slug="fixture-one", bot_type="agent", endpoint_id=7, harness="claude-code")
+    assert on_small_local_model(config, bot) is small

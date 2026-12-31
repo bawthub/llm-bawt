@@ -19,6 +19,15 @@ CLI_BLOCKING_MARGIN = 3_000
 AGENT_BASE_TOKENS = 16_000
 MIN_SEED_TOKENS = 1_000
 
+#: A local model with less than this has room for the instructions and a chat only
+#: when the long optional parts are left out: skills and the full tour (TASK-5044).
+ROOMY_LOCAL_WINDOW = 64 * 1024
+
+
+def short_on_room(context_window: int | None) -> bool:
+    """Whether a local model's window is too small for those; an unknown one is not."""
+    return 0 < (context_window or 0) < ROOMY_LOCAL_WINDOW
+
 
 def output_reserve_for_window(context_window: int) -> int:
     """Output-token reserve that leaves a usable auto-compact threshold."""

@@ -147,9 +147,22 @@ def test_a_very_small_model_promises_no_job_and_says_where_to_change_it(env, on_
     assert "Don't offer one" in said and "playground_send" not in said and "word for word" not in said
 
 
+def window(env, tokens):
+    with env.engine.begin() as conn:
+        conn.execute(text("UPDATE models SET default_context_window = :w WHERE key = 'tiny:3b-32k'"), {"w": tokens})
+
+
+@pytest.mark.parametrize(("tokens", "short"), [(32768, True), (49152, True), (65536, False)])
+def test_a_local_model_with_a_small_window_gets_the_short_tour(env, on_small_model, tokens, short):
+    on_small_model[0] = {"id": "tiny:3b-32k", "parameters": 6_900_000_000}
+    window(env, tokens)
+    assert ("8. What else is here" not in first_run.tour(env.config, BOT, USER)) is short
+
+
 @pytest.mark.parametrize("size", [{"parameters": 8_800_000_000}, {}])
 def test_a_local_model_that_is_big_enough_or_of_unknown_size_keeps_the_offer(env, on_small_model, size):
     on_small_model[0] = {"id": "tiny:3b-32k", **size}
+    window(env, 65536)
     env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     assert first_run.TOO_SMALL not in asked(env)[0]
