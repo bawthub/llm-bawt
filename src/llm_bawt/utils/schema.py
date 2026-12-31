@@ -38,19 +38,19 @@ _guards: WeakSet[SchemaBootstrapGuard] = WeakSet()
 # Inside a guarded bootstrap or the startup migration, a single-clause statement
 # of any of these kinds that would change nothing runs as ``SELECT 1`` instead.
 _ADD_COLUMN = re.compile(
-    r"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?([\w.\"]+)\s+ADD\s+(?:COLUMN\s+)?IF\s+NOT\s+EXISTS\s+(\"?\w+\"?)[^,;]*;?\s*$",
+    r"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([\w.\"]+)\s+ADD\s+(?:COLUMN\s+)?IF\s+NOT\s+EXISTS\s+(\"?\w+\"?)[^,;]*;?\s*$",
     re.I | re.S,
 )
 _CREATE_INDEX = re.compile(
     r"^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+(\"?\w+\"?)\s+ON\s[^;]*;?\s*$", re.I | re.S,
 )
 _DROP_CONSTRAINT = re.compile(
-    r"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?([\w.\"]+)\s+DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+(\"?\w+\"?)"
+    r"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([\w.\"]+)\s+DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+(\"?\w+\"?)"
     r"(?:\s+(?:CASCADE|RESTRICT))?\s*;?\s*$",
     re.I,
 )
 _DROP_COLUMN = re.compile(
-    r"^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?([\w.\"]+)\s+DROP\s+(?:COLUMN\s+)?IF\s+EXISTS\s+(\"?\w+\"?)"
+    r"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([\w.\"]+)\s+DROP\s+(?:COLUMN\s+)?IF\s+EXISTS\s+(\"?\w+\"?)"
     r"(?:\s+(?:CASCADE|RESTRICT))?\s*;?\s*$",
     re.I,
 )
