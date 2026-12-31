@@ -116,9 +116,14 @@ def admit_ordinary_agent_turn(
         return None
     # Direct paths minted a provisional trigger above; durable admission must
     # not present that value as a caller-supplied UUID when the request omitted it.
+    from .first_run import ready_reply
+
+    # TASK-5043: a message BawtHub answers itself never joins the model's running turn.
+    own_turn = is_agent_backend and ready_reply(
+        service.config, bot_id, user_id, user_prompt, session_id=getattr(request, "session_id", None))
     decision = admit_agent_request(
         service, request, bot_id=bot_id, user_id=user_id, user_prompt=user_prompt,
-        chat_reset=not is_agent_backend,
+        chat_reset=not is_agent_backend, allow_steer=not own_turn,
     )
     dispatcher = service.dispatcher
     if decision.delivery_id:

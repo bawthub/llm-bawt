@@ -1498,6 +1498,7 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="setup.phone_note",
         title="Setup: Phone Note for a Local Model",
         category="setup",
+        required_vars=("reply",),
         metadata={"notes": (
             "Follows a message that mentions a phone, in the first week, when the coordinator runs on a local model "
             "(TASK-4727). A small one ignores the same guidance in setup.first_week and makes up an app and an address."

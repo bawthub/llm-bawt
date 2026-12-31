@@ -198,6 +198,32 @@ def test_a_message_gets_the_phone_note_in_the_first_week_and_the_tour_after_it(e
     assert note(phone) is None and note(tour) == first_run.tour(env.config, BOT, USER)
 
 
+@pytest.mark.parametrize(("message", "ready"), [
+    ("Help me get your reports on my phone. The Phone app page says my phone can't open this BawtHub yet, and to run "
+     "this on the BawtHub computer first: bash ~/bawthub/deploy/install.sh configure --managed-https", True),
+    ("Help me get BawtHub on my phone", True),
+    ("how do I open bawthub\nfrom my new iPhone?", True),
+    ("Can you send your report to my Android phone", True),
+    ("What does the Phone app page do?", True),
+    ("Call the plumber on my phone", False),
+    ("Make a site that looks good on a phone", False),
+    ("What is BawtHub?", False),
+    ("Can BawtHub see the photos on my phone?", False),
+    ("Can BawtHub send texts from my phone?", False),
+    ("Can I use BawtHub to back up my phone's photos?", False),
+    ("Does BawtHub have access to my phone?", False),
+    ("Tell BawtHub's team my phone number changed", False),
+    ("Help me get BawtHub on my phone. " + "And the garden needs a plan. " * 14, False),
+])
+def test_only_a_plain_request_for_bawthub_on_a_phone_is_answered_without_the_model(env, on_small_model, message, ready):
+    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
+    expected = first_run.PHONE_REPLY if ready else None
+    assert first_run.ready_reply(env.config, BOT, USER, message) == expected
+    assert first_run.ready_reply(env.config, "other", USER, message) is None
+    env.age(timedelta(days=8))
+    assert first_run.ready_reply(env.config, BOT, USER, message) is None
+
+
 def test_a_reply_to_the_phone_page_gets_the_follow_up_note_without_mentioning_a_phone(env, on_small_model):
     with env.engine.begin() as conn:
         ensure_bot_partitions(conn, BOT)
@@ -214,13 +240,17 @@ def test_a_reply_to_the_phone_page_gets_the_follow_up_note_without_mentioning_a_
     def note(message="What do I do next?", session="chat"):
         return first_run.phone_note(env.config, BOT, USER, message, session_id=session)
 
-    first, follow_up = (first_run.prompt_text(key, BOT, config=env.config)
+    first, follow_up = (first_run.prompt_text(key, BOT, {"reply": first_run.PHONE_REPLY}, config=env.config)
                         for key in (first_run.PHONE_PROMPT_KEY, first_run.PHONE_FOLLOWUP_KEY))
     said(1, "See the Phone app page.", session="theirs", user="alex")
     assert note() is None and note(session=None) is None  # nobody else's chat counts
     said(2, "The steps are on [the page](/settings/phone-app).")
     said(3, "What do I do next?", role="user")  # already saved by the time the note is chosen
     assert note() == note("It's an Android") == note(session=None) == follow_up
+    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
+    asks = "BawtHub won't open on my phone"
+    assert first_run.ready_reply(env.config, BOT, USER, asks, session_id="chat") is None  # the page didn't settle it
+    assert first_run.ready_reply(env.config, BOT, USER, asks, session_id="new") == first_run.PHONE_REPLY
     assert note(session="new") is None and note("It's an Android", "new") == first
     said(4, "The steps are on the **Phone app page**.")  # the link dropped
     assert note() == follow_up

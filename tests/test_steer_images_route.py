@@ -163,3 +163,20 @@ def test_a_persons_steer_carries_the_note_a_turn_of_its_own_would_and_never_save
     assert kwargs["message"] == (f"{said}\n\nNOTE[{said}]" if noted else said)
     assert ("NOTE[" in kwargs["framed_message"]) is noted and ("NOTE[" in kwargs["interrupt_item"]) is noted
     assert "NOTE[" not in str(kwargs.get("readmit")) and "NOTE[" not in str(memory.mock_calls)
+
+
+def test_a_message_bawthub_answers_itself_is_refused_so_it_becomes_the_next_turn(monkeypatch, store_factory):
+    """TASK-5043: the ready reply needs a turn of its own; "Send now" still reaches the bot."""
+    from llm_bawt.service import first_run
+
+    monkeypatch.setattr(first_run, "ready_reply", lambda *args, **kwargs: "ready")
+    monkeypatch.setattr(first_run, "message_note", lambda *args, **kwargs: None)
+    chat, service, subscriber = _harness(
+        monkeypatch, store_factory, _turn(agent_backend="claude-code", agent_steer_caps="next,now"))
+    service.get_memory_client = lambda *args: MagicMock()
+    with pytest.raises(HTTPException) as raised:
+        _steer(chat, service, ids=())
+    assert (raised.value.status_code, raised.value.detail) == (409, "no_active_run")
+    subscriber.send_steer.assert_not_awaited()
+    _steer(chat, service, ids=(), priority="now")
+    subscriber.send_steer.assert_awaited_once()

@@ -45,6 +45,18 @@ class TurnStreamWorker(TurnStreamPublishMixin):
     def __init__(self, ctx: TurnStreamContext) -> None:
         self.ctx = ctx
 
+    def _ready_reply(self) -> str | None:
+        """BawtHub's own reply to what the person typed, unless this turn also resets the chat or carries files."""
+        from .first_run import ready_reply
+
+        ctx = self.ctx
+        if (ctx.request.voice_input or ctx.attachments_to_persist or ctx.user_attachments or ctx.private_files
+                or ctx.chat_reset is not None or ctx.auto_new is not None or ctx.bridge_reset_action
+                or ctx.bridge_prompt is not None or getattr(ctx.user_author, "entity_type", None) != "user"):
+            return None
+        return ready_reply(ctx.svc.config, ctx.bot_id, ctx.user_id, ctx.user_prompt,
+                           session_id=ctx.terminal_history_session_id)
+
     def _stream_to_queue(self):
         from ..clients.direct_usage import direct_turn_usage_scope
 
@@ -221,7 +233,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
 
             # TASK-1318: send (and log) the session's pinned system prompt.
             system_prompt_pin = None
-            if is_agent_backend:
+            ctx.progress.ready_reply = self._ready_reply()
+            # With a ready reply no model reads these, so its next turn still has to get them.
+            told = is_agent_backend and ctx.progress.ready_reply is None
+            if told:
                 messages, system_prompt_pin = apply_session_pin(
                     ctx, llm_bawt.client, messages, turn_id=turn_log_id,
                     sections=working_memory.sections,
@@ -248,13 +263,13 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             from .scheduled_run_notice import ScheduledRunNotices
 
             scheduled_notices = ScheduledRunNotices.prepare(
-                svc._turn_log_store.engine if is_agent_backend else None,
+                svc._turn_log_store.engine if told else None,
                 bot_id=bot_id, user_id=user_id,
                 session_id=(ctx.thread_binding or {}).get("thread_session_id"),
                 turn_id=turn_log_id, service=svc, request=request, user_prompt=user_prompt,
             )
             messages = scheduled_notices.apply(messages)
-            if is_agent_backend:
+            if told:
                 from ..calls.live_voice import add_call_lines
 
                 messages = add_call_lines(
@@ -309,6 +324,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 # Bare chat commands are app-authored; the normal stream worker
                 # still persists their canonical user/assistant/turn rows.
                 stream_iter = iter((ctx.chat_reset.confirmation,))
+            elif ctx.progress.ready_reply is not None:
+                stream_iter = iter((ctx.progress.ready_reply,))
             elif should_use_llm_bawt_tool_streaming:
                 # Check if client supports native streaming with tools (OpenAI)
                 use_native_streaming = (

@@ -1,3 +1,3 @@
 [Note from BawtHub, not from them: if they ask about anything other than having BawtHub on their phone, answer that and leave this note out. If they want BawtHub on their phone, or are stuck setting it up there, your whole reply is the next paragraph, word for word.]
 
-The steps for your phone and the address to use are on [the Phone app page](/settings/phone-app). If you get stuck on one, tell me which step and what you see.
+{reply}

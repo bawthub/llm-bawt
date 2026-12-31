@@ -65,12 +65,17 @@ def _note(*ids, bot=None, **kwargs):
 
 def _prepared(monkeypatch, message, *, stream, bot="helper"):
     """The arguments a chat bot's turn hands to prepare_messages_for_query."""
-    service = _service(Mock(return_value=["ok"]), model_type="openai")
+    return _ran(monkeypatch, message, stream=stream, bot=bot)[0].prepare_messages_for_query.call_args
+
+
+def _ran(monkeypatch, message, *, stream, bot="helper", model_type="openai"):
+    """The bot after one turn, and what the turn had produced when it was saved."""
+    service = _service(Mock(return_value=["ok"]), model_type=model_type)
     llm = service._get_llm_bawt.return_value
     request = _request().model_copy(update={"messages": [message], "bot_id": bot, "stream": stream})
     if not stream:
         asyncio.run(service.chat_completion(request))
-        return llm.prepare_messages_for_query.call_args
+        return llm, None
 
     from llm_bawt.service import chat_streaming
     from llm_bawt.service.turn_stream_finalize import TurnStreamFinalizer
@@ -83,7 +88,8 @@ def _prepared(monkeypatch, message, *, stream, bot="helper"):
     llm.prepare_messages_for_query.return_value = [Message(role="user", content="hi")]
     monkeypatch.setattr(chat_streaming, "ToolEventCoordinator", Mock())
     monkeypatch.setattr(TurnStreamWorker, "_publish_unified", AsyncMock())
-    monkeypatch.setattr(TurnStreamFinalizer, "_finalize", lambda *_a, **_k: None)
+    saved = []
+    monkeypatch.setattr(TurnStreamFinalizer, "_finalize", lambda self, **_k: saved.append(self.ctx.progress))
     monkeypatch.setattr(
         "llm_bawt.entity_presentation.EntityPresentationResolver",
         lambda *_a: SimpleNamespace(resolve_many_safe=lambda refs: {
@@ -93,7 +99,7 @@ def _prepared(monkeypatch, message, *, stream, bot="helper"):
         return [chunk async for chunk in service.chat_completion_stream(_claimed(request))]
 
     asyncio.run(run())
-    return llm.prepare_messages_for_query.call_args
+    return llm, saved[0]
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -161,3 +167,29 @@ def test_pdf_note_offers_the_converter_only_when_it_works(monkeypatch, tools, re
 
 def test_storage_failure_still_names_the_attachment():
     assert "could not be read from storage" in _note("ma_txt", media_store=None)
+
+
+@pytest.mark.parametrize("model_type", ["openai", "agent_backend"])
+@pytest.mark.parametrize("ready", ["ready", None])
+def test_a_reply_bawthub_has_ready_is_sent_without_asking_the_model(store, monkeypatch, model_type, ready):
+    """TASK-5043: and what the model would have been told is kept for its next turn."""
+    from llm_bawt.service.scheduled_run_notice import ScheduledRunNotices
+
+    engines = []
+    prepare = ScheduledRunNotices.prepare
+    monkeypatch.setattr(ScheduledRunNotices, "prepare", lambda engine, **kwargs: (
+        engines.append(engine), prepare(None, **kwargs))[1])
+    monkeypatch.setattr("llm_bawt.service.first_run.ready_reply", lambda *args, **kwargs: ready)
+    llm, saved = _ran(monkeypatch, ChatMessage(role="user", content="BawtHub on my phone?"), stream=True,
+                      model_type=model_type)
+    assert (saved.text, saved.ready_reply) == (ready or "ok", ready)
+    assert llm.client.stream_raw.called is (ready is None)
+    if ready:
+        assert engines == [None]
+
+
+def test_a_message_with_a_file_is_always_the_bots_to_answer(store, monkeypatch):
+    monkeypatch.setattr("llm_bawt.service.first_run.ready_reply", lambda *args, **kwargs: "ready")
+    _, saved = _ran(monkeypatch, ChatMessage(role="user", content="BawtHub on my phone?", attachment_ids=["ma_txt"]),
+                    stream=True)
+    assert saved.text == "ok"

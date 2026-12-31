@@ -215,6 +215,7 @@ class TurnStreamFinalizer:
             (bool(suffix) and not (ctx.progress.text or "").strip())
             or ctx.bridge_reset_action == "reset_only"
             or (ctx.chat_reset is not None and ctx.chat_reset.follow_up is None)
+            or ctx.progress.ready_reply is not None
             or is_compact_receipt(usage)
         )
         content = prepare_terminal_content(

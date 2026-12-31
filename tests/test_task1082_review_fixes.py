@@ -79,6 +79,19 @@ def test_direct_starts_bypass_the_ordinary_queue(monkeypatch, is_agent, claim, b
     ) is None
 
 
+@pytest.mark.parametrize("ready, steers", [("ready", False), (None, True)])
+def test_a_message_bawthub_answers_itself_never_joins_a_running_turn(monkeypatch, ready, steers):
+    admit = Mock(return_value=_decision())
+    monkeypatch.setattr("llm_bawt.service.ordinary_turn_queue.admit_agent_request", admit)
+    monkeypatch.setattr("llm_bawt.service.first_run.ready_reply", lambda *args, **kwargs: ready)
+    dispatcher = SimpleNamespace(wake=Mock(), announce_admitted=Mock(), store=SimpleNamespace(get=Mock(return_value=None)))
+    admit_ordinary_agent_turn(
+        SimpleNamespace(dispatcher=dispatcher, config=None), SimpleNamespace(agent_backend="claude-code"), _request(),
+        is_agent_backend=True, admission_claim=None, bot_id="caid", user_id="operator",
+        user_prompt="hello", trigger_message_id=MSG)
+    assert admit.call_args.kwargs["allow_steer"] is steers
+
+
 @pytest.mark.parametrize("row_status,announced", [("QUEUED", True), ("DISPATCHING", False), (None, False)])
 def test_harness_only_durable_bot_is_queued_and_announced(monkeypatch, row_status, announced):
     """Every tab learns of a fresh QUEUED row; anything else just wakes."""
@@ -88,7 +101,7 @@ def test_harness_only_durable_bot_is_queued_and_announced(monkeypatch, row_statu
     dispatcher = SimpleNamespace(wake=Mock(), announce_admitted=Mock(),
                                  store=SimpleNamespace(get=Mock(return_value=row)))
     decision = admit_ordinary_agent_turn(
-        SimpleNamespace(dispatcher=dispatcher),
+        SimpleNamespace(dispatcher=dispatcher, config=None),
         SimpleNamespace(agent_backend=None, harness="codex"), _request(),
         is_agent_backend=True, admission_claim=None, bot_id="caid", user_id="operator",
         user_prompt="hello", trigger_message_id=MSG,

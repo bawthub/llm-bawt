@@ -38,6 +38,14 @@ PHONE_FOLLOWUP_KEY = "setup.phone_followup"
 _PHONE = re.compile(r"\b(?:(?:smart|cell)?phones?|iphones?|android|mobile)\b", re.IGNORECASE)
 #: A reply that sent them to the page. A small model often names it and drops the link.
 _PHONE_PAGE = re.compile(r"/settings/phone-app|\bphone app page\b", re.IGNORECASE)
+#: A message that can only be about having BawtHub on a phone, so no model has to work that out.
+_BAWTHUB_ON_PHONE = re.compile(
+    r"(?=.*\byour reports?\b|(?=.*\bbawthub\b).*\b(?:get|open|use|run|install|set ?up|put|sign in|log in)\b)"
+    r".*\b(?:on|onto|to|from|with)\s+(?:my|our|the|a|an)\s+(?:\w+\s+)?"
+    r"(?:(?:smart|cell)?phone|iphone|android)\b(?!['’]s)", re.IGNORECASE | re.DOTALL)
+PHONE_REPLY = (
+    "The steps for your phone and the address to use are on [the Phone app page](/settings/phone-app)."
+    " If you get stuck on one, tell me which step and what you see.")
 #: What people add after asking for the tour: where, when, how fast, and manners. Phrases, not any words, so
 #: "the tour dates" and "the tour of Rome" stay ordinary messages.
 _TOUR_EXTRAS = (
@@ -320,15 +328,36 @@ def message_note(config, bot_id: str, user_id: str, message: str, *, session_id:
     ``earlier`` is the chat so far, for a bot whose chat is sent again each turn.
     """
     if first_week is None:
-        try:
-            settings = get_runtime_settings_store(config)
-            first_week = settings.engine is not None and in_first_week(settings, bot_id, user_id)
-        except (SQLAlchemyError, KeyError, ValueError, TypeError, RuntimeError) as exc:
-            log.warning("Could not read the first week (%s)", type(exc).__name__)
-            return None
+        first_week = _first_week_now(config, bot_id, user_id)
+    if first_week is None:
+        return None
     if first_week:
         return phone_note(config, bot_id, user_id, message, session_id=session_id)
     return tour_note(config, bot_id, user_id, [*earlier, Message(role="user", content=message)])
+
+
+def _first_week_now(config, bot_id: str, user_id: str) -> bool | None:
+    """``in_first_week``, or None when it can't be read."""
+    try:
+        settings = get_runtime_settings_store(config)
+        return settings.engine is not None and in_first_week(settings, bot_id, user_id)
+    except (SQLAlchemyError, KeyError, ValueError, TypeError, RuntimeError) as exc:
+        log.warning("Could not read the first week (%s)", type(exc).__name__)
+        return None
+
+
+def ready_reply(config, bot_id: str, user_id: str, message: str, *, session_id: str | None = None) -> str | None:
+    """The whole reply BawtHub sends itself, in place of a first-week bot on a local model.
+
+    Only for a short message that plainly asks for BawtHub on a phone. Told to send this same text, a small
+    model still refused, or made up steps, an address or a report, in about half of its replies (TASK-5043).
+    Any other mention of a phone stays the bot's to answer, with ``phone_note``.
+    """
+    if len(message) > 400 or not (_PHONE_PAGE.search(message) or _BAWTHUB_ON_PHONE.match(message)):
+        return None
+    if not _first_week_now(config, bot_id, user_id):
+        return None
+    return PHONE_REPLY if _phone_case(config, bot_id, user_id, message, session_id) == PHONE_PROMPT_KEY else None
 
 
 def phone_note(config, bot_id: str, user_id: str, message: str, *, session_id: str | None = None) -> str | None:
@@ -338,6 +367,16 @@ def phone_note(config, bot_id: str, user_id: str, message: str, *, session_id: s
     do next?" needs no phone in it. A small model skips the same guidance in the long week prompt and makes the
     steps up (TASK-4727).
     """
+    try:
+        key = _phone_case(config, bot_id, user_id, message, session_id)
+        return prompt_text(key, bot_id, {"reply": PHONE_REPLY}, config=config) if key else None
+    except (SQLAlchemyError, LookupError) as exc:
+        log.warning("Could not read the phone note (%s)", type(exc).__name__)
+        return None
+
+
+def _phone_case(config, bot_id: str, user_id: str, message: str, session_id: str | None) -> str | None:
+    """Which phone note fits this message to a bot on a local model, if any."""
     from ..utils.db import get_shared_engine
 
     try:
@@ -345,14 +384,10 @@ def phone_note(config, bot_id: str, user_id: str, message: str, *, session_id: s
             if local_model(conn, bot_id) is None:
                 return None
             if _PHONE_PAGE.search(_last_reply(conn, bot_id, user_id, session_id)):
-                key = PHONE_FOLLOWUP_KEY
-            elif _PHONE.search(message or ""):
-                key = PHONE_PROMPT_KEY
-            else:
-                return None
-        return prompt_text(key, bot_id, config=config)
-    except (SQLAlchemyError, LookupError) as exc:
-        log.warning("Could not read the phone note (%s)", type(exc).__name__)
+                return PHONE_FOLLOWUP_KEY
+            return PHONE_PROMPT_KEY if _PHONE.search(message or "") else None
+    except SQLAlchemyError as exc:
+        log.warning("Could not read the phone case (%s)", type(exc).__name__)
         return None
 
 
