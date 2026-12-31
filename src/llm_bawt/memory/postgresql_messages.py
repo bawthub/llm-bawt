@@ -100,6 +100,20 @@ class PostgreSQLMessageMixin:
                 f"SELECT 1 FROM {self._messages_table_name} WHERE id = :message AND role = 'user'"
                 f" AND attachments @> CAST(:ref AS jsonb) AND {owner} LIMIT 1"), params).first() is not None
 
+    def attached_files(self, *, user_id: str, limit: int = 50) -> list[str]:
+        """The upload IDs of the files, not pictures, this user sent this bot, newest first."""
+        from .read_scope import history_owner_clause
+
+        params: dict[str, Any] = {"limit": limit}
+        owner = history_owner_clause(params, bot_id=self.bot_id, user_id=user_id)
+        with self.engine.connect() as conn:
+            return list(conn.execute(text(
+                f"SELECT file.ref->>'asset_id' FROM {self._messages_table_name} sent"
+                " CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(sent.attachments) = 'array'"
+                " THEN sent.attachments ELSE '[]'::jsonb END) AS file(ref)"
+                f" WHERE sent.role = 'user' AND file.ref->>'kind' = 'file' AND {owner}"
+                " ORDER BY sent.timestamp DESC, sent.id DESC LIMIT :limit"), params).scalars())
+
     def get_reasoning_for_message_ids(self, message_ids: list[str]) -> dict[str, str | None]:
         """Return ``{message_id: reasoning}`` for the given ids (TASK-301).
 

@@ -13,7 +13,7 @@ TOOL_TITLES: dict[str, tuple[str, str]] = {
     "agent_context_reset": ("Start a bot fresh", "Clear what a bot is holding, keep the history"),
     "attachment_get": ("Open an attachment", "See an uploaded picture or read a file you attached"),
     "avatar_animation": ("Move its avatar", "Wave, nod or play another move while it talks to you"),
-    "avatar_preset": ("Change avatar or outfit", "Switch the avatar, or wear one of its saved looks"),
+    "avatar_preset": ("Change avatar or outfit", "Switch the avatar, wear a saved look, or add a VRM you sent"),
     "bots_create": ("Create a bot", "Make a new bot you asked for"),
     "bots_deliveries_list": ("List messages between bots", "What bots sent each other, and whether it arrived"),
     "bots_delivery_cancel": ("Cancel a message to a bot", "Stop one that hasn't been read yet"),

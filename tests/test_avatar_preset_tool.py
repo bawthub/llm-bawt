@@ -90,6 +90,56 @@ async def test_unverified_callers_are_refused(hub, caller, refusal):
     assert hub.requests == []
 
 
+@pytest.fixture
+def sent(monkeypatch):
+    """What the user attached in this bot's chat, newest first."""
+    files = {"ma_new": ("Moss Fox.vrm", None), "ma_notes": ("notes.txt", None),
+             "ma_old": ("Moss Fox.vrm", None), "ma_private": ("Diary.vrm", "another-bot")}
+    asked = []
+
+    def attached_files(*, user_id):
+        asked.append(user_id)
+        return [*files, "ma_deleted"]
+
+    monkeypatch.setattr("llm_bawt.media.get_media_store", lambda: SimpleNamespace(stat=lambda asset_id: (
+        SimpleNamespace(filename=files[asset_id][0], private_bot_id=files[asset_id][1]) if asset_id in files else None)))
+    monkeypatch.setattr("llm_bawt.memory.storage.get_storage", lambda: SimpleNamespace(
+        get_backend=lambda bot: SimpleNamespace(attached_files=attached_files) if bot == "sample" else None))
+    monkeypatch.setattr("llm_bawt.mcp_server.media_generation_tools._caller_bot", lambda: "sample")
+    return asked
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("named, asset, filename", [
+    ("moss fox.vrm", "ma_new", "Moss Fox.vrm"), ("/tmp/files/turn/Moss_Fox.vrm", "ma_new", "Moss Fox.vrm"),
+    ("ma_old", "ma_old", "Moss Fox.vrm"), ("notes.txt", "ma_notes", "notes.txt"),
+])
+async def test_a_file_from_this_chat_is_added_and_kept(hub, sent, named, asset, filename):
+    """TASK-5113. BawtHub, not this tool, says whether the file is an avatar."""
+    hub.body = {"avatar": "Moss Fox", "added": True, "kept": True, "presets": []}
+    result = await avatar_preset_tools.avatar_preset(bot_id="sample", vrm_file=named, keep=True)
+    [request] = hub.requests
+    assert json.loads(request.content) == {"keep": True, "upload": {"asset": asset, "filename": filename}}
+    assert request.extensions["timeout"]["read"] == avatar_preset_tools.ADD_TIMEOUT_SECONDS
+    assert result["message"].startswith("Saved as your own avatar") and sent == ["fixture-user"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("named", ["Dragon.vrm", "Diary.vrm", "ma_private", "ma_deleted", "..."])
+async def test_a_file_that_isnt_in_this_chat_is_refused_with_the_ones_that_are(hub, sent, named):
+    error = (await avatar_preset_tools.avatar_preset(bot_id="sample", vrm_file=named, keep=True))["error"]
+    assert "attached here: Moss Fox.vrm." in error and "Diary" not in error.replace(named, "")
+    assert hub.requests == []
+
+
+@pytest.mark.anyio
+async def test_with_no_vrm_in_the_chat_the_bot_learns_how_one_gets_there(hub, sent, monkeypatch):
+    monkeypatch.setattr("llm_bawt.memory.storage.get_storage", lambda: SimpleNamespace(
+        get_backend=lambda _bot: SimpleNamespace(attached_files=lambda **_: [])))
+    error = (await avatar_preset_tools.avatar_preset(bot_id="sample", vrm_file="Fox.vrm"))["error"]
+    assert "drop a .vrm file into this chat" in error and "no upload page" in error
+
+
 EVENT = {
     "_type": "avatar_preset_changed", "user_id": "user-a", "at": 1765650000000,
     "modelPath": "/models/sample.vrm", "by": "sample",

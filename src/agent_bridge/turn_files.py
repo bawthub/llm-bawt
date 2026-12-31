@@ -113,7 +113,10 @@ def save_turn_files(attachments: list[dict] | None, turn: str, root: Path = ROOT
             lines.append(f"- {name} ({mime}): could not be saved")
             continue
         shown = "" if att.get("save_only") else ", also shown to you inline"
-        lines.append(f"- {path} ({mime}, {_size(len(raw))}{shown})")
+        # TASK-5113: without this a bot goes looking for an upload page that doesn't exist.
+        avatar = ("; an avatar: if the user wants it as yours, use avatar_preset with vrm_file set to this file "
+                  "name and keep=true") if name.lower().endswith(".vrm") and not att.get("no_store") else ""
+        lines.append(f"- {path} ({mime}, {_size(len(raw))}{shown}{avatar})")
     note = bridge_prompt("bridge.attached_files", files="\n".join(lines))
     return images, note
 

@@ -165,6 +165,16 @@ def test_pdf_note_offers_the_converter_only_when_it_works(monkeypatch, tools, re
     assert ("Total due: 42 marigolds" in note) is not readable
 
 
+@pytest.mark.parametrize("tools", [("avatar_preset",), ()])
+def test_a_vrm_comes_with_how_to_wear_it_when_the_bot_can(monkeypatch, tools):
+    """TASK-5113: a bot told only "you can't read it" sent people to an upload page that doesn't exist."""
+    monkeypatch.setitem(FILES, "ma_vrm", ("Moss Fox.vrm", "application/octet-stream", b"glTF\x02\x00\x00\x00"))
+    note = _note("ma_vrm", bot=_bot(tools=tools))
+    assert "Moss Fox.vrm" in note
+    assert ("vrm_file" in note and "keep=true" in note) is bool(tools)
+    assert ("you can't read it: " in note) is not bool(tools)
+
+
 def test_storage_failure_still_names_the_attachment():
     assert "could not be read from storage" in _note("ma_txt", media_store=None)
 

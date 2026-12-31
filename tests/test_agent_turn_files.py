@@ -38,6 +38,12 @@ def test_saves_every_attachment_and_lists_paths_not_contents(tmp_path):
     assert with_note("hi", "") == "hi"
 
 
+def test_a_vrm_is_named_as_an_avatar_unless_it_is_private(tmp_path):
+    vrm = {"mimeType": "application/octet-stream", "content": _b64(b"glTF"), "filename": "Fox.VRM", "save_only": True}
+    assert "avatar_preset with vrm_file" in save_turn_files([vrm], "r", root=tmp_path)[1]
+    assert "avatar_preset" not in save_turn_files([{**vrm, "no_store": True}], "r", root=tmp_path)[1]
+
+
 def test_no_attachments_no_note(tmp_path):
     assert save_turn_files([], "r", root=tmp_path) == ([], "")
     assert not any(tmp_path.iterdir())

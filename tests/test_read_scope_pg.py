@@ -153,3 +153,11 @@ def test_a_file_is_only_found_on_its_own_message_by_its_user(rows):
     on = {"human": "ma_mine", "reply": "ma_bots", "other_user": "ma_theirs", "in_private": "ma_private"}
     assert [m for m, asset in on.items() if reader.user_attached(asset, message_id=m, user_id=USER)] == ["human"]
     assert not reader.user_attached("ma_mine", message_id="in_archived", user_id=USER)
+    # TASK-5113: a file from an earlier message counts too; a picture or an unreadable cell doesn't.
+    with rows.engine.begin() as conn:
+        for row_id, refs in (("in_archived", '[{"asset_id": "ma_pic", "kind": "image"}, {"asset_id": "ma_old", "kind": "file"}]'),
+                             ("delivery", '{"asset_id": "ma_odd", "kind": "file"}')):
+            conn.execute(text("UPDATE messages SET attachments = CAST(:refs AS jsonb) WHERE id = :id"),
+                         {"id": row_id, "refs": refs})
+    assert sorted(reader.attached_files(user_id=USER)) == ["ma_mine", "ma_old"]
+    assert reader.attached_files(user_id="nobody") == []

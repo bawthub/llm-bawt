@@ -3,7 +3,7 @@
 Agent bots get attachments as files on disk (:mod:`agent_turn_files`). A chat
 bot has no filesystem, so its turn carries the note of
 :mod:`llm_bawt.media.attached_files` instead, and how to read a PDF with the
-converter when this bot can. The note is outbound-only (``context_suffix``): it
+converter, or wear a VRM, when this bot can. The note is outbound-only (``context_suffix``): it
 reaches the model with this turn and is never stored or repeated on later turns.
 """
 
@@ -21,6 +21,7 @@ from ..sessions.private_attachments import clean_mime
 logger = logging.getLogger(__name__)
 
 PDF_TOOL = "pdf_convert"
+AVATAR_TOOL = "avatar_preset"
 PRIVATE_REASON = "this private bot takes images only, so the file was not read"
 
 
@@ -76,6 +77,12 @@ def chat_file_note(llm_bawt: Any, *, refs: list[dict] | None, images: list | Non
             if (size or 0) > MAX_FILE_BYTES:
                 lines.append(file_line(name, mime, size, "you can't read it: larger than 100 MB"))
                 continue
+            if str(name or "").lower().endswith(".vrm") and _has_tool(llm_bawt, AVATAR_TOOL):
+                lines.append(file_line(name, mime, size, (
+                    f"an avatar for you or another bot to wear. If the user wants it as yours, add it with the "
+                    f"{AVATAR_TOOL} tool, vrm_file set to this file name and keep=true (load the tool with "
+                    f'tool_search "select:{AVATAR_TOOL}")')))
+                continue
             if pdf_readable is None and is_pdf(mime, name):
                 pdf_readable = _can_convert_pdf(llm_bawt)
             if pdf_readable and is_pdf(mime, name):
@@ -105,14 +112,17 @@ def _text_budget(llm_bawt: Any) -> int:
         return MAX_TEXT_CHARS
 
 
-def _can_convert_pdf(llm_bawt: Any) -> bool:
-    """This turn's tools include the PDF converter and the converter is running."""
+def _has_tool(llm_bawt: Any, name: str) -> bool:
+    """This turn's tools include the one called ``name``."""
     from ..core.base import uses_tool_loop
 
     mcp = getattr(llm_bawt, "bawthub_mcp", None)
-    if mcp is None or not uses_tool_loop(llm_bawt, is_agent_backend=False):
-        return False
-    if PDF_TOOL not in mcp.cached_names():
+    return mcp is not None and uses_tool_loop(llm_bawt, is_agent_backend=False) and name in mcp.cached_names()
+
+
+def _can_convert_pdf(llm_bawt: Any) -> bool:
+    """This turn's tools include the PDF converter and the converter is running."""
+    if not _has_tool(llm_bawt, PDF_TOOL):
         return False
     from ..mcp_server.pdf_tools import converter_ready
 
