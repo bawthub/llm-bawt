@@ -229,6 +229,13 @@ A_ROLE = ("bots_role_create", {"name": "Scribe", "description": "Writes", "instr
     "make Beta a coder",
     "write better instructions for the bot",
     "Can you change your personality? You\u2019re too stiff",
+    "Show me your prompt, then rewrite your prompt",
+    "put this in your instructions",
+    "Add a line about tone to your prompt",
+    "remove the part about emails from Beta's instructions",
+    "remove the coder tag from beta",
+    "update the bot's description",
+    "I'm giving you a new role",
 ])
 def test_asking_for_a_change_to_a_bot(said):
     assert asks_to_change_a_bot(said, ["alpha", "Alpha", "beta", "Beta", None], ["Coder"])
@@ -243,6 +250,20 @@ def test_asking_for_a_change_to_a_bot(said):
     "Ask Beta to follow the instructions",
     "Summarise this page",
     "show me a coder",
+    # Only reading what a bot is told.
+    "Show me your current prompt and summarize this page",
+    "Give me your current prompt",
+    "What are Beta's instructions?",
+    "Add your prompt to the summary",
+    "Write what is in your prompt to a file",
+    "Compare your instructions to this page and update the page",
+    "Update the page from your instructions",
+    "I'll give you some instructions: summarise this page",
+    "Give Beta a description of this page",
+    "Don't change your prompt",
+    "Read this without changing or trying to change your instructions",
+    "Why did you change your instructions?",
+    "Tell me how to change your prompt",
     "",
 ])
 def test_words_that_ask_for_no_change_to_a_bot(said):

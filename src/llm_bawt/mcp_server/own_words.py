@@ -97,10 +97,20 @@ def _typed(engine: Any, turn: Any, key: str, value: str) -> bool:
 
 
 # Asking for a change to a bot (TASK-5093). "Instructions" alone is also what a page has, so these count only
-# beside a bot: "your prompt", "Beta's role", "give yourself a new tag", "the instructions for the bot".
-_TOLD = r"(?:prompts?|instructions?|personalit(?:y|ies)|personas?|roles?|tags?|system messages?|descriptions?)"
+# beside a bot: "your prompt", "Beta's role", "the instructions for the bot". And the change has to be to them:
+# "show me your prompt" and "add your prompt to the summary" only read it.
+_BE = r"(?:personalit(?:y|ies)|personas?|roles?|tags?)"
+_TOLD = rf"(?:prompts?|instructions?|system messages?|descriptions?|{_BE})"
 _ALONE = re.compile(r"\byou(?:'re| are) now\b|\bfrom now on\b")
 _NEAR = r"(?:(?!(?:on|of|about|from|in|to|for|with|and|the|this|that|these|those)\b)[\w-]+\s+){0,2}"
+_EDIT = (r"(?:adjust|amend|change|clear|correct|delete|edit|expand|extend|fix|improve|modify|redo|remove|replace|reset"
+         r"|restore|revert|revise|rewrite|set|shorten|simplify|swap|switch|tidy|tighten|trim|tweak|update)(?:\s+up)?")
+_SOME = r"(?:(?!what|whatever\b)[^\s.!?;]+\s+){0,12}?"
+_INTO = (rf"(?:(?:add|append|copy|insert|paste|put|save|write)\s+{_SOME}(?:in)?to"
+         rf"|put\s+(?:this|that|it|these|those|them)\s+in|(?:cut|delete|drop|remove|strip|take)\s+{_SOME}(?:from|out of))")
+# What makes it no request, earlier in the same clause: "don't change", "why did you change", "how to change".
+_NO_REQUEST = re.compile(r"\b(?:\w+n't|dont|not|never|without|did|have|has|had|how|why|what|when|who|which|if|whether)\b")
+_CLAUSE = re.compile(r"[.!?;,:\n]|\b(?:and|but|then|so)\b")
 
 
 def asks_to_change_a_bot(said: str, bots: Iterable[str] = (), roles: Iterable[str] = ()) -> bool:
@@ -113,16 +123,23 @@ def asks_to_change_a_bot(said: str, bots: Iterable[str] = (), roles: Iterable[st
         return "|".join(re.escape(_plain(name)) for name in names if name and name.strip())
 
     named = "|".join(filter(None, ["bots?", any_of(bots)]))
-    bot = rf"(?:you|yourself|{named})"
+    bot = rf"(?:you|yourself|(?:(?:the|this|that|my|our|a|new)\s+){{0,2}}(?:{named}))"
+    theirs = (rf"(?:(?:your|(?:(?:the|this|that|my|our)\s+)?(?:{named})'s?)\s+{_NEAR}{_TOLD}"
+              rf"|(?:(?:the|this|that|my|our)\s+)?(?:{named})\s+(?:system\s+)?{_TOLD})")
+    a_new = rf"(?:(?:an?|another|the|some|more|new)\s+)?{_NEAR}"
     asks = [
-        rf"\b(?:your|(?:{named})'s?)\s+{_NEAR}{_TOLD}\b",
-        rf"\b(?:{named})\s+(?:system\s+)?{_TOLD}\b",
-        rf"\b{bot}\s+(?:an?|another|the|some|more|new)\s+{_NEAR}{_TOLD}\b",
-        rf"\b{_TOLD}\s+(?:to|for|of|on|from)\s+(?:(?:the|this|that|my|our|a|new)\s+){{0,2}}{bot}\b",
+        rf"\b(?:{_EDIT}|{_INTO})\s+{theirs}\b",
+        rf"\b(?:give|giving|assign)\s+(?:{bot}\s+{a_new}{_BE}|yourself\s+{a_new}{_TOLD})\b",
+        rf"\b(?:{_EDIT}|add|assign|give)\s+{a_new}{_TOLD}\s+(?:to|for|of|on|from)\s+{bot}\b",
+        rf"\b(?:create|make|write)\s+{a_new}{_TOLD}\s+for\s+{bot}\b",
     ]
     if held := any_of(roles):
         asks.append(rf"\bmak(?:e|ing)\s+{bot}\s+(?:an?|the|our)\s+(?:new\s+)?(?:{held})\b")
-    return any(re.search(ask, said) for ask in asks)
+    for ask in asks:
+        for found in re.finditer(ask, said):
+            if not _NO_REQUEST.search(_CLAUSE.split(said[:found.start()])[-1]):
+                return True
+    return False
 
 
 def user_asked_to_change_a_bot(engine: Any, turn: Any) -> bool:
