@@ -18,6 +18,8 @@ from .bawthub_relay import router as bawthub_relay_router
 from .houses import router as houses_router
 from .bot_tags import router as bot_tags_router
 from .botchat import router as botchat_router
+from .bug_report_drafts import router as bug_report_drafts_router
+from .bug_reports import router as bug_reports_router
 from .chat import router as chat_router
 from .config import router as config_router
 from .event_stream import router as event_stream_router
@@ -174,6 +176,8 @@ all_routers = [
     live_voice_options_router,
     live_voice_router,
     admin_gates_router,
+    bug_report_drafts_router,
+    bug_reports_router,
     auth_observations_router,
 ]
 

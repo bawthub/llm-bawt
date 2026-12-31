@@ -85,6 +85,7 @@ DELETED = (
     owned("chat_pending_questions"), owned("computer_access_requests"),
     owned("key_add_requests"),
     owned("bot_workspaces", reason="Its folder and homes in the bots' workspace go with this name."),
+    owned("bug_report_drafts", reason="Reports this bot wrote about BawtHub; one that was sent stays with the people it went to."),
     # Spoken-reply audio rows (TASK-3321); their media assets lose their last
     # reference and the media GC collects them after its grace period.
     owned("response_audio"),

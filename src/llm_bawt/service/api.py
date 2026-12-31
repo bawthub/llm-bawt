@@ -332,6 +332,12 @@ async def lifespan(app):
     # TASK-2946: collect bot mail queued for this install on connected installs.
     from ..remote_mail.poller import run_remote_mail_poller
     start_loop("remote-mail-poller", run_remote_mail_poller(config))
+    # TASK-4919: bug reports people sent, on the install an admin set up to review them.
+    from .jobs.bug_reports import run_bug_report_collector
+    start_loop("bug-report-collector", run_bug_report_collector(model_engine))
+    # And what became of the reports sent from here.
+    from .jobs.bug_report_drafts import run_bug_report_checks
+    start_loop("bug-report-checks", run_bug_report_checks(model_engine))
     # TASK-3611: one-line captions for uploaded images, off the upload path.
     from ..media.captioner import run_captioner
     start_loop("image-captioner", run_captioner(service))

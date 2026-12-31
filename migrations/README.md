@@ -98,6 +98,8 @@ It also gives every scope that had `companion_memory` on the new `companion_styl
 `0076_bot_workspaces` owns `bot_workspaces`, the name each bot's files go by in the bots' workspace, and `deleted_workspaces`, the names whose files are to be deleted. Bots that existed before it keep their ID as the name.
 `0077_no_tools_recorded` adds `turn_logs.no_tools_recorded`: true on an agent's finished reply that has no recorded tool call.
 Older turns keep NULL, which reports unpack from the full record.
+`0078_bug_reports` adds `bugs` and `bug_reports`: reports people sent about BawtHub, on the install that reviews them.
+`0079_bug_report_drafts` adds `bug_report_drafts`: reports a bot here wrote, waiting for its user to send or refuse, and what became of the sent ones.
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table
 v0.1.87 made, together with its rows, because converting them needs the skill catalog and the bot list.

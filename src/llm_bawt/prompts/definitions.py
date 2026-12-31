@@ -1583,6 +1583,17 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             ),
         },
     ),
+    "bug_reports.sort": PromptDefinition(
+        key="bug_reports.sort",
+        title="Bug Report Sorting",
+        category="system",
+        required_vars=("bugs", "report"),
+        metadata={"notes": (
+            "TASK-4919: sent to the global maintenance_model for each bug report this install collects. "
+            "{report} is a stranger's text and {bugs} the earlier bugs, numbered. Only a listed number, "
+            "\"new\" or \"junk\" is accepted as the answer; the call has no tools."
+        )},
+    ),
     "refine.system_guard": PromptDefinition(
         key="refine.system_guard",
         title="Text Refinement System Guard",

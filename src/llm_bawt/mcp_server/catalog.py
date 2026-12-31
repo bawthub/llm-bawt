@@ -40,7 +40,7 @@ REFERENCE_GROUPS: dict[str, tuple[str, ...]] = {
     "tasks": ("tasks_", "steps_", "projects_", "activity_", "initiative_", "inspect_bawthub_"),
     "memory-history": ("messages_", "context_", "system_", "profile", "working_memory_", "tool_calls", "companion_", "dreams"),
     "sessions-delivery": ("sessions_", "bots_", "agent_", "self_", "schedule_", "topic_", "call_"),
-    "ops-media": ("email_", "youtube_", "ops_", "host_access_", "secret_", "provider_key", "admin_change", "monitors_", "media_", "generate_", "web_", "speech_", "home_audio_", "home_look_at", "avatar_", "notify_", "notifications_", "browser_", "attachment_", "pdf_", "usage_", "playground_", "ui_", "computer_"),
+    "ops-media": ("email_", "youtube_", "ops_", "host_access_", "secret_", "provider_key", "admin_change", "monitors_", "media_", "generate_", "web_", "speech_", "home_audio_", "home_look_at", "avatar_", "notify_", "notifications_", "browser_", "attachment_", "pdf_", "usage_", "playground_", "ui_", "computer_", "bug_report"),
 }
 
 
