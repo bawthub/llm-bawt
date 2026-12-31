@@ -2,9 +2,9 @@
 
 Ollama serves chat bots on its OpenAI surface (``ollama``) and agent bots on
 its Anthropic surface (``ollama-anthropic``). A model on the server works on
-both, so the catalog keeps the two routes in step: adding or removing one adds
-or removes the other, and a hand-made agent access for the same server is
-folded into ``ollama-anthropic``.
+both, so the catalog keeps the two routes in step: adding, editing or removing
+one does the same to the other, they share one server address, and a hand-made
+agent access for the same server is folded into ``ollama-anthropic``.
 
 It also keeps each model's context window at what the server really serves.
 Ollama reports that only for a model with ``num_ctx`` or one that is loaded; a
@@ -14,6 +14,7 @@ window it can't report yet is a cautious estimate, marked with
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -25,6 +26,7 @@ from ...providers.ollama import (
     AGENT_ACCESS_PATH_KEY,
     OllamaUrlError,
     normalize_server_url,
+    write_path_url,
 )
 
 logger = logging.getLogger(__name__)
@@ -70,6 +72,42 @@ def twin_of(conn: Any, endpoint_id: int) -> tuple[int, str] | None:
          WHERE e.id = :id
     """), {"chat": ACCESS_PATH_KEY, "agent": AGENT_ACCESS_PATH_KEY, "id": endpoint_id}).first()
     return (int(row[0]), str(row[1])) if row else None
+
+
+def lock_pair(conn: Any, model_id: int) -> None:
+    """Lock both routes in one order: the editor saves them at the same time."""
+    conn.execute(text("""
+        SELECT e.id FROM model_endpoints e JOIN access_paths a ON a.id = e.access_path_id
+         WHERE e.model_id = :model_id AND a.key IN (:chat, :agent) ORDER BY e.id FOR UPDATE OF e
+    """), {"chat": ACCESS_PATH_KEY, "agent": AGENT_ACCESS_PATH_KEY, "model_id": model_id}).all()
+
+
+_SHARED_COLUMNS = {
+    "upstream_model_id": ":value", "context_window_override": ":value", "tool_support_override": ":value",
+    "serving_config": "CAST(:value AS jsonb)", "pricing": "CAST(:value AS jsonb)",
+}
+
+
+def copy_edit_to_twin(conn: Any, before: Any, after: Any) -> None:
+    """Apply what an edit changed on one Ollama route to the model's other one."""
+    twin = twin_of(conn, after["id"])
+    if twin is None:
+        return
+    for column, bind in _SHARED_COLUMNS.items():
+        value = after[column]
+        if value == before[column]:
+            continue
+        if isinstance(value, dict):
+            value = json.dumps(value)
+        conn.execute(text(f"UPDATE model_endpoints SET {column} = {bind}, updated_at = NOW() WHERE id = :id"),
+                     {"id": twin[0], "value": value})
+
+
+def share_server(conn: Any, base_url: str | None) -> None:
+    """Point both routes at the server one of them was just given."""
+    root = _root(base_url)
+    if root or not base_url:
+        write_path_url(conn, f"{root}/v1" if root else None)
 
 
 def note_chosen_window(access_key: str, serving: dict[str, Any], window: int | None, previous: int | None) -> dict[str, Any]:

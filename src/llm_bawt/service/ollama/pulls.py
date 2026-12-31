@@ -19,7 +19,7 @@ from typing import Any
 
 from .library import download_size
 from .pull import OllamaPullFailed, pull_lines
-from ...providers.ollama import OllamaAccessError, access_server
+from ...providers.ollama import ACCESS_PATH_KEY, AGENT_ACCESS_PATH_KEY, OllamaAccessError, access_server
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +56,11 @@ class Pull:
 
 def _now() -> int:
     return int(time.time() * 1000)
+
+
+def _same_server(a: str, b: str) -> bool:
+    """One Ollama server has a chat and an agent route; a download serves both."""
+    return a == b or {a, b} <= {ACCESS_PATH_KEY, AGENT_ACCESS_PATH_KEY}
 
 
 def _same_model(a: str, b: str) -> bool:
@@ -97,7 +102,7 @@ class OllamaPulls:
     async def start(self, access: str, model: str, context_length: int | None = None) -> dict[str, Any]:
         """Start the download, or join the one already running; returns the snapshot."""
         for pull in list(self._pulls.values()):
-            if pull.access == access and _same_model(pull.model, model):
+            if _same_server(pull.access, access) and _same_model(pull.model, model):
                 if pull.state == RUNNING:
                     return self.snapshot()
                 del self._pulls[pull.id]

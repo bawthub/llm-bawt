@@ -64,7 +64,7 @@ def _fresh_health_cache():
 def path_url(monkeypatch):
     state = {"url": None}
     monkeypatch.setattr(ollama, "_stored_path_url", lambda _config: state["url"])
-    monkeypatch.setattr(ollama, "_write_path_url", lambda _conn, url: state.__setitem__("url", url))
+    monkeypatch.setattr(ollama, "write_path_url", lambda _conn, url: state.__setitem__("url", url))
     monkeypatch.setattr(ollama, "_catalog_engine", lambda _config: SimpleNamespace(begin=lambda: nullcontext(None)))
     return state
 

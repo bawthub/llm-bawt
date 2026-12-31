@@ -100,6 +100,33 @@ def test_delete_refuses_while_a_bot_uses_the_other_route(engine):
     assert len(_routes(engine, "m")) == 2
 
 
+def test_an_edit_reaches_the_other_route_and_leaves_what_it_did_not_change(engine):
+    _model(engine, "m")
+    routes.put_endpoint("m", "ollama", routes.EndpointWrite(upstream_model_id="m:7b"))
+    routes.patch_endpoint("m", "ollama-anthropic", routes.EndpointPatch(context_window_override=5000))
+    assert {row[4] for row in _routes(engine, "m").values()} == {5000}
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE model_endpoints SET tool_support_override = 'native' WHERE id = :id"),
+                     {"id": _routes(engine, "m")["ollama"][1]})
+    routes.put_endpoint("m", "ollama-anthropic", routes.EndpointWrite(
+        upstream_model_id="m:14b", context_window_override=5000, pricing={"input": 1}))
+    with engine.connect() as conn:
+        saved = {tuple(row) for row in conn.execute(text(
+            "SELECT upstream_model_id, pricing ->> 'input', tool_support_override FROM model_endpoints"))}
+    assert saved == {("m:14b", "1", "native"), ("m:14b", "1", None)}
+
+
+@pytest.mark.parametrize("access,url", [("ollama", "http://new:11434/v1"), ("ollama-anthropic", "http://new:11434/")])
+def test_a_new_server_address_reaches_both_routes(engine, access, url):
+    protocol = "chat-completions" if access == "ollama" else "anthropic-messages"
+    routes.put_access_path(access, routes.AccessPathWrite(
+        vendor="local", protocol=protocol, base_url=url, auth_mechanism="none"))
+    with engine.connect() as conn:
+        assert dict(conn.execute(text(
+            "SELECT key, base_url FROM access_paths WHERE key IN ('ollama', 'ollama-anthropic')")).all()) == {
+                "ollama": "http://new:11434/v1", "ollama-anthropic": "http://new:11434"}
+
+
 def test_other_providers_are_not_paired(engine):
     _model(engine, "m")
     routes.put_endpoint("m", "openai-api", routes.EndpointWrite(upstream_model_id="m"))
@@ -239,4 +266,4 @@ def test_a_cap_equal_to_the_estimate_is_still_a_choice(engine, monkeypatch, save
         routes.patch_endpoint("m", "ollama", routes.EndpointPatch(context_window_override=32_768))
     _server(monkeypatch, shows, {"m:1": 65_536})
     ollama_routes.settle_windows(object())
-    assert {key: row[4] for key, row in _routes(engine, "m").items()} == {"ollama": 32_768, "ollama-anthropic": 65_536}
+    assert {key: row[4] for key, row in _routes(engine, "m").items()} == {"ollama": 32_768, "ollama-anthropic": 32_768}

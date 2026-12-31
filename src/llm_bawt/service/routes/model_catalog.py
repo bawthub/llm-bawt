@@ -444,6 +444,11 @@ def put_access_path(access_key: str, request: AccessPathWrite):
                 request.system_prompt_overrides
             )
             row = dict(conn.execute(text(sql), params).mappings().one())
+            if access_key in ollama_routes.PAIR:
+                ollama_routes.share_server(conn, request.base_url)
+                row = dict(conn.execute(
+                    text("SELECT * FROM access_paths WHERE key = :key"), {"key": access_key},
+                ).mappings().one())
     except Exception as exc:
         raise internal_error(
             exc, f"Access path update failed for {access_key}",
@@ -545,9 +550,12 @@ def put_endpoint(model_key: str, access_key: str, request: EndpointWrite):
         ).mappings().first()
         if not ids:
             raise HTTPException(status_code=404, detail="Model or access path not found")
+        paired = access_key in ollama_routes.PAIR
+        if paired:
+            ollama_routes.lock_pair(conn, ids["model_id"])
         existing = conn.execute(
             text("""
-                SELECT id, context_window_override FROM model_endpoints
+                SELECT * FROM model_endpoints
                 WHERE model_id = :model_id AND access_path_id = :access_path_id
                 FOR UPDATE
             """),
@@ -582,8 +590,10 @@ def put_endpoint(model_key: str, access_key: str, request: EndpointWrite):
                 updated_at = NOW()
             RETURNING *
         """), params).mappings().one()
-        if access_key in ollama_routes.PAIR:
+        if paired:
             # One Ollama server serves chat and agent bots alike (TASK-3734).
+            if existing is not None:
+                ollama_routes.copy_edit_to_twin(conn, existing, row)
             ollama_routes.add_twin(conn, ids["model_id"])
         if existing is None:
             copy_endpoint_to_keys(conn, ids["model_id"], access_key)
@@ -639,6 +649,12 @@ def _merge_endpoint_patch(existing: dict[str, Any], patch: EndpointPatch) -> End
 def patch_endpoint(model_key: str, access_key: str, request: EndpointPatch):
     """Partially update one existing endpoint; unsupplied fields are kept."""
     with _engine().begin() as conn:
+        if access_key in ollama_routes.PAIR:
+            model_id = conn.execute(
+                text("SELECT id FROM models WHERE key = :key"), {"key": model_key},
+            ).scalar()
+            if model_id is not None:
+                ollama_routes.lock_pair(conn, model_id)
         existing = conn.execute(
             text("""
                 SELECT e.* FROM model_endpoints e
@@ -673,6 +689,8 @@ def patch_endpoint(model_key: str, access_key: str, request: EndpointPatch):
             "tool_support_override": merged.tool_support_override,
             "pricing": json.dumps(merged.pricing) if merged.pricing is not None else None,
         }).mappings().one()
+        if access_key in ollama_routes.PAIR:
+            ollama_routes.copy_edit_to_twin(conn, existing, row)
     _refresh_catalog()
     return dict(row)
 

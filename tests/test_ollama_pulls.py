@@ -104,6 +104,16 @@ def test_a_second_start_joins_and_the_finish_is_kept():
     asyncio.run(run())
 
 
+def test_the_two_routes_of_one_server_share_a_download():
+    async def run():
+        manager, _ = _manager(Ollama(), Store())
+        first = await manager.start("ollama", "tiny")
+        again = await manager.start("ollama-anthropic", "tiny")
+        assert [pull["id"] for pull in again["pulls"]] == [first["pulls"][0]["id"]]
+        await manager.remove(first["pulls"][0]["id"])
+    asyncio.run(run())
+
+
 def test_cancel_closes_the_request_and_forgets_the_download():
     async def run():
         server, store = Ollama(), Store()

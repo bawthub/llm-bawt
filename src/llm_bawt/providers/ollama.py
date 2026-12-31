@@ -211,8 +211,8 @@ def _stored_path_url(config: Any) -> str | None:
     return str(value).strip() or None if value else None
 
 
-def _write_path_url(conn: Any, base_url: str | None) -> None:
-    """Update the server URL inside the credential writer's transaction."""
+def write_path_url(conn: Any, base_url: str | None) -> None:
+    """Give both routes the server URL, inside the caller's transaction."""
     from sqlalchemy import text  # noqa: PLC0415
 
     updated = conn.execute(
@@ -565,7 +565,7 @@ class OllamaAdapter(ProviderAdapter):
         # The route and its bearer key must change together, including when
         # encryption or the credential upsert fails.
         with engine.begin() as conn:
-            _write_path_url(conn, f"{root}/v1")
+            write_path_url(conn, f"{root}/v1")
             self.store.save_in(conn, record)
         logger.info("Ollama server configured (%s)", account)
         clear_health_cache()
