@@ -124,26 +124,16 @@ TOO_SMALL = (
     " “Who runs what” and choose the new model.")
 
 
-def _short_on_room(config, bot_id: str) -> bool:
-    """Whether the bot's local model has too little room for the full tour and a chat."""
-    from ..utils.db import get_shared_engine
-
-    with get_shared_engine(config).connect() as conn:
-        window = conn.execute(text(
-            "SELECT COALESCE(e.context_window_override, m.default_context_window) FROM bot_profiles b"
-            " JOIN model_endpoints e ON e.id = b.endpoint_id JOIN models m ON m.id = e.model_id"
-            " JOIN access_paths a ON a.id = e.access_path_id WHERE b.slug = :bot AND a.vendor = 'local'"),
-            {"bot": bot_id}).scalar()
-    return short_on_room(window)
-
-
-def _own_model(config, bot_id: str) -> tuple[bool, bool]:
-    """Whether the bot's model runs on this computer, and whether it is a very small one."""
+def _own_model(config, bot_id: str) -> tuple[bool, bool, bool]:
+    """Whether the bot's model runs on this computer, is a very small one, and has little room for a chat."""
     from ..utils.db import get_shared_engine
 
     with get_shared_engine(config).connect() as conn:
         local = local_model(conn, bot_id)
-    return local is not None, bool(local) and runs_small(config, *local)
+    if local is None:
+        return False, False, False
+    access_key, model, window = local
+    return True, runs_small(config, access_key, model), short_on_room(window)
 
 
 def tour(config, bot_id: str, user_id: str) -> str:
@@ -157,8 +147,8 @@ def tour(config, bot_id: str, user_id: str) -> str:
 
     settings = get_runtime_settings_store(config)
     voice = {"voice": "Voice is on here." if voice_on(config) else "Voice is off here."}
-    local, small = _own_model(config, bot_id)
-    if small or (local and _short_on_room(config, bot_id)):
+    local, small, short = _own_model(config, bot_id)
+    if small or short:
         return prompt_text(TOUR_SMALL_KEY, bot_id, voice, config=config)
     offered = in_first_week(settings, bot_id, user_id) and card_runs_a_model(install_facts(config))
     return prompt_text(TOUR_KEY, bot_id, {**voice, "offer": (
@@ -191,10 +181,11 @@ def in_first_week(settings, bot_id: str, user_id: str) -> bool:
             and datetime.now(UTC) - datetime.fromisoformat(chosen["at"]) <= WEEK)
 
 
-def local_model(conn, bot_id: str) -> tuple[str, str] | None:
-    """The connection and name of the bot's own model, when it runs on this computer."""
+def local_model(conn, bot_id: str) -> tuple[str, str, int | None] | None:
+    """The connection, name and context window of the bot's own model, when it runs on this computer."""
     row = conn.execute(text(
-        "SELECT a.key, COALESCE(e.upstream_model_id, m.key) FROM bot_profiles b"
+        "SELECT a.key, COALESCE(e.upstream_model_id, m.key),"
+        " COALESCE(e.context_window_override, m.default_context_window) FROM bot_profiles b"
         " JOIN model_endpoints e ON e.id = b.endpoint_id JOIN models m ON m.id = e.model_id"
         " JOIN access_paths a ON a.id = e.access_path_id WHERE b.slug = :bot AND a.vendor = 'local'"),
         {"bot": bot_id}).first()
