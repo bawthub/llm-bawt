@@ -5,15 +5,19 @@ whole, and the Responses translator holds arguments until it can clean them, so
 nothing of a call used to reach the chat before it was finished. This sends the
 chat a display-only copy over the turn's status channel. No byte of it reaches
 the SDK: what runs is still only what the guard releases, once and complete.
+A failure in here is logged and never reaches the response.
 
 A response that ends any other way withdraws what it showed.
 """
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Callable
 
 from agent_bridge.partial_json import PartialArgs
+
+logger = logging.getLogger(__name__)
 
 SHOWN = "tool_preview"
 ENDED = "tool_preview_ended"
@@ -50,14 +54,17 @@ class ToolPreview:
                 self._add(payload["index"], payload["delta"]["partial_json"])
             elif kind == "message_stop":
                 self._end(withdrawn=False)
-        except (ValueError, TypeError, KeyError, AttributeError):
-            return  # display only; the guard judges malformed frames
+        except Exception:  # display only; the guard judges malformed frames
+            logger.warning("Tool preview skipped a frame", exc_info=True)
 
     def write(self, index: int, text: str) -> None:
         """Raw arguments a translator is holding back. The heartbeat pulls one
         step ahead, so they may arrive before the block's start was observed."""
         self._reported.add(index)
-        self._add(index, text)
+        try:
+            self._add(index, text)
+        except Exception:
+            logger.warning("Tool preview skipped a fragment", exc_info=True)
 
     def withdraw(self) -> None:
         """The response failed, was replaced or was cancelled. Idempotent."""

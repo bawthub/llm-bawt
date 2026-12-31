@@ -112,8 +112,11 @@ class PartialArgs:
         now = time.monotonic()
         if self.latest is not None and now - self._at < PARTIAL_ARGS_INTERVAL_S:
             return None
-        partial = parse_partial_object(self._text)
-        if not partial or partial == self.latest:
+        try:
+            partial = parse_partial_object(self._text)
+            if not partial or partial == self.latest:
+                return None
+        except RecursionError:  # nested past what Python can parse or compare
             return None
         self._at = now
         self.latest = partial

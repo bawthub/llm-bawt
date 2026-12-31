@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from agent_bridge.events import AgentEventKind as Kind
+from agent_bridge.partial_json import PartialArgs
 from claude_code_bridge.proxy import routes
 from claude_code_bridge.proxy.request_context import ProxyRequestContext
 from claude_code_bridge.proxy.retry import RetryBudgetRegistry
@@ -92,6 +93,26 @@ def test_calls_are_shown_as_written_and_sent_only_when_the_response_is_whole():
     assert {s["response_id"] for s in shown} == {start["message"]["id"]}
     assert log.index(("status", shown[-1])) < log.index(("sent", first))
     assert previews(log)[-1] == {"state": "tool_preview_ended", "response_id": start["message"]["id"], "withdrawn": False}
+
+
+def test_a_preview_that_fails_leaves_the_response_unchanged(monkeypatch):
+    def sent(*parts):
+        log = asyncio.run(run_route(responses(*call(0, *parts), COMPLETED)))
+        return [p for kind, p in log if kind == "sent" and p["type"] != "message_start"]
+
+    # Nested past what Python can parse, under the preview's size cap.
+    deep = ['{"a":' + "[" * 10_000, "1", "]" * 10_000 + "}"]
+    plain = ['{"command":"ec', 'ho hi"}']
+    expected = sent(*plain)
+    assert PartialArgs().add(deep[0]) is None
+    with_deep = sent(*deep)
+    monkeypatch.setattr(PartialArgs, "add", Mock(side_effect=RuntimeError("display")))
+
+    def ids_removed(payloads):
+        return [{**p, "content_block": {**p["content_block"], "id": ""}} if "content_block" in p else p
+                for p in payloads]
+    assert ids_removed(sent(*plain)) == ids_removed(expected)
+    assert ids_removed(sent(*deep)) == ids_removed(with_deep)
 
 
 @pytest.mark.parametrize("ending", [[CUT_OFF], []])
