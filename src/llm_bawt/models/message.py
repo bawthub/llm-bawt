@@ -68,6 +68,9 @@ class Message:
         self.cut_off = cut_off
         # TASK-3956: the tools whose pictures this in-turn message shows.
         self.tool_image_names: str | None = None
+        # TASK-5128: where the chat shows a call's line in a private session, as
+        # (tells, source, offset): what the database keeps of other lines.
+        self.placed: tuple[str | None, str | None, int | None] = (None, None, None)
 
     @classmethod
     def from_dict(cls, data: dict) -> 'Message':

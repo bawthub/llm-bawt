@@ -246,6 +246,50 @@ def test_a_reload_gets_the_open_conversation_back(redis, monkeypatch):
     assert read() == ([], False)
 
 
+def test_a_reload_puts_narrators_lines_back_in_their_reply(redis, monkeypatch):
+    """TASK-5128: no database row says where they go, and they don't use up the page."""
+    from llm_bawt.calls import live_voice
+    from llm_bawt.service.routes import history_pages
+
+    shown = []
+    service = ServiceStub(config=None, get_memory_client=lambda *_: object(), _turn_log_store=SimpleNamespace(engine=None))
+    monkeypatch.setattr(history_pages, "get_service", lambda: service)
+    monkeypatch.setattr(history_pages, "require_known_bot", lambda *_: None)
+    monkeypatch.setattr(history_pages, "_hydrate_window_authors", lambda rows, _bot: rows)
+    monkeypatch.setattr("llm_bawt.sessions.session_events.publish_call_line",
+                        lambda _bot, _user, message, **_: shown.append(message))
+    start(redis)
+    sp.bind_turn_for_session(live_voice.call_turn("priv-1"), "priv-1", "bot", "user")
+    sink = sp.persistence_for_turn("t1")
+
+    def told(number, tells, written, **extra):
+        live_voice.save_line(service, bot_id="bot", user_id="user", session_id="priv-1", message_id=f"lv-own-{number:028}",
+                             role="assistant", content="Told", timestamp=0.0, tells=tells, written=written, **extra)
+
+    for turn in range(2):
+        sink.add_memory_message(None, "user", "Go", message_id=f"p{turn}", turn_id="t1")
+        for n in range(4):
+            told(turn * 10 + n, f"p{turn}", n * 5)
+        sink.add_memory_message(None, "assistant", "Done", message_id=f"r{turn}", turn_id="t1")
+    told(13, "p1", 99)  # a repeat doesn't move it
+    live_voice.save_line(service, bot_id="bot", user_id="user", session_id="priv-1", message_id="lv-app-" + "0" * 28,
+                         role="user", content="Open it", timestamp=0.0, joins=("p1", 7))
+
+    def read(limit, before=None):
+        page = history_pages.get_history("bot", limit, "user", before, None, "priv-1", "user")
+        return [(m.id, m.tells_message_id, m.interrupt_source_message_id, m.interrupt_content_offset)
+                for m in page.messages], page.has_older
+
+    def turn(n):
+        return [(f"p{n}", None, None, None),
+                *((f"lv-own-{n * 10 + k:028}", f"p{n}", None, k * 5) for k in range(4)), (f"r{n}", None, None, None)]
+
+    asked = ("lv-app-" + "0" * 28, None, "p1", 7)
+    assert read(3) == ([*turn(1), asked], True)
+    assert read(3, before="p1") == (turn(0), False)
+    assert shown[-2]["interrupt_content_offset"] == 15
+
+
 def test_only_the_web_server_can_say_who_is_signed_in(monkeypatch):
     """TASK-4084: naming the owner is not enough, over real HTTP and API keys."""
     from fastapi import FastAPI

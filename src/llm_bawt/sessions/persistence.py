@@ -203,6 +203,19 @@ class PrivateHistoryStore:
             ):
                 entry.messages.append(message)
 
+    def place(self, session_id: str, message_id: str, tells: str | None, source: str | None,
+              offset: int | None) -> int | None:
+        """Hold where the chat shows a call's line; returns the offset kept.
+        A repeat doesn't move it."""
+        with self._lock:
+            entry = self._sessions.get(session_id)
+            for message in entry.messages if entry else ():
+                if message.db_id == message_id:
+                    kept = message.placed[2]
+                    message.placed = (tells, source, offset if kept is None else kept)
+                    return message.placed[2]
+            return offset
+
     def messages(self, session_id: str) -> list[Any]:
         with self._lock:
             self._sweep(self._clock())

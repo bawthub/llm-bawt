@@ -218,7 +218,7 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
     and how much of it there was: the chat shows it there, as words sent into a turn.
     A private session's line needs ``writing_turn`` held around this.
     """
-    from ..sessions.persistence import persistence_for_session, private_turn_fields
+    from ..sessions.persistence import PRIVATE_HISTORY, persistence_for_session, private_turn_fields
     from ..sessions.session_events import publish_call_line
 
     client = service.get_memory_client(bot_id, user_id)
@@ -240,7 +240,9 @@ def save_line(service, *, bot_id: str, user_id: str, session_id: str | None, mes
             session_id = conn.execute(text("SELECT session_id FROM messages WHERE id = :id AND bot_id = :partition"),
                                       {"id": message_id, "partition": sanitize_table_name(bot_id)}).scalar()
     source, offset = joins or (None, written if tells else None)
-    if (tells or source) and not sink.private:
+    if (tells or source) and sink.private:
+        offset = PRIVATE_HISTORY.place(session_id, message_id, tells, source, offset)
+    elif tells or source:
         with service._turn_log_store.engine.begin() as conn:
             # A repeat comes when the reply is longer; the line stays where it was.
             offset = conn.execute(

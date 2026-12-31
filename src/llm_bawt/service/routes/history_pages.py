@@ -541,6 +541,9 @@ def _build_history_response(
         message_id = str(msg.get("id") or "")
         interrupt_anchor = interrupt_anchors_by_id.get(message_id)
         tells, told_at = told_by_id.get(message_id) or (None, None)
+        if msg.get("placed"):  # held in memory only (TASK-5128)
+            tells, source, told_at = msg["placed"]
+            interrupt_anchor = (source, told_at) if source else interrupt_anchor
         turn_meta = turn_meta_by_id.get(message_id) or {}
         history_messages.append(HistoryMessage(
             id=msg.get("id"),
@@ -597,7 +600,8 @@ def _build_history_response(
 
 def _open_private_messages(bot_id: str, session_id: str | None, user_id: str | None) -> list[dict] | None:
     """An open private conversation from app memory, for its own user; ``None``
-    when this isn't one. The database has no row of it."""
+    when this isn't one. The database has no row of it, so each row also says
+    where the chat shows it (``placed``)."""
     if not session_id or not user_id:
         return None
     held = persistence.PRIVATE_HISTORY.owned_messages(session_id, bot_id, user_id)
@@ -605,7 +609,8 @@ def _open_private_messages(bot_id: str, session_id: str | None, user_id: str | N
         return None
     return _hydrate_window_authors([
         {"id": m.db_id, "role": m.role, "content": m.content, "timestamp": m.timestamp, "session_id": session_id,
-         "author_entity_type": m.author_entity_type, "author_entity_id": m.author_entity_id}
+         "author_entity_type": m.author_entity_type, "author_entity_id": m.author_entity_id,
+         "tells_message_id": m.placed[0], "placed": m.placed}
         for m in held if m.role in ("user", "assistant")
     ], bot_id)
 
@@ -667,7 +672,7 @@ def get_history(
     effective_bot_id = current_view().named(bot_id or service._default_bot)
 
     try:
-        from .history_page_query import load_history_page
+        from .history_page_query import held_side, load_history_page
 
         private = _open_private_messages(effective_bot_id, session_id, signed_in)
         page = None if private is not None else load_history_page(
@@ -679,39 +684,29 @@ def get_history(
                 service, effective_bot_id, [], page_messages, candidate_count=None,
                 has_older=has_older, has_newer=has_newer, origin_user_id=user_id,
             )
-        visible_messages = private if private is not None else _load_sorted_visible_messages(
-            service, effective_bot_id, session_id=session_id, user_id=user_id
-        )
+        visible_messages = private
+        if visible_messages is None:
+            visible_messages = _load_sorted_visible_messages(
+                service, effective_bot_id, session_id=session_id, user_id=user_id
+            )
+            told = _told_replies_for_page(service, effective_bot_id, visible_messages)
+            visible_messages = [
+                {**m, "tells_message_id": told.get(str(m.get("id")), (None,))[0]} for m in visible_messages]
 
         before_cursor = _resolve_cursor(before, visible_messages) if before else None
         after_cursor = _resolve_cursor(after, visible_messages) if after else None
 
         if after_cursor is not None:
             # Forward page: oldest `limit` messages strictly newer than the cursor.
-            candidate_messages = [
-                m for m in visible_messages
-                if after_cursor.includes(m, after=True)
-            ]
-            page_messages = candidate_messages[:limit] if limit > 0 else candidate_messages
-            # In the forward direction `has_more` semantically means
-            # "more *newer* messages exist beyond the returned page".
-            has_older = False  # forward queries don't tell us about the older side
-            has_newer = bool(candidate_messages and len(candidate_messages) > len(page_messages))
+            # Forward queries don't tell us about the older side.
+            page_messages, has_newer = held_side(
+                [m for m in visible_messages if after_cursor.includes(m, after=True)], limit, forward=True)
+            has_older = False
         else:
             # Backward page (default): newest `limit` strictly older than the cursor.
-            if before_cursor is not None:
-                candidate_messages = [
-                    m for m in visible_messages
-                    if before_cursor.includes(m)
-                ]
-            else:
-                candidate_messages = visible_messages
-            page_messages = (
-                candidate_messages[-limit:]
-                if limit > 0 and len(candidate_messages) > limit
-                else candidate_messages
-            )
-            has_older = len(candidate_messages) > len(page_messages)
+            page_messages, has_older = held_side(
+                [m for m in visible_messages if before_cursor is None or before_cursor.includes(m)],
+                limit, forward=False)
             has_newer = False  # legacy direction never reports the newer side
 
         return _build_history_response(

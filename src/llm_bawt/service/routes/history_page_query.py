@@ -109,10 +109,26 @@ def read_side(
     ).mappings()]
     if not forward:
         rows.reverse()
-        first = next((i for i, row in enumerate(rows) if not row["tells_message_id"]), 0)
-        # Lines before a prompt tell the reply above it, which is on the next page.
-        if past is not None and rows and rows[first]["role"] == "user":
-            rows = rows[first:]
+        if past is not None:
+            rows = _from_its_reply(rows)
     for row in rows:
         del row["tells_message_id"]
     return rows, past is not None
+
+
+def held_side(rows: list[dict], limit: int, *, forward: bool) -> tuple[list[dict], bool]:
+    """``read_side`` for rows already in memory, oldest first and all on the
+    cursor's side: a private conversation, or the whole history when the page
+    query failed. No ``limit`` means all of them."""
+    counted = [i for i, row in enumerate(rows) if not row.get("tells_message_id")]
+    if limit <= 0 or len(counted) <= limit:
+        return rows, False
+    if forward:
+        return rows[:counted[limit]], True
+    return _from_its_reply(rows[counted[-limit - 1] + 1:]), True
+
+
+def _from_its_reply(rows: list[dict]) -> list[dict]:
+    """Lines before a page's first prompt tell the reply above it, which is on the next page."""
+    first = next((i for i, row in enumerate(rows) if not row.get("tells_message_id")), 0)
+    return rows[first:] if rows and rows[first]["role"] == "user" else rows

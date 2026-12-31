@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.pool import StaticPool
 
-from llm_bawt.service.routes import history_pages
+from llm_bawt.service.routes import history_page_query, history_pages
 from llm_bawt.service.routes.history_page_query import load_history_page
 
 
@@ -79,8 +79,8 @@ def test_page_matches_legacy_visibility_and_pagination(page_db, session, user, b
     assert (("m.id <" if forward else "m.id >") in statements[-1][0]) == (len(candidates) > 3)
 
 
-def test_page_brings_every_line_narrator_said_about_its_replies(page_db):
-    """TASK-4865: a sentence is a row, shown inside the reply it tells."""
+def test_page_brings_every_line_narrator_said_about_its_replies(page_db, monkeypatch):
+    """TASK-4865: a sentence is a row, shown inside the reply it tells. TASK-5128: also without the page query."""
     service, _, _, _ = page_db
     from llm_bawt.utils.db import get_shared_engine
     engine = get_shared_engine(None)
@@ -96,9 +96,21 @@ def test_page_brings_every_line_narrator_said_about_its_replies(page_db):
         conn.execute(text("INSERT INTO messages_p_bot (id,role,content,timestamp,session_id,summarized,tells_message_id) "
                           "VALUES (:id,:role,'',:timestamp,'a',0,:tells)"), rows)
 
+    monkeypatch.setattr(history_pages, "get_service", lambda: service)
+    monkeypatch.setattr(history_pages, "require_known_bot", lambda *_: None)
+    monkeypatch.setattr(history_pages, "_load_sorted_visible_messages", lambda *_, **__: [
+        {key: row[key] for key in ("id", "role", "timestamp")} for row in rows])
+    monkeypatch.setattr(history_pages, "_told_replies_for_page", lambda *_: {
+        row["id"]: (row["tells"], None) for row in rows if row["tells"]})
+    monkeypatch.setattr(history_pages, "_build_history_response", lambda *args, **flags: (
+        [row["id"] for row in args[3]], flags["has_older"], flags["has_newer"]))
+
     def page(limit, before=None, after=None):
         got, older, newer = load_history_page(service, "bot", limit, before, after, None, "owner")
         assert all("tells_message_id" not in row for row in got)
+        monkeypatch.setattr(history_page_query, "load_history_page", lambda *_: None)  # The query failed.
+        assert history_pages.get_history("bot", limit, "owner", before, after, None, None) == (
+            [row["id"] for row in got], older, newer)
         return [row["id"] for row in got], older, newer
 
     turn = lambda n: [f"p{n}", f"n{n}0", f"n{n}1", f"n{n}2", f"r{n}", f"n{n}9"]
