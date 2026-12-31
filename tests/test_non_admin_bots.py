@@ -532,6 +532,32 @@ def test_the_prompts_a_persons_own_screens_use_still_load(monkeypatch, key):
         client(prompts.router).get(f"/v1/prompts/{key}?scope_type=global&exact=true", headers=MEMBER)
 
 
+# ── A message a person sends to several bots ──
+
+@everyone
+def test_a_person_messages_the_bots_they_can_see_without_naming_a_sender(monkeypatch, caller):
+    """TASK-5005: BawtHub's body names no sender bot; one it did name must be a visible bot."""
+    sent = []
+
+    async def submit(body, request):
+        sent.append(body)
+        return 202, {"dispatched": True}
+
+    monkeypatch.setattr(inter_bot_deliveries, "_sender", lambda: SimpleNamespace(submit=submit))
+    api = client(inter_bot_deliveries.router)
+
+    def send(bots, **extra):
+        return api.post("/v1/inter-bot-deliveries/batch", headers=CALLERS[caller], json={
+            "author_entity_type": "user", "author_entity_id": "bob", "message": "hi",
+            "targets": {"bots": bots}, **extra})
+
+    assert send(["helper"]).status_code == 202
+    assert (sent[0].author_entity_type, sent[0].author_entity_id) == ("user", "bob")
+    refused = 404 if caller == "member" else 202
+    assert send(["helper", "secretive"]).status_code == refused
+    assert send(["helper"], sender_bot_id="secretive").status_code == refused
+
+
 # ── Routes that act on something by another id ──
 
 @everyone
