@@ -16,6 +16,7 @@ from ...profiles import ALL_ROWS, EntityType, visible_to
 from ...sessions.private_attachments import bot_is_private
 from ..profile_summary import regenerate_summary
 from .bot_visibility import current_view
+from .instruction_guard import WRITES_A_FACT, WRITES_PROFILE_TEXT
 from .service_auth import NO_STORE, LimitedTo, require_service_token
 from .settings import _publish_bot_profile_changed, signed_bot
 from .uploads import MAX_RAW_UPLOAD_BYTES, decode_data_url
@@ -381,7 +382,8 @@ def delete_bot_portrait(slug: str, request: Request, after: BackgroundTasks):
     return {"ok": removed, "portrait": None}
 
 
-@router.patch("/v1/profiles/attribute/{attribute_id}", response_model=UserProfileAttribute, tags=["Profiles"])
+@router.patch("/v1/profiles/attribute/{attribute_id}", dependencies=WRITES_A_FACT,
+              response_model=UserProfileAttribute, tags=["Profiles"])
 def update_profile_attribute(attribute_id: int, request: ProfileAttributeUpdateRequest, viewer: Viewer = ALL_ROWS):
     """Update a profile attribute by its ID."""
     service = get_service()
@@ -409,7 +411,8 @@ def update_profile_attribute(attribute_id: int, request: ProfileAttributeUpdateR
         raise internal_error(e, "Failed to update profile attribute") from e
 
 
-@router.patch("/v1/profiles/{entity_type}/{entity_id}", response_model=ProfileDetail, tags=["Profiles"])
+@router.patch("/v1/profiles/{entity_type}/{entity_id}", dependencies=WRITES_PROFILE_TEXT,
+              response_model=ProfileDetail, tags=["Profiles"])
 def update_typed_profile(entity_type: str, entity_id: str, request: ProfileUpdateRequest,
                          viewer: Viewer = ALL_ROWS):
     """Update core profile fields by explicit entity type and ID."""
@@ -467,7 +470,8 @@ def update_typed_profile(entity_type: str, entity_id: str, request: ProfileUpdat
         raise internal_error(e, f"Failed to update {entity_type} profile '{entity_id}'") from e
 
 
-@router.post("/v1/profiles/attribute", response_model=UserProfileAttribute, tags=["Profiles"])
+@router.post("/v1/profiles/attribute", dependencies=WRITES_A_FACT,
+             response_model=UserProfileAttribute, tags=["Profiles"])
 def upsert_profile_attribute(request: ProfileAttributeUpsertRequest):
     """Create or update a profile attribute by entity identity and key."""
     service = get_service()
@@ -490,7 +494,7 @@ def upsert_profile_attribute(request: ProfileAttributeUpsertRequest):
         raise internal_error(e, "Failed to upsert profile attribute") from e
 
 
-@router.delete("/v1/profiles/attribute/{attribute_id}", tags=["Profiles"])
+@router.delete("/v1/profiles/attribute/{attribute_id}", dependencies=WRITES_A_FACT, tags=["Profiles"])
 def delete_profile_attribute(attribute_id: int, viewer: Viewer = ALL_ROWS):
     """Delete a profile attribute by its ID."""
     service = get_service()
