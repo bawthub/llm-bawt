@@ -29,6 +29,7 @@ from typing import ClassVar
 import httpx
 
 from ..request_context import ProxyRequestContext
+from ..translate import inline_system_messages
 from .anthropic_passthrough import AnthropicPassthroughAdapter
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,11 @@ class LocalAdapter(AnthropicPassthroughAdapter):
     def __init__(self) -> None:
         super().__init__()
         self._image_support: dict[tuple[str, str], tuple[bool, float]] = {}
+
+    def _apply_request_policy(
+        self, body: dict, upstream_model: str, context: ProxyRequestContext | None,
+    ) -> None:
+        body["messages"] = inline_system_messages(body.get("messages"))
 
     async def _accepts_images(
         self, upstream_model: str, context: ProxyRequestContext | None,

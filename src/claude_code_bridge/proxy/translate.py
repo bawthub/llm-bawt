@@ -227,6 +227,38 @@ def inline_system_text(content: Any) -> str | None:
     return f"<system-reminder>\n{text}\n</system-reminder>"
 
 
+def inline_system_messages(messages: Any) -> Any:
+    """An Anthropic message list with its ``role: "system"`` entries as user text.
+
+    A local model formats the chat with its own template, and some (Qwen 3.5)
+    refuse a system message anywhere but first. The text joins the user message
+    before it, because others refuse two user messages in a row. After a tool
+    result it stays separate: Ollama puts text sharing that message first.
+    """
+    if not isinstance(messages, list):
+        return messages
+    out: list[Any] = []
+    for message in messages:
+        if not isinstance(message, dict) or message.get("role") != "system":
+            out.append(message)
+            continue
+        text = inline_system_text(message.get("content"))
+        if not text:
+            continue
+        block = {"type": "text", "text": text}
+        last = out[-1] if out and isinstance(out[-1], dict) else {}
+        content = last.get("content")
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        if last.get("role") == "user" and isinstance(content, list) and not any(
+            isinstance(item, dict) and item.get("type") == "tool_result" for item in content
+        ):
+            out[-1] = {**last, "content": [*content, block]}
+        else:
+            out.append({"role": "user", "content": [block]})
+    return out
+
+
 def _split_leading_temporal_context(system_text: str | None) -> tuple[str | None, str | None]:
     """Move the volatile leading datetime line out of ``instructions``.
 

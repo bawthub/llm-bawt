@@ -483,6 +483,37 @@ def test_local_round_trip_strips_tool_deferral(fake_upstream, monkeypatch):
     assert b"message_stop" in out
 
 
+def test_local_sends_no_system_message_after_the_first_user_one(fake_upstream, monkeypatch):
+    """TASK-5064: Qwen 3.5's own template refuses one, and every reply failed."""
+    base_url, captured, _ = fake_upstream
+    monkeypatch.setenv("LOCAL_ANTHROPIC_BASE_URL", base_url)
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": "done"}
+    call = {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "a", "input": {}}]}
+    sent = [
+        {"role": "user", "content": "Hi"},
+        {"role": "system", "content": "skills"},
+        {"role": "system", "content": [{"type": "text", "text": "date"}]},
+        call,
+        {"role": "user", "content": [result]},
+        {"role": "system", "content": "steer"},
+        {"role": "system", "content": ""},
+    ]
+    before = json.dumps(sent)
+    _run(lookup("local"), {"model": "local/m", "system": "Be brief.", "messages": sent}, "m")
+
+    def note(text: str) -> dict:
+        return {"type": "text", "text": f"<system-reminder>\n{text}\n</system-reminder>"}
+
+    assert captured["body"]["system"] == "Be brief."
+    assert captured["body"]["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "Hi"}, note("skills"), note("date")]},
+        call,
+        {"role": "user", "content": [result]},
+        {"role": "user", "content": [note("steer")]},
+    ]
+    assert json.dumps(sent) == before
+
+
 def test_local_catalog_base_url_wins_over_env(monkeypatch):
     """TASK-3052: the access path's base_url, carried on the request context."""
     from claude_code_bridge.proxy.request_context import (
