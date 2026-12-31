@@ -1462,10 +1462,31 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="setup.first_week",
         title="Setup: First Week",
         category="setup",
-        required_vars=("facts", "voice"),
+        required_vars=("facts", "tour"),
         metadata={"notes": (
             "Added to the coordinator's system prompt for seven days after setup (TASK-4073). "
-            "facts is what the installer's own check recorded."
+            "facts is what the installer's own check recorded. tour is setup.tour, or setup.tour_small."
+        )},
+    ),
+    "setup.tour": PromptDefinition(
+        key="setup.tour",
+        title="Setup: Tour",
+        category="setup",
+        required_vars=("voice", "offer"),
+        metadata={"notes": (
+            "The tour of BawtHub, done as one real job (TASK-4916). Part of setup.first_week, and follows a message "
+            "that asks for the tour (/tour, \"show me around\") for any bot after that. voice says whether calls work "
+            "here. offer is the free-model offer for the end of the first week's tour, or empty."
+        )},
+    ),
+    "setup.tour_small": PromptDefinition(
+        key="setup.tour_small",
+        title="Setup: Tour on a Very Small Model",
+        category="setup",
+        required_vars=("voice",),
+        metadata={"notes": (
+            "In place of setup.tour for a bot on a very small local model, which can't be relied on to do a job "
+            "(TASK-4916). It is never offered."
         )},
     ),
     "setup.phone_note": PromptDefinition(
@@ -1490,11 +1511,21 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="setup.first_hello",
         title="Setup: First Hello",
         category="setup",
-        required_vars=("then", "ending"),
+        required_vars=("then",),
         metadata={"notes": (
             "Asks the coordinator for its first message (TASK-4786): inside the first report's request, or by "
-            "itself when setup picked no report. then is what follows the hello, ending the offer it closes with. "
-            "How to do that job, and a yes that comes later, are in setup.first_week."
+            "itself when setup picked no report. then is what follows the hello. "
+            "The tour it offers is setup.tour."
+        )},
+    ),
+    "setup.first_hello_small": PromptDefinition(
+        key="setup.first_hello_small",
+        title="Setup: First Hello on a Very Small Model",
+        category="setup",
+        required_vars=("then", "ending"),
+        metadata={"notes": (
+            "In place of setup.first_hello for a bot on a very small local model. It offers no tour (TASK-4916). "
+            "then is what follows the hello, ending the paragraph that says how to change the model."
         )},
     ),
     "media.prompt_expansion.video": PromptDefinition(

@@ -32,6 +32,7 @@ def env(private_app_pg, monkeypatch):  # noqa: F811
         conn.execute(text("DELETE FROM runtime_settings WHERE scope_id = '*' AND key = ANY(:keys)"),
                      {"keys": [first_run.SETTING_KEY, first_run.FACTS_KEY, "tenant.voice_enabled"]})
     monkeypatch.setattr(first_run, "get_runtime_settings_store", lambda config: settings)
+    first_run._SMALL.clear()
     ran = []
     monkeypatch.setattr("llm_bawt.service.jobs.topic_reports.run_soon", lambda *args: ran.append(args[1:]))
 
@@ -71,17 +72,16 @@ CARD = {"graphics": "Example GPU", "graphics_usable": True}
 
 
 @pytest.mark.parametrize(("local", "kind"), [(False, "graphics"), (True, "faster")])
-def test_nothing_yet_still_gets_a_hello_that_ends_with_an_offer(env, monkeypatch, local, kind):
+def test_nothing_yet_still_gets_a_hello_and_the_model_offer_waits_for_the_end_of_the_tour(env, monkeypatch, local, kind):
     env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     monkeypatch.setattr(first_run, "local_model", lambda conn, bot: ("ollama-anthropic", "m") if local else None)
     monkeypatch.setattr(first_run, "runs_small", lambda config, *model: False)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     (hello,) = asked(env)
-    assert hello.startswith("[First hello]") and f"word for word: {first_run.OFFERS[kind]}" in hello
-    assert "give the report" not in hello
-    # The week's guidance is there from the first turn, offered or not, so it can't claim an offer.
-    assert first_run.OFFERS[kind] not in first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
+    assert hello.startswith("[First hello]") and "show me around" in hello
+    assert "give the report" not in hello and first_run.OFFERS[kind] not in hello
+    assert f"word for word: {first_run.OFFERS[kind]}" in first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
     assert first_run.view(env.config)["started"]["topic"] is None
 
 
@@ -97,15 +97,14 @@ ROOM, NO_ROOM, SLOW = "- Room for a free AI model (GB", "- Room for a free AI mo
     ({"system": "macOS 26", "memory_gb": 32}, {ROOM}),  # its graphics are never read
     ({}, set()),
 ])
-def test_a_computer_without_a_card_for_it_gets_a_hello_without_an_offer(env, monkeypatch, facts, told, local):
+def test_a_computer_without_a_card_for_it_gets_no_model_offer(env, monkeypatch, facts, told, local):
     env.settings.set_value("global", "*", first_run.FACTS_KEY, facts)
     monkeypatch.setattr(first_run, "local_model", lambda conn, bot: ("ollama-anthropic", "m") if local else None)
     monkeypatch.setattr(first_run, "runs_small", lambda config, *model: False)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
-    (hello,) = asked(env)
-    assert "word for word" not in hello
-    # Someone who asks anyway is told why.
     said = first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
+    assert "word for word" not in said
+    # Someone who asks anyway is told why.
     assert {line for line in (ROOM, NO_ROOM, SLOW) if line in said} == told
 
 
@@ -142,6 +141,10 @@ def test_a_very_small_model_promises_no_job_and_says_where_to_change_it(env, on_
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     (hello,) = asked(env)
     assert first_run.TOO_SMALL in hello and "/settings/models" in first_run.TOO_SMALL
+    assert "show" not in hello.replace(first_run.TOO_SMALL, "")
+    env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
+    said = first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
+    assert "Don't offer one" in said and "playground_send" not in said and "word for word" not in said
 
 
 @pytest.mark.parametrize("size", [{"parameters": 8_800_000_000}, {}])
@@ -149,7 +152,17 @@ def test_a_local_model_that_is_big_enough_or_of_unknown_size_keeps_the_offer(env
     on_small_model[0] = {"id": "tiny:3b-32k", **size}
     env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
-    assert first_run.OFFERS["faster"] in asked(env)[0]
+    assert first_run.TOO_SMALL not in asked(env)[0]
+    assert first_run.OFFERS["faster"] in first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
+
+
+def test_a_model_whose_server_did_not_answer_is_asked_about_again(env, on_small_model, monkeypatch):
+    def down(*args):
+        raise ConnectionError
+    with monkeypatch.context() as patch:
+        patch.setattr("llm_bawt.service.model_discovery.discover_models", down)
+        assert not first_run.runs_small(env.config, "ollama-anthropic", "tiny:3b-32k")
+    assert first_run.runs_small(env.config, "ollama-anthropic", "tiny:3b-32k")
 
 
 def test_a_local_model_is_sent_to_the_phone_page_when_a_message_mentions_a_phone(env, on_small_model):
@@ -189,16 +202,23 @@ def test_a_reply_to_the_phone_page_gets_the_follow_up_note_without_mentioning_a_
     assert note() is None
 
 
-def test_the_offer_is_only_for_the_two_setup_introduced(env):
+def test_any_bot_gives_the_tour_and_only_the_two_setup_introduced_get_the_offer(env):
     env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
-    assert first_run.offer(env.config, BOT, USER) is None  # setup never ran
+
+    def offered(bot=BOT, user=USER):
+        said = first_run.tour(env.config, bot, user)
+        assert "8. What else is here" in said and "Voice is off here." in said and "{" not in said
+        return first_run.OFFERS["graphics"] in said
+
+    assert not offered()  # setup never ran
     with env.engine.begin() as conn:
         first_run.record(conn, BOT, user_id=USER, job=first_run.FirstJob(), now=datetime.now(UTC))
-    assert first_run.offer(env.config, BOT, USER) == first_run.OFFERS["graphics"]
-    assert first_run.offer(env.config, "other", USER) is None
-    assert first_run.offer(env.config, BOT, "alex") is None
+    assert offered() and not offered(bot="other") and not offered(user="alex")
+    env.settings.set_value("global", "*", "tenant.voice_enabled", True)
+    assert "Voice is on here." in first_run.tour(env.config, BOT, USER)
+    env.settings.set_value("global", "*", "tenant.voice_enabled", False)
     env.age(timedelta(days=8))
-    assert first_run.offer(env.config, BOT, USER) is None
+    assert not offered()
 
 
 def test_guidance_lasts_a_week_for_that_bot_and_person_and_repeats_only_known_facts(env):
