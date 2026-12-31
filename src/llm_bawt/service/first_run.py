@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from ..integrations.home_audio import voice_on
 from ..prompts.text import prompt_text
 from ..topic_reports import store as reports
 from ..user_time_zone import save_user_time_zone
@@ -139,8 +140,7 @@ def tour(config, bot_id: str, user_id: str) -> str:
     from .ollama.bot_fit import card_runs_a_model
 
     settings = get_runtime_settings_store(config)
-    voice = {"voice": "Voice is on here." if settings.get_value("global", "*", "tenant.voice_enabled") is True
-             else "Voice is off here."}
+    voice = {"voice": "Voice is on here." if voice_on(config) else "Voice is off here."}
     local, small = _own_model(config, bot_id)
     if small:
         return prompt_text(TOUR_SMALL_KEY, bot_id, voice, config=config)

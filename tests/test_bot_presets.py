@@ -200,7 +200,8 @@ _USABLE = [bp.EndpointChoice(7, "m@anthropic", "anthropic")]
 
 
 @contextmanager
-def _fakes(settings=None, profiles=None, usable=None, ready=True, refuse=(), required=False, coordinators=()):
+def _fakes(settings=None, profiles=None, usable=None, ready=True, refuse=(), required=False, coordinators=(),
+           voice=False):
     settings = settings if settings is not None else _Settings()
     profiles = profiles if profiles is not None else _Profiles()
     created = []
@@ -235,6 +236,7 @@ def _fakes(settings=None, profiles=None, usable=None, ready=True, refuse=(), req
         patch.object(setup_preset_state, "_known_tags", return_value={"coder", "reviewer"}),
         patch.object(setup_preset_state, "read_coordinators", side_effect=team),
         patch.object(routes, "check_agent_runtime", AsyncMock(return_value=runtime)),
+        patch.object(routes, "voice_on", return_value=voice),
         patch.object(routes, "_persist_bot_profile", side_effect=persist),
         patch.object(routes, "_record_first_default_bot") as default_bot,
     ):
@@ -607,16 +609,15 @@ def lineup_catalog(tmp_path, monkeypatch):
     return target
 
 
-@pytest.mark.parametrize("voice", [True, False, None])
+@pytest.mark.parametrize("voice", [True, False])
 def test_coordinator_is_created_first_and_speaks_when_voice_installed(voice, lineup_catalog):
-    settings = _Settings({"tenant.voice_enabled": voice} if voice is not None else {})
-    with _fakes(settings=settings) as f:
+    with _fakes(voice=voice) as f:
         body = _client().post("/v1/setup/bot-presets",
                               json={"selection": ["stock/ada", "stock/zed"]}).json()
     assert [r["slug"] for r in body["results"]] == ["zed", "ada"]
     assert [p["slug"] for p in f.created] == ["zed", "ada"]
     assert f.default_bot.call_args.args[1] == "zed"
-    assert [p["tts_mode"] for p in f.created] == [voice is True, False]
+    assert [p["tts_mode"] for p in f.created] == [voice, False]
     assert body["open_bot"] == "zed" and body["coordinator_missing"] is False
 
 
@@ -629,8 +630,9 @@ def test_refused_coordinator_stops_setup_until_a_retry(lineup_catalog):
     the default and got the first chat."""
     usable = [*_USABLE, bp.EndpointChoice(9, "m@openai", "openai")]
     body = {"selection": _TEAM, "endpoints": {"stock/bea": 9}}
-    profiles, voice = _Profiles(), _Settings({"tenant.voice_enabled": True})
-    with _fakes(voice, profiles, usable, refuse=("zed", "ada"), required=True, coordinators=("zed",)) as f:
+    settings, profiles = _Settings(), _Profiles()
+    with _fakes(settings, profiles, usable, refuse=("zed", "ada"), required=True, coordinators=("zed",),
+                voice=True) as f:
         first = _client().post("/v1/setup/bot-presets", json=body).json()
     assert f.created == []
     f.default_bot.assert_not_called()
@@ -638,7 +640,7 @@ def test_refused_coordinator_stops_setup_until_a_retry(lineup_catalog):
         ("zed", "failed"), ("ada", "blocked"), ("bea", "blocked")]
     assert "Waiting for your coordinator" in first["results"][1]["reason"]
     assert first["open_bot"] is None and first["coordinator_missing"] is True
-    with _fakes(voice, profiles, usable, required=True, coordinators=("zed",)) as f:
+    with _fakes(settings, profiles, usable, required=True, coordinators=("zed",), voice=True) as f:
         again = _client().post("/v1/setup/bot-presets", json=body).json()
     assert again["ok"] and again["open_bot"] == "zed" and not again["coordinator_missing"]
     assert [(p["slug"], p["tts_mode"]) for p in f.created] == [("zed", True), ("ada", False), ("bea", False)]
@@ -667,8 +669,7 @@ def test_existing_install_is_not_given_a_coordinator(lineup_catalog):
 
 @pytest.mark.parametrize("selection", [["stock/ada"], _TEAM])
 def test_retry_opens_the_coordinator_already_created(selection, lineup_catalog):
-    settings = _Settings({"tenant.voice_enabled": True})
-    with _fakes(settings, _Profiles({"zed"}), required=True, coordinators=("zed",)) as f:
+    with _fakes(profiles=_Profiles({"zed"}), required=True, coordinators=("zed",), voice=True) as f:
         body = _client().post("/v1/setup/bot-presets", json={"selection": selection}).json()
     assert body["open_bot"] == "zed"
     assert not any(p["tts_mode"] for p in f.created)

@@ -57,7 +57,6 @@ _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\
 class TenantPreferences(BaseModel):
     exposure: str | None = Field(default=None, pattern=r"^(private|public)$")
     domains: list[str] | None = Field(default=None, max_length=10)
-    voice_enabled: bool | None = None
     install_facts: first_run.InstallFacts | None = None
 
     @field_validator("domains")
@@ -92,6 +91,7 @@ class FirstBotRequest(TenantPreferences):
     # Same shape as the admin bot-profile create (palette key / avatar ref).
     color: str | None = Field(default=None, max_length=64)
     avatar: str | None = Field(default=None, max_length=2048)
+    voice_enabled: bool = False  # this bot speaks its replies
     first_job: first_run.FirstJob | None = None
 
 
@@ -101,7 +101,6 @@ def _setup_preferences(body: TenantPreferences | None) -> dict[str, object]:
     values = {
         "tenant.exposure": body.exposure,
         "tenant.domains": body.domains,
-        "tenant.voice_enabled": body.voice_enabled,
         first_run.FACTS_KEY: (body.install_facts.model_dump(exclude_none=True)
                               if body.install_facts is not None else None),
     }
@@ -258,7 +257,7 @@ async def create_first_bot(body: FirstBotRequest, http_request: Request,
                     "requires_memory": True,
                     "voice_optimized": False,
                     # Speech installed: the first bot speaks its replies (TASK-3012).
-                    "tts_mode": bool(body.voice_enabled),
+                    "tts_mode": body.voice_enabled,
                     "include_summaries": True,
                     "include_in_global_search": True,
                     "uses_tools": True,

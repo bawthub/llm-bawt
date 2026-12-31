@@ -30,7 +30,7 @@ def env(private_app_pg, monkeypatch):  # noqa: F811
         for table in ("topic_watches", "messages", "sessions", "computer_access", "inter_bot_deliveries"):
             conn.execute(text(f"DELETE FROM {table}"))
         conn.execute(text("DELETE FROM runtime_settings WHERE scope_id = '*' AND key = ANY(:keys)"),
-                     {"keys": [first_run.SETTING_KEY, first_run.FACTS_KEY, "tenant.voice_enabled"]})
+                     {"keys": [first_run.SETTING_KEY, first_run.FACTS_KEY, "home_audio"]})
     monkeypatch.setattr(first_run, "get_runtime_settings_store", lambda config: settings)
     first_run._SMALL.clear()
     ran = []
@@ -214,11 +214,22 @@ def test_any_bot_gives_the_tour_and_only_the_two_setup_introduced_get_the_offer(
     with env.engine.begin() as conn:
         first_run.record(conn, BOT, user_id=USER, job=first_run.FirstJob(), now=datetime.now(UTC))
     assert offered() and not offered(bot="other") and not offered(user="alex")
-    env.settings.set_value("global", "*", "tenant.voice_enabled", True)
-    assert "Voice is on here." in first_run.tour(env.config, BOT, USER)
-    env.settings.set_value("global", "*", "tenant.voice_enabled", False)
     env.age(timedelta(days=8))
     assert not offered()
+
+
+@pytest.mark.parametrize(("address", "speakers", "on"), [
+    ("", None, False),
+    ("http://voice:80", None, True),  # installed with voice; setup never recorded it for a team
+    ("", {"tts_url": "http://voice.example.test"}, True),
+    ("", {"targets": []}, False),
+    ("http://voice:80", {"tts_url": "nonsense"}, True),
+])
+def test_the_tour_goes_by_the_voice_address(env, monkeypatch, address, speakers, on):
+    monkeypatch.setattr(env.config, "VOICE_URL", address)
+    if speakers is not None:
+        env.settings.set_value("global", "*", "home_audio", speakers)
+    assert f"Voice is {'on' if on else 'off'} here." in first_run.tour(env.config, BOT, USER)
 
 
 def test_guidance_lasts_a_week_for_that_bot_and_person_and_repeats_only_known_facts(env):

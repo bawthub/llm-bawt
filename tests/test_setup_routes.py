@@ -170,7 +170,7 @@ def test_setup_seed_uses_service_config_and_returns_report():
     seed.assert_called_once_with(service.config)
 
 
-def test_setup_seed_persists_network_and_voice_preferences():
+def test_setup_seed_persists_network_preferences():
     store = MagicMock()
     store.engine = MagicMock()
 
@@ -184,7 +184,6 @@ def test_setup_seed_persists_network_and_voice_preferences():
             json={
                 "exposure": "public",
                 "domains": ["App.Example.com", "app.example.com"],
-                "voice_enabled": False,
             },
         )
 
@@ -192,12 +191,10 @@ def test_setup_seed_persists_network_and_voice_preferences():
     assert response.json()["preferences"] == {
         "tenant.exposure": "public",
         "tenant.domains": ["app.example.com"],
-        "tenant.voice_enabled": False,
     }
     assert store.set_value.call_args_list == [
         (("global", "*", "tenant.exposure", "public"),),
         (("global", "*", "tenant.domains", ["app.example.com"]),),
-        (("global", "*", "tenant.voice_enabled", False),),
     ]
 
 
@@ -351,9 +348,9 @@ def test_the_default_and_preferences_are_saved_with_the_first_bot(
     ):
         env.service.config.DEFAULT_BOT = env_default
         response = _client().post("/v1/setup/first-bot?user_id=setup-owner",
-                                  json={**_FIRST_BOT, "voice_enabled": False})
+                                  json={**_FIRST_BOT, "exposure": "private"})
     assert response.status_code == 200, response.text
-    assert observed == [{"tenant.voice_enabled": "false", **({"default_bot": f'"{expected}"'} if expected else {})}]
+    assert observed == [{"tenant.exposure": '"private"', **({"default_bot": f'"{expected}"'} if expected else {})}]
     engine.dispose()
 
 
@@ -499,7 +496,7 @@ def test_first_bot_persists_preferences_and_an_older_client_starts_no_first_job(
         )
 
     assert response.status_code == 200
-    preferences = {"tenant.exposure": "private", "tenant.voice_enabled": True}
+    preferences = {"tenant.exposure": "private"}
     assert response.json()["preferences"] == preferences
     write.assert_called_once_with(conn, env.service.config, "helper", preferences)
     choice.assert_not_called()

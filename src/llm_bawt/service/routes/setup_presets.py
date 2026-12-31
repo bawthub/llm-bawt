@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+from ...integrations.home_audio import voice_on
 from ...seeding import FIRST_BOT_AGENT_BACKEND
 from ...seeding import bot_presets as presets
 from ...seeding.setup_role_dependencies import SetupRoleConflict, install_missing_roles
@@ -34,7 +35,7 @@ from ..dependencies import get_bot_profile_store, get_service
 from .. import first_run
 from .settings import _USER_ID_QUERY, _persist_bot_profile, profile_actor
 from .setup import _http_error, _record_first_default_bot
-from ..setup_preset_state import _roles_held, _settings, load_state, save_selection
+from ..setup_preset_state import _roles_held, load_state, save_selection
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -105,7 +106,7 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
         coordinators, required = state["_coordinators"], state["coordinator_required"]
         contact = None  # the bot Setup opens: it gets the default, the first chat and spoken replies
 
-        voice = await run_in_threadpool(_voice_installed, service)
+        voice = await run_in_threadpool(voice_on, service.config)
         results = []
         for row in sorted(state["plan"], key=lambda r: r["ref"] not in coordinators):
             result = dict(row)
@@ -174,14 +175,6 @@ async def apply_bot_presets(http_request: Request, body: PresetSelection | None 
     ok = all(r["action"] in {"created", "skip"} for r in results)
     return {"ok": ok, "selection": state["selection"], "results": results, "open_bot": contact,
             "coordinator_missing": required and contact is None}
-
-
-def _voice_installed(service) -> bool:
-    """Setup recorded that speech was installed (``tenant.voice_enabled``)."""
-    try:
-        return _settings(service.config).get_value("global", "*", "tenant.voice_enabled") is True
-    except Exception:  # noqa: BLE001 — unknown: leave speaking off
-        return False
 
 
 def _reason(detail) -> str:

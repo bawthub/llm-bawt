@@ -112,6 +112,14 @@ class HomeAudioSettings:
         return self
 
 
+def voice_on(config) -> bool:
+    """Whether this install has a voice backend. The address says so, whatever setup recorded."""
+    try:
+        return bool(HomeAudioSettings.load(config).tts_url)
+    except (TypeError, ValueError):  # a broken speaker setting doesn't turn the install's own voice off
+        return bool(getattr(config, "VOICE_URL", ""))
+
+
 def _current_home(config) -> str | None:
     try:
         credentials = resolve_ha_credentials(config)
