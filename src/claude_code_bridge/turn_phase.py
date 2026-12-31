@@ -84,6 +84,16 @@ def _short_name(description: str, limit: int = 100) -> str:
     return line if len(line) <= limit else f"{line[:limit - 1].rstrip()}…"
 
 
+def stopped_commands_note(tasks: list[str]) -> str:
+    """What the reply says about commands the end of the turn cuts off."""
+    names = ", ".join(filter(None, map(_short_name, tasks)))
+    if len(tasks) == 1:
+        text = "A background command was still running when this turn ended, so it was stopped"
+    else:
+        text = f"{len(tasks)} background commands were still running when this turn ended, so they were stopped"
+    return f"{text}: {names}" if names else f"{text}."
+
+
 class TurnPhaseTracker:
     """Single owner of one request's transient phase."""
 

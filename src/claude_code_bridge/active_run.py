@@ -176,6 +176,15 @@ def _query_prompt(content: str | list[dict]) -> Any:
     return _frames()
 
 
+def _starts_host_query(data: Any) -> bool:
+    """A frame only a live host query emits; a subagent's names its parent."""
+    if not isinstance(data, dict):
+        return False
+    if data.get("type") == "system":
+        return data.get("subtype") == "init"
+    return data.get("type") in ("assistant", "stream_event") and not data.get("parent_tool_use_id")
+
+
 def _nonhuman_result_origin(message: Any) -> str | None:
     """Return the SDK origin kind when a result belongs to an injected message.
 
@@ -1184,12 +1193,11 @@ class ClaudeActiveRun:
         )
 
     def _check_background_deadline(self) -> None:
-        """Fail the run once background work outlives the hard ceiling."""
+        """Stop the wait once background work outlives the hard ceiling."""
         if self._background_result is None or self._background_since is None:
             return
         waited = asyncio.get_running_loop().time() - self._background_since
         if waited > self.background_wait_ceiling_s:
-            self._take_background_result()
             raise BackgroundWaitTimeout(
                 f"Background subagents still running after {self.background_wait_ceiling_s:.0f}s: "
                 f"{', '.join(sorted(self._active_tasks)) or 'unknown'}"
@@ -1213,6 +1221,16 @@ class ClaudeActiveRun:
         turn is live: that query already ended, so an interrupt emits no
         result for it (TASK-595)."""
         return self._background_result is not None and not self._injected_notification_active
+
+    def end_idle_background_wait(self) -> tuple[Any, list[str]] | None:
+        """The wait ran out: the held answer, now the run's terminal result,
+        and one description per command still running ("" when unnamed).
+        None when no finished answer is held or the model is running again:
+        then the silence is a real failure (TASK-5104)."""
+        if not self._idle_background_wait():
+            return None
+        running = [self._task_descriptions.get(task, "") for task in sorted(self._active_tasks)]
+        return self._finish(self._take_background_result()), running
 
     def _release_idle_wait(self) -> tuple[Any, bool]:
         """Drop the idle wait's stale fallback; the replacement owns the next
@@ -1279,6 +1297,10 @@ class ClaudeActiveRun:
             self._frames_taken += 1
             self._frame_progress.set()
             self._check_background_deadline()
+            if self._idle_background_wait() and _starts_host_query(data):
+                # The model runs again inside the held turn.
+                self._injected_notification_active = True
+                self._report_background_wait(False)
             if isinstance(data, dict) and data.get("type") == "system":
                 if data.get("subtype") == "init":
                     capabilities = data.get("capabilities")
@@ -1320,8 +1342,10 @@ class ClaudeActiveRun:
                 fate = self._background_hold(msg, stale_kind)
                 if fate == "hold":
                     self._background_result = msg
-                    if stale_kind == "task-notification":
-                        self._injected_notification_active = False
+                    # Whatever query this result ends, none is live now. A
+                    # command that finished mid-turn also set the flag, and
+                    # no notification turn need follow it (TASK-5104).
+                    self._injected_notification_active = False
                     continue
                 if fate == "own":
                     self._background_result = None

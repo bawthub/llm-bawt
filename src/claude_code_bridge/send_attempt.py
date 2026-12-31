@@ -31,7 +31,7 @@ import llm_bawt.claude_accounts as claude_accounts
 
 from . import workspace_sessions
 from ._bridge_helpers import AgentSpawnIndex
-from .active_run import STEER_INTERRUPTED_TOOL_RESULT, ClaudeActiveRun
+from .active_run import STEER_INTERRUPTED_TOOL_RESULT, BackgroundWaitTimeout, ClaudeActiveRun
 from .local_command import local_command_text
 from .native_limits import TurnNativeLimits
 from .response_tracker import ResponseTracker
@@ -45,8 +45,9 @@ from .send_turn import SendTurn
 from .send_usage import LiveUsagePublisher, apply_provider_reported_cost, turn_session_ledger
 from .subagent_usage import SubagentUsage
 from .turn_activity import TreeActivityProbe
+from .turn_phase import stopped_commands_note
 from .turn_prompt_cache import TurnPromptCache
-from .turn_watchdog import TurnWatchdog
+from .turn_watchdog import TurnWatchdog, TurnWatchdogTimeout
 from .worker_liveness import WorkerLiveness
 from .workspace_turn import WorkspaceUnavailable
 
@@ -333,6 +334,10 @@ class SendAttempt:
                 )
             except StopAsyncIteration:
                 break
+            except (TurnWatchdogTimeout, BackgroundWaitTimeout) as error:
+                msg = self._answer_after_wait(error)
+                if msg is None:
+                    raise
             if await self._on_message(msg):
                 break
         else:
@@ -341,6 +346,26 @@ class SendAttempt:
                 turn.session_key, turn.request_id,
             )
         self._finish()
+
+    def _answer_after_wait(self, error: Exception) -> ResultMessage | None:
+        """The finished answer a background command was holding back, once the
+        wait for that command ran out; None when the model itself is overdue."""
+        ended = self._run.end_idle_background_wait()
+        if ended is None:
+            return None
+        msg, running = ended
+        turn = self.turn
+        logger.warning(
+            "Background wait over, ending the turn with its answer: request_id=%s session=%s running=%d (%s)",
+            turn.request_id, turn.session_key, len(running), error,
+        )
+        if running and result_message_error(msg) is None:
+            # A turn with no streamed text would lose its answer to the note.
+            answer = "" if turn.text_parts else self._snapshot_text or str(msg.result or "")
+            text = f"{answer}\n\n{stopped_commands_note(running)}"
+            turn.text_parts.append(text)
+            turn.publish(AgentEventKind.ASSISTANT_DELTA, text=text)
+        return msg
 
     async def _connect(self, client: Any) -> None:
         turn = self.turn
