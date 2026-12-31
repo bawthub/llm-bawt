@@ -314,6 +314,7 @@ OPEN_WRITES = {
     "POST /v1/playground/{artifact_id}/open",
     "POST /v1/playground/{artifact_id}/close",
     "POST /v1/playground/batch",
+    "POST /v1/playground/{artifact_id}/saved",
     "POST /v1/playground/{artifact_id}/state",
     "POST /v1/playground/{artifact_id}/approve",
     "POST /v1/playground/{artifact_id}/delete",
