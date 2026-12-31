@@ -689,6 +689,15 @@ def _seed_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(httpx, "AsyncClient", Routes)
 
+    from llm_bawt.mcp_server.content_provenance import ToolContentProvenance
+
+    # This synthetic edit has no live turn or provenance database.
+    async def admit(self, name, arguments, *, preflight=False):
+        assert name == "self_system_prompt"
+        return None
+
+    monkeypatch.setattr(ToolContentProvenance, "check", admit)
+
 
 def _seed_tail(monkeypatch: pytest.MonkeyPatch) -> None:
     async def get_messages(*, bot_id, raw, user_id, limit, roles):
