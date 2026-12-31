@@ -173,11 +173,13 @@ def without_link(link: str) -> Callable[[str], str]:
     A calendar can name its own address, and what is read goes to bots and to
     the connection's name. Use it before shortening: a cut link no longer matches.
     """
-    parts = urlsplit(_https(link))
-    pieces = (piece.removesuffix(".ics") for piece in re.split(r"[/?&=]", f"{parts.path}?{parts.query}"))
+    pasted = _https(link).partition("#")[0]  # what follows a # is never sent
+    sent = str(httpx.URL(pasted))  # e.g. without :443
+    after_host = sent.partition("://")[2].partition("/")[2]
+    pieces = [after_host, *(piece.removesuffix(".ics") for piece in re.split(r"[/?&=]", after_host))]
     # The address of the calendar's owner is part of Google's link, and belongs in events.
     secrets = {_plain(piece) for piece in pieces if len(piece) >= _SECRET_CHARS and "@" not in _plain(piece)}
-    secrets.add(_plain(link.strip().partition("://")[2]))
+    secrets |= {_plain(url.partition("://")[2]) for url in (pasted, sent)}
 
     def clean(text: str) -> str:
         return re.sub(r"\S{8,}", lambda word: _REMOVED if any(s in _plain(word.group()) for s in secrets)

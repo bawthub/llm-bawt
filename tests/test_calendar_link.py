@@ -240,6 +240,17 @@ def test_the_link_is_removed_however_it_is_written(written):
     assert calendar_link.without_link(LINK)(f"See {written} today") == "See [calendar link removed] today"
 
 
+@pytest.mark.parametrize("pasted", [
+    "https://calendar.example/feed.ics?k=s3cret#agenda", "webcal://calendar.example/feed.ics?k=s3cret#agenda",
+    "https://calendar.example:443/feed.ics?k=s3cret", "https://Calendar.Example/feed.ics?k=s3cret",
+])
+def test_a_short_secret_is_removed_as_the_address_that_was_asked_for(server, pasted):
+    fetch(pasted)
+    clean = calendar_link.without_link(pasted)
+    for written in (server.asked[0].partition("#")[0], server.asked[0], pasted):
+        assert "s3cret" not in clean(f"See {written} today")
+
+
 def test_the_owners_address_and_other_links_stay():
     clean = calendar_link.without_link(f"https://calendar.example/ical/alex.example%40mail.example/{TOKEN}/basic.ics")
     text = "alex.example@mail.example https://meet.example/abc-defg-hij\nbasic.ics"
