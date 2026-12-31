@@ -63,7 +63,7 @@ def test_create_refuses_a_reserved_slug_and_its_cleaned_form(rig):  # noqa: F811
         with pytest.raises(HTTPException) as refused:
             _create(rig, attempt)
         assert refused.value.status_code == 409, attempt
-        assert "reserved" in refused.value.detail
+        assert "earlier name of another bot" in refused.value.detail
     assert rig.store.get(retired) is None
 
 
