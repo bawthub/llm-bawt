@@ -2,6 +2,7 @@
 classified by its reconcile seed, or the binder refuses the live bridge with
 ``source_env_unclassified`` (as BAWT_WT_DEV_ROOT did after TASK-2072)."""
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,8 @@ def _compose_names(service: str) -> set[str]:
     env = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"][service].get("environment") or []
     if isinstance(env, dict):
         return set(env)
-    return {item.split("=", 1)[0] for item in env}
+    # `${NAME+NAME=}...` passes NAME through only when it is set.
+    return {re.sub(r"^\$\{(\w+)\+.*$", r"\1", item).split("=", 1)[0] for item in env}
 
 
 @pytest.mark.parametrize("bridge", ["claude-code-bridge"])

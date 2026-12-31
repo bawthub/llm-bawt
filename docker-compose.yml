@@ -446,9 +446,10 @@ services:
       - CLAUDE_CODE_CWD
       - CLAUDE_CODE_PERMISSION_MODE
       # Usage reports of the developer tools bots run (Prisma, Capacitor, Wrangler).
-      - CHECKPOINT_DISABLE
-      - CAP_TELEMETRY_DISABLED
-      - WRANGLER_SEND_METRICS
+      # Passed only when set: the ops deploy refuses a name that has no value.
+      - ${CHECKPOINT_DISABLE+CHECKPOINT_DISABLE=}${CHECKPOINT_DISABLE-PYTHONUNBUFFERED=1}
+      - ${CAP_TELEMETRY_DISABLED+CAP_TELEMETRY_DISABLED=}${CAP_TELEMETRY_DISABLED-PYTHONUNBUFFERED=1}
+      - ${WRANGLER_SEND_METRICS+WRANGLER_SEND_METRICS=}${WRANGLER_SEND_METRICS-PYTHONUNBUFFERED=1}
       - LLM_BAWT_REDIS_URL_FILE=/run/secrets/LLM_BAWT_REDIS_URL
       # Credentials still read from env (PENDING_RETIREMENT).
       - ANTHROPIC_API_KEY_FILE=/run/secrets/ANTHROPIC_API_KEY
