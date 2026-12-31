@@ -19,6 +19,8 @@ from agent_bridge.bot_workspace.users import PROJECTS, name_of
 from agent_bridge.private_home import claude_transcripts
 from claude_agent_sdk.types import SessionKey, SessionStore, SessionStoreEntry
 
+#: The suffix of the file beside a session with the name of the bot it belongs to.
+_OWNER = ".owner"
 _FOLDER_NAME = re.compile(r"[A-Za-z0-9._-]{1,255}")
 #: Held to write a copy and to delete copies, so none is written after its bot's are deleted.
 _copies = threading.Lock()
@@ -46,12 +48,20 @@ def find(session_id: str) -> Path | None:
 
 
 @contextmanager
-def writing(key: str) -> Iterator[None]:
-    """Hold this to write a copy for ``key``."""
+def writing(key: str, session: Path) -> Iterator[None]:
+    """Hold this to write a copy of ``key``'s ``session``: its file's path without the suffix."""
     with _copies:
         if name_of(key) in _deleted:
             raise BotDeleted(name_of(key))
+        session.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Its first lines don't say whose it is, and other bots' can be in the same folder.
+        if not (owner := _file(session, _OWNER)).exists():
+            owner.write_text(name_of(key), encoding="utf-8")
         yield
+
+
+def _file(session: Path, suffix: str) -> Path:
+    return session.with_name(session.name + suffix)
 
 
 def forget_bots(names: frozenset[str]) -> None:
@@ -61,20 +71,25 @@ def forget_bots(names: frozenset[str]) -> None:
         _deleted = names
         for name in names:
             for copies in folder().glob(f"{project_folder(PROJECTS / name)}-*"):
-                # A session is a file, a folder of its subagents, or both.
-                for session in {path.with_suffix("") for path in copies.iterdir()}:
+                # A session is its owner, a file, a folder of its subagents, or some of these.
+                for session in {path.with_name(re.sub(r"\.(jsonl|owner)$", "", path.name))
+                                for path in copies.iterdir()}:
                     # "a" with person "b-c" and "a-b" with "c" have one folder.
-                    if _bot_of(session) in (name, None):
-                        session.with_suffix(".jsonl").unlink(missing_ok=True)
+                    if _bot_of(session) == name:
+                        _file(session, ".jsonl").unlink(missing_ok=True)
                         if session.exists():
                             shutil.rmtree(session)
+                        _file(session, _OWNER).unlink(missing_ok=True)
                 if not any(copies.iterdir()):
                     copies.rmdir()
 
 
 def _bot_of(session: Path) -> str | None:
-    """Whose session this is, by the folder it began in; None when nothing was said in it."""
-    for path in (session.with_suffix(".jsonl"), *session.rglob("*.jsonl")):
+    """Whose session this is, or None if nothing says."""
+    if (owner := _file(session, _OWNER)).exists():
+        return owner.read_text(encoding="utf-8")
+    # v0.1.232 wrote no owner: go by the folder it began in.
+    for path in (_file(session, ".jsonl"), *session.rglob("*.jsonl")):
         for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else ():
             with suppress(ValueError):  # half a line, or a folder outside
                 if cwd := json.loads(line).get("cwd"):
@@ -100,10 +115,11 @@ class WorkspaceSessions(SessionStore):
 
     async def append(self, key: SessionKey, entries: list[SessionStoreEntry]) -> None:
         with suppress(BotDeleted):
-            await asyncio.to_thread(self._append, _place(self._root, key), entries)
+            path = _place(self._root, key)
+            await asyncio.to_thread(self._append, self._root / key["project_key"] / key["session_id"], path, entries)
 
-    def _append(self, path: Path, entries: list[SessionStoreEntry]) -> None:
-        with writing(self._key):
+    def _append(self, session: Path, path: Path, entries: list[SessionStoreEntry]) -> None:
+        with writing(self._key, session):
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with path.open("a", encoding="utf-8") as file:
                 file.writelines(json.dumps(entry, separators=(",", ":")) + "\n" for entry in entries)

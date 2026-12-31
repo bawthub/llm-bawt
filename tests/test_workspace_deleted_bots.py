@@ -124,12 +124,13 @@ def copies(tmp_path, monkeypatch):
     monkeypatch.setattr(workspace_sessions, "folder", lambda: tmp_path / "copies")
     monkeypatch.setattr(workspace_sessions, "_deleted", frozenset())
 
-    def say(key, session, subpath=None):
+    def say(key, session, subpath=None, folder_too=True):
         cwd = str(project_of(key))
         where = {"project_key": workspace_sessions.project_folder(cwd), "session_id": session,
                  **({"subpath": subpath} if subpath else {})}
         # The first line of a session has no folder.
-        asyncio.run(workspace_sessions.WorkspaceSessions(key).append(where, [{"type": "mode"}, {"cwd": cwd}]))
+        lines = [{"type": "mode"}, *([{"cwd": cwd}] if folder_too else [])]
+        asyncio.run(workspace_sessions.WorkspaceSessions(key).append(where, lines))
 
     return SimpleNamespace(say=say, kept=lambda: sorted(
         str(path.relative_to(tmp_path / "copies")) for path in (tmp_path / "copies").rglob("*.jsonl")))
@@ -163,8 +164,25 @@ def test_the_bridge_drops_a_deleted_bots_copies_and_takes_no_more(tmp_path, copi
     assert copies.kept() == left
     copies.say("ada:sam", "s1")  # its last turn was still ending
     assert copies.kept() == left
-    with pytest.raises(workspace_sessions.BotDeleted), workspace_sessions.writing("ada:sam"):
+    with pytest.raises(workspace_sessions.BotDeleted), workspace_sessions.writing("ada:sam", tmp_path / "s1"):
         pytest.fail("written")
+
+
+@pytest.mark.parametrize("from_232", [False, True])
+def test_a_session_that_has_not_said_its_folder_goes_only_with_its_own_bot(tmp_path, copies, bridge, from_232):
+    copies.say("ada:lee-kim", "s1", folder_too=False)
+    copies.say("ada-lee:kim", "s2", folder_too=False)  # another bot, in the same folder
+    copies.say("ada:lee-kim", "s3")
+    copies.say("ada-lee:kim", "s4")
+    if from_232:  # it wrote no owners
+        for owner in (tmp_path / "copies").rglob("*.owner"):
+            owner.unlink()
+    bridge.told()
+    # Without an owner nothing says whose s1 is, so it stays.
+    left = ["s1", "s2", "s4"] if from_232 else ["s2", "s4"]
+    assert copies.kept() == [f"-workspace-ada-lee-kim/{session}.jsonl" for session in left]
+    owners = [path.stem for path in (tmp_path / "copies").rglob("*.owner")]
+    assert sorted(owners) == ([] if from_232 else left)
 
 
 def test_a_list_the_bridge_could_not_save_is_tried_again(tmp_path, copies, bridge, monkeypatch):

@@ -217,7 +217,7 @@ class ClaudeSessionMixin(BridgeSessionMixin):
             },
             **common,
         }
-        with workspace_sessions.writing(workspace_key) if workspace_key else nullcontext():
+        with workspace_sessions.writing(workspace_key, proj_dir / session_id) if workspace_key else nullcontext():
             proj_dir.mkdir(parents=True, exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(json.dumps(user_entry) + "\n")
