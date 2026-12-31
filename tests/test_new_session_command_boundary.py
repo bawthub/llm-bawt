@@ -32,6 +32,11 @@ class Bridge(ClaudeSessionMixin, BridgeShell):
     pass
 
 
+# What the app sends with every turn: computer access on, or off and whose files.
+OPEN = {"computer_open": "1"}
+LOCKED = {"computer_access": "locked", "workspace_bot": "bot-7"}
+
+
 def make_bridge():
     bridge = Bridge()
     bridge._trigger_message_ids = {}
@@ -44,13 +49,14 @@ def make_bridge():
 
 @pytest.mark.parametrize("message,is_reset,remaining", CASES)
 @pytest.mark.parametrize("explicit", [False, True])
-def test_claude_legacy_preflight_and_parser_agree(message, is_reset, remaining, explicit):
+@pytest.mark.parametrize("access", [OPEN, LOCKED])
+def test_claude_legacy_preflight_and_parser_agree(message, is_reset, remaining, explicit, access):
     bridge = make_bridge()
     redis = SimpleNamespace(xack=AsyncMock())
     result = asyncio.run(prepare_send(bridge, {
         "request_id": "request", "session_key": "review-bot:operator", "bot_id": "review-bot",
         "model": "fixture", "message": message, "thread_session_id": "thread",
-        "explicit_thread": "1" if explicit else "0", "inject_messages": "[]",
+        "explicit_thread": "1" if explicit else "0", "inject_messages": "[]", **access,
     }, "redis-message", redis))
     reset = is_reset and not explicit
     if reset and remaining is None:
@@ -67,12 +73,13 @@ def test_claude_legacy_preflight_and_parser_agree(message, is_reset, remaining, 
 
 
 @pytest.mark.parametrize("message", [" /new task  ", "/newspaper", "\t/new\nliteral task\n"])
-def test_claude_structured_follow_up_remains_byte_preserving(message):
+@pytest.mark.parametrize("access", [OPEN, LOCKED])
+def test_claude_structured_follow_up_remains_byte_preserving(message, access):
     bridge = make_bridge()
     result = asyncio.run(prepare_send(bridge, {
         "request_id": "request", "session_key": "review-bot:operator", "bot_id": "review-bot",
         "model": "fixture", "message": message, "thread_session_id": "thread",
-        "bridge_reset_action": "reset_follow_up", "inject_messages": "[]",
+        "bridge_reset_action": "reset_follow_up", "inject_messages": "[]", **access,
     }, "redis-message", SimpleNamespace(xack=AsyncMock())))
     assert result.reset_requested is True and result.message == message
     bridge._seed_new_session.assert_not_awaited()

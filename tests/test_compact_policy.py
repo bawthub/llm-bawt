@@ -51,7 +51,8 @@ def _preflight(message):
         _preprocess_new_command=AsyncMock(side_effect=lambda text, **kw: text),
         _publish_event=Mock(), _publisher=Mock(), _app_api_url="",
     )
-    fields = {"message": message, "request_id": "compact-test", "model": "fixture-model"}
+    fields = {"message": message, "request_id": "compact-test", "model": "fixture-model",
+              "session_key": "fixture:operator", "computer_open": "1"}
 
     async def run():
         with patch("claude_code_bridge.send_preflight.fetch_compact_prompt",

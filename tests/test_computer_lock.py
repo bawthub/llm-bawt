@@ -252,6 +252,11 @@ def test_every_agent_turn_carries_the_lock_to_its_bridge(engine, monkeypatch, al
     assert "marigold" not in sent["message"] and sent["attachments"] == [attachment]
     list(backend.stream_raw("/compact", config, attachments=[attachment]))
     assert sent["message"] == "/compact" and sent["attachments"] == [attachment]
+    assert sent["workspace_bot"] == (None if allowed else "bot-7")
+    for command in ({}, {"bridge_reset_action": "reset_only"}):
+        sent.clear()
+        list(backend.stream_raw("/new", {**config, **command}))
+        assert sent["message"] == "/new" and sent["workspace_bot"] == (None if allowed else "bot-7")
     list(backend.stream_raw("hello", config))
     assert sent["computer_access"] == (lock.OPEN if allowed else lock.LOCKED)
     assert sent["workspace_bot"] == (None if allowed else "bot-7")

@@ -169,6 +169,7 @@ def test_mcp_through_real_route_and_preflight(delivery_route, monkeypatch):
         )
         prepared = await prepare_send(bridge, {
             "message": message, "model": "fixture-model", "request_id": "fixture-request",
+            "session_key": "fixture-target:operator", "computer_open": "1",
         }, "fixture-redis", SimpleNamespace(xack=AsyncMock()))
         assert prepared.message == f"/compact {COMPACT_SUMMARY_DEFAULT}"
         assert enqueued["idempotency_key"] == "fixture-key"

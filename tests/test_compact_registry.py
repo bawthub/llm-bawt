@@ -86,7 +86,8 @@ def _hook(*, custom=None):
 
 def _preflight(bridge, message):
     return asyncio.run(prepare_send(
-        bridge, {"message": message, "model": "fixture-model", "request_id": "same-session"},
+        bridge, {"message": message, "model": "fixture-model", "request_id": "same-session",
+                 "session_key": "fixture:operator", "computer_open": "1"},
         "fixture-redis", SimpleNamespace(xack=AsyncMock()),
     ))
 
