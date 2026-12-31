@@ -86,18 +86,39 @@ def head_candidate(conn, target: str):
     """), {"target": target}).mappings().first()
 
 
+# What a user typed or said to the bot, not a schedule of theirs.
+_USER_CHAT = """
+    (d.author_entity_type = 'user' AND d.metadata_json->'prompt_schedule' IS NULL
+     AND (d.metadata_json->'ordinary_chat' IS NOT NULL
+          OR d.metadata_json->'maintenance_user_queue' IS NOT NULL))
+"""
+
+
+def _behind_own_retry(row: str, only: str = "") -> str:
+    """An older message of the same user is waiting for its retry (TASK-4933).
+
+    A steer refused as the reply ended, say. ``row`` must not be answered
+    before it. ``only`` narrows which older messages (alias ``e``) count.
+    """
+    return f"""EXISTS (
+        SELECT 1 FROM inter_bot_deliveries e
+        WHERE e.target_bot_id={row}.target_bot_id AND e.lane='normal' AND e.status='QUEUED'
+          AND e.ordinal < {row}.ordinal AND e.available_at > CURRENT_TIMESTAMP
+          AND e.author_entity_id IS NOT DISTINCT FROM {row}.author_entity_id
+          AND {_USER_CHAT.replace('d.', 'e.')} {only}
+    )"""
+
+
 # Head priority (TASK-3257): claimed work, then the open turn's own requeued row
 # (TASK-3830), then a ready ops resume, then the user's ready chat, then what
 # their Send now let past a live call (TASK-4824), then the rest.
-# A delayed row keeps its plain place.
+# A delayed row keeps its plain place, and its author's newer chat stays behind it.
 _PRIORITY = f"""CASE
     WHEN d.status <> 'QUEUED' THEN 0
     WHEN {_HOLDS_OPEN_TURN} THEN 1
     WHEN d.available_at > CURRENT_TIMESTAMP THEN 5
     WHEN d.message_kind = 'OPS_RESUME' THEN 2
-    WHEN d.author_entity_type = 'user' AND d.metadata_json->'prompt_schedule' IS NULL
-         AND (d.metadata_json->'ordinary_chat' IS NOT NULL
-              OR d.metadata_json->'maintenance_user_queue' IS NOT NULL) THEN 3
+    WHEN {_USER_CHAT} THEN CASE WHEN {_behind_own_retry('d')} THEN 5 ELSE 3 END
     WHEN d.metadata_json->'passes_call' IS NOT NULL THEN 4
     ELSE 5 END"""
 HEAD_ORDER = f"{_PRIORITY}, d.ordinal ASC"
@@ -111,6 +132,8 @@ def user_bypass_candidate(conn, target: str, *, send_now: bool = False):
     ``send_now`` asks only for a row the user forced past a gate (TASK-1749).
     """
     forced = "AND c.metadata_json->'send_now' IS NOT NULL" if send_now else ""
+    # A Send now passes the user's own waiting messages, except another Send now.
+    behind = _behind_own_retry("c", forced.replace("c.", "e."))
     return conn.execute(text(f"""
         SELECT c.* FROM inter_bot_deliveries c
         WHERE c.target_bot_id=:target AND c.status='QUEUED' AND c.lane='normal'
@@ -118,6 +141,7 @@ def user_bypass_candidate(conn, target: str, *, send_now: bool = False):
           AND c.metadata_json->'ordinary_chat' IS NOT NULL
           AND c.metadata_json->'prompt_schedule' IS NULL
           AND c.available_at <= clock_timestamp() {forced}
+          AND NOT {behind}
           AND NOT EXISTS (
               SELECT 1 FROM inter_bot_deliveries d
               WHERE d.target_bot_id=:target AND d.lane='normal'

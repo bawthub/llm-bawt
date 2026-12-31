@@ -846,7 +846,9 @@ class InterBotDeliveryDispatcher:
             # steer whichever run is current (under generation k+1, so the
             # bridge's cached rejection of k is never replayed) or reserve
             # one idle fallback turn. The failed probe is not an attempt.
-            requeue = {"delay_seconds": 1, "reject_steer_target": True, "refund_attempt": True,
+            # Ready at once (TASK-4933): a newer message must not start first,
+            # and the claim itself waits out the run that refused it.
+            requeue = {"delay_seconds": 0, "reject_steer_target": True, "refund_attempt": True,
                        "metadata_merge": steer.advance()}
         elif action == "wait_ready":
             # Turn metadata registration races its first tool/model work.
