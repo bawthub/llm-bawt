@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 from llm_bawt import task_turn_context as codec
 from llm_bawt.content_provenance import ContentProvenanceStore, ContentTurn
 from llm_bawt.mcp_server.content_provenance import ToolContentProvenance
-from llm_bawt.mcp_server.own_words import asks_to_change_a_bot, says_fact
+from llm_bawt.tools.own_words import asks_to_change_a_bot, says_fact
 from llm_bawt.mcp_server.task_association import (
     reset_current_task_turn_capability, set_current_task_turn_capability,
 )

@@ -16,7 +16,7 @@ from sqlalchemy import text
 from llm_bawt.bot_profile_changes import ProfileRowChanged
 from llm_bawt.bot_tags import catalog
 from llm_bawt.bot_tags.vocabulary import API_ASSIGNER
-from llm_bawt.service.routes import settings
+from llm_bawt.service.routes import instruction_guard, settings
 from tests.pg_lock_wait import wait_blocked_by
 from tests.test_bot_tag_api_pg import _backend_pid, api  # noqa: F401
 from tests.test_bot_tags_pg import rig  # noqa: F401
@@ -259,7 +259,9 @@ def test_patch_records_the_proxy_bound_user_over_the_body_claim(api):  # noqa: F
     assert api.assigned(BOT)["inactive"][0] == "fixture-user"
 
 
-def test_patch_records_a_signed_bot_turn_as_the_bot(api, signed):  # noqa: F811
+def test_patch_records_a_signed_bot_turn_as_the_bot(api, signed, monkeypatch):  # noqa: F811
+    # This turn is signed but was never recorded, so there is nothing to look up (test_instruction_guard does that).
+    monkeypatch.setattr(instruction_guard, "_held", lambda *_: False)
     response = api.client.patch(
         f"/v1/bots/{BOT}/profile", json={"description": "bot save", "updated_by": "bot:spoof"},
         headers={settings.TASK_TURN_CONTEXT_HEADER: signed("fixture-caller")})

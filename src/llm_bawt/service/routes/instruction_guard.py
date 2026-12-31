@@ -17,9 +17,8 @@ from fastapi import Depends, HTTPException, Request
 from agent_bridge.content_provenance import INSTRUCTION_FIELDS
 
 from ...content_provenance import ContentTurn
-from ...mcp_server.content_provenance import HELD_SAVES
-from ...mcp_server.own_words import user_asked_to_change_a_bot
 from ...task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError, open_task_turn_context
+from ...tools.own_words import HELD_INSTRUCTIONS, user_asked_to_change_a_bot
 from ..dependencies import get_content_provenance_store, get_service
 
 logger = logging.getLogger(__name__)
@@ -58,7 +57,7 @@ async def refuse_after_outside_content(request: Request) -> None:
     if held:
         raise HTTPException(status_code=403, detail={
             "code": "held_after_outside_content",
-            "message": f"Nothing was changed. {HELD_SAVES['instructions']}"})
+            "message": f"Nothing was changed. {HELD_INSTRUCTIONS}"})
 
 
 async def refuse_profile_edit_after_outside_content(request: Request, fields: Iterable[str]) -> None:
