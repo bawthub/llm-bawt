@@ -147,6 +147,9 @@ async def upload_audio(
         raise HTTPException(status_code=400, detail="empty body")
     if raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
         raise HTTPException(status_code=415, detail="expected a WAV body")
+    if not await run_in_threadpool(_audio_store().reserved, turn_id):
+        # Reply deleted mid-save, maybe with its person's account: nothing would name this file.
+        raise HTTPException(status_code=410, detail="Reply no longer exists")
     asset = await run_in_threadpool(
         get_media_store().upload, raw, WAV_MIME, "tts_response", owner_user_id,
         filename="reply.wav", kind="file",
@@ -159,8 +162,7 @@ async def upload_audio(
     except ResponseAudioConflict as e:
         raise HTTPException(status_code=409, detail=str(e))
     if row is None:
-        # Reply deleted mid-save, maybe with its person's account: nothing will name this file.
-        await run_in_threadpool(_audio_store().delete_unused, [asset.id])
+        # Deleted just now. Another reply may be saving the same bytes, so the media GC takes the file.
         raise HTTPException(status_code=410, detail="Reply no longer exists")
     await run_in_threadpool(_publish, row)
     return {"reservation": public_view(row)}

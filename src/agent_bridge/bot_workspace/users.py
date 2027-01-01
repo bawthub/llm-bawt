@@ -118,6 +118,8 @@ class WorkspaceUsers:
         saved = json.loads(path.read_text()) if path.exists() else {}
         self._uids: dict[str, int] = dict(saved.get("users", {}))
         self._gids: dict[str, int] = dict(saved.get("groups", {}))
+        #: The deleted people whose homes are gone (``deleted_chats.person_mark``).
+        self.forgotten: frozenset[str] = frozenset(saved.get("forgotten", ()))
         #: The highest number given out so far, which outlives the bot that had it.
         self._last: int = max(FIRST_ID - 1, saved.get("last", 0), *self._uids.values(), *self._gids.values())
 
@@ -152,6 +154,11 @@ class WorkspaceUsers:
         self._gids = {pair: gid for pair, gid in self._gids.items() if pair in used}
         self._save()
 
+    def forgot(self, marks: Iterable[str]) -> None:
+        """These people are done with, so whoever takes one's name later keeps their files."""
+        self.forgotten |= set(marks)
+        self._save()
+
     def _next(self) -> int:
         self._last += 1
         return self._last
@@ -159,7 +166,8 @@ class WorkspaceUsers:
     def _save(self) -> None:
         fresh = self._path.with_suffix(".new")
         with open(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
-            json.dump({"users": self._uids, "groups": self._gids, "last": self._last}, file)
+            json.dump({"users": self._uids, "groups": self._gids, "last": self._last,
+                       "forgotten": sorted(self.forgotten)}, file)
             file.flush()
             os.fsync(file.fileno())
         fresh.replace(self._path)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import sqlite3
 from contextlib import closing
 from types import SimpleNamespace
@@ -19,7 +20,6 @@ from codex_bridge.command_ops import CodexCommandMixin
 
 GONE = "00000001-0000-4000-8000-000000000001"
 KEPT = "00000002-0000-4000-8000-000000000002"
-OTHER = "00000003-0000-4000-8000-000000000003"
 
 
 def write(root, *names):
@@ -99,37 +99,48 @@ def test_claude_deletes_what_it_keeps_beside_the_transcripts(home):
     assert left(home) == [".claude/settings.json", f".claude/todos/{KEPT}.json"]
 
 
-def test_the_workspace_deletes_a_persons_homes_when_it_is_back(tmp_path, monkeypatch):
-    """One chat in one home is enough: every home of theirs goes, and the bots' project folders stay."""
+def test_the_workspace_deletes_a_persons_homes_once(tmp_path, monkeypatch):
+    """Every home goes, whatever is in it; the bots' project folders and whoever takes the name next stay."""
     monkeypatch.setattr(supervisor, "stop_all", lambda uid: None)
     places = supervisor.Places(projects=tmp_path / "projects", state=tmp_path / "state", turns=tmp_path / "turns",
                                bridge=0, reader=0)
     monkeypatch.setattr(supervisor.Places, "sweep", lambda self, uid: None)
     places.state.mkdir()
-    users = WorkspaceUsers(places.state / "users.json")
-    keys = {"ada:alex", "bob:alex", "ada:sam", "ada:alexa", "cy:kit"}
-    for key in keys | {private_key("ada:alex", "1" * 32)}:
-        users.get(key)
-    for key in keys:
-        write(home_of(key, places.state), ".claude.json")
-        write(project_of(key, places.projects), "work.txt")
-    write(home_of("ada:alex", places.state) / ".claude/projects/-work", *claude_chat(GONE))
-    write(home_of("ada:sam", places.state) / ".claude/projects/-work", *claude_chat(KEPT))
-    write(home_of("cy:kit", places.state) / ".codex/sessions", f"rollout-1-{OTHER}.jsonl")
-    boss = supervisor.Supervisor.__new__(supervisor.Supervisor)
-    boss._gone, boss._places, boss._users, boss._user_locks = tmp_path / "gone", places, users, {}
-    boss._forgotten_chats = frozenset()
+    keys = {"ada:alex", "ada:alex:side", "bob:alex", "ada:sam", "ada:alexa"}
 
-    def homes(*ids):
-        if ids:
-            gone.keep(ids, tmp_path / deleted_chats.FILE)
+    def start(*new):
+        boss = supervisor.Supervisor.__new__(supervisor.Supervisor)
+        boss._gone, boss._places, boss._user_locks = tmp_path / "gone", places, {}
+        boss._users, boss._forgotten_chats = WorkspaceUsers(places.state / "users.json"), frozenset()
+        for key in new:
+            boss._users.get(key)
+            if "private" not in key:
+                write(project_of(key, places.projects), "work.txt")
+                write(home_of(key, places.state), "notes.md")  # no transcript: the harness drops old ones
+        return boss
+
+    def homes(boss):
         asyncio.run(boss._forget_chats())
         return {key for key in keys if home_of(key, places.state).exists()}
 
-    assert homes() == keys  # nothing was said yet
-    assert homes(GONE) == {"ada:sam", "ada:alexa", "cy:kit"} == set(users.keys())
-    assert homes(GONE, OTHER) == {"ada:sam", "ada:alexa"}
+    boss = start(*keys, private_key("ada:alex", "1" * 32))
+    assert homes(boss) == keys  # nothing was said yet
+    mark = deleted_chats.person_mark("alex")
+    assert "alex" not in mark
+    gone.keep([GONE, mark], tmp_path / deleted_chats.FILE)
+
+    delete = shutil.rmtree
+    monkeypatch.setattr(supervisor.shutil, "rmtree",
+                        lambda path: pytest.fail("no") if "bob" in path.name else delete(path))
+    with pytest.raises(BaseException, match="no"):
+        homes(boss)
+    assert boss._forgotten_chats == frozenset()
+    monkeypatch.setattr(supervisor.shutil, "rmtree", delete)
+    assert homes(boss) == {"ada:sam", "ada:alexa"} == set(boss._users.keys())
+    assert boss._forgotten_chats == {GONE, mark}
     assert all((project_of(key, places.projects) / "work.txt").exists() for key in keys)
+
+    assert homes(start("ada:alex")) == {"ada:alex", "ada:sam", "ada:alexa"}  # a new Alex, after a restart
 
 
 def test_a_bot_with_a_private_chat_can_be_deleted(tmp_path):

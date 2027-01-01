@@ -117,6 +117,10 @@ class ResponseAudioStore:
         ).mappings().first()
         return dict(row) if row else None
 
+    def reserved(self, turn_id: str) -> bool:
+        with self.engine.connect() as conn:
+            return self._get(conn, turn_id=turn_id) is not None
+
     def get_for_message(self, assistant_message_id: str, owner_user_id: str) -> dict[str, Any] | None:
         with self.engine.connect() as conn:
             row = conn.execute(
@@ -297,9 +301,9 @@ class ResponseAudioStore:
                 {"b": row["bot_id"], "o": row["owner_user_id"], "t": row["turn_id"],
                  "c": row["created_at"]},
             ).scalars().all()
-        self.delete_unused([a for a in dropped if a])
+        self._delete_audio_assets([a for a in dropped if a])
 
-    def delete_unused(self, asset_ids: list[str]) -> None:
+    def _delete_audio_assets(self, asset_ids: list[str]) -> None:
         """Delete saved-reply assets nothing else holds; best effort.
 
         Only ``tts_response`` assets no remaining row points at are removed

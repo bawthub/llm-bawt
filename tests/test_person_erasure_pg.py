@@ -312,9 +312,17 @@ def test_a_stored_tool_result_is_found_again_until_its_file_is_gone(store, monke
     assert set(ids(store, "tool_call_records", "turn_id")) == {"t-sam"}
 
 
+MARK = "person:salt:hash"
+
+
 def deleted_by_bridges(redis, *harnesses):
     for harness in harnesses:
-        redis.sadd(f"agent:chats:deleted:{harness}", *(chat_id(ALEX, n) for n in (1, 2, 3, 4)))
+        redis.sadd(f"agent:chats:deleted:{harness}", MARK, *(chat_id(ALEX, n) for n in (1, 2, 3, 4)))
+
+
+@pytest.fixture(autouse=True)
+def same_mark(monkeypatch):
+    monkeypatch.setattr("llm_bawt.person_erasure.traces.person_mark", lambda person: MARK)
 
 
 def live_redis(answered=("claude-code", "codex")):
@@ -336,7 +344,7 @@ def test_bridges_are_told_which_transcripts_to_delete_and_live_streams_go(store)
     seed(store)
     redis = live_redis()
     erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
-    assert redis.smembers("agent:chats:gone") == {chat_id(ALEX, n) for n in (1, 2, 3, 4)}
+    assert redis.smembers("agent:chats:gone") == {MARK, *(chat_id(ALEX, n) for n in (1, 2, 3, 4))}
     assert [fields["action"] for _, fields in redis.xrange(commands_stream(""))] == ["chats.gone"]
     assert not [key for key in redis.keys() if ALEX in key]
     assert redis.exists("events:nova:sam")
@@ -388,7 +396,7 @@ def test_transcripts_are_still_found_when_the_first_try_stops_after_the_rows_are
         erase_person(store, ALEX, studio=Studio(), media=Media(store, fail=True), redis=redis)
     assert not redis.exists("agent:chats:gone")
     erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
-    assert redis.scard("agent:chats:gone") == 4
+    assert redis.scard("agent:chats:gone") == 5
 
 
 def test_nothing_is_deleted_when_redis_cannot_take_the_list(store, monkeypatch):

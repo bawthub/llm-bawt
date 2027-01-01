@@ -55,10 +55,10 @@ def test_bad_data_is_named_not_dropped(tmp_path):
     assert "a.txt (text/plain): could not be saved" in note
 
 
-def test_sweep_removes_turn_dirs_older_than_an_hour(tmp_path):
+def test_sweep_removes_turn_dirs_older_than_a_day(tmp_path):
     old, new = tmp_path / "old", tmp_path / "new"
     old.mkdir(), new.mkdir()
-    past = time.time() - 3700
+    past = time.time() - 25 * 3600
     os.utime(old, (past, past))
     sweep(tmp_path)
     assert not old.exists() and new.exists()
@@ -99,7 +99,7 @@ def test_stored_non_image_attachments_are_read_for_the_agent():
 def test_text_only_turn_still_sweeps_expired_dirs(tmp_path):
     old = tmp_path / "old"
     old.mkdir()
-    past = time.time() - 3700
+    past = time.time() - 25 * 3600
     os.utime(old, (past, past))
     assert save_turn_files([], "two", root=tmp_path) == ([], "")
     assert not old.exists()

@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import text
 
 from agent_bridge.consumer_liveness import BACKEND_LABELS
-from agent_bridge.deleted_chats import ACTION, HARNESSES, KEY, deleted_key
+from agent_bridge.deleted_chats import ACTION, HARNESSES, KEY, PERSON, deleted_key, person_mark
 from agent_bridge.houses import HOUSE_STREAM_PREFIX, commands_stream
 from agent_bridge.publisher import RUN_STREAM_PREFIX, SYSTEM_EVENTS_PREFIX, UNIFIED_EVENTS_PREFIX, USER_ROWS_PREFIX
 from agent_bridge.user_scope import session_user
@@ -34,7 +34,9 @@ class BridgeSilent(RuntimeError):
 
 
 def find(conn, user: str) -> list[str]:
-    """Every transcript (``chat:<harness>:<id>``) and bridge run (``run:<id>``) of theirs."""
+    """Every transcript (``chat:<harness>:<id>``) and bridge run (``run:<id>``) of theirs.
+
+    With a transcript goes their own mark, for the workspace homes they had."""
     chats = conn.execute(text("""
         WITH mine AS (SELECT CAST(session_metadata AS jsonb) AS m FROM sessions WHERE user_id = :user),
         ids AS (
@@ -51,7 +53,7 @@ def find(conn, user: str) -> list[str]:
     runs = conn.execute(text("SELECT agent_request_id FROM turn_logs WHERE user_id = :user "
                              "AND agent_request_id IS NOT NULL AND created_at >= now() - interval '8 days'"),
                         {"user": user}).scalars()
-    return [*(f"chat:{harness}:{chat}" for harness, chat in chats), *(f"run:{run}" for run in runs)]
+    return [*([person_mark(user)] if chats else ()), *(f"chat:{harness}:{chat}" for harness, chat in chats), *(f"run:{run}" for run in runs)]
 
 
 def park(client: Any, user: str, found: list[str]) -> None:
@@ -73,7 +75,8 @@ def delete(client: Any, user: str) -> None:
     _delete_commands(client, user)
     chats = [rest.partition(":")[::2] for kind, rest in parked if kind == "chat"]
     if chats:
-        _delete_transcripts(client, chats)
+        marks = {f"{PERSON}{rest}" for kind, rest in parked if f"{kind}:" == PERSON}
+        _delete_transcripts(client, chats, marks)
     client.delete(_PARKED + user)
 
 
@@ -95,9 +98,9 @@ def _is_from(user: str, fields: dict[str, str]) -> bool:
     return bool(key or fields.get("user_id")) and session_user(key, fields.get("user_id")) == user
 
 
-def _delete_transcripts(client: Any, chats: Iterable[tuple[str, str]]) -> None:
+def _delete_transcripts(client: Any, chats: Iterable[tuple[str, str]], marks: set[str]) -> None:
     """Returns once every bridge that has one of these chats has deleted it."""
-    ids = {chat for _, chat in chats}
+    ids = {chat for _, chat in chats} | marks
     waiting = {harness for harness, _ in chats if harness in HARNESSES}
     if any(not harness for harness, _ in chats):
         waiting |= {harness for harness in HARNESSES if client.exists(mansion_versions_key(harness))}

@@ -5,14 +5,19 @@ person deletes their account the app adds their ids to the Redis set :data:`KEY`
 says so with :data:`ACTION` on the mansion's stream. Each mansion bridge also looks when
 it starts, so one that was off catches up; houses share its files and leave it to do
 this. It adds the ids to :func:`deleted_key` once their files are gone, which the app
-waits for. Ids are never reused, so the set can't name a chat that still exists; a
-person's name could, once somebody new takes it.
+waits for. Ids are never reused, so the set can't name a chat that still exists.
+
+A harness drops old transcripts by itself, so the ids don't find every home a person has
+in the workspace. The set also names the person, by :func:`person_mark`: a hash no one can
+read a name from, made once for each deletion. The workspace acts on each one once, before
+the app lets go of the name, so a new person who takes it loses nothing.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
+import secrets
 import shutil
 import sqlite3
 from collections.abc import Iterable
@@ -27,6 +32,8 @@ KEY = "agent:chats:gone"
 ACTION = "chats.gone"
 #: The Claude bridge's copy for the workspace, next to the link's secret.
 FILE = "gone-chats"
+#: How a :func:`person_mark` starts.
+PERSON = "person:"
 #: The harnesses that keep transcripts.
 HARNESSES = ("claude-code", "codex")
 RETRY_SECONDS = 30.0
@@ -40,6 +47,20 @@ _SQLITE_WAIT_SECONDS = 30
 def deleted_key(harness: str) -> str:
     """The Redis set of the chats whose transcripts this harness's bridge has deleted."""
     return f"agent:chats:deleted:{harness}"
+
+
+def person_mark(person: str) -> str:
+    """Names a person who is deleting their account, to somebody who knows the name."""
+    return _mark(secrets.token_hex(16), person)
+
+
+def marks(mark: str, person: str) -> bool:
+    """Whether this entry of the set is a :func:`person_mark` of theirs."""
+    return mark.startswith(PERSON) and mark == _mark(mark.split(":")[1], person)
+
+
+def _mark(salt: str, person: str) -> str:
+    return f"{PERSON}{salt}:{hashlib.sha256(f'{salt}:{person}'.encode()).hexdigest()}"
 
 
 def digest(ids: Iterable[str]) -> str:
@@ -98,5 +119,5 @@ def delete_codex_rows(home: Path, ids: frozenset[str]) -> int:
     return deleted
 
 
-__all__ = ["ACTION", "ASK_SECONDS", "FILE", "HARNESSES", "KEY", "RETRY_SECONDS", "claude_files", "claude_home_files",
-           "codex_files", "delete", "delete_codex_rows", "deleted_key", "digest"]
+__all__ = ["ACTION", "ASK_SECONDS", "FILE", "HARNESSES", "KEY", "PERSON", "RETRY_SECONDS", "claude_files", "claude_home_files",
+           "codex_files", "delete", "delete_codex_rows", "deleted_key", "digest", "marks", "person_mark"]

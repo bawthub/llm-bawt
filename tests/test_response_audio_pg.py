@@ -408,16 +408,14 @@ def test_upload_rejects_non_wav_and_failure_path(client):
     assert not fail.json()["reservation"]["available"]
 
 
-def test_audio_that_arrives_after_its_reply_was_deleted_is_not_kept(client, store, engine, monkeypatch):
-    deleted = []
-    monkeypatch.setattr(store, "delete_unused", deleted.extend)
+def test_audio_that_arrives_after_its_reply_was_deleted_is_not_stored(client, engine, monkeypatch):
+    monkeypatch.setattr(FakeMedia, "upload", lambda *_, **__: pytest.fail("stored"))
     body = {"turn_id": "t3", "bot_id": "bot", "owner_user_id": OWNER}
     lease = client.post("/v1/media/response-audio/reservations", json=body, headers=SVC).json()["lease_token"]
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM response_audio"))
     url = f"/v1/media/response-audio/reservations/t3/audio?lease_token={lease}&duration_ms=1&owner_user_id={OWNER}"
     assert client.put(url, content=_wav(10), headers=SVC).status_code == 410
-    assert deleted == ["ma_" + "0" * 26]
 
 
 def test_history_page_hydrates_assistant_rows_only(store, engine, monkeypatch):

@@ -19,7 +19,6 @@ import sys
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -450,24 +449,19 @@ class Supervisor:
     async def _forget_chats(self) -> None:
         """Delete the homes of whoever deleted their account (TASK-4766).
 
-        The list names chats. A home with one of them is that person's, and so are all their
-        others. The bots' project folders stay, as the work they made does.
+        The bots' project folders stay, as the work they made does.
         """
         ids = deleted_bots.read(self._gone.with_name(deleted_chats.FILE)) if self._gone else frozenset()
         if ids != self._forgotten_chats:
-            for person in await asyncio.to_thread(self._people_of, ids):
+            new = {mark for mark in ids if mark.startswith(deleted_chats.PERSON)} - self._users.forgotten
+            people = {person_of(key) for key in self._users.keys()} if new else set()
+            for person in (p for p in people if any(deleted_chats.marks(mark, p) for mark in new)):
+                # Their numbers go last, so a try that fails finds them again.
                 await self._forget_users(self._users.of_person(person), self._places.forget_homes)
                 log.info("a deleted person's files deleted")
+            if new:
+                self._users.forgot(new)
             self._forgotten_chats = ids
-
-    def _people_of(self, chats: frozenset[str]) -> set[str]:
-        """Whose homes have a transcript of one of these chats."""
-        def has_one(home: Path) -> bool:
-            files = chain(deleted_chats.claude_files(home / ".claude" / "projects"),
-                          deleted_chats.codex_files(home / ".codex"))
-            return any(chat in chats for chat, _ in files)
-        return {person_of(key) for key in self._users.keys()
-                if has_home(key) and has_one(home_of(key, self._places.state))}
 
     def _deleted(self) -> frozenset[str]:
         return deleted_bots.read(self._gone) if self._gone else frozenset()

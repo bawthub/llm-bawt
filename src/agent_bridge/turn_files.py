@@ -8,7 +8,7 @@ writes all of them under ``ROOT/<turn>/`` before the turn starts and tells the
 agent each file's local path, type and size, so it reads what it chooses with
 its own file reader.
 
-Cleanup: a turn directory is removed once it is an hour old, by the bridge's own
+Cleanup: a turn directory is removed once it is a day old, longer than any turn reads it, by the bridge's own
 sweep or the next turn to start (every save sweeps the root). A private turn's files are saved
 in its private home instead (``private_home.files_root``) and go with it.
 """
@@ -31,7 +31,7 @@ from .private_home import SENT, sent_root
 logger = logging.getLogger(__name__)
 
 ROOT = Path(os.environ.get("BAWTHUB_ATTACHMENTS_DIR", "/tmp/bawthub-attachments"))
-MAX_AGE_SECONDS = 3600
+MAX_AGE_SECONDS = 24 * 3600
 
 _EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
         "application/pdf": ".pdf", "text/plain": ".txt"}
