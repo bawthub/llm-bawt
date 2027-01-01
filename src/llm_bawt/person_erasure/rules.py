@@ -56,6 +56,8 @@ LINKED = (
     Linked("prompt_schedules", "job_id = ANY(:jobs)", ()),
     Linked("job_runs", "job_id = ANY(:jobs)", ()),
     Linked("scheduled_jobs", "id = ANY(:jobs)", ()),
+    # What a bot said on their speakers; the person is inside the request.
+    Linked("home_audio_jobs", "CAST(payload AS jsonb)->>'user_id' = :user", ()),
     *(Linked(table, f"turn_id IN ({_TURNS})", ("turn_logs",))
       for table in ("tool_call_records", "llm_response_records", "worker_lifecycle_records", "turn_changed_files")),
 )
@@ -100,6 +102,9 @@ class Kept:
     columns: tuple[str, ...]
 
 
+# Who signed in to a shared tool, or ran a check. By key: a bot can have the same name.
+_SETTING = "'\"{key}\": ' || to_json(CAST({who} AS text))::text"
+_IN_SETTING = {k: _SETTING.format(key=k, who=":user") for k in ("owner", "user_id")}
 _SNAPSHOT = "position(to_json(CAST(:user AS text))::text IN snapshot_json) > 0"
 
 KEPT = (
@@ -144,6 +149,11 @@ KEPT = (
     _by("gate_escalations", "actor", subject="''"),
     _by("system_gates", "owner_id", reason="NULL"),
     _by("gpu_handoff_resolved_video_jobs", "reviewed_by"),
+    Kept("runtime_settings", "scope_type <> 'user' AND ("
+         + " OR ".join(f"position({named} IN value_json) > 0" for named in _IN_SETTING.values()) + ")",
+         {"value_json": "replace(replace(value_json, {owner}, {owner_gone}), {user_id}, {user_id_gone})".format(
+             **_IN_SETTING, owner_gone=_SETTING.format(key="owner", who=":gone"),
+             user_id_gone=_SETTING.format(key="user_id", who=":gone"))}, ()),
     Kept("gpu_handoff_state", "offer_user = :user", {"offer_user": "NULL"}, ("offer_user",)),
 )
 

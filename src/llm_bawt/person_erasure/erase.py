@@ -6,7 +6,7 @@ still sign in and finish.
 
 1. Refuse while one of their turns or server jobs is running.
 2. One transaction deletes their rows and strips them from the records that stay.
-3. Stored files go after the commit. A media file's row stays until its file is
+3. Stored files and bridge transcripts go after the commit. A media file's row stays until its file is
    gone, so what is left is found again on the next try.
 4. Look for rows written meanwhile; report the deletion incomplete if any remain.
 """
@@ -15,10 +15,12 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from ..bot_reference_sweep import schema_columns
+from . import traces
 from .rules import GONE, KEPT, LAST, LINKED, deleted_predicates
 
 log = logging.getLogger(__name__)
@@ -26,8 +28,8 @@ log = logging.getLogger(__name__)
 LOCK_TIMEOUT = "5s"
 # Their rows can be written while the first pass runs; a second one takes those.
 PASSES = 3
-# Deleted through the media store after the commit, file first.
-_MEDIA = "media_assets"
+# Deleted after the commit, each file before its row.
+_FILED = ("media_generations", "media_assets")
 
 
 class ErasureRefused(RuntimeError):
@@ -47,7 +49,7 @@ def _predicates(schema: dict[str, set[str]]) -> list[tuple[str, str]]:
     found = []
     for table, columns in schema.items():
         mine = deleted_predicates(table, columns)
-        if mine and table != _MEDIA:
+        if mine and table not in _FILED:
             found.append((table, " OR ".join(f"({p})" for p in mine.values())))
     return sorted(found, key=lambda item: (LAST.index(item[0]) + 1 if item[0] in LAST else 0, item[0]))
 
@@ -105,7 +107,7 @@ def _stored_results(conn, user: str) -> list[str]:
         {"user": user}).scalars())
 
 
-def _erase_rows(engine, user: str) -> tuple[dict[str, int], list[str]]:
+def _erase_rows(engine, user: str, redis) -> tuple[dict[str, int], list[str]]:
     """Step 2. Returns the rows changed per table and the stored tool results they named."""
     changed: dict[str, int] = {}
 
@@ -121,6 +123,7 @@ def _erase_rows(engine, user: str) -> tuple[dict[str, int], list[str]]:
         jobs = list(conn.execute(text("SELECT job_id FROM prompt_schedules WHERE owner_user_id = :user FOR UPDATE"),
                                  {"user": user}).scalars()) if "prompt_schedules" in schema else []
         results = _stored_results(conn, user) if {"tool_call_records", "turn_logs"} <= schema.keys() else []
+        transcripts = traces.transcript_ids(conn, user) if "sessions" in schema else []
         _close_open_approvals(conn, user, schema)
         if "playground_artifacts" in schema:
             _retire_playground(conn, user)
@@ -140,17 +143,51 @@ def _erase_rows(engine, user: str) -> tuple[dict[str, int], list[str]]:
             conn.execute(text("DELETE FROM runtime_settings WHERE scope_type = 'global' "
                               "AND key = 'install_owner_user_id' AND value_json = to_json(CAST(:user AS text))::text"),
                          {"user": user})
+        traces.park(redis, user, transcripts)
     return changed, results
 
 
-def _erase_files(engine, user: str, media) -> int:
+# Where a chat, Studio or a call points at a stored file.
+_SHOWN_IN = (("messages", "attachments"), ("forgotten_messages", "attachments"),
+             ("tool_call_records", "attachments_json"), ("media_generations", "asset_id"),
+             ("response_audio", "media_asset_id"), ("home_audio_jobs", "asset_id"))
+
+
+def _leave_shared_files(engine, user: str, keep: frozenset[str]) -> None:
+    """Identical uploads are one file, owned by whoever sent it first. One that somebody
+    else's chat or a task (``keep``) shows stays, no longer as this person's. It gets
+    ``GONE`` and not "no owner", which would let everyone see it."""
+    with engine.begin() as conn:
+        conn.execute(text("SELECT id FROM media_assets WHERE owner_user_id = :user FOR UPDATE"), {"user": user})
+        shown = " UNION ".join(
+            f"SELECT (regexp_matches(CAST({column} AS text), 'ma_[0-9A-Z]+', 'g'))[1] FROM {table} "
+            f"WHERE {column} IS NOT NULL" for table, column in _SHOWN_IN)
+        conn.execute(text("UPDATE media_assets SET owner_user_id = :gone WHERE owner_user_id = :user "
+                          f"AND (id = ANY(:keep) OR id IN ({shown}))"), {"user": user, "gone": GONE, "keep": list(keep)})
+
+
+def _erase_files(engine, user: str, media, studio, keep: frozenset[str]) -> int:
     """Step 3: each of their stored files, then its row."""
+    with engine.connect() as conn:
+        made = conn.execute(text("SELECT id, file_path, thumbnail_path FROM media_generations "
+                                 "WHERE owner_user_id = :user"), {"user": user}).all()
+    for row in made:  # first: a Studio row can point at an asset
+        for path in filter(None, (row.file_path, row.thumbnail_path)):
+            with engine.connect() as conn:
+                shared = conn.execute(text("SELECT 1 FROM media_generations WHERE id <> :id "
+                                           "AND :path IN (file_path, thumbnail_path)"),
+                                      {"id": row.id, "path": path}).first()
+            if not shared:
+                studio.delete(path)
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM media_generations WHERE id = :id"), {"id": row.id})
+    _leave_shared_files(engine, user, keep)
     with engine.connect() as conn:
         assets = list(conn.execute(text("SELECT id FROM media_assets WHERE owner_user_id = :user"),
                                    {"user": user}).scalars())
     for asset in assets:
         media.delete(asset)
-    return len(assets)
+    return len(made) + len(assets)
 
 
 def remaining(engine, user: str) -> dict[str, int]:
@@ -158,7 +195,7 @@ def remaining(engine, user: str) -> dict[str, int]:
     left = {}
     with engine.connect() as conn:
         schema = schema_columns(conn)
-        checks = [*_predicates(schema), (_MEDIA, "owner_user_id = :user"),
+        checks = [*_predicates(schema), *((table, "owner_user_id = :user") for table in _FILED),
                   *((rule.table, rule.predicate) for rule in KEPT)]
         for table, predicate in checks:
             if table not in schema:
@@ -169,11 +206,13 @@ def remaining(engine, user: str) -> dict[str, int]:
     return left
 
 
-def erase_person(engine, user: str, *, media=None) -> dict[str, int]:
+def erase_person(engine, user: str, *, keep: frozenset[str] = frozenset(), media=None, studio=None,
+                 redis=None) -> dict[str, int]:
     """Delete everything of ``user``'s here; the rows changed per table.
 
     Raises ``ErasureRefused`` with nothing deleted, or ``ErasureIncomplete``
-    when a later try has to finish it.
+    when a later try has to finish it. ``redis`` is None only on a server
+    that has none, so no bridge either. ``keep``: stored files the tasks show.
     """
     user = (user or "").strip()
     if not user or user == GONE:
@@ -182,13 +221,17 @@ def erase_person(engine, user: str, *, media=None) -> dict[str, int]:
         from ..media.store import get_media_store
 
         media = get_media_store()
+    if studio is None:
+        from ..media.storage import MediaStorage
+
+        studio = MediaStorage()
     from ..sessions.tool_call_store import delete_unreferenced_blobs
 
     total: dict[str, int] = {}
     left: dict[str, int] = {}
     for attempt in range(PASSES):
         try:
-            changed, results = _erase_rows(engine, user)
+            changed, results = _erase_rows(engine, user, redis)
         except ErasureRefused as exc:
             if attempt:
                 raise ErasureIncomplete(str(exc)) from exc
@@ -196,7 +239,7 @@ def erase_person(engine, user: str, *, media=None) -> dict[str, int]:
         except IntegrityError as exc:
             log.warning("a record still points at a deleted person's data", exc_info=True)
             raise ErasureIncomplete("Some records couldn't be deleted.") from exc
-        except SQLAlchemyError as exc:
+        except (SQLAlchemyError, RedisError) as exc:
             log.warning("could not delete a person's rows", exc_info=True)
             if attempt:
                 raise ErasureIncomplete("The database stopped answering.") from exc
@@ -205,7 +248,8 @@ def erase_person(engine, user: str, *, media=None) -> dict[str, int]:
             total[table] = total.get(table, 0) + count
         try:
             delete_unreferenced_blobs(engine, results)
-            files = _erase_files(engine, user, media)
+            files = _erase_files(engine, user, media, studio, keep)
+            traces.delete(redis, user)
         except Exception as exc:  # noqa: BLE001 - the rows are gone; the next try takes the files
             log.warning("could not delete a person's stored files", exc_info=True)
             raise ErasureIncomplete("Some stored files couldn't be deleted.") from exc

@@ -11,9 +11,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
+from pathlib import Path
 from typing import Any
 
+from . import deleted_chats
 from .abort_contract import AbortState
 from .abort_rpc import answer_abort, cancel_request_handler
 from .consumer_group import GroupReader, ack_command
@@ -87,6 +89,25 @@ class BridgeShell:
 
     def _on_listening(self, redis_url: str) -> None:
         """Called once the listener is reading commands."""
+
+    def _chat_files(self) -> Iterable[tuple[str, Path]]:
+        """``(harness session id, file)`` for every chat transcript this bridge keeps."""
+        return ()
+
+    def _delete_chats(self, ids: frozenset[str]) -> None:
+        if count := deleted_chats.delete(self._chat_files(), ids):
+            logger.info("deleted %d transcript files of deleted chats", count)
+
+    async def _forget_chats(self, async_redis: Any) -> None:
+        """Delete the transcripts of the chats the app says were deleted (TASK-4766)."""
+        while True:
+            try:
+                if ids := frozenset(await async_redis.smembers(deleted_chats.KEY)):
+                    await asyncio.to_thread(self._delete_chats, ids)
+                return
+            except Exception:
+                logger.exception("A deleted chat's transcript is still here")
+                await asyncio.sleep(deleted_chats.RETRY_SECONDS)
 
     # ----- Lifecycle ------------------------------------------------------
 
@@ -173,6 +194,7 @@ class BridgeShell:
         self._command_ready = True
         logger.info("Command listener started on %s (group=%s)", COMMANDS_STREAM, self._command_group)
         self._on_listening(redis_url)
+        self._forget_chats_task = asyncio.create_task(self._forget_chats(async_redis))
 
         while True:
             try:
@@ -196,6 +218,10 @@ class BridgeShell:
         # TASK-3002: ending a private home is addressed to every bridge.
         if self.PRIVATE_HOME is not None and await end_from_command(self.PRIVATE_HOME, fields):
             await self._ack(async_redis, msg_id)
+            return
+        if fields.get("action") == deleted_chats.ACTION:  # also for every bridge
+            await self._ack(async_redis, msg_id)  # a restart looks again by itself
+            self._forget_chats_task = asyncio.create_task(self._forget_chats(async_redis))
             return
         slot = self._house_slot
         if is_recycle(slot, fields):

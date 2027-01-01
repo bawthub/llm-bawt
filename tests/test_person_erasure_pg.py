@@ -1,6 +1,9 @@
 """Deleting a person, on the real schema in a disposable database (TASK-4766)."""
 from __future__ import annotations
 
+import json
+
+import fakeredis
 import pytest
 from sqlalchemy import text
 
@@ -25,6 +28,14 @@ class Media:
         self.deleted.append(asset_id)
         with self.engine.begin() as conn:
             conn.execute(text("DELETE FROM media_assets WHERE id = :i"), {"i": asset_id})
+
+
+class Studio:
+    def __init__(self):
+        self.deleted = []
+
+    def delete(self, path):
+        self.deleted.append(path)
 
 
 @pytest.fixture
@@ -71,7 +82,9 @@ def seed(engine):
         user_type = conn.execute(text(
             "SELECT e FROM unnest(enum_range(NULL::entitytype)::text[]) e WHERE lower(e) = 'user' LIMIT 1")).scalar_one()
         for who in (ALEX, SAM):
-            add(conn, "sessions", id=f"s-{who}", bot_id="nova", user_id=who, status="active")
+            add(conn, "sessions", id=f"s-{who}", bot_id="nova", user_id=who, status="active", session_metadata=json.dumps(
+                {"agent_session_keys": {"claude_code": chat_id(who, 1), "codex": chat_id(who, 2)},
+                 "agent_session_released": {"key": chat_id(who, 3)}}))
             add(conn, "messages", bot_id="nova", id=f"m-{who}", role="assistant", content=SECRET, timestamp=1,
                 session_id=f"s-{who}")
             add(conn, "messages", bot_id="nova", id=f"u-{who}", role="user", content=SECRET, timestamp=1,
@@ -100,6 +113,10 @@ def seed(engine):
                 visibility="audit_only", tone="info")
 
 
+def chat_id(who, number):
+    return f"{number:08d}-0000-4000-8000-{KEY[who]:>012}"
+
+
 def ids(engine, table, column="id"):
     with engine.connect() as conn:
         return sorted(conn.execute(text(f'SELECT "{column}" FROM "{table}"')).scalars())
@@ -124,7 +141,7 @@ def test_deletes_one_persons_data_and_nobody_elses(store):
 
     seed(store)
     media = Media(store)
-    erase_person(store, ALEX, media=media)
+    erase_person(store, ALEX, studio=Studio(), media=media)
 
     assert remaining(store, ALEX) == {}
     assert media.deleted == ["a-alex"]
@@ -147,7 +164,7 @@ def test_kept_records_lose_the_name_and_everything_typed(store):
     from llm_bawt.person_erasure import erase_person
 
     seed(store)
-    erase_person(store, ALEX, media=Media(store))
+    erase_person(store, ALEX, studio=Studio(), media=Media(store))
     with store.connect() as conn:
         for table in ("tool_approval_requests", "ops_jobs", "system_events"):
             rows = conn.execute(text(f"SELECT to_jsonb(x)::text FROM {table} x")).scalars().all()
@@ -168,7 +185,7 @@ def test_an_audit_name_goes_in_every_form_it_is_stored(store, stored, left):
     with store.begin() as conn:
         add(conn, "ops_operation_revisions", actor=stored or "", snapshot_json='{"updated_by": "alex", "x": "alexa"}')
         add(conn, "skill_assignments", updated_by=stored, scope_type="bot", scope_id="nova", skill_ref="x", mode="injected")
-    erase_person(store, ALEX, media=Media(store))
+    erase_person(store, ALEX, studio=Studio(), media=Media(store))
     with store.connect() as conn:
         assert conn.execute(text("SELECT updated_by FROM skill_assignments WHERE updated_by IS NOT DISTINCT FROM :l"),
                             {"l": left}).first() == (left,)
@@ -185,7 +202,7 @@ def test_refuses_with_nothing_deleted_while_something_runs_for_them(store, busy)
         conn.execute(text("UPDATE turn_logs SET ended_at = NULL, status = 'streaming' WHERE id = 't-alex'"
                           if busy == "turn" else "UPDATE ops_jobs SET state = 'running' WHERE id = 'o-1'"))
     with pytest.raises(ErasureRefused):
-        erase_person(store, ALEX, media=Media(store))
+        erase_person(store, ALEX, studio=Studio(), media=Media(store))
     assert ids(store, "messages") == ["m-alex", "m-sam", "u-alex", "u-sam"]
 
 
@@ -195,9 +212,9 @@ def test_a_storage_failure_is_reported_and_the_next_try_finishes(store):
 
     seed(store)
     with pytest.raises(ErasureIncomplete):
-        erase_person(store, ALEX, media=Media(store, fail=True))
+        erase_person(store, ALEX, studio=Studio(), media=Media(store, fail=True))
     assert remaining(store, ALEX) == {"media_assets": 1}
-    erase_person(store, ALEX, media=Media(store))
+    erase_person(store, ALEX, studio=Studio(), media=Media(store))
     assert remaining(store, ALEX) == {}
 
 
@@ -207,7 +224,139 @@ def test_an_open_approval_is_cancelled_so_it_can_never_run(store):
     seed(store)
     with store.begin() as conn:
         conn.execute(text("UPDATE tool_approval_requests SET status = 'pending'"))
-    erase_person(store, ALEX, media=Media(store))
+    erase_person(store, ALEX, studio=Studio(), media=Media(store))
     with store.connect() as conn:
         assert conn.execute(text("SELECT id, status FROM tool_approval_requests ORDER BY id")).all() == [
             ("ar-1", "cancelled"), ("ar-2", "pending")]
+
+
+def live_redis():
+    redis = fakeredis.FakeRedis(decode_responses=True)
+    for who in (ALEX, SAM):
+        for stream in (f"events:nova:{who}", f"events:system:{who}"):
+            redis.xadd(stream, {"payload": SECRET})
+    redis.set("agent:house:elm:lease:claude-code", "1")
+    return redis
+
+
+def test_bridges_are_told_which_transcripts_to_delete_and_live_streams_go(store):
+    from agent_bridge.houses import commands_stream
+    from llm_bawt.person_erasure import erase_person
+
+    seed(store)
+    redis = live_redis()
+    erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
+    assert redis.smembers("agent:chats:gone") == {chat_id(ALEX, n) for n in (1, 2, 3)}
+    for stream in (commands_stream(""), commands_stream("elm")):
+        assert [fields["action"] for _, fields in redis.xrange(stream)] == ["chats.gone"], stream
+    assert not [key for key in redis.keys() if ALEX in key]
+    assert redis.exists("events:nova:sam")
+
+
+def test_transcripts_are_still_found_when_the_first_try_stops_after_the_rows_are_gone(store):
+    from llm_bawt.person_erasure import ErasureIncomplete, erase_person
+
+    seed(store)
+    redis = live_redis()
+    with pytest.raises(ErasureIncomplete):
+        erase_person(store, ALEX, studio=Studio(), media=Media(store, fail=True), redis=redis)
+    assert not redis.exists("agent:chats:gone")
+    erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
+    assert redis.scard("agent:chats:gone") == 3
+
+
+def test_nothing_is_deleted_when_redis_cannot_take_the_list(store, monkeypatch):
+    from redis.exceptions import ConnectionError as RedisDown
+
+    from llm_bawt.person_erasure import ErasureRefused, erase_person, traces
+
+    def down(*_):
+        raise RedisDown
+
+    seed(store)
+    monkeypatch.setattr(traces, "park", down)
+    with pytest.raises(ErasureRefused):
+        erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=live_redis())
+    assert ids(store, "sessions") == ["s-alex", "s-sam"]
+
+
+def test_a_file_somebody_else_or_a_task_shows_stays_without_the_name(store):
+    """Identical uploads are one file, owned by whoever sent it first."""
+    from llm_bawt.person_erasure import erase_person
+
+    seed(store)
+    shown = {n: f"ma_{n:026d}" for n in range(1, 5)}
+    with store.begin() as conn:
+        for asset in shown.values():
+            add(conn, "media_assets", id=asset, sha256=asset, owner_user_id=ALEX, source="chat_upload")
+        for who, asset in ((SAM, shown[1]), (ALEX, shown[3])):
+            conn.execute(text("UPDATE messages SET attachments = CAST(:a AS jsonb) WHERE id = :i"),
+                         {"a": json.dumps([{"asset_id": asset}]), "i": f"m-{who}"})
+        # Sam's Studio entry goes with its asset, so the asset has to stay.
+        add(conn, "media_generations", id="g-sam", owner_user_id=SAM, asset_id=shown[2], status="completed")
+        add(conn, "media_generations", id="g-old", owner_user_id=SAM, file_path="both.mp4", status="completed")
+        add(conn, "media_generations", id="g-alex", owner_user_id=ALEX, file_path="both.mp4",
+            thumbnail_path="only-alex.jpg", status="completed")
+    media, studio = Media(store), Studio()
+    erase_person(store, ALEX, keep=frozenset({shown[4]}), media=media, studio=studio)
+    assert sorted(media.deleted) == sorted(["a-alex", shown[3]])
+    assert studio.deleted == ["only-alex.jpg"]
+    assert ids(store, "media_generations") == ["g-old", "g-sam"]
+    with store.connect() as conn:
+        assert conn.execute(text("SELECT id, owner_user_id FROM media_assets WHERE id LIKE 'ma_0%' ORDER BY id")).all() == [
+            (shown[n], "deleted-user") for n in (1, 2, 4)]
+
+
+def test_what_a_bot_said_on_their_speakers_goes(store):
+    from llm_bawt.person_erasure import erase_person
+
+    with store.begin() as conn:
+        for who in (ALEX, SAM):
+            add(conn, "home_audio_jobs", id=who, request_key=who, payload=json.dumps({"user_id": who, "text": SECRET}))
+    erase_person(store, ALEX, studio=Studio(), media=Media(store))
+    assert ids(store, "home_audio_jobs") == [SAM]
+
+
+def test_only_bawthubs_server_can_ask(store, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from llm_bawt import bot_admin_access
+    from llm_bawt.bawthub_auth import TokenCheck
+    from llm_bawt.service.routes import person_erasure as route
+    from llm_bawt.service.routes import service_auth
+
+    monkeypatch.setattr(service_auth, "service_token_source", lambda: SimpleNamespace(
+        check=lambda h: TokenCheck.OK if h == "Bearer ok" else TokenCheck.INVALID))
+    monkeypatch.setattr(route, "get_service", lambda: SimpleNamespace(config=None))
+    monkeypatch.setattr(route, "get_shared_engine", lambda config: store)
+    monkeypatch.setattr(route, "app_redis", lambda config: None)
+    asked = []
+    monkeypatch.setattr(route, "erase_person", lambda engine, user, **given: asked.append((user, given["keep"])))
+    app = FastAPI()
+    app.include_router(route.router)
+    client = TestClient(app)
+    url = "/v1/people/alex/erase"
+    assert client.post(url, json={}).status_code == 401
+    assert bot_admin_access.find_rule("POST", url) is None  # so no bot's turn is let in either
+    assert asked == []
+    answer = client.post(url, json={"keep_assets": ["ma_1"]}, headers={"Authorization": "Bearer ok"})
+    assert answer.json() == {"erased": True} and asked == [("alex", frozenset({"ma_1"}))]
+
+
+def test_shared_settings_keep_working_without_the_name(store):
+    from llm_bawt.person_erasure import erase_person
+
+    settings = {"tool": {"meta": {"owner": ALEX}, "default_bot": ALEX}, "probe": {"user_id": ALEX},
+                "install_owner_user_id": ALEX}
+    with store.begin() as conn:
+        for key, value in settings.items():
+            add(conn, "runtime_settings", scope_type="global", scope_id="*", key=key, value_json=json.dumps(value))
+    erase_person(store, ALEX, studio=Studio(), media=Media(store))
+    with store.connect() as conn:
+        left = dict(conn.execute(text("SELECT key, value_json FROM runtime_settings WHERE key IN "
+                                      "('tool', 'probe', 'install_owner_user_id')")).all())
+    assert {k: json.loads(v) for k, v in left.items()} == {
+        "tool": {"meta": {"owner": "deleted-user"}, "default_bot": ALEX}, "probe": {"user_id": "deleted-user"}}

@@ -3,9 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from itertools import chain
+from pathlib import Path
 
 from agent_bridge.abort_contract import ABORT_TEARDOWN_BOUND_S, STOP_SWEEP_BOUND_S, AbortState
 from agent_bridge.bot_workspace import gone
+from agent_bridge.deleted_chats import claude_files
 from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.steer_contract import (
     ATTACHMENTS_FIELD,
@@ -18,6 +21,8 @@ from agent_bridge.steer_contract import (
     TAKEN_BACK_FIELD,
     USER_AUTHORED_FIELD,
 )
+
+from .workspace_sessions import folder as workspace_copies
 
 logger = logging.getLogger("claude_code_bridge.bridge")
 _GONE_RETRY_SECONDS = 30.0
@@ -49,6 +54,14 @@ class ClaudeCommandMixin(BridgeShell):
     def _on_listening(self, redis_url: str) -> None:
         self.approvals.listen_for_reloads(redis_url)
         self._forget_task = asyncio.create_task(self._forget_deleted_bots(self._redis))
+
+    def _chat_files(self):
+        return chain(claude_files(Path.home() / ".claude" / "projects"), claude_files(workspace_copies()))
+
+    def _delete_chats(self, ids: frozenset[str]) -> None:
+        super()._delete_chats(ids)
+        if self.workspace is not None:
+            self.workspace.forget_chats(ids)
 
     async def _handle_gone(self, fields: dict, msg_id: str, async_redis) -> None:
         await self._ack(async_redis, msg_id)  # a restart looks again by itself

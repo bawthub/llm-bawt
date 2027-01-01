@@ -24,6 +24,7 @@ from typing import Any
 
 from ..memory_guard import MemoryGuard, Process
 from ..skill_selection import legacy_claude_skill_roots
+from .. import deleted_chats
 from . import gone as deleted_bots
 from .fence import Fence
 from .link import (
@@ -370,6 +371,7 @@ class Supervisor:
         self._user_locks: dict[int, asyncio.Lock] = {}
         #: Where the bridge keeps the list of deleted bots.
         self._gone = gone
+        self._forgotten_chats: frozenset[str] = frozenset()
         self._tidying = asyncio.Lock()
         #: The user and first process of each running program, by key.
         self._running: dict[str, tuple[int, int]] = {}
@@ -430,6 +432,18 @@ class Supervisor:
                         log.info("files of deleted bot %s deleted", name)
                     except Exception:
                         log.exception("a deleted bot's files are still here")  # the next list tries again
+            try:
+                await asyncio.to_thread(self._forget_chats)
+            except Exception:
+                log.exception("a deleted chat's transcript is still here")  # the next list tries again
+
+    def _forget_chats(self) -> None:
+        """Delete the transcripts of chats whose person deleted their account (TASK-4766)."""
+        ids = deleted_bots.read(self._gone.with_name(deleted_chats.FILE)) if self._gone else frozenset()
+        if ids != self._forgotten_chats:
+            for projects in (self._places.state / "homes").glob("*/.claude/projects"):
+                deleted_chats.delete(deleted_chats.claude_files(projects), ids)
+            self._forgotten_chats = ids
 
     def _deleted(self) -> frozenset[str]:
         return deleted_bots.read(self._gone) if self._gone else frozenset()

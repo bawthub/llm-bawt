@@ -9,6 +9,7 @@ from typing import Any
 
 from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.chat_command import ChatSendCommand
+from agent_bridge.deleted_chats import codex_files
 from agent_bridge.computer_lock import WORKSPACE
 from agent_bridge.private_home import codex_env, files_root
 from agent_bridge.turn_files import prepare_turn_files, turn_dir, with_note, workspace_turn_files
@@ -49,6 +50,9 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
     def _command_handlers(self):
         # TASK-1243: a steer goes into the live app-server turn.
         return {**super()._command_handlers(), "chat.steer": self._handle_steer}
+
+    def _chat_files(self):
+        return codex_files(Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex"))
 
     async def _handle_send(
         self, fields: dict, msg_id: str, async_redis,

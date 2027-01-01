@@ -19,6 +19,7 @@ from pathlib import Path
 
 from claude_agent_sdk import ClaudeAgentOptions
 
+from agent_bridge import deleted_chats
 from agent_bridge.bot_workspace import gone as deleted_bots
 from agent_bridge.bot_workspace import relay
 from agent_bridge.bot_workspace.door_pass import (
@@ -140,6 +141,11 @@ class Workspace:
         assert self._gone is not None
         deleted_bots.keep(names, self._gone)
         forget_bots(names)
+
+    def forget_chats(self, ids: frozenset[str]) -> None:
+        """Have the workspace delete its own transcripts of these chats."""
+        if self._gone is not None:
+            deleted_bots.keep(ids, self._gone.with_name(deleted_chats.FILE))
 
     async def start(self) -> None:
         if self._gone:  # take no copies of theirs before the next list comes
