@@ -61,6 +61,7 @@ PROTECTED = {
     ("PATCH", "/v1/ops/host-access/{host_id}"),
     ("DELETE", "/v1/ops/host-access/{host_id}"),
     ("POST", "/v1/ops/host-access/{host_id}/confirm-host-key"),
+    ("POST", "/v1/ops/helper-pcs/pairing"),
     ("PATCH", "/v1/ops/helper-pcs/{helper_id}"),
     ("DELETE", "/v1/ops/helper-pcs/{helper_id}"),
     ("PUT", "/v1/models/catalog/models/{model_key}"),

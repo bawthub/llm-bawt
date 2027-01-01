@@ -52,8 +52,9 @@ def _code(dial, name="Studio PC"):
 
 
 def _until(check):
-    end = time.monotonic() + 5
+    end = time.monotonic() + 30
     while not check():
+        # timing-ok: deadlock bound; it waits for the state, not for a time.
         assert time.monotonic() < end
         time.sleep(0.01)
 

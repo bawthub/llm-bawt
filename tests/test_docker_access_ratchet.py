@@ -83,6 +83,7 @@ OPS_ADAPTER = {
     "llm_bawt/ops/test_host.py": ({"daemon socket"},
                                   "TASK-4163 worker-side test runs on a second Docker host"),
     "llm_bawt/ops/helper_pcs.py": ({"daemon socket"}, "TASK-4948 the ops service asks each helper PC's Docker whether it answers"),
+    "llm_bawt/ops/helper_link.py": ({"daemon socket"}, "TASK-4948 makes the socket a linked helper PC's Docker answers on; no client"),
     # Catalog data only: the deployed mounts a sealed recreate preserves.
     "llm_bawt/ops/seeds.py": ({"daemon socket"}, "data_mounts strings, no client"),
 }
