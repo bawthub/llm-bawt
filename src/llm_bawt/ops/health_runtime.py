@@ -92,7 +92,7 @@ class _IntervalWaiter:
 class OpsHealthRuntime:
     def __init__(self, *, interval=5.0, state=None, collector=None,
                  reconciler_factory=build_reconciler,
-                 control_address=None, control_factory=build_control_service,
+                 control_address=None, control_factory=build_control_service, link_address=None,
                  wedge_seconds=None, exit=None):
         self.state = state or OpsHealthState()
         self.stop = Event()
@@ -103,12 +103,17 @@ class OpsHealthRuntime:
         self._started = False
         self._closed = False
         self._building = False
+        # Where helper PCs connect (TASK-4948).
+        self.link = None
+        if link_address is not None:
+            from .helper_link import HelperLink
+            self.link = HelperLink(database_engine, link_address)
         # The app's prepare/readiness channel (TASK-1169 S3a): its own listener,
         # so a slow Docker read there never delays the health surface.
         self.control = None
         if control_address is not None:
             from .control_http import OpsControlServer
-            self.control = OpsControlServer(control_factory, control_address)
+            self.control = OpsControlServer(control_factory, control_address, link=self.link)
         self.workers: list[Thread] = []
         self.wedge_seconds = wedge_seconds if wedge_seconds is not None else _wedge_seconds()
         self.exit = exit or os._exit
@@ -173,6 +178,8 @@ class OpsHealthRuntime:
         # Initialization stays in fixed daemon producers, off the HTTP loop.
         if self.control is not None:
             self.control.start()
+        if self.link is not None:
+            self.link.start()
         for name, target in (
             # Timer: DB liveness (5s); a dead database emits no event.
             ("ops-health-database", lambda: self.collector.run(self.collector.collect_database, self.stop)),
@@ -185,7 +192,7 @@ class OpsHealthRuntime:
             ("ops-health-docker-events", lambda: self.collector.watch_docker(self.stop, self.docker_wake)),
             ("ops-reconciler", self._reconcile),
             # Timer: a PC that went to sleep sends nothing.
-            ("ops-helper-pcs", lambda: helper_pcs.watch(database_engine, self.stop)),
+            ("ops-helper-pcs", lambda: helper_pcs.watch(database_engine, self.stop, self.link)),
         ) + ((("ops-watchdog", self._watchdog),) if self.wedge_seconds > 0 else ()):
             worker = Thread(name=name, target=target, daemon=True)
             worker.start()
@@ -212,6 +219,8 @@ class OpsHealthRuntime:
         self.docker_wake.set()
         if self.control is not None:
             self.control.close()
+        if self.link is not None:
+            self.link.close()
         # A stuck RPC cannot hold SIGTERM indefinitely. One fixed daemon per
         # producer; never spawn replacement threads for a blocked collector.
         deadline = time.monotonic() + 2

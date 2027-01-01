@@ -22,7 +22,7 @@ def engine():
 
 @pytest.fixture
 def add(engine, tmp_path):
-    return lambda name="Studio PC", **fields: helper_pcs.create_helper(engine, {"name": name, **fields}, root=tmp_path)
+    return lambda name="Studio PC", **fields: helper_pcs.create_helper(engine, {"name": name, **fields}, key_sha256=name, root=tmp_path)
 
 
 @pytest.fixture
@@ -65,7 +65,7 @@ def test_names_that_make_the_same_folder_name_get_their_own(add):
 
 
 @pytest.mark.parametrize("fields", [
-    {}, {"slug": "x"}, {"name": " "}, {"name": "a\x00b"}, {"enabled": 1}, {"enabled": None}, {"suites": []},
+    {}, {"slug": "x"}, {"name": " "}, {"name": "a\x00b"}, {"enabled": 1}, {"enabled": None}, {"only_when_idle": 1}, {"suites": []},
     {"suites": ["gpu"]}, {"suites": None}, {"memory_limit_mb": 1024}, {"memory_limit_mb": True}])
 def test_bad_changes_are_refused(engine, add, tmp_path, fields):
     row = add()

@@ -522,6 +522,14 @@ class HelperPcPatch(BaseModel):
     enabled: bool | None = None
     suites: list[Literal["focused", "full"]] | None = None
     memory_limit_mb: int | None = None
+    only_when_idle: bool | None = None
+
+
+class HelperPcPairing(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    code: str = Field(pattern=r"^[0-9]{6}$")
+    name: str | None = Field(default=None, max_length=64)
+    actor: str | None = Field(default=None, max_length=128)
 
 
 @router.get("/v1/ops/helper-pcs", tags=["Ops"])
@@ -529,6 +537,20 @@ def list_helper_pcs():
     from ...ops import helper_pcs
     as_of = int(time.time() * 1000)
     return {"as_of": as_of, "helpers": helper_pcs.list_helpers(_store().engine)}
+
+
+@router.post("/v1/ops/helper-pcs/pairing", tags=["Ops"], dependencies=_SERVICE)
+def pair_helper_pc(body: HelperPcPairing):
+    """The PC that shows this code; with a name, add it."""
+    from ...ops.control_client import UNAVAILABLE, OpsControlClient
+    from ...ops.service import OpsDispatchError
+    from ...utils.config import Config
+    try:
+        return OpsControlClient(Config().OPS_CONTROL_URL).helper_pairing(body.code, name=body.name, actor=body.actor)
+    except OpsDispatchError as exc:
+        if exc.code == UNAVAILABLE:
+            raise HTTPException(503, "BawtHub’s operations service isn’t answering. Try again in a minute.") from exc
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.patch("/v1/ops/helper-pcs/{helper_id}", tags=["Ops"], dependencies=_SERVICE)

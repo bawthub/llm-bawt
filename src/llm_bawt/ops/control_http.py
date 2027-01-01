@@ -35,7 +35,7 @@ from fastapi.responses import Response
 import uvicorn
 
 from .control_protocol import (AWAY_NETWORK_PATH, BOT_KEY_PATH, CANCEL_PATH, CONTROL_PORT, EXECUTORS_PATH,
-                               MAX_BODY_BYTES, PREPARE_PATH, PROTOCOL_FIELD, PROTOCOL_VERSION, REQUEST_PATH,
+                               HELPER_PAIRING_PATH, MAX_BODY_BYTES, PREPARE_PATH, PROTOCOL_FIELD, PROTOCOL_VERSION, REQUEST_PATH,
                                SERVER_BUDGET_SECONDS, control_token, refusal_status, token_matches)
 from .health_http import _HealthProtocol
 from .schema_revision import OpsSchemaStale, require_ops_schema
@@ -50,7 +50,7 @@ DEFAULT_BUDGET_SECONDS = SERVER_BUDGET_SECONDS
 READ_TIMEOUT_SECONDS = 5.0
 RETRY_AFTER_SECONDS = 2
 CONNECTION_LIMIT = 32
-ROUTES = {PREPARE_PATH: "POST", REQUEST_PATH: "POST", CANCEL_PATH: "POST", EXECUTORS_PATH: "GET",
+ROUTES = {PREPARE_PATH: "POST", REQUEST_PATH: "POST", CANCEL_PATH: "POST", HELPER_PAIRING_PATH: "POST", EXECUTORS_PATH: "GET",
           BOT_KEY_PATH: "GET", AWAY_NETWORK_PATH: "GET"}
 
 
@@ -135,6 +135,18 @@ def create_control_app(control: "OpsControlServer") -> FastAPI:
         return await control.run_bounded(lambda: {
             "outcome": control.service().cancel_own_job(job_id, bot_id=bot_id, reason=reason)[0]})
 
+    @app.post(HELPER_PAIRING_PATH)
+    async def helper_pairing(request: Request):
+        body = await read_json(request)
+        if isinstance(body, Response):
+            return body
+        code, name, actor = body.get("code"), body.get("name"), body.get("actor")
+        if control.link is None or not isinstance(code, str) or not all(
+                value is None or isinstance(value, str) for value in (name, actor)):
+            return fail(400, "bad_request", "code must be a string")
+        return await control.run_bounded(lambda: {
+            "helper": control.link.find(code) if name is None else control.link.confirm(code, name, actor=actor)})
+
     return app
 
 
@@ -203,12 +215,13 @@ class OpsControlServer:
 
     def __init__(self, service_factory, address=("0.0.0.0", CONTROL_PORT), *,
                  concurrency: int | None = None, budget_seconds: float = DEFAULT_BUDGET_SECONDS,
-                 token_source=control_token, budget_wait=None):
+                 token_source=control_token, budget_wait=None, link=None):
         """``budget_wait(done, seconds) -> bool`` waits for the work within the
         budget (default ``done.wait``); tests replace it to end the budget
         without a wall-clock race."""
         self._service_factory = service_factory
         self._service = None
+        self.link = link
         self._service_lock = Lock()
         self.slots = BoundedSemaphore(concurrency or control_concurrency())
         self.budget_seconds = budget_seconds

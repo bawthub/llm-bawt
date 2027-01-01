@@ -360,8 +360,8 @@ def test_compose_has_internal_only_listener_and_readiness_healthcheck():
 
     compose = yaml.safe_load((Path(__file__).parents[1] / "docker-compose.ops.yml").read_text())
     service = compose["services"]["ops-reconciler"]
-    # 8650 health, 8651 the app's control channel (TASK-1169 S3); neither published.
-    assert service["expose"] == ["8650", "8651"]
+    # 8650 health, 8651 the app's control channel (TASK-1169 S3), 8652 helper PCs (TASK-4948); none published.
+    assert service["expose"] == ["8650", "8651", "8652"]
     assert "ports" not in service
     assert "/health/ready" in service["healthcheck"]["test"][-1]
     assert "group_add" not in service
@@ -676,7 +676,8 @@ def test_reconciler_entrypoint_runs_health_host_with_runtime_lifespan(monkeypatc
     monkeypatch.setattr(health_runtime, "OpsHealthRuntime", build_runtime)
     monkeypatch.setattr(health_http, "OpsHealthServer", build_server)
     reconciler.main()
-    build_runtime.assert_called_once_with(interval=7, control_address=("0.0.0.0", 8651))
+    build_runtime.assert_called_once_with(interval=7, control_address=("0.0.0.0", 8651),
+                                          link_address=("0.0.0.0", 8652))
     build_server.assert_called_once_with(runtime.state, lifespan=runtime.lifespan)
     server.run.assert_called_once_with()
     runtime.start.assert_not_called()

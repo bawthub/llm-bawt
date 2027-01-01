@@ -23,7 +23,8 @@ services:
     # Internal network only: no host port, proxy route or generic Docker API.
     # 8650 is the GET-only health surface; 8651 is the app's bearer-authenticated
     # prepare/readiness channel (TASK-1169 S3).
-    expose: ["8650", "8651"]
+    # 8652 is where helper PCs connect, through the web server (TASK-4948).
+    expose: ["8650", "8651", "8652"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8650/health/ready', timeout=2).read()"]
       interval: 15s

@@ -261,7 +261,7 @@ def test_turning_a_helper_off_brings_back_a_run_that_waits_there(full_there):
     full_there["free"] = free
     full_there["fill"](0)
     summary, _ = full_there["go"](local, remote)
-    assert summary.endswith("ran on this host: Spare PC was turned off")
+    assert summary.endswith("ran on this host: Spare PC was turned off or in use")
     assert not any(role.startswith("job-") for role in _roles(remote))
 
 

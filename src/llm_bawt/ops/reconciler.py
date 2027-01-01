@@ -165,6 +165,7 @@ class OpsReconciler:
 def main():
     from .control_protocol import CONTROL_PORT
     from .health_http import OpsHealthServer
+    from .helper_link import LINK_PORT
     from .health_runtime import OpsHealthRuntime
 
     from ..shared.logfmt import configure_logging
@@ -184,7 +185,8 @@ def main():
     interval = float(os.getenv("LLM_BAWT_OPS_RECONCILE_INTERVAL", "5"))
     if not math.isfinite(interval) or interval < 1:
         raise ValueError("LLM_BAWT_OPS_RECONCILE_INTERVAL must be finite and at least 1 second")
-    runtime = OpsHealthRuntime(interval=interval, control_address=("0.0.0.0", CONTROL_PORT))
+    runtime = OpsHealthRuntime(interval=interval, control_address=("0.0.0.0", CONTROL_PORT),
+                               link_address=("0.0.0.0", LINK_PORT))
     # Uvicorn owns SIGTERM/SIGINT in the main thread. Its FastAPI lifespan
     # starts and closes the fixed producers plus the separate control listener.
     try:

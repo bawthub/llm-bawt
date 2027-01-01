@@ -1,0 +1,210 @@
+"""TASK-4948: a helper PC pairs with a code, then its Docker is a local socket here."""
+import json
+import socket
+import threading
+import time
+
+import pytest
+from sqlalchemy import create_engine
+from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.sync.client import connect
+
+from llm_bawt.ops import helper_link, helper_pcs, test_host
+from llm_bawt.ops.service import OpsDispatchError
+from tests.ops_tables import create_ops_tables
+
+
+@pytest.fixture
+def engine(tmp_path):
+    return create_ops_tables(create_engine(f"sqlite:///{tmp_path}/ops.db", connect_args={"check_same_thread": False}))
+
+
+@pytest.fixture
+def link(engine, tmp_path):
+    link = helper_link.HelperLink(lambda: engine, ("127.0.0.1", 0), root=tmp_path)
+    link.start()
+    yield link
+    link.close()
+
+
+@pytest.fixture
+def dial(link):
+    opened = []
+
+    def dial(path, key=None):
+        ws = connect(f"ws://127.0.0.1:{link.port}{helper_link.PREFIX}/{path}", compression=None,
+                     additional_headers={"Authorization": f"Bearer {key}"} if key else None)
+        opened.append(ws)
+        return ws
+    yield dial
+    for ws in opened:
+        ws.close()
+
+
+def _recv(ws):
+    return json.loads(ws.recv(timeout=5))
+
+
+def _code(dial, name="Studio PC"):
+    ws = dial("pair")
+    ws.send(json.dumps({"name": name, "system": "Ubuntu"}))
+    return ws, _recv(ws)["code"]
+
+
+def _until(check):
+    end = time.monotonic() + 5
+    while not check():
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
+@pytest.fixture
+def paired(link, dial):
+    """A PC's key, got the way a PC gets it."""
+    ws, code = _code(dial)
+    got = {}
+
+    def helper():
+        got["key"] = _recv(ws)["key"]
+        ws.send('{"saved": true}')
+    thread = threading.Thread(target=helper)
+    thread.start()
+    got["row"] = link.confirm(code, "Studio PC", actor="sam")
+    thread.join()
+    return got
+
+
+@pytest.fixture
+def socket_path(link, dial, paired, tmp_path):
+    """The linked PC's socket here, and its link."""
+    ws = dial("link", paired["key"])
+    assert _recv(ws) == {"linked": True}
+    return tmp_path / test_host.HELPERS_DIR / "studio-pc" / "docker.sock", ws
+
+
+def _connect(path):
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(5)
+    client.connect(str(path))
+    return client
+
+
+def test_a_code_adds_the_pc_that_shows_it_once(link, engine, dial, paired):
+    row = helper_pcs.list_helpers(engine)[0]
+    assert (row["name"], row["enabled"]) == ("Studio PC", False)
+    assert paired["key"] not in json.dumps(row) and "key_sha256" not in row
+    assert helper_pcs.slug_for_key(engine, helper_link.key_hash(paired["key"])) == "studio-pc"
+    assert not link._pairings
+
+
+def test_a_taken_name_can_be_corrected_with_the_same_code(link, dial, paired):
+    ws, code = _code(dial)
+    assert link.find(code) == {"name": "Studio PC", "system": "Ubuntu"}
+    with pytest.raises(OpsDispatchError, match="already has that name"):
+        link.confirm(code, "Studio PC")
+    assert link.find(code)["name"] == "Studio PC"
+
+
+def test_a_pc_that_left_is_not_added(link, engine, dial):
+    ws, code = _code(dial)
+    ws.close()
+    _until(lambda: not link._pairings)
+    with pytest.raises(OpsDispatchError, match="doesn’t match"):
+        link.confirm(code, "Studio PC")
+    ws, code = _code(dial)
+    threading.Thread(target=lambda: (_recv(ws), ws.send('{"saved": false}'))).start()
+    with pytest.raises(OpsDispatchError, match="stopped answering"):
+        link.confirm(code, "Studio PC")
+    assert helper_pcs.list_helpers(engine) == []
+
+
+def test_guessing_codes_is_limited(link, dial):
+    _, code = _code(dial)
+    for _ in range(helper_link.MAX_WRONG_CODES):
+        with pytest.raises(OpsDispatchError, match="doesn’t match"):
+            link.find("nope")
+    with pytest.raises(OpsDispatchError, match="Too many"):
+        link.find(code)
+
+
+@pytest.mark.parametrize("path,key,status", [
+    ("link", None, 401), ("link", "wrong", 401), ("stream?id=x", "wrong", 401), ("other", None, 404)])
+def test_nothing_else_opens(dial, path, key, status):
+    with pytest.raises(InvalidStatus) as refused:
+        dial(path, key)
+    assert refused.value.response.status_code == status
+
+
+def test_bytes_go_both_ways_and_each_side_can_finish_first(dial, paired, socket_path):
+    path, ws = socket_path
+    client = _connect(path)
+    stream = dial(f"stream?id={_recv(ws)['open']}", paired["key"])
+    sent = b"x" * 1_000_000
+    threading.Thread(target=lambda: (client.sendall(sent), client.shutdown(socket.SHUT_WR))).start()
+    got = b""
+    while (message := stream.recv(timeout=5)) != helper_link.EOF:
+        got += message
+    assert got == sent
+    stream.send(b"reply")
+    stream.send(helper_link.EOF)
+    assert client.recv(100) == b"reply" and client.recv(100) == b""
+    with pytest.raises(ConnectionClosed):
+        stream.recv(timeout=5)
+
+
+def test_a_stream_lost_partway_ends_the_connection_here(dial, paired, socket_path):
+    path, ws = socket_path
+    client = _connect(path)
+    stream = dial(f"stream?id={_recv(ws)['open']}", paired["key"])
+    stream.send(b"half")
+    assert client.recv(100) == b"half"
+    stream.close()
+    assert client.recv(100) == b""
+
+
+def test_a_pc_that_comes_back_keeps_its_runs_and_one_that_stays_away_does_not(
+        link, dial, paired, socket_path, monkeypatch):
+    monkeypatch.setattr(helper_link, "RETURN_SECONDS", 0.2)
+    path, ws = socket_path
+    client = _connect(path)
+    stream = dial(f"stream?id={_recv(ws)['open']}", paired["key"])
+    again = dial("link", paired["key"])
+    assert _recv(again) == {"linked": True}
+    _until(lambda: ws.close_code is not None)
+    time.sleep(0.4)
+    stream.send(b"still here")
+    assert client.recv(100) == b"still here"
+    assert _connect(path)  # The replaced link took nothing of the new one with it.
+    again.close()
+    _until(lambda: not path.exists())
+    assert client.recv(100) == b""
+
+
+def test_a_removed_pc_is_cut_off(link, engine, dial, paired, socket_path, tmp_path):
+    path, ws = socket_path
+    watcher = helper_pcs.HelperWatch(engine, root=tmp_path, link=link, connect=lambda path: None)
+    watcher.look = lambda row: {}
+    watcher.tick()
+    assert path.exists()
+    helper_pcs.delete_helper(engine, paired["row"]["id"], root=tmp_path)
+    watcher.tick()
+    _until(lambda: not path.exists())
+    with pytest.raises(InvalidStatus):
+        dial("link", paired["key"])
+
+
+def test_only_when_idle_waits_until_nobody_uses_the_pc(link, engine, paired, socket_path, tmp_path, monkeypatch):
+    monkeypatch.setattr(test_host, "_get", lambda api, path: None)
+    watcher = helper_pcs.HelperWatch(engine, root=tmp_path, link=link)
+    spec, suite = {"suites": {"gate": [{"name": "a"}]}}, "gate"
+    monkeypatch.setattr(test_host.test_run, "focused", lambda jobs: True)
+    helper_pcs.update_helper(engine, paired["row"]["id"], {"enabled": True, "only_when_idle": True}, root=tmp_path)
+
+    def takes_work(idle):
+        socket_path[1].send(json.dumps({"idle": idle}))
+        _until(lambda: link.idle("studio-pc") == idle)
+        watcher.tick()
+        return test_host.allowed(test_host.helpers(tmp_path)[0], spec, suite)
+    assert [takes_work(idle) for idle in (None, 30, 900, 5)] == [False, False, True, False]
+    helper_pcs.update_helper(engine, paired["row"]["id"], {"only_when_idle": False}, root=tmp_path)
+    assert takes_work(5)

@@ -62,7 +62,7 @@ def helpers(jobs_root) -> list[dict]:
 def allowed(helper: dict, spec: dict, suite: str) -> bool:
     """Whether this PC takes new work of this kind."""
     kind = FOCUSED if test_run.focused(spec["suites"][suite]) else FULL
-    return helper.get("enabled") is True and kind in (helper.get("suites") or ())
+    return helper.get("enabled") is True and not helper.get("in_use") and kind in (helper.get("suites") or ())
 
 
 def largest_need_mb(spec: dict, suite: str) -> int:
@@ -310,7 +310,7 @@ def run(local, connect, snapshot: dict, job_id: str, receipt: dict, *, lock_root
     except test_run.Cancelled:
         raise
     except test_run.Moved:
-        reason = "turned off" if turned_off(host) else "full while this host had room"
+        reason = "turned off or in use" if turned_off(host) else "full while this host had room"
     except Exception as exc:
         if getattr(local, "deadline_passed", False) or not host.lost(receipt.get("test_run") or {}):
             raise

@@ -184,7 +184,11 @@ table `ops_helper_pcs` (`/v1/ops/helper-pcs`); the ops service checks each PC ev
 seconds and keeps the settings file in step with the table, so never edit the file. The folder
 `.helper-pcs` beside the job receipts holds `helpers.json` (for each PC its `slug`,
 `name`, `enabled`, `suites` with `focused` and/or `full`, and an optional `memory_mb`
-limit for all tests there) and `<slug>/docker.sock`, that PC's Docker. A helper needs
+limit for all tests there, and `in_use` while "only when idle" holds it back) and
+`<slug>/docker.sock`, that PC's Docker. A PC joins by dialing out to BawtHub's web address:
+it shows a six-digit code, an admin enters it, and it gets its own key, kept here only as a
+hash. The web server passes its WebSockets to this service on 8652 (`ops/helper_link.py`),
+which makes the socket while the PC is connected. A helper needs
 only Docker, with the same image store as this host, and gets no checkout or
 credentials. A run goes to the least busy PC that is on, answers, allows that kind of
 test and can fit its largest job. Otherwise, or if the PC is lost partway, it runs

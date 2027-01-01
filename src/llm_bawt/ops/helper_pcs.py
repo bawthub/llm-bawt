@@ -37,6 +37,8 @@ MIN_LIMIT_MB, MAX_LIMIT_MB = 2048, 1024 * 1024
 WATCH_SECONDS = 5.0
 #: Silent this many looks in a row before it counts as gone: one slow answer is not news.
 MISSES = 3
+#: "Only when idle" waits for this long without keyboard or mouse.
+IDLE_SECONDS = 600
 
 
 def _utcnow():
@@ -64,6 +66,9 @@ class OpsHelperPc(_Base):
     suites_json: Mapped[str] = mapped_column(Text, default='["focused"]')
     #: For all tests there together; None is everything but the system's share.
     memory_limit_mb: Mapped[int | None]
+    only_when_idle: Mapped[bool] = mapped_column(default=False)
+    #: Of the key only that PC has (:mod:`.helper_link`).
+    key_sha256: Mapped[str] = mapped_column(String(64), unique=True)
     # What the ops service last saw.
     system: Mapped[str | None] = mapped_column(String(128))
     cpus: Mapped[int | None]
@@ -72,6 +77,8 @@ class OpsHelperPc(_Base):
     answering: Mapped[bool | None]
     answering_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     running_json: Mapped[str] = mapped_column(Text, default="[]")
+    #: Someone used it in the last IDLE_SECONDS; None when it can't say.
+    in_use: Mapped[bool | None]
     created_by: Mapped[str | None] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
@@ -79,6 +86,7 @@ class OpsHelperPc(_Base):
     def to_api(self) -> dict:
         return {"id": self.id, "slug": self.slug, "name": self.name, "enabled": self.enabled,
                 "suites": json.loads(self.suites_json), "memory_limit_mb": self.memory_limit_mb,
+                "only_when_idle": self.only_when_idle, "in_use": self.in_use,
                 "system": self.system, "cpus": self.cpus, "memory_mb": self.memory_mb,
                 "answering": self.answering, "answering_since": _iso(self.answering_since)}
 
@@ -102,6 +110,10 @@ def _validate(fields: dict) -> dict:
         if type(fields["enabled"]) is not bool:
             raise HelperPcError("enabled must be true or false")
         out["enabled"] = fields["enabled"]
+    if "only_when_idle" in fields:
+        if type(fields["only_when_idle"]) is not bool:
+            raise HelperPcError("only_when_idle must be true or false")
+        out["only_when_idle"] = fields["only_when_idle"]
     if "suites" in fields:
         suites = fields["suites"]
         if not isinstance(suites, list) or not suites or not set(suites) <= set(SUITES):
@@ -133,7 +145,9 @@ def write_settings(engine, root: Path | None = None) -> None:
             rows = session.exec(select(OpsHelperPc).order_by(OpsHelperPc.id)).all()
         wanted = {"helpers": [
             {"slug": row.slug, "name": row.name, "enabled": row.enabled, "suites": json.loads(row.suites_json),
-             **({"memory_mb": row.memory_limit_mb} if row.memory_limit_mb else {})} for row in rows]}
+             **({"memory_mb": row.memory_limit_mb} if row.memory_limit_mb else {}),
+             # Not knowing counts as in use: the person asked not to be disturbed.
+             **({"in_use": True} if row.only_when_idle and row.in_use is not False else {})} for row in rows]}
         path = folder / test_host.SETTINGS
         try:
             if json.loads(path.read_text()) == wanted:
@@ -181,14 +195,19 @@ def _require_free_name(session: Session, name: str, own_id: int | None = None) -
         raise HelperPcError("Another helper PC already has that name.")
 
 
-def create_helper(engine, fields: dict, *, actor: str | None = None, root: Path | None = None) -> dict:
+def slug_for_key(engine, key_sha256: str) -> str | None:
+    with Session(engine) as session:
+        return session.exec(select(OpsHelperPc.slug).where(OpsHelperPc.key_sha256 == key_sha256)).first()
+
+
+def create_helper(engine, fields: dict, *, key_sha256: str, actor: str | None = None, root: Path | None = None) -> dict:
     """A new helper takes no work until the person turns it on."""
     if "name" not in fields or not set(fields) <= {"name", "suites", "memory_limit_mb"}:
         raise HelperPcError("a helper PC takes a name, and optionally suites and memory_limit_mb")
     values = _validate(fields)
     with Session(engine) as session:
         _require_free_name(session, values["name"])
-        row = OpsHelperPc(slug=_slug(session, values["name"]), created_by=actor, **values)
+        row = OpsHelperPc(slug=_slug(session, values["name"]), created_by=actor, key_sha256=key_sha256, **values)
         _save(session, row)
         helper_id = row.id
     write_settings(engine, root)
@@ -196,8 +215,8 @@ def create_helper(engine, fields: dict, *, actor: str | None = None, root: Path 
 
 
 def update_helper(engine, helper_id: int, fields: dict, *, root: Path | None = None) -> dict:
-    if not fields or not set(fields) <= {"name", "enabled", "suites", "memory_limit_mb"}:
-        raise HelperPcError("only name, enabled, suites and memory_limit_mb can be changed")
+    if not fields or not set(fields) <= {"name", "enabled", "suites", "memory_limit_mb", "only_when_idle"}:
+        raise HelperPcError("only name, enabled, suites, memory_limit_mb and only_when_idle can be changed")
     values = _validate(fields)
     with Session(engine) as session:
         row = session.get(OpsHelperPc, helper_id)
@@ -226,8 +245,9 @@ def delete_helper(engine, helper_id: int, *, root: Path | None = None) -> bool:
 class HelperWatch:
     """Looks at every helper and stores what changed. One per ops service."""
 
-    def __init__(self, engine, *, root: Path | None = None, connect=None):
+    def __init__(self, engine, *, root: Path | None = None, connect=None, link=None):
         self.engine = engine
+        self.link = link
         self.root = root or receipt_root()
         self.connect = connect or (lambda path: job_protocol.DockerAPI(test_host.PING_SECONDS, socket_path=path))
         self._missed: dict[str, int] = {}
@@ -247,7 +267,9 @@ class HelperWatch:
         """The seen values of ``row`` as they are now."""
         api = self.connect(str(self.root / test_host.HELPERS_DIR / row.slug / "docker.sock"))
         info = test_host._get(api, "/info")
-        seen = {"running_json": json.dumps(self._running(row.slug))}
+        idle = self.link.idle(row.slug) if self.link else None
+        seen = {"running_json": json.dumps(self._running(row.slug)),
+                "in_use": None if idle is None else idle < IDLE_SECONDS}
         if info:
             self._missed.pop(row.slug, None)
             return {**seen, "answering": True, "system": (str(info.get("OperatingSystem") or "") or None),
@@ -259,6 +281,8 @@ class HelperWatch:
         """True when something changed."""
         with Session(self.engine) as session:
             rows = session.exec(select(OpsHelperPc)).all()
+        if self.link:
+            self.link.keep({row.slug: row.key_sha256 for row in rows})
         if rows or (self.root / test_host.HELPERS_DIR / test_host.SETTINGS).exists():
             write_settings(self.engine, self.root)  # Also after a restore of either one.
         changed = False
@@ -274,15 +298,17 @@ class HelperWatch:
                     setattr(now, key, value[:128] if key == "system" and value else value)
                 _save(session, now)
                 changed = True
+        if changed:
+            write_settings(self.engine, self.root)  # Whether someone is using a PC is in there too.
         return changed
 
 
-def watch(engine_factory, stop: Event) -> None:
+def watch(engine_factory, stop: Event, link=None) -> None:
     """The ops service's thread. Its failures never touch the job pump."""
     watcher, failed = None, False
     while not stop.is_set():
         try:
-            watcher = watcher or HelperWatch(engine_factory())
+            watcher = watcher or HelperWatch(engine_factory(), link=link)
             watcher.tick()
             failed = False
         except Exception:  # noqa: BLE001 - tried again on the next look
