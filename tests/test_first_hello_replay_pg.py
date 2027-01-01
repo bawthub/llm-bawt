@@ -33,7 +33,7 @@ def chat(private_app_pg):  # noqa: F811
     sent, _ = send_system_notice(
         store, bot, ASK, key=f"first-hello:{USER}", kind="FIRST_HELLO",
         user=USER, metadata={"first_hello": True})
-    table, engine = backend._messages_table_name, backend._backend.engine
+    table, engine = backend._backend._messages_table_name, backend._backend.engine
 
     def add(role, content, at, *, id=None, meta=None):
         id = id or str(uuid.uuid4())
@@ -138,7 +138,7 @@ def test_a_request_combined_with_another_waiting_message_is_kept(chat, saved, ro
             VALUES (:bot, :bot, '', '', false, false, false, false, false, 'agent', 'claude-code', now(), now())
         """), {"bot": chat.bot})
     waiting = "The printer is out of paper."
-    send_system_notice(chat.store, chat.bot, waiting, key="printer", kind="NOTICE", user=USER)
+    send_system_notice(chat.store, chat.bot, waiting, key="printer", kind="NOTICE", user=USER, metadata={})
     claim = _claim(chat)
     combined = chat.store.get(claim.id).metadata["batch_prompt"]
     assert ASK in combined and waiting in combined
@@ -148,7 +148,7 @@ def test_a_request_combined_with_another_waiting_message_is_kept(chat, saved, ro
         assert "batch_member_ids" not in chat.store.get(claim.id).metadata
     if saved == "retry":
         assert "batch_member_ids" not in retry.metadata and retry.metadata["batch_carried_ids"]
-        combined = retry.payload["messages"][-1]["content"]
+        combined = chat.store.payload(retry.id)["messages"][-1]["content"]
         assert waiting in combined
         ids[0] = retry.user_message_id
     _save(chat, ids[0], combined)
@@ -162,7 +162,7 @@ def test_a_request_combined_with_another_waiting_message_is_kept(chat, saved, ro
 @pytest.mark.parametrize("route", ["seed", "summary"])
 def test_a_retried_request_on_its_own_is_left_out_too(chat, route):
     retry = _shut_down(chat, _claim(chat))
-    _save(chat, retry.user_message_id, retry.payload["messages"][-1]["content"])
+    _save(chat, retry.user_message_id, chat.store.payload(retry.id)["messages"][-1]["content"])
     if route == "summary":
         _summarize(chat, [*chat.ids, retry.user_message_id])
     assert chat.context() == REAL
