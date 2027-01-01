@@ -209,17 +209,25 @@ def test_a_closed_route_stays_closed_for_someone_who_is_not_an_admin(env, guarde
 
 
 def test_only_own_records_are_open_to_everyone():
-    """Each one names the user, or is a preference BawtHub binds to them."""
-    for rule in access.RULES:
-        path = rule.pattern.pattern
-        assert rule.own == (path.startswith("/api/preferences") or bool(rule.user_in and "switch" not in path)), path
+    """Each ``/v1`` one names the user; BawtHub keeps each ``/api`` one per user.
+    The rest of ``/api/preferences`` is shared: menus, slash commands, tool looks."""
+    assert all(rule.user_in for rule in access.RULES if rule.own and rule.pattern.pattern.startswith("/v1/"))
+    assert {(method, rule.pattern.pattern) for rule in access.RULES for method in rule.methods
+            if rule.own and rule.pattern.pattern.startswith("/api/")} == {
+        ("GET", "/api/preferences"), ("PUT", "/api/preferences"), ("DELETE", "/api/preferences"),
+        ("PATCH", "/api/preferences/entry"), ("GET", "/api/preferences/navigation"),
+        ("PUT", "/api/preferences/navigation/favorites"), ("PUT", "/api/preferences/navigation/shortcuts"),
+        ("GET", "/api/preferences/look-at"), ("POST", f"/api/preferences/look-at/{access.SEG}/dismiss")}
 
 
 def test_relay_for_someone_who_is_not_an_admin(env, relay):
     env["admins"] = set()
     for method, path, body in [("GET", "v1/tts/admin/config", None), ("PATCH", "v1/tts/admin/settings/pocket", {"a": 1}),
                                ("PUT", "system/updates/channel", {"channel": "beta"}),
-                               ("PUT", "avatar/presets/p1", {"description": "Red coat"})]:
+                               ("PUT", "avatar/presets/p1", {"description": "Red coat"}),
+                               ("PUT", "preferences/tool-chip-colors", {"a": 1}),
+                               ("PUT", "preferences/navigation/menus/home", {"a": 1}),
+                               ("PUT", "preferences/slash-commands/c1", {"template": "t"})]:
         res = relay.request(method, f"/v1/bawthub/api/{path}", json=body, headers=TURN)
         assert res.status_code == 403 and "admin_change" in res.json()["detail"], path
     assert not SENT and access.recent_calls() == []
