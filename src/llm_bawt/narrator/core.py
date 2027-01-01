@@ -467,7 +467,7 @@ class Narrator:
         """What is new, and what to say of it."""
         # Not with a step: it would answer the user itself, "Sure, I'll do that from here on."
         parts = [f"<said>\n{plain(scrub_text(text))[:_SAID_CHARS]}\n</said>" for text in self._said if kind == REPLY]
-        # "He" may begin every line; the name only the one time it is said, or without a pronoun.
+        # Keep the existing opener guidance separate from whether to identify the bot at all.
         by_name = not (self.named and self.pronoun)
         openers = [word for word in self._openers()
                    if word.split("'")[0] not in (self.pronoun.capitalize(), _opener(self.bot) if by_name else "")]
@@ -499,11 +499,10 @@ class Narrator:
             if (failed or self._asks == FAILED) and all(self._steps[i].ended is not None for i in steps):
                 say += f". Between two steps now: not a word on what {self.bot} is doing, retrying or looking at"
         if not self.pronoun:
-            say += f". Always \"{self.bot}\" by name or left out, never \"he\", \"she\" or \"they\""
+            say += f'. If identifying the bot matters, use the name "{self.bot}"; otherwise leave the bot out'
         else:
-            say += (f". {self.bot} is \"{self.pronoun}\" now, not \"{self.bot}\"" if self.named else
-                    f". \"{self.bot}\" once, then \"{self.pronoun}\"")
-            say += "" if self.pronoun == "they" else ", never \"they\""
+            say += (f'. Leave the bot out unless identity matters. If asked who, name "{self.bot}"; '
+                    f'for a clear reference use "{self.pronoun}" if needed')
         say += self._others_words("\n".join([*parts, *(m["content"] for m in self.history[-_LATELY:])]))
         if kind == REPLY and self._said and 0 < len(reply) <= self._earlier:
             say += f". {self.bot} wrote this before hearing <said>, so it is news and no answer to <said>"

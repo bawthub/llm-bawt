@@ -191,7 +191,7 @@ def test_other_bots_get_their_own_pronoun_and_an_unknown_one_its_name() -> None:
     n.feed(TextDelta("Kim is busy too. "), 0.1)
     said = n.poll(0.2).messages[-1]["content"]
     assert 'Max is "he", never "they"' in said and 'For Kim say the name, never "they"' in said and "Lee" not in said
-    assert 'Always "Sam" by name' in said
+    assert 'If identifying the bot matters, use the name "Sam"; otherwise leave the bot out' in said
 
 
 def test_it_catches_up_in_one_line_and_is_soon_silent_after_the_reply() -> None:
@@ -216,18 +216,19 @@ def test_it_catches_up_in_one_line_and_is_soon_silent_after_the_reply() -> None:
     assert n.finished and n.free_at - 11.0 <= 12.0 + 20 * 6 / SPEECH_CPS
 
 
-def test_the_name_comes_once_and_then_the_pronoun() -> None:
+def test_consecutive_beats_make_attribution_optional_but_keep_the_name_for_who() -> None:
     n = Narrator("Sam", pronoun="she", listener="Ann")
     n.feed(UserSaid("is it up?"), 0.0)
     n.feed(TextDelta("I told Ann it is up. "), 0.1)
     said = n.poll(0.2).messages[-1]["content"]
-    assert '"Sam" once, then "she"' in said and 'Ann is who you talk to: say "you"' in said
-    n.spoke("Sam says it's up.", 0.2)
+    instruction = 'Leave the bot out unless identity matters. If asked who, name "Sam"; for a clear reference use "she" if needed'
+    assert instruction in said and 'Ann is who you talk to: say "you"' in said
+    n.spoke("The service is up.", 0.2)
     n.feed(TextDelta("I'll watch it."), 0.3)
     n.feed(TurnEnded(), 0.4)
     _, ask = _until_ask(n, 0.4, 20.0)
     said = ask.messages[-1]["content"]
-    assert 'Sam is "she" now' in said and said.endswith("Don't start with Sam") and "Ann" not in said
+    assert instruction in said and 'not "Sam"' not in said and "Ann" not in said
 
 
 def test_the_bots_words_are_read_out_while_the_model_fails() -> None:
