@@ -1,7 +1,7 @@
 {
   "source": "agent-skills",
-  "revision": "01d6e2cac9af5fd26845b4b1558345138a435916",
-  "dirty": true,
+  "revision": "7caab743b065205af69cec407efc2248534df02e",
+  "dirty": false,
   "skills": [
     "agent-system",
     "bawthub",
