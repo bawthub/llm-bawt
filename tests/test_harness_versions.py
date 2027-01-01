@@ -295,8 +295,10 @@ def _listener(monkeypatch):
     reader = _Reader(redis, stop_after=3)
     monkeypatch.setattr(bridge_shell, "GroupReader", lambda *a, **k: reader)
     monkeypatch.setattr(bridge_shell.asyncio, "sleep", lambda *_: _noop())
-    # sleep never yields here, so the mansion turn-record heartbeat would spin.
+    # sleep never yields here, so the mansion turn-record heartbeat would spin,
+    # and so would deleting transcripts, which retries.
     monkeypatch.setattr(HouseSlot, "_heartbeat", lambda self: _noop())
+    monkeypatch.setattr(bridge_shell.BridgeShell, "_forget_chats", lambda *_: _noop())
     monkeypatch.setenv("BAWT_HOUSE", "")
     return redis
 
@@ -353,6 +355,7 @@ def test_mansion_republishes_after_nogroup_recovery_through_the_real_reader(monk
     redis = _NogroupRedis(stop_after=3)
     monkeypatch.setattr(bridge_shell.asyncio, "sleep", lambda *_: _noop())
     monkeypatch.setattr(HouseSlot, "_heartbeat", lambda self: _noop())
+    monkeypatch.setattr(bridge_shell.BridgeShell, "_forget_chats", lambda *_: _noop())
     monkeypatch.setenv("BAWT_HOUSE", "")
     bridge = ClaudeCommandMixin.__new__(ClaudeCommandMixin)
     bridge._backend_name = "claude-code"

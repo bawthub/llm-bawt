@@ -167,7 +167,8 @@ KEPT = (
              **_IN_SETTING, owner_gone=_SETTING.format(key="owner", who=":gone"),
              user_id_gone=_SETTING.format(key="user_id", who=":gone"))}, ()),
     # Somebody else's file that they uploaded too.
-    Kept("media_assets", "shared_by = :user", {"shared_by": "NULL", "shared_at": "NULL"}, ("shared_by",)),
+    Kept("media_assets", "shared_by -> CAST(:user AS text) IS NOT NULL",
+         {"shared_by": "NULLIF(shared_by - CAST(:user AS text), '{}')"}, ("shared_by",)),
     Kept("gpu_handoff_state", "offer_user = :user", {"offer_user": "NULL"}, ("offer_user",)),
 )
 

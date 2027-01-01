@@ -510,7 +510,23 @@ def test_a_shared_file_loses_the_name_of_whoever_leaves(store, files):
     send(files, SAM)
     erase_person(store, SAM, media=files, studio=Studio())
     row = files.db.get_by_id(theirs)
-    assert (row["owner_user_id"], row["shared_by"], row["shared_at"]) == (ALEX, None, None)
+    assert (row["owner_user_id"], row["shared_by"]) == (ALEX, None)
+
+
+def test_a_file_three_people_sent_stays_until_the_last_of_them_leaves(store, files):
+    """The first and the latest to send it leave while the one between still has it in an unsent message."""
+    from llm_bawt.person_erasure import erase_person
+
+    theirs = send(files, ALEX).id
+    send(files, SAM)
+    send(files, "robin")
+    for leaving in (ALEX, "robin"):
+        erase_person(store, leaving, media=files, studio=Studio())
+        assert files.read_variant(theirs, "original")[0] == b"the same bytes"
+    row = files.db.get_by_id(theirs)
+    assert (row["owner_user_id"], list(row["shared_by"])) == ("deleted-user", [SAM])
+    erase_person(store, SAM, media=files, studio=Studio())
+    assert files.stat(theirs) is None
 
 
 def test_the_same_bytes_arriving_while_their_file_is_deleted_are_stored_afresh(store, files, monkeypatch):

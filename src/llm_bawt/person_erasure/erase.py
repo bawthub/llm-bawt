@@ -158,6 +158,7 @@ def _files_to_delete(engine, user: str, keep: frozenset[str]) -> list[str]:
     uploaded lately, for a message they may not have sent yet. It gets ``GONE`` and not "no
     owner", which would let everyone see it. A file already left that way goes too once nothing
     names it: the nightly cleanup deletes nothing on a server with no chats or tasks left."""
+    from ..media.assets import SHARED_LATELY
     from ..media.references import DEFAULT_GRACE_DAYS, collect_local_references
 
     who = {"user": user, "gone": GONE}
@@ -167,7 +168,7 @@ def _files_to_delete(engine, user: str, keep: frozenset[str]) -> list[str]:
     with engine.connect() as conn:
         shown, _ = collect_local_references(conn, deadline=time.monotonic() + SCAN_SECONDS, skip=_RAW_LOGS)
     stays = ("(id = ANY(:shown) OR id IN (SELECT asset_id FROM media_generations WHERE asset_id IS NOT NULL) "
-             "OR (shared_by IS NOT NULL AND shared_at > NOW() - make_interval(days => :days)))")
+             f"OR {SHARED_LATELY})")
     rules = {**who, "shown": sorted(keep | shown), "days": DEFAULT_GRACE_DAYS}
     with engine.begin() as conn:
         conn.execute(text(f"UPDATE media_assets SET owner_user_id = :gone WHERE owner_user_id = :user AND {stays}"), rules)

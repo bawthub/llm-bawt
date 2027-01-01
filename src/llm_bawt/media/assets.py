@@ -24,6 +24,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from sqlalchemy import Column, DateTime, Integer, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from ..utils.config import Config
@@ -33,6 +34,9 @@ from ..utils.error_text import store_errors
 logger = logging.getLogger(__name__)
 
 TABLE_NAME = "media_assets"
+# True of a file somebody besides its owner uploaded in the last ``:days``.
+SHARED_LATELY = ("EXISTS (SELECT 1 FROM jsonb_each_text(shared_by) AS sharer "
+                 "WHERE CAST(sharer.value AS timestamptz) > NOW() - make_interval(days => :days))")
 
 # Allowed values for media_assets.source. Also a CHECK constraint (0025) so
 # typos in producer code surface as a DB error instead of silently writing
@@ -331,12 +335,12 @@ class MediaAssetStore:
 
         The nightly cleanup counts its grace period from the last upload, so a
         re-uploaded old file is not deleted before the message is sent. One sent
-        by somebody other than its owner (``by``) is also marked as shared, so
-        deleting the owner's account leaves it (``person_erasure``)."""
-        other = "CAST(:by AS text) IS NOT NULL AND owner_user_id IS DISTINCT FROM :by"
+        by somebody other than its owner (``by``) also notes them in ``shared_by``,
+        so deleting anybody else's account leaves it (``person_erasure``)."""
         sql = text(f"UPDATE {TABLE_NAME} SET last_used_at = NOW(), "
-                   f"shared_by = CASE WHEN {other} THEN :by ELSE shared_by END, "
-                   f"shared_at = CASE WHEN {other} THEN NOW() ELSE shared_at END "
+                   "shared_by = CASE WHEN CAST(:by AS text) IS NOT NULL AND owner_user_id IS DISTINCT FROM :by "
+                   "THEN COALESCE(shared_by, '{}') || jsonb_build_object(COALESCE(CAST(:by AS text), ''), NOW()) "
+                   "ELSE shared_by END "
                    "WHERE sha256 = :sha AND storage_key IS NULL RETURNING *")
         with self.engine.begin() as conn:
             row = conn.execute(sql, {"sha": sha256, "by": by}).mappings().first()
@@ -456,8 +460,7 @@ class MediaAssetStore:
         arriving meanwhile wait in :meth:`reuse` and are then stored afresh."""
         with self.engine.begin() as conn:
             row = conn.execute(text(
-                f"SELECT * FROM {TABLE_NAME} WHERE id = :id AND (shared_by IS NULL "
-                "OR shared_at < NOW() - make_interval(days => :days)) FOR UPDATE"),
+                f"SELECT * FROM {TABLE_NAME} WHERE id = :id AND NOT {SHARED_LATELY} FOR UPDATE"),
                 {"id": asset_id, "days": days}).mappings().first()
             if row is None:
                 return False
@@ -513,10 +516,9 @@ class MediaAsset(SQLModel, table=True):
         default=None, description="last upload of the same bytes",
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )
-    shared_by: Optional[str] = Field(
-        default=None, description="the last person other than the owner to upload the same bytes")
-    shared_at: Optional[datetime] = Field(
-        default=None, sa_column=Column(DateTime(timezone=True), nullable=True),
+    shared_by: Optional[dict[str, str]] = Field(
+        default=None, description="everyone besides the owner who uploaded the same bytes, and when they last did",
+        sa_column=Column(JSONB, nullable=True),
     )
     expires_at: Optional[datetime] = Field(
         default=None,

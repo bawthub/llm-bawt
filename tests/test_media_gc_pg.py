@@ -39,7 +39,7 @@ def engine(private_pg, private_module_db):
             CREATE TABLE media_assets (
                 id text PRIMARY KEY, sha256 text NOT NULL, size_bytes bigint,
                 storage_key text, expires_at timestamptz, last_used_at timestamptz,
-                owner_user_id text, shared_by text, shared_at timestamptz,
+                owner_user_id text, shared_by jsonb,
                 created_at timestamptz NOT NULL DEFAULT now())
         """))
         conn.execute(text("CREATE TABLE media_generations (id text, asset_id text, private_bot_id text)"))
