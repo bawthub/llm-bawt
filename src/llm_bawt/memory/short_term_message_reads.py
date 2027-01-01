@@ -43,6 +43,21 @@ class ShortTermMessageReadsMixin:
 
     """Message reads for ``PostgreSQLShortTermManager``."""
 
+    def first_hello_requests(self, ids: list[str]) -> set[str]:
+        """Which of these messages are BawtHub's own request for a first hello (TASK-5043).
+
+        The delivery that sent a message says so, never its text. One that was
+        combined with other waiting messages holds theirs too, so it isn't named.
+        """
+        if not ids:
+            return set()
+        with self._backend.engine.connect() as conn:
+            return set(conn.execute(text("""
+                SELECT user_message_id FROM inter_bot_deliveries
+                WHERE user_message_id = ANY(:ids) AND message_kind = 'FIRST_HELLO'
+                  AND metadata_json->'batch_member_ids' IS NULL
+            """), {"ids": ids}).scalars())
+
     def latest_conversation_rows(self, *, user_id: str, limit: int = 2) -> list:
         """Newest user/assistant rows for this bot and user, newest last.
 

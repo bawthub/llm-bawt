@@ -361,11 +361,28 @@ class HistoryManager:
             except Exception as e:  # noqa: BLE001 - keep the summary instead
                 logger.warning("Summary %s source read failed: %s", summary_id, e)
                 return []
+            asked = self._first_hello_requests(rows)
             cache[summary_id] = sorted(
-                (m for m in rows if m.role in ("user", "assistant") and (m.content or "").strip()),
+                (m for m in rows if m.role in ("user", "assistant") and (m.content or "").strip()
+                 and m.db_id not in asked),
                 key=lambda m: (m.timestamp or 0),
             )
         return cache[summary_id]
+
+    def _first_hello_requests(self, messages: list) -> set[str]:
+        """Ids of the messages that only asked the bot for its first hello (TASK-5043).
+
+        Carried into a later turn, one reads as the person asking for the hello
+        again, and a small model gives it instead of its answer.
+        """
+        reader = getattr(self._db_backend, "first_hello_requests", None)
+        if not callable(reader):
+            return set()
+        try:
+            return reader([m.db_id for m in messages if m.role == "user" and m.db_id])
+        except Exception as e:  # noqa: BLE001 - the conversation matters more
+            logger.warning("First hello requests could not be read for bot=%s: %s", self.bot_id, e)
+            return set()
 
     def _load_older_summaries(self) -> bool:
         """Add summaries older than a limited read returned; False when there are none."""
@@ -459,9 +476,13 @@ class HistoryManager:
             summary_count=int(self._setting("summary_count")),
             compact_summaries=bool(self._setting("compact_context")),
         )
+        asked = self._first_hello_requests(self.messages)
+        if inline and asked:
+            # The turn that says the hello still needs its request.
+            asked.discard(next((m.db_id for m in reversed(self.messages) if m.role in ("user", "assistant")), None))
         while True:
             payload = select_context(
-                self.messages,
+                [m for m in self.messages if m.db_id not in asked] if asked else self.messages,
                 limits=limits,
                 default_system=lambda: system_message(self.config),
                 max_tokens=max_tokens,
