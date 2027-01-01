@@ -874,7 +874,7 @@ _HOST_KEY_SEEDS: list[dict[str, Any]] = [
         RISK_LOW, "Verify bot SSH login"),
     _host_key_seed(
         "add", "Install the bot key on a host",
-        "Use the bot's existing login to append the bot public key to the recorded user's authorized_keys, then verify the login.",
+        "Use the bot's existing login to append the bot public key to the recorded user's authorized_keys. A previous bot key is replaced once a login with the current one works.",
         RISK_HIGH, "Grant bots SSH access to a host"),
     _host_key_seed(
         "remove", "Remove the bot key from a host",

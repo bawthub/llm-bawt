@@ -17,9 +17,16 @@ def _blob(seed: bytes = b"a") -> str:
     return base64.b64encode(raw).decode()
 
 
-BLOB = _blob()
+def _p384() -> str:
+    parts = (b"ecdsa-sha2-nistp384", b"nistp384", b"\x04" + b"p" * 96)
+    return base64.b64encode(b"".join(len(p).to_bytes(4, "big") + p for p in parts)).decode()
+
+
+ALG = "ecdsa-sha2-nistp384"
+BLOB = _p384()
 OTHER = _blob(b"b")
-KEY = f"ssh-ed25519 {BLOB} bridge@bots"
+OLD = _blob(b"o")
+KEY = f"{ALG} {BLOB} bridge@bots"
 
 
 def _target(**over):
@@ -29,8 +36,8 @@ def _target(**over):
     return target
 
 
-def _run(op: str, home) -> str:
-    script = hk.remote_command(op, "ssh-ed25519", BLOB)
+def _run(op: str, home, blobs=(BLOB,)) -> str:
+    script = hk.remote_command(op, ALG, *blobs)
     env = {"HOME": str(home), "PATH": os.environ["PATH"], "LC_ALL": "C"}
     proc = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
@@ -67,17 +74,20 @@ def test_target_rejects_bad_user_and_keys():
 
 
 def test_public_key_parsing_ignores_comment_and_checks_blob():
-    assert hk.parse_public_key(KEY + "\n") == ("ssh-ed25519", BLOB)
-    assert hk.parse_public_key(f"ssh-ed25519 {BLOB}") == ("ssh-ed25519", BLOB)
+    assert hk.parse_public_key(KEY + "\n") == (ALG, BLOB)
+    assert hk.parse_public_key(f"{ALG} {BLOB}") == (ALG, BLOB)
     # A multi-word comment (as ssh-keygen -C "agents@host TASK-1" writes) is fine.
-    assert hk.parse_public_key(f"ssh-ed25519 {BLOB} agents@host TASK-1\n") == ("ssh-ed25519", BLOB)
+    assert hk.parse_public_key(f"{ALG} {BLOB} agents@host TASK-1\n") == (ALG, BLOB)
     with pytest.raises(ValueError):
-        hk.parse_public_key(f"ssh-ed25519 {BLOB} evil'quote")
+        hk.parse_public_key(f"{ALG} {BLOB} evil'quote")
     with pytest.raises(ValueError):
-        hk.parse_public_key(f"ssh-ed25519 {BLOB} two  spaces")
+        hk.parse_public_key(f"{ALG} {BLOB} two  spaces")
     rsa_named = base64.b64encode(b"\x00\x00\x00\x07ssh-rsa" + b"\x00" * 40).decode()
     with pytest.raises(ValueError):
-        hk.parse_public_key(f"ssh-ed25519 {rsa_named[:68]}")
+        hk.parse_public_key(f"ssh-ed25519 {rsa_named[:68]}", "ssh-ed25519")
+    with pytest.raises(ValueError):  # the previous key is read only where it is asked for
+        hk.parse_public_key(f"ssh-ed25519 {OLD}")
+    assert hk.parse_public_key(f"ssh-ed25519 {OLD} bots", "ssh-ed25519") == ("ssh-ed25519", OLD)
 
 
 def test_argv_forces_identity_and_strict_pinned_trust():
@@ -102,7 +112,7 @@ def test_no_login_without_pinned_host_key():
 
 def test_keyscan_argv_and_parse():
     argv = hk.keyscan_argv(_target(port=2222))
-    assert argv[4:] == ["ssh-keyscan", "-T", "10", "-p", "2222", "-t", "ed25519,ecdsa,rsa", "--", "box.example"]
+    assert argv[4:] == ["ssh-keyscan", "-T", "10", "-p", "2222", "-t", "rsa,ecdsa,ed25519", "--", "box.example"]
     out = f"# box.example:2222 SSH-2.0\n[box.example]:2222 ssh-ed25519 {OTHER}\nbad line\n"
     assert hk.parse_keyscan(out) == [f"ssh-ed25519 {OTHER}"]
 
@@ -164,9 +174,9 @@ def test_remove_matches_blob_across_comments_and_options(tmp_path):
     ssh = tmp_path / ".ssh"
     ssh.mkdir()
     keys = ssh / "authorized_keys"
-    keys.write_text(f"ssh-ed25519 {BLOB} bridge@one\n"
+    keys.write_text(f"{ALG} {BLOB} bridge@one\n"
                     f"ssh-ed25519 {OTHER} keep-me\n"
-                    f'from="10.0.0.0/8" ssh-ed25519 {BLOB} another-comment\n'
+                    f'from="10.0.0.0/8" {ALG} {BLOB} another-comment\n'
                     f"# comment line {BLOB}x\n")
     keys.chmod(0o640)
     out = _run("remove", tmp_path)
@@ -203,9 +213,10 @@ def test_failure_classification(code, stderr, reason):
 class FakeApi:
     """Docker API stub: answers the key read and scripted ssh results."""
 
-    def __init__(self, ssh_results, pubkey=KEY):
+    def __init__(self, ssh_results, pubkey=KEY, old=None, trust="HK_TRUST=installed"):
         self.ssh_results = list(ssh_results)
-        self.pubkey = pubkey
+        self.pubkey, self.old, self.trust = pubkey, old, trust
+        self.identities = []
         self.calls = []
         self.side_effect_started = False
         self._next = None
@@ -216,10 +227,14 @@ class FakeApi:
             assert body["User"] == "bridge"  # the container's own user may be root
             argv = body["Cmd"]
             if argv[0] == "cat":
-                self._next = (0, self.pubkey if argv[-1].endswith(".pub") else
-                              f"box.example ssh-ed25519 {OTHER}\n", "")
+                key = self.old if argv[-1] == hk.OLD_KEY_PATH + ".pub" else self.pubkey
+                self._next = (0, key, "") if key else (1, "", "No such file")
             elif argv[0] == "timeout":
+                if "-i" in argv:
+                    self.identities.append(argv[argv.index("-i") + 1].rsplit("_", 1)[1])
                 self._next = self.ssh_results.pop(0)
+            elif argv[:3] == ["sh", "-c", hk._INSTALL_TRUST]:
+                self._next = (0, self.trust, "")
             else:
                 self._next = (0, "", "")
             return {"Id": "e1"}
@@ -236,8 +251,8 @@ def _snapshot(op, **target):
             "execution": {"timeout_seconds": 150}, "host_key": _target(**target)}
 
 
-def _run_worker(op, results, **target):
-    api = FakeApi(results)
+def _run_worker(op, results, api=None, **target):
+    api = api or FakeApi(results)
     receipt = {}
     out = hk.run_worker(api, _snapshot(op, **target), "job-1", receipt)
     return api, receipt, out
@@ -252,10 +267,10 @@ def test_worker_refuses_changed_bot_key():
 
 
 def test_worker_verify_installs_bot_ssh_trust():
-    api, receipt, _out = _run_worker("verify", [(0, "HK_USER=deploy\nHK_GROUPS=deploy,docker\n"
-                                                   "HK_SUDO_N=0\nHK_DOCKER=1\nHK_DONE=verify\n", "")])
+    api, receipt, _out = _run_worker("verify", [], FakeApi([(
+        0, "HK_USER=deploy\nHK_GROUPS=deploy,docker\nHK_SUDO_N=0\nHK_DOCKER=1\nHK_DONE=verify\n", "")], trust=""))
     assert receipt["host_key"]["docker"] is True
-    # The stub's sh exec prints no acknowledgement: reported, not fatal.
+    # No acknowledgement from the write: reported, not fatal.
     assert receipt["host_key"]["bot_ssh_config"] == "not_writable"
     assert any(c[2] and c[2].get("Cmd", [""])[:3] == ["sh", "-c", hk._INSTALL_TRUST] for c in api.calls)
 
@@ -318,7 +333,7 @@ def test_add_after_final_line_without_newline_makes_a_real_entry(tmp_path):
     keys.write_text(f"ssh-ed25519 {OTHER} existing-owner")  # no trailing newline
     assert "HK_ADD=added" in _run("add", tmp_path)
     lines = keys.read_text().splitlines()
-    assert lines == [f"ssh-ed25519 {OTHER} existing-owner", f"ssh-ed25519 {BLOB} bawthub-bots"]
+    assert lines == [f"ssh-ed25519 {OTHER} existing-owner", f"{ALG} {BLOB} bawthub-bots"]
 
 
 def test_blob_in_another_keys_comment_is_not_a_match(tmp_path):
@@ -336,7 +351,7 @@ def test_quoted_options_with_spaces_still_find_the_key(tmp_path):
     ssh = tmp_path / ".ssh"
     ssh.mkdir()
     keys = ssh / "authorized_keys"
-    keys.write_text(f'command="echo a b",no-pty ssh-ed25519 {BLOB} x\n  ssh-ed25519 {BLOB} indented\n')
+    keys.write_text(f'command="echo a b",no-pty {ALG} {BLOB} x\n  {ALG} {BLOB} indented\n')
     assert "HK_ADD=present" in _run("add", tmp_path)
     _run("remove", tmp_path)
     assert BLOB not in keys.read_text()
@@ -372,3 +387,77 @@ def test_host_key_ops_pass_the_self_target_guard():
     from llm_bawt.ops.self_target import self_target
     snapshot = {"spec": {"action": hk.ACTION}, "resolved_args": {"host_id": 1}}
     assert self_target(snapshot, own=lambda: object(), inspect=lambda _: pytest.fail("no target")) is None
+
+
+# --- TASK-5097: replacing an installation's previous key ---
+
+REFUSED = (255, "", "Permission denied (publickey).")
+LOGGED_IN = (0, "HK_USER=deploy\nHK_DONE=verify\n", "")
+ADDED = (0, "HK_ADD=added\nHK_DONE=add\n", "")
+PRESENT = (0, "HK_ADD=present\nHK_DONE=add\n", "")
+REMOVED = (0, "HK_REMOVE=removed\nHK_DONE=remove\n", "")
+OFF = (255, "", "connect to host box.example port 22: No route to host")
+
+
+def _old_api(*results, **kw):
+    return FakeApi(results, old=f"ssh-ed25519 {OLD} bots", **kw)
+
+
+def _trust_written(api):
+    return any(c[2] and c[2].get("Cmd", [""])[:3] == ["sh", "-c", hk._INSTALL_TRUST] for c in api.calls)
+
+
+def test_check_says_when_only_the_old_key_signs_in():
+    api, receipt = _old_api(REFUSED, LOGGED_IN), {}
+    with pytest.raises(hk.HostKeyFailed, match="old_key_in_use"):
+        hk.run_worker(api, _snapshot("verify"), "j", receipt)
+    assert api.identities == ["ecdsa", "ed25519"] and not _trust_written(api)
+
+
+def test_add_replaces_the_old_key_after_the_new_one_signs_in():
+    api, receipt, _ = _run_worker("add", [], _old_api(REFUSED, ADDED, LOGGED_IN, REMOVED))
+    assert api.identities == ["ecdsa", "ed25519", "ecdsa", "ecdsa"]
+    assert receipt["host_key"]["old_key"] == "removed" and _trust_written(api)
+    last = [c[2]["Cmd"] for c in api.calls if c[2] and "-i" in c[2].get("Cmd", [])][-1][-1]
+    assert OLD in last and BLOB not in last
+
+
+def test_add_finishes_a_replacement_that_was_interrupted():
+    api, receipt, _ = _run_worker("add", [], _old_api(PRESENT, REMOVED))
+    assert api.identities == ["ecdsa", "ecdsa"] and receipt["host_key"]["old_key"] == "removed"
+
+
+def test_add_keeps_the_old_key_when_the_new_login_fails():
+    api, receipt = _old_api(REFUSED, ADDED, REFUSED), {}
+    with pytest.raises(hk.HostKeyFailed, match="new_key_login_failed"):
+        hk.run_worker(api, _snapshot("add"), "j", receipt)
+    assert receipt["host_key"]["old_key"] == "in_use" and not _trust_written(api)
+    assert not api.ssh_results  # no remove was attempted
+
+
+def test_add_changes_nothing_on_a_computer_that_is_off():
+    api = _old_api(OFF)
+    with pytest.raises(hk.HostKeyUnknown):
+        hk.run_worker(api, _snapshot("add"), "j", {})
+    assert api.identities == ["ecdsa"] and not _trust_written(api)
+
+
+def test_add_keeps_the_old_key_when_the_bots_settings_cannot_change():
+    api, receipt, _ = _run_worker("add", [], _old_api(REFUSED, ADDED, LOGGED_IN, trust=""))
+    assert receipt["host_key"]["old_key"] == "kept" and not api.ssh_results
+
+
+def test_remove_takes_both_keys_and_checks_both_logins(tmp_path):
+    api, receipt, _ = _run_worker("remove", [], _old_api(REFUSED, REMOVED, REFUSED, REFUSED))
+    assert api.identities == ["ecdsa", "ed25519", "ecdsa", "ed25519"]
+    assert receipt["host_key"]["corroboration"] == "login_refused"
+    (tmp_path / ".ssh").mkdir()
+    keys = tmp_path / ".ssh" / "authorized_keys"
+    keys.write_text(f"# mine\n\nssh-ed25519 {OLD} a\nssh-ed25519 {OTHER} b\n{ALG} {BLOB} c\n")
+    assert "HK_REMOVE=removed" in _run("remove", tmp_path, (BLOB, OLD))
+    assert keys.read_text() == f"# mine\n\nssh-ed25519 {OTHER} b\n"
+
+
+def test_remove_fails_while_the_old_key_still_signs_in():
+    with pytest.raises(hk.HostKeyFailed, match="still logs in"):
+        _run_worker("remove", [], _old_api(REMOVED, REFUSED, LOGGED_IN))

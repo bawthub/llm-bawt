@@ -22,6 +22,11 @@ Boundary:
   the key container's ~/.ssh/bawthub/ (included from ~/.ssh/config) so bots'
   own ``ssh <host>`` works; remove deletes them. A read-only ~/.ssh is
   reported, not an error.
+- An installation made before TASK-5097 also holds the previous key
+  (``OLD_KEY_PATH``). ``add`` may sign in with it once to add the current key,
+  and removes its entry only after a login with the current key alone worked and
+  the bots' settings name the current key. Every interruption before that leaves
+  the previous key working, and running ``add`` again finishes the job.
 - ``timeout -k`` bounds the exec inside the container, independent of the ops
   worker's own lifetime.
 - Remove succeeds only on the remote script's positive acknowledgement after
@@ -49,7 +54,11 @@ CONNECT_TIMEOUT_SECONDS = 10
 EXEC_TIMEOUT_SECONDS = 45
 KILL_AFTER_SECONDS = 5
 LIFECYCLE_MARGIN_SECONDS = 30
-KEY_PATH = "/home/bridge/.ssh/id_ed25519"
+KEY_PATH = "/home/bridge/.ssh/id_ecdsa"
+KEY_ALGORITHM = "ecdsa-sha2-nistp384"
+#: The key bots used before TASK-5097; the bridge deletes it once nothing uses it.
+OLD_KEY_PATH = "/home/bridge/.ssh/id_ed25519"
+OLD_KEY_ALGORITHM = "ssh-ed25519"
 #: The user inside the key container that owns the key.
 KEY_USER = "bridge"
 JOB_ROOT = "/tmp/llm-bawt-host-key"
@@ -57,7 +66,8 @@ _KEYS = frozenset({"action", "op", "key_container"})
 _CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*")
 _USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
-_PUBKEY = re.compile(r"(ssh-ed25519) ([A-Za-z0-9+/]{68})(?: [A-Za-z0-9@._-]{1,64}){0,8}")
+_PUBKEY = re.compile(r"(ssh-ed25519|ecdsa-sha2-nistp384) ([A-Za-z0-9+/]{68,182}(?:==)?)(?: [A-Za-z0-9@._-]{1,64}){0,8}")
+_BLOB_LENGTH = {KEY_ALGORITHM: 184, OLD_KEY_ALGORITHM: 68}
 _FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
 _HOSTKEY_TYPES = ("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384",
                   "ecdsa-sha2-nistp521", "rsa-sha2-512", "rsa-sha2-256", "ssh-rsa")
@@ -130,12 +140,12 @@ def validate_host_keys(keys: object) -> list[str]:
     return keys
 
 
-def parse_public_key(text: object) -> tuple[str, str]:
+def parse_public_key(text: object, expected: str = KEY_ALGORITHM) -> tuple[str, str]:
     """(algorithm, base64 blob) of the bot key; the comment is never used."""
     line = text.strip() if isinstance(text, str) else ""
     match = _PUBKEY.fullmatch(line)
-    if not match:
-        raise ValueError("bot public key must be one ssh-ed25519 key")
+    if not match or match.group(1) != expected or len(match.group(2)) != _BLOB_LENGTH[expected]:
+        raise ValueError(f"bot public key must be one {expected} key")
     algorithm, blob = match.groups()
     raw = base64.b64decode(blob, validate=True)
     name = algorithm.encode()
@@ -151,7 +161,7 @@ def fingerprint(blob: str) -> str:
 
 # Remote commands. Each is a fixed POSIX sh script run by the login shell.
 # __ALG__ and __BLOB__ are the only substitutions, validated to
-# [A-Za-z0-9+/=-]. Keys are matched on each authorization's key-blob FIELD:
+# [A-Za-z0-9+/=-]; remove takes one or more blobs, separated by spaces. Keys are matched on each authorization's key-blob FIELD:
 # comment and blank lines are skipped, quoted option strings are collapsed
 # first (they may contain spaces), and the comment is never read. So a copy
 # of the key with other options or comment is found, and a blob that merely
@@ -161,7 +171,8 @@ _KEYBLOB = (
     'gsub(/"([^"\\\\]|\\\\.)*"/,"Q",l);sub(/^[ \t]+/,"",l);n=split(l,f,/[ \t]+/);'
     'if(f[1]~/^(ssh-|ecdsa-|sk-)/)return f[2];return f[3]}'
 )
-_COUNT = "awk -v b='__BLOB__' '" + _KEYBLOB + "kb($0)==b{n++}END{print n+0}'"
+_MATCH = "(k=kb($0))!=\"\"&&index(\" \" b \" \",\" \" k \" \")"
+_COUNT = "awk -v b='__BLOB__' '" + _KEYBLOB + _MATCH + "{n++}END{print n+0}'"
 
 VERIFY = (
     "echo HK_USER=$(id -un); echo HK_GROUPS=$(id -Gn | tr ' ' ','); "
@@ -186,7 +197,7 @@ REMOVE = (
     "if [ ! -e \"$f\" ]; then echo HK_REMOVE=absent; echo HK_DONE=remove; exit 0; fi; "
     "cp -p \"$f\" \"$f.bawthub-bak\"; cmp -s \"$f\" \"$f.bawthub-bak\"; "
     "t=$(mktemp \"$f.XXXXXX\"); "
-    "awk -v b='__BLOB__' '" + _KEYBLOB + "kb($0)!=b' \"$f\" > \"$t\"; "
+    "awk -v b='__BLOB__' '" + _KEYBLOB + "!(" + _MATCH + ")' \"$f\" > \"$t\"; "
     "[ \"$(" + _COUNT + " \"$t\")\" -eq 0 ]; chmod --reference=\"$f\" \"$t\" 2>/dev/null || chmod 600 \"$t\"; "
     "mv -f \"$t\" \"$f\"; "
     "[ \"$(" + _COUNT + " \"$f\")\" -eq 0 ]; echo HK_REMOVE=removed; echo HK_DONE=remove"
@@ -195,12 +206,13 @@ REMOVE = (
 REMOTE = {"verify": VERIFY, "add": ADD, "remove": REMOVE}
 
 
-def remote_command(op: str, algorithm: str, blob: str) -> str:
-    if op not in REMOTE:
+def remote_command(op: str, algorithm: str, *blobs: str) -> str:
+    if op not in REMOTE or not blobs or (len(blobs) > 1 and op != "remove"):
         raise ValueError("unknown host_key op")
-    if not re.fullmatch(r"[a-z0-9-]{1,32}", algorithm) or not re.fullmatch(r"[A-Za-z0-9+/=]{1,1024}", blob):
+    if (not re.fullmatch(r"[a-z0-9-]{1,32}", algorithm)
+            or not all(re.fullmatch(r"[A-Za-z0-9+/=]{1,1024}", blob) for blob in blobs)):
         raise ValueError("refusing unvalidated key material")
-    return REMOTE[op].replace("__ALG__", algorithm).replace("__BLOB__", blob)
+    return REMOTE[op].replace("__ALG__", algorithm).replace("__BLOB__", " ".join(blobs))
 
 
 _APPROVAL_VERB = {"scan": "Read the SSH host key offered by",
@@ -223,10 +235,11 @@ def approval_text(spec: dict, target: dict, prompt: str | None) -> str:
     if spec["op"] == "verify":
         lines.append("Also lets the bots' own ssh reach this host with the pinned key.")
     elif spec["op"] == "remove":
-        lines.append("Removes only entries for this key (other keys kept, backup made); "
+        lines.append("Removes only entries for this key and the bots' previous one (other keys kept, backup made); "
                      "succeeds only when a fresh login with the key is then refused.")
     elif spec["op"] == "add":
-        lines.append("Adds one entry if the key is not already authorized; other keys untouched.")
+        lines.append("Adds one entry if the key is not already authorized; other keys untouched. The bots' "
+                     "previous key is removed only after a login with this one works.")
     lines.append("A changed host record or bot key after approval refuses execution.")
     return "\n".join(lines)
 
@@ -246,7 +259,7 @@ def keyscan_argv(target: dict) -> list[str]:
     """Fixed argv: read the host's offered keys; no login, no identity."""
     return ["timeout", "-k", str(KILL_AFTER_SECONDS), str(EXEC_TIMEOUT_SECONDS),
             "ssh-keyscan", "-T", str(CONNECT_TIMEOUT_SECONDS), "-p", str(target["port"]),
-            "-t", "ed25519,ecdsa,rsa", "--", target["host"]]
+            "-t", "rsa,ecdsa,ed25519", "--", target["host"]]
 
 
 def parse_keyscan(stdout: str) -> list[str]:
@@ -255,17 +268,18 @@ def parse_keyscan(stdout: str) -> list[str]:
         parts = line.split()
         if len(parts) >= 3 and not line.startswith("#") and _HOSTKEY.fullmatch(f"{parts[1]} {parts[2]}"):
             keys.append(f"{parts[1]} {parts[2]}")
-    return list(dict.fromkeys(keys))[:8]
+    # Ed25519 last: the others outlive it under the same standards (TASK-5097).
+    return sorted(dict.fromkeys(keys), key=lambda key: key.startswith("ssh-ed25519 "))[:8]
 
 
-def ssh_argv(target: dict, op: str, command: str, job_dir: str) -> list[str]:
+def ssh_argv(target: dict, op: str, command: str, job_dir: str, identity: str = KEY_PATH) -> list[str]:
     """Fixed argv. Forces the one identity and fresh public-key authentication."""
     if not target["known_host_keys"]:
         raise ValueError("pin the host key first: scan the host and confirm its fingerprint")
     return [
         "timeout", "-k", str(KILL_AFTER_SECONDS), str(EXEC_TIMEOUT_SECONDS),
         "ssh", "-F", "none", "-n", "-T",
-        "-i", KEY_PATH,
+        "-i", identity,
         "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "AddKeysToAgent=no",
         "-o", "PubkeyAuthentication=yes", "-o", "PasswordAuthentication=no",
         "-o", "KbdInteractiveAuthentication=no", "-o", "HostbasedAuthentication=no",
@@ -334,6 +348,15 @@ def read_public_key(api, container: str) -> tuple[str, str, str]:
     return algorithm, blob, fingerprint(blob)
 
 
+def read_old_blob(api, container: str) -> str | None:
+    """The previous key's blob, while this installation still has that key."""
+    code, out, _err = _exec(api, container, ["cat", "--", OLD_KEY_PATH + ".pub"])
+    try:
+        return parse_public_key(out, OLD_KEY_ALGORITHM)[1] if code == 0 else None
+    except ValueError:
+        return None
+
+
 # Fixed script; the content and path arrive as positional arguments, never as
 # shell text.
 _WRITE = 'umask 077; printf %s "$1" > "$2"'
@@ -354,12 +377,34 @@ def _exec(api, container: str, argv: list[str]) -> tuple[object, str, str]:
     return state.get("ExitCode"), out[:OUTPUT_LIMIT], err[:OUTPUT_LIMIT]
 
 
-def _ssh(api, container, target, op, command, job_dir):
+def _ssh(api, container, target, op, command, job_dir, identity=KEY_PATH):
     code, _o, _e = _exec(api, container, ["sh", "-c", _WRITE, "sh", known_hosts_text(target),
                                           f"{job_dir}/known_hosts"])
     if code != 0:
         raise HostKeyFailed("cannot write the job known_hosts file")
-    return _exec(api, container, ssh_argv(target, op, command, job_dir))
+    return _exec(api, container, ssh_argv(target, op, command, job_dir, identity))
+
+
+def _refused(code, err) -> bool:
+    return code != 0 and classify_failure(code, err) == "key_refused"
+
+
+def _replace_old_key(api, container, target, result, job_dir, old, *, login_proven):
+    """After ``add``: prove the current key alone, switch the bots' settings to
+    it, and only then take the previous key's entry off the host."""
+    if not login_proven:
+        code, _out, err = _ssh(api, container, target, "verify", remote_command("verify", KEY_ALGORITHM, old), job_dir)
+        if code != 0:
+            result["reason"], result["old_key"] = "new_key_login_failed", "in_use"
+            raise HostKeyFailed("new_key_login_failed: the new key was added but signing in with it failed "
+                                f"({classify_failure(code, err)}); the previous key stays in use")
+    result["bot_ssh_config"] = install_trust(api, container, target)
+    result["old_key"] = "kept"
+    if result["bot_ssh_config"] != "installed":
+        return  # the bots' own settings may still name the previous key
+    code, out, _err = _ssh(api, container, target, "remove", remote_command("remove", KEY_ALGORITHM, old), job_dir)
+    if code == 0 and parse_markers(out).get("HK_DONE") == "remove":
+        result["old_key"] = "removed"
 
 
 # Bot-visible trust (TASK-2520): fixed scripts; content and paths arrive as
@@ -414,6 +459,7 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict) -> str:
     algorithm, blob, actual = read_public_key(api, container)
     if actual != target["key_fingerprint"]:
         raise HostKeyFailed("bot public key changed since approval; nothing was run")
+    old = None if op == "scan" else read_old_blob(api, container)
     tag = hashlib.sha256(job_id.encode()).hexdigest()[:24]
     job_dir = f"{JOB_ROOT}-{tag}"
     # mkdir via exec with a fixed argv; the archive PUT needs an existing dir.
@@ -430,7 +476,16 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict) -> str:
                 raise HostKeyFailed(f"host key scan failed: {result['reason']}")
             result["scanned_host_keys"] = [{"key": k, "fingerprint": host_key_fingerprint(k)} for k in keys]
             return "host keys scanned: " + json.dumps(result, sort_keys=True)
-        code, out, err = _ssh(api, container, target, op, remote_command(op, algorithm, blob), job_dir)
+        command = remote_command(op, algorithm, blob, *([old] if old and op == "remove" else []))
+        code, out, err = _ssh(api, container, target, op, command, job_dir)
+        login_proven = code == 0
+        if old and _refused(code, err):  # nothing ran: try the key the host may still have
+            code2, out2, err2 = _ssh(api, container, target, op, command, job_dir, OLD_KEY_PATH)
+            if op == "verify" and code2 == 0:
+                result.update(reason="old_key_in_use", login_ok=False)
+                raise HostKeyFailed("login check failed: old_key_in_use")
+            if op != "verify":
+                code, out, err = code2, out2, err2
         markers = parse_markers(out)
         if op == "verify":
             if code != 0:
@@ -448,6 +503,8 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict) -> str:
                     raise HostKeyFailed(f"key not added: {reason}")
                 raise HostKeyUnknown(f"add outcome unknown: {reason}")
             result["add"] = markers["HK_ADD"]
+            if old:
+                _replace_old_key(api, container, target, result, job_dir, old, login_proven=login_proven)
             return "bot key present on host: " + json.dumps(result, sort_keys=True)
         # remove
         if code != 0 or markers.get("HK_DONE") != "remove" or markers.get("HK_REMOVE") not in ("removed", "absent"):
@@ -459,13 +516,16 @@ def run_worker(api, snapshot: dict, job_id: str, receipt: dict) -> str:
             # but that is corroboration, not this job's acknowledgement.
             raise HostKeyUnknown(f"removal not acknowledged: {reason}")
         result["remove"] = markers["HK_REMOVE"]
-        # Corroborate with a fresh login; only a key-specific refusal counts.
-        code2, _out2, err2 = _ssh(api, container, target, "verify", remote_command("verify", algorithm, blob),
-                                  job_dir)
+        # Corroborate with a fresh login per key; only a key-specific refusal counts.
+        for identity in (KEY_PATH, OLD_KEY_PATH) if old else (KEY_PATH,):
+            code2, _out2, err2 = _ssh(api, container, target, "verify", remote_command("verify", algorithm, blob),
+                                      job_dir, identity)
+            result["corroboration"] = ("login_refused" if _refused(code2, err2)
+                                       else "login_still_works" if code2 == 0
+                                       else "inconclusive:" + classify_failure(code2, err2))
+            if result["corroboration"] != "login_refused":
+                break
         result["bot_ssh_config"] = remove_trust(api, container, target)
-        result["corroboration"] = ("login_refused" if code2 != 0 and classify_failure(code2, err2) == "key_refused"
-                                   else "login_still_works" if code2 == 0
-                                   else "inconclusive:" + classify_failure(code2, err2))
         if result["corroboration"] == "login_still_works":
             raise HostKeyFailed("removal acknowledged but the key still logs in (another authorization path)")
         if result["corroboration"] != "login_refused":

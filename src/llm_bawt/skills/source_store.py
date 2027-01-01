@@ -89,7 +89,7 @@ class ArchiveSpec:
     url: str
     subdir: str = ""
     github: bool = False  # never; keeps the credential check uniform
-    # Trusted publisher keys (base64 raw Ed25519). When set, ``<url>.sig`` must
+    # Trusted publisher keys (base64 DER ECDSA P-384). When set, ``<url>.sig`` must
     # be a valid signature over the exact manifest bytes by one of them.
     keys: tuple[str, ...] = ()
 
@@ -159,9 +159,11 @@ def archive_spec(url: str, subdir: str | None, keys: Iterable[str] = ()) -> Arch
 
 
 def verify_manifest(body: bytes, signature: bytes, keys: Iterable[str]) -> bool:
-    """True when ``signature`` (base64 Ed25519) signs ``body`` under any trusted key."""
-    from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    """True when ``signature`` (base64 ECDSA P-384 over SHA-384) signs ``body`` under any trusted key."""
+    from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import load_der_public_key
 
     try:
         raw_sig = base64.b64decode(signature.strip(), validate=True)
@@ -169,9 +171,11 @@ def verify_manifest(body: bytes, signature: bytes, keys: Iterable[str]) -> bool:
         return False
     for key in keys:
         try:
-            Ed25519PublicKey.from_public_bytes(base64.b64decode(key, validate=True)).verify(raw_sig, body)
-            return True
-        except (InvalidSignature, ValueError):
+            public = load_der_public_key(base64.b64decode(key, validate=True))
+            if isinstance(public, ec.EllipticCurvePublicKey) and isinstance(public.curve, ec.SECP384R1):
+                public.verify(raw_sig, body, ec.ECDSA(hashes.SHA384()))
+                return True
+        except (InvalidSignature, UnsupportedAlgorithm, ValueError):
             continue
     return False
 

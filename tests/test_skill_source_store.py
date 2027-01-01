@@ -266,12 +266,19 @@ def _serve(directory: Path):
 def _keypair():
     import base64
 
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-    key = Ed25519PrivateKey.generate()
-    public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    key = ec.generate_private_key(ec.SECP384R1())
+    public = key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
     return key, base64.b64encode(public).decode()
+
+
+def _sign(key, body: bytes) -> bytes:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    return key.sign(body, ec.ECDSA(hashes.SHA384()))
 
 
 def _publish(site: Path, tree: Path, version: str, key=None, *, digest: str | None = None) -> None:
@@ -289,7 +296,7 @@ def _publish(site: Path, tree: Path, version: str, key=None, *, digest: str | No
     body = json.dumps({"version": version, "archive": name, "sha256": digest or real}).encode()
     (site / "manifest.json").write_bytes(body)
     if key is not None:
-        (site / "manifest.json.sig").write_text(base64.b64encode(key.sign(body)).decode())
+        (site / "manifest.json.sig").write_text(base64.b64encode(_sign(key, body)).decode())
 
 
 def test_archive_source_verifies_signature_and_hash(tmp_path: Path, monkeypatch) -> None:
@@ -333,7 +340,7 @@ def test_archive_source_verifies_signature_and_hash(tmp_path: Path, monkeypatch)
         import json
         body = json.dumps({"version": "2.0.0", "archive": "skills-latest.tar.gz", "sha256": "a" * 64}).encode()
         (site / "manifest.json").write_bytes(body)
-        (site / "manifest.json.sig").write_text(base64.b64encode(key.sign(body)).decode())
+        (site / "manifest.json.sig").write_text(base64.b64encode(_sign(key, body)).decode())
         with pytest.raises(SourceError) as exc:
             store.stage("bawthub", spec, None)
         assert exc.value.code == "invalid_manifest"
