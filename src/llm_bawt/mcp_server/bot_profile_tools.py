@@ -24,6 +24,9 @@ the bot lock. What this tool adds:
   need a role with the ``bots_house_assign_capability`` capability (unset:
   ``coordinate``). The app route's house lock and validation apply as for any
   profile write. A bot never edits its own house here; it uses ``self_house``.
+- A new ``default_voice`` is saved only if the voice server would speak it now
+  (TASK-5156); ``find_voice`` lists what it can speak. Other fields of a bot
+  whose voice is already broken stay editable.
 - Every write is a compare-and-set. The tool sends ``expected_tags`` (the tag
   set it read) and ``expected_fields`` (the caller's ``expected`` or the values
   it read) for each changed field, so a concurrent write makes this one 409
@@ -53,6 +56,7 @@ from .bot_profile_api import request_profile
 from .registry import mcp
 from .tool_access import Access
 from .task_association import current_task_turn_context
+from .voices import VoicesUnreadable, find_voices, voice_problem
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +68,7 @@ TAGS = "tags"
 MODEL = "default_model"
 ENDPOINT = "endpoint_id"
 HARNESS = "harness"
+VOICE = "default_voice"
 #: The model switch: an endpoint (and optionally the model it must serve).
 MODEL_FIELDS = frozenset({MODEL, ENDPOINT})
 #: The agent runtime (TASK-1581). A backend change is a runtime switch: it
@@ -75,7 +80,7 @@ BACKEND_CONFIG = "agent_backend_config"
 #: agent runtime. harness is derived from the endpoint, never set; bot_type
 #: (derived from the backend) and the legacy privacy flag are not editable here.
 ALLOWED_FIELDS = frozenset({
-    TAGS, "name", "description", "color", "cli_color", "avatar", "default_voice", "system_prompt",
+    TAGS, "name", "description", "color", "cli_color", "avatar", VOICE, "system_prompt",
     "prompt_override_id", "requires_memory", "voice_optimized", "tts_mode", "uses_tools",
     "uses_search", "uses_home_assistant", *MODEL_FIELDS, BACKEND, BACKEND_CONFIG,
     "house", "house_pinned",
@@ -117,6 +122,18 @@ async def _held_avatar(avatar: Any) -> str | None:
         return _error("computer_access_off", "computer access is off, so an avatar can't be a web "
                       "address; nothing was saved. Use an emoji.")
     return None
+
+
+async def _unspeakable(voice: str) -> str | None:
+    """Refuse a voice that would leave the bot silent (TASK-5156)."""
+    try:
+        problem = await voice_problem(voice)
+    except VoicesUnreadable as error:
+        return _error("voice_unchecked", f"{error} Nothing was saved.")
+    if problem is None:
+        return None
+    return _error("voice_unavailable", f"{problem.rstrip('.')}. Nothing was saved.", voice=voice,
+                  next="find_voice, e.g. 'British man', lists voices that can speak now")
 
 
 def _same(field: str, left: Any, right: Any) -> bool:
@@ -178,7 +195,7 @@ def _may_assign_houses(bot_slug: str) -> bool:
 
 #: Profile fields a read returns besides tags (TASK-2910). system_prompt is
 #: reported by length only; the rest are short.
-_READ_FIELDS = ("name", "description", "default_model", ENDPOINT, HARNESS, BACKEND,
+_READ_FIELDS = ("name", "description", "default_voice", "default_model", ENDPOINT, HARNESS, BACKEND,
                 "house", "house_pinned", "prompt_override_id", "uses_tools", "uses_search")
 
 
@@ -328,6 +345,8 @@ def _validate(changes: Any, reason: Any, expected: Any) -> str | None:
             changes[BACKEND_CONFIG] is None or isinstance(changes[BACKEND_CONFIG], dict)):
         return _error("invalid_request",
                       "agent_backend_config must be an object (a full replace) or null to clear it")
+    if VOICE in changes and not isinstance(changes[VOICE], str | None):
+        return _error("invalid_request", "default_voice must be a voice id, or null for the default voice")
     if TAGS in changes and (not isinstance(changes[TAGS], list)
                             or not all(isinstance(tag, str) for tag in changes[TAGS])):
         return _error("invalid_request", "tags must be a list of tag slugs (a full-set replace)")
@@ -350,7 +369,8 @@ def _validate(changes: Any, reason: Any, expected: Any) -> str | None:
         "Edit a bot's profile/tags (full set)/model/backend/house; "
         "compare-and-set, 409 writes nothing. Name sets ID, yours too. "
         "Private bots and own tags refused. Returns rollback. "
-        "Omit changes to read profile, endpoints, tag catalog."
+        "Omit changes to read profile, endpoints, tag catalog. "
+        "find_voice ('British man', '' for all) lists default_voice ids that can speak now."
     ),
 )
 async def bots_profile_patch(
@@ -358,6 +378,7 @@ async def bots_profile_patch(
     changes: dict[str, Any] | None = None,
     reason: str | None = None,
     expected: dict[str, Any] | None = None,
+    find_voice: str | None = None,
 ) -> str:
     """Edit another bot's profile fields or tags as a compare-and-set.
 
@@ -378,11 +399,20 @@ async def bots_profile_patch(
         reason: Why; stored on the audit row.
         expected: Optional field -> value you read. Fields you change but leave
             out here are pinned to the value read just before the write.
+        find_voice: Lists voices instead of editing: the closest that can speak
+            now, and ``need_connection`` for those whose engine isn't set up.
     """
     try:
         turn = current_task_turn_context()
     except TaskTurnContextError:
         return _error("unauthorized", "a trusted turn capability is required")
+    if find_voice is not None:
+        if changes is not None:
+            return _error("invalid_request", "find_voice only lists; send changes in another call")
+        try:
+            return _dump(await find_voices(find_voice))
+        except VoicesUnreadable as error:
+            return _error("voice_unchecked", str(error))
     if changes is None and expected is None:
         slug = bot_id.strip().lower() if isinstance(bot_id, str) else ""
         return await _read(slug)
@@ -402,6 +432,8 @@ async def bots_profile_patch(
         if changes[BACKEND] not in known:
             return _error("unknown_backend", f"no agent backend named {changes[BACKEND]!r}",
                           backends=sorted(known))
+    if changes.get(VOICE):
+        changes = {**changes, VOICE: changes[VOICE].strip()}
     expected = dict(expected or {})
     slug = bot_id.strip().lower() if isinstance(bot_id, str) else ""
     if TAGS in changes and slug == turn.bot_id.strip().lower():
@@ -475,6 +507,8 @@ async def bots_profile_patch(
                or (field == "name" and slug_after(slug, str(value)))}
     if not changed:
         return _error("no_change", "every field already has the requested value")
+    if changed.get(VOICE) and (refused := await _unspeakable(changed[VOICE])) is not None:
+        return refused
 
     body: dict[str, Any] = dict(changed)
     body.update({

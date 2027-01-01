@@ -674,3 +674,99 @@ def test_a_locked_bot_cant_have_the_app_fetch_an_avatar(rig, monkeypatch, avatar
     result = _call(changes={"avatar": avatar})
     assert (result.get("error") == "computer_access_off") is refused
     assert bool(rig.app.writes) is not refused
+
+
+# ------------------------------------------------------------ voice (TASK-5156)
+
+
+def _voice(voice_id, provider, gender=None, locale=None, **extras):
+    return {"id": voice_id, "name": voice_id.title(), "provider": provider, "description": None,
+            "extras": {"gender": gender, "locale": locale, **extras}}
+
+
+VOICES = [
+    _voice("en-GB-FixtureMaleNeural", "azure", "Male", "en-GB"),
+    _voice("en-GB-FixtureFemaleNeural", "azure", "Female", "en-GB"),
+    _voice("en-US-FixtureMaleNeural", "azure", "Male", "en-US"),
+    _voice("en-GB-BrokenMale", "azure", "Male", "en-GB", unavailable_reason="fixture file missing"),
+    _voice("plain", "pocket"),
+]
+
+
+@pytest.fixture
+def voice_server(monkeypatch):
+    """The voice server's three answers; ``checks`` records each voice it was asked about."""
+    from llm_bawt.mcp_server import voices
+
+    server = SimpleNamespace(checks=[], speakable={"plain"}, azure=True, down=None)
+
+    async def get(path, params=None):
+        if server.down:
+            raise voices.VoicesUnreadable(server.down)
+        if path.endswith("/check"):
+            server.checks.append(params["voice"])
+            ok = params["voice"] in server.speakable
+            return {"ok": ok, "reason": None if ok else "This voice needs Fixture connected"}
+        if path.endswith("/providers"):
+            return {"providers": [{"name": "azure", "configured": server.azure, "healthy": server.azure},
+                                  {"name": "pocket", "configured": True, "healthy": True}]}
+        return {"voices": VOICES}
+
+    monkeypatch.setattr(voices, "_get", get)
+    return server
+
+
+def _find(words):
+    return json.loads(asyncio.run(tools.bots_profile_patch(bot_id=TARGET, find_voice=words)))
+
+
+def test_a_voice_is_found_by_how_a_person_describes_it(rig, voice_server):
+    """Male never matches female, and a voice that can't be spoken isn't offered."""
+    assert [v["id"] for v in _find("a British man")["voices"]] == ["en-GB-FixtureMaleNeural"]
+    assert len(_find("")["voices"]) == 4
+    assert rig.app.calls == []
+
+
+def test_a_voice_that_needs_a_connection_is_listed_apart(rig, voice_server):
+    voice_server.azure = False
+
+    found = _find("British man")
+
+    assert found["voices"] == [] and found["not_matched"] == ["en-gb", "male"]
+    assert found["need_connection"][0]["id"] == "en-GB-FixtureMaleNeural"
+    assert found["engines_not_connected"] == ["azure"]
+
+
+def test_a_long_list_is_cut_and_says_so(rig, voice_server, monkeypatch):
+    monkeypatch.setattr("llm_bawt.mcp_server.voices.MAX_LISTED", 2)
+
+    found = _find("")
+
+    assert len(found["voices"]) == 2 and found["note"].startswith("2 of 4")
+
+
+def test_only_a_voice_that_can_speak_is_saved(rig, voice_server):
+    refused = _call(changes={"default_voice": "en-GB-FixtureMaleNeural"})
+    assert refused["error"] == "voice_unavailable" and "needs Fixture connected" in refused["message"]
+    assert "Narrator" in _call(changes={"default_voice": "vesper"})["message"]
+    assert rig.app.writes == []
+
+    assert _call(changes={"default_voice": " plain "})["changed"]["default_voice"]["after"] == "plain"
+
+
+def test_a_bot_with_a_broken_voice_can_still_be_edited_or_cleared(rig, voice_server):
+    rig.app.profile = _profile(default_voice="gone")
+
+    assert "changed" in _call(changes={"description": "new", "default_voice": "gone"})
+    assert "changed" in _call(changes={"default_voice": None})
+    assert voice_server.checks == []
+
+
+def test_an_unreachable_voice_server_is_not_called_a_bad_voice(rig, voice_server):
+    voice_server.down = "The voice server can't be reached right now."
+
+    result = _call(changes={"default_voice": "plain"})
+
+    assert result["error"] == "voice_unchecked" and "can't be reached" in result["message"]
+    assert _find("")["error"] == "voice_unchecked"
+    assert rig.app.writes == []
