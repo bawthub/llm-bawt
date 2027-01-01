@@ -102,11 +102,11 @@ def pytest_sessionfinish(session, exitstatus):
         if _require_pg_acceptance(config) and not stats.get("passed"):
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
             print("PostgreSQL acceptance gate requires executed passes")
-        if (_require_pg_acceptance(config) or config.getoption("--require-no-skips")) and (
-            stats.get("skipped") or stats.get("xfailed")
-        ):
+        not_run = [*stats.get("skipped", ()), *stats.get("xfailed", ())]
+        if (_require_pg_acceptance(config) or config.getoption("--require-no-skips")) and not_run:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
-            print("Test gate requires zero skips/xfails")
+            # Named here because an ops job keeps only the end of its output.
+            print("Test gate requires zero skips/xfails:", *sorted({report.nodeid for report in not_run}), sep="\n  ")
     pg_connection_guard.uninstall()
 
 

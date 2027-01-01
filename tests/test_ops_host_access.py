@@ -208,22 +208,32 @@ def test_bridge_ssh_identity(tmp_path, monkeypatch):
 
     if not shutil.which("ssh-keygen"):
         pytest.skip("ssh-keygen unavailable")
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh" / "id_ed25519").write_text("old")
     assert ensure_ssh_identity(tmp_path) == "generated"
     pub = (tmp_path / ".ssh" / "id_ecdsa.pub").read_text()
     assert hk.parse_public_key(pub)[0] == "ecdsa-sha2-nistp384"
     assert ensure_ssh_identity(tmp_path) == "present"
     assert (tmp_path / ".ssh" / "id_ecdsa.pub").read_text() == pub
+    assert (tmp_path / ".ssh" / "id_ed25519").read_text() == "old"
     monkeypatch.setenv("BRIDGE_SSH_IDENTITY", "0")
     assert ensure_ssh_identity(tmp_path / "other") == "unavailable"
 
 
-def test_old_identity_stays_for_computers_allowed_by_hand(tmp_path):
-    import shutil
+def test_old_identity_stays_for_computers_allowed_by_hand(tmp_path, monkeypatch):
+    from pathlib import Path
 
+    from agent_bridge import ssh_identity
     from agent_bridge.ssh_identity import ensure_ssh_identity
 
-    if not shutil.which("ssh-keygen"):
-        pytest.skip("ssh-keygen unavailable")
+    def keygen(command, **_):
+        """Writes the pair; the ops test container has no ssh-keygen (the test above runs the real one)."""
+        key = Path(command[command.index("-f") + 1])
+        key.write_text("new")
+        key.with_suffix(".pub").write_text("new public")
+
+    monkeypatch.setattr(ssh_identity, "shutil", SimpleNamespace(which=lambda name: f"/usr/bin/{name}"))
+    monkeypatch.setattr(ssh_identity.subprocess, "run", keygen)
     ssh = tmp_path / ".ssh"
     (ssh / "bawthub").mkdir(parents=True)
     (ssh / "id_ed25519").write_text("old")
