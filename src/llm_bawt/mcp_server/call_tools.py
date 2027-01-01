@@ -165,7 +165,7 @@ def _words(value: str | float | None) -> str | None:
         "Read or change live call settings: volume, voice, speech speed, chimes, effort, "
         "who speaks (OpenAI Narrator or your own voice). "
         "No arguments lists all. value: a choice, number, up, down, next or back (undo). "
-        "Claim only what it confirms."
+        "Claim only what it confirms. Not on a call, change your voice with bots_profile_patch (find_voice)."
     ),
 )
 async def call_settings(setting: str | None = None, value: str | float | None = None) -> dict:
@@ -180,7 +180,9 @@ async def call_settings(setting: str | None = None, value: str | float | None = 
     except BotAccessError as error:
         return {"error": error.code}
     if not caller.user_id or not await on_call(caller.user_id, caller.bot_id):
-        return {"error": "No live call between you and the user was found, so nothing was read or changed."}
+        return {"error": "No live call between you and the user was found, so nothing was read or changed.",
+                "next": "To change the voice you speak with, use bots_profile_patch on your own slug: "
+                        "find_voice='British man' lists voices, then changes={'default_voice': '<id>'}."}
     try:
         return await _ask_window(call_setting.new_event(
             bot_id=caller.bot_id, user_id=caller.user_id, setting=name, value=wanted))

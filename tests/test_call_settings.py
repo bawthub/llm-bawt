@@ -95,7 +95,8 @@ def test_nothing_is_sent_without_a_call_a_setting_or_a_signed_caller(tool):
     assert "which setting" in tool.call(value="up")["error"]
     assert "at most" in tool.call(setting="x" * 300)["error"]
     tool.live = False
-    assert "No live call" in tool.call(setting="volume", value="up")["error"]
+    refused = tool.call(setting="voice", value="British man")
+    assert "No live call" in refused["error"] and "find_voice" in refused["next"]
     tool.caller = BotAccessError("caller_unverified")
     assert tool.call() == {"error": "caller_unverified"}
     assert tool.sent == []
