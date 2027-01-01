@@ -67,7 +67,7 @@ class FakeMediaAssetStore:
         row = self.rows.get(asset_id)
         return dict(row) if row else None
 
-    def reuse(self, sha256: str) -> Optional[dict[str, Any]]:
+    def reuse(self, sha256: str, by: Optional[str]) -> Optional[dict[str, Any]]:
         rid = self.by_sha.get(sha256)
         return dict(self.rows[rid]) if rid else None
 

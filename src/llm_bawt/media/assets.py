@@ -199,7 +199,7 @@ class MediaAssetStore:
         if kind not in ALLOWED_KINDS:
             raise ValueError(f"kind must be one of {ALLOWED_KINDS!r}, got {kind!r}")
 
-        existing = None if storage_key else self.reuse(sha256)
+        existing = None if storage_key else self.reuse(sha256, owner_user_id)
         if existing is not None:
             logger.debug(
                 "media_assets dedup hit: sha256=%s -> id=%s",
@@ -248,7 +248,7 @@ class MediaAssetStore:
             self._announce("added", row)
             return dict(row)
         # A concurrent upload of the same bytes inserted first; return its row.
-        existing = self.reuse(sha256)
+        existing = self.reuse(sha256, owner_user_id)
         return existing if existing is not None else {}
 
     @store_errors("save the file")
@@ -326,15 +326,20 @@ class MediaAssetStore:
             return dict(row) if row else None
 
     @store_errors("look up the file")
-    def reuse(self, sha256: str) -> dict[str, Any] | None:
+    def reuse(self, sha256: str, by: str | None) -> dict[str, Any] | None:
         """The asset already holding these bytes, marked as used now.
 
         The nightly cleanup counts its grace period from the last upload, so a
-        re-uploaded old file is not deleted before the message is sent."""
-        sql = text(f"UPDATE {TABLE_NAME} SET last_used_at = NOW() "
+        re-uploaded old file is not deleted before the message is sent. One sent
+        by somebody other than its owner (``by``) is also marked as shared, so
+        deleting the owner's account leaves it (``person_erasure``)."""
+        other = "CAST(:by AS text) IS NOT NULL AND owner_user_id IS DISTINCT FROM :by"
+        sql = text(f"UPDATE {TABLE_NAME} SET last_used_at = NOW(), "
+                   f"shared_by = CASE WHEN {other} THEN :by ELSE shared_by END, "
+                   f"shared_at = CASE WHEN {other} THEN NOW() ELSE shared_at END "
                    "WHERE sha256 = :sha AND storage_key IS NULL RETURNING *")
         with self.engine.begin() as conn:
-            row = conn.execute(sql, {"sha": sha256}).mappings().first()
+            row = conn.execute(sql, {"sha": sha256, "by": by}).mappings().first()
             return dict(row) if row else None
 
     @store_errors("look up the file")
@@ -444,15 +449,15 @@ class MediaAssetStore:
         return True
 
     @store_errors("delete the file")
-    def delete_unless_reused(self, asset_id: str, *, days: int, remove_blobs) -> bool:
-        """Delete a file and its row, unless its bytes were uploaded again in the last ``days``.
+    def delete_unless_shared(self, asset_id: str, *, days: int, remove_blobs) -> bool:
+        """Delete a file and its row, unless somebody else uploaded its bytes in the last ``days``.
 
         The row stays locked until its blobs are gone, so the same bytes
         arriving meanwhile wait in :meth:`reuse` and are then stored afresh."""
         with self.engine.begin() as conn:
             row = conn.execute(text(
-                f"SELECT * FROM {TABLE_NAME} WHERE id = :id AND (last_used_at IS NULL "
-                "OR last_used_at < NOW() - make_interval(days => :days)) FOR UPDATE"),
+                f"SELECT * FROM {TABLE_NAME} WHERE id = :id AND (shared_by IS NULL "
+                "OR shared_at < NOW() - make_interval(days => :days)) FOR UPDATE"),
                 {"id": asset_id, "days": days}).mappings().first()
             if row is None:
                 return False
@@ -507,6 +512,11 @@ class MediaAsset(SQLModel, table=True):
     last_used_at: Optional[datetime] = Field(
         default=None, description="last upload of the same bytes",
         sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    shared_by: Optional[str] = Field(
+        default=None, description="the last person other than the owner to upload the same bytes")
+    shared_at: Optional[datetime] = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True),
     )
     expires_at: Optional[datetime] = Field(
         default=None,

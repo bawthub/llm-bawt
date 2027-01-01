@@ -39,6 +39,7 @@ def engine(private_pg, private_module_db):
             CREATE TABLE media_assets (
                 id text PRIMARY KEY, sha256 text NOT NULL, size_bytes bigint,
                 storage_key text, expires_at timestamptz, last_used_at timestamptz,
+                owner_user_id text, shared_by text, shared_at timestamptz,
                 created_at timestamptz NOT NULL DEFAULT now())
         """))
         conn.execute(text("CREATE TABLE media_generations (id text, asset_id text, private_bot_id text)"))
@@ -67,7 +68,7 @@ def engine(private_pg, private_module_db):
     # Uploading the same bytes again restarts the grace period.
     registry = MediaAssetStore.__new__(MediaAssetStore)
     registry.engine = engine
-    assert registry.reuse(REUSED)["id"] == REUSED
+    assert registry.reuse(REUSED, None)["id"] == REUSED
     yield engine
     engine.dispose()
 

@@ -166,6 +166,8 @@ KEPT = (
          {"value_json": "replace(replace(value_json, {owner}, {owner_gone}), {user_id}, {user_id_gone})".format(
              **_IN_SETTING, owner_gone=_SETTING.format(key="owner", who=":gone"),
              user_id_gone=_SETTING.format(key="user_id", who=":gone"))}, ()),
+    # Somebody else's file that they uploaded too.
+    Kept("media_assets", "shared_by = :user", {"shared_by": "NULL", "shared_at": "NULL"}, ("shared_by",)),
     Kept("gpu_handoff_state", "offer_user = :user", {"offer_user": "NULL"}, ("offer_user",)),
 )
 

@@ -22,7 +22,7 @@ class Media:
     def __init__(self, engine, fail=False):
         self.engine, self.fail, self.deleted = engine, fail, []
 
-    def delete_unless_reused(self, asset_id, *, days):
+    def delete_unless_shared(self, asset_id, *, days):
         if self.fail:
             raise OSError("storage is down")
         self.deleted.append(asset_id)
@@ -474,11 +474,43 @@ def test_a_file_somebody_else_just_uploaded_again_stays(store, files, monkeypatc
     elif when == "after the scan":
         monkeypatch.setattr(references, "collect_local_references", after(references.collect_local_references))
     else:
-        monkeypatch.setattr(erase, "_leave_shared_files", after(erase._leave_shared_files))
+        monkeypatch.setattr(erase, "_files_to_delete", after(erase._files_to_delete))
     erase_person(store, ALEX, media=files, studio=Studio())
     assert sent == [theirs]
     assert files.read_variant(theirs, "original")[0] == b"the same bytes"
     assert files.stat(theirs).owner_user_id == "deleted-user"
+
+
+def test_a_file_only_they_sent_goes_however_often_they_sent_it(store, files):
+    from llm_bawt.person_erasure import erase_person
+
+    theirs = send(files, ALEX).id
+    assert send(files, ALEX).id == theirs
+    erase_person(store, ALEX, media=files, studio=Studio())
+    assert files.stat(theirs) is None
+    assert not [p for p in files.backend.root.rglob("*") if p.is_file()]
+
+
+def test_a_file_two_people_sent_goes_with_the_second(store, files):
+    from llm_bawt.person_erasure import erase_person
+
+    theirs = send(files, ALEX).id
+    send(files, SAM)
+    send(files, ALEX)
+    erase_person(store, ALEX, media=files, studio=Studio())
+    assert files.stat(theirs).owner_user_id == "deleted-user"
+    erase_person(store, SAM, media=files, studio=Studio())
+    assert files.stat(theirs) is None
+
+
+def test_a_shared_file_loses_the_name_of_whoever_leaves(store, files):
+    from llm_bawt.person_erasure import erase_person
+
+    theirs = send(files, ALEX).id
+    send(files, SAM)
+    erase_person(store, SAM, media=files, studio=Studio())
+    row = files.db.get_by_id(theirs)
+    assert (row["owner_user_id"], row["shared_by"], row["shared_at"]) == (ALEX, None, None)
 
 
 def test_the_same_bytes_arriving_while_their_file_is_deleted_are_stored_afresh(store, files, monkeypatch):

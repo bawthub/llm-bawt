@@ -108,7 +108,7 @@ def test_a_library_item_is_its_own_row_and_the_cleanup_skips_it(existing):
     assert len({chat["id"], *(row["id"] for row in kept)}) == 3
     assert {row["owner_user_id"] for row in kept} == {"operator"}
     # The same bytes in a chat still find the chat's row, never a library item.
-    assert store.reuse(FILE["sha256"])["id"] == chat["id"]
+    assert store.reuse(FILE["sha256"], None)["id"] == chat["id"]
     with existing.begin() as conn:
         conn.exec_driver_sql("UPDATE media_assets SET created_at = now() - interval '1 year', last_used_at = NULL")
         assert [row["id"] for row in _find_orphan_assets(conn, frozenset(), 7)] == [chat["id"]]

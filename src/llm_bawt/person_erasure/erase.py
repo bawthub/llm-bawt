@@ -152,25 +152,27 @@ def _erase_rows(engine, user: str, redis) -> dict[str, int]:
     return changed
 
 
-def _leave_shared_files(engine, user: str, keep: frozenset[str]) -> None:
+def _files_to_delete(engine, user: str, keep: frozenset[str]) -> list[str]:
     """Identical uploads are one file, owned by whoever sent it first. One that anything left
-    here or a task (``keep``) names stays, no longer as this person's. So does one uploaded again
-    lately: that may be somebody else's, for a message they haven't sent, and the nightly cleanup
-    takes it if nothing comes to name it. It gets ``GONE`` and not "no owner", which would let
-    everyone see it."""
+    here or a task (``keep``) names stays, no longer as this person's. So does one somebody else
+    uploaded lately, for a message they may not have sent yet. It gets ``GONE`` and not "no
+    owner", which would let everyone see it. A file already left that way goes too once nothing
+    names it: the nightly cleanup deletes nothing on a server with no chats or tasks left."""
     from ..media.references import DEFAULT_GRACE_DAYS, collect_local_references
 
+    who = {"user": user, "gone": GONE}
     with engine.connect() as conn:
-        if not conn.execute(text("SELECT 1 FROM media_assets WHERE owner_user_id = :user LIMIT 1"), {"user": user}).first():
-            return
+        if not conn.execute(text("SELECT 1 FROM media_assets WHERE owner_user_id IN (:user, :gone) LIMIT 1"), who).first():
+            return []
     with engine.connect() as conn:
         shown, _ = collect_local_references(conn, deadline=time.monotonic() + SCAN_SECONDS, skip=_RAW_LOGS)
+    stays = ("(id = ANY(:shown) OR id IN (SELECT asset_id FROM media_generations WHERE asset_id IS NOT NULL) "
+             "OR (shared_by IS NOT NULL AND shared_at > NOW() - make_interval(days => :days)))")
+    rules = {**who, "shown": sorted(keep | shown), "days": DEFAULT_GRACE_DAYS}
     with engine.begin() as conn:
-        conn.execute(text(
-            "UPDATE media_assets SET owner_user_id = :gone WHERE owner_user_id = :user AND (id = ANY(:shown) "
-            "OR id IN (SELECT asset_id FROM media_generations WHERE asset_id IS NOT NULL) "
-            "OR last_used_at > NOW() - make_interval(days => :days))"),
-            {"user": user, "gone": GONE, "shown": sorted(keep | shown), "days": DEFAULT_GRACE_DAYS})
+        conn.execute(text(f"UPDATE media_assets SET owner_user_id = :gone WHERE owner_user_id = :user AND {stays}"), rules)
+        return list(conn.execute(text("SELECT id FROM media_assets WHERE owner_user_id = :user "
+                                      f"OR (owner_user_id = :gone AND NOT {stays})"), rules).scalars())
 
 
 def _erase_files(engine, user: str, media, studio, keep: frozenset[str]) -> int:
@@ -192,12 +194,9 @@ def _erase_files(engine, user: str, media, studio, keep: frozenset[str]) -> int:
                 studio.delete(path)
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM media_generations WHERE id = :id"), {"id": row.id})
-    _leave_shared_files(engine, user, keep)
-    with engine.connect() as conn:
-        assets = list(conn.execute(text("SELECT id FROM media_assets WHERE owner_user_id = :user"),
-                                   {"user": user}).scalars())
-    for asset in assets:  # one uploaded again since the scan stays theirs until the next pass
-        media.delete_unless_reused(asset, days=DEFAULT_GRACE_DAYS)
+    assets = _files_to_delete(engine, user, keep)
+    for asset in assets:  # one somebody else uploaded since the scan stays theirs until the next pass
+        media.delete_unless_shared(asset, days=DEFAULT_GRACE_DAYS)
     return results + len(made) + len(assets)
 
 

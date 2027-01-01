@@ -356,7 +356,7 @@ class MediaStore:
         # row, so the caller's asset_id stays stable across the heal.
         _heal_existing_row: dict | None = None
         if self.db is not None:
-            existing = self.db.reuse(sha256_hex)
+            existing = self.db.reuse(sha256_hex, owner_user_id)
             if existing is not None:
                 # Treat "backend can't confirm" as "not intact" so we take
                 # the heal path and rewrite — safer than returning a row
@@ -610,11 +610,11 @@ class MediaStore:
         self._delete_blobs(row)
         self.db.delete(asset_id)
 
-    def delete_unless_reused(self, asset_id: str, *, days: int) -> bool:
-        """:meth:`delete`, unless anyone uploaded the same bytes in the last ``days``."""
+    def delete_unless_shared(self, asset_id: str, *, days: int) -> bool:
+        """:meth:`delete`, unless somebody other than its owner uploaded the same bytes in the last ``days``."""
         if self.db is None:
             raise MediaRegistryUnavailable()
-        return self.db.delete_unless_reused(asset_id, days=days, remove_blobs=self._delete_blobs)
+        return self.db.delete_unless_shared(asset_id, days=days, remove_blobs=self._delete_blobs)
 
     def _delete_blobs(self, row: dict) -> None:
         for variant in kind_for_row(row).variants:
