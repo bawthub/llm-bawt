@@ -360,7 +360,7 @@ async def upload_asset(
         default=None,
         description="Conversation the upload belongs to; a private one's files are deleted when it ends",
     ),
-    local_picture_copy: bool = Query(default=False, description="Save a local picture opened by a signed bot turn"),
+    local_picture_copy: Annotated[bool, Query(description="Save a local picture opened by a signed bot turn")] = False,
     x_entity_id: Optional[str] = Header(default=None, alias="X-Entity-Id"),
     turn_context: Optional[str] = Header(default=None, alias=TASK_TURN_CONTEXT_HEADER),
     file: Optional[UploadFile] = File(default=None),

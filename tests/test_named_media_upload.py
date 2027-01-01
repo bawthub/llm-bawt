@@ -124,6 +124,9 @@ def test_gc_excludes_named_slots():
     conn = Mock()
     conn.execute.return_value.mappings.return_value.all.return_value = []
     _find_orphan_assets(conn, frozenset(), 7)
-    sql = " ".join(str(conn.execute.call_args.args[0]).split())
-    # Named slots are excluded unconditionally, ahead of every other filter.
-    assert "WHERE a.storage_key IS NULL AND " in sql
+    query, params = conn.execute.call_args.args
+    sql = " ".join(str(query).split())
+    # Only ordinary assets and the dedicated public picture-copy namespace
+    # are candidates; named slots and private-session assets stay excluded.
+    assert "WHERE (a.storage_key IS NULL OR a.storage_key LIKE :agent_copy) AND " in sql
+    assert params["agent_copy"] == "agent-copy/%"
