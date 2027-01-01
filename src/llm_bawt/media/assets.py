@@ -443,6 +443,24 @@ class MediaAssetStore:
         self._announce("removed", row)
         return True
 
+    @store_errors("delete the file")
+    def delete_unless_reused(self, asset_id: str, *, days: int, remove_blobs) -> bool:
+        """Delete a file and its row, unless its bytes were uploaded again in the last ``days``.
+
+        The row stays locked until its blobs are gone, so the same bytes
+        arriving meanwhile wait in :meth:`reuse` and are then stored afresh."""
+        with self.engine.begin() as conn:
+            row = conn.execute(text(
+                f"SELECT * FROM {TABLE_NAME} WHERE id = :id AND (last_used_at IS NULL "
+                "OR last_used_at < NOW() - make_interval(days => :days)) FOR UPDATE"),
+                {"id": asset_id, "days": days}).mappings().first()
+            if row is None:
+                return False
+            remove_blobs(dict(row))
+            conn.execute(text(f"DELETE FROM {TABLE_NAME} WHERE id = :id"), {"id": asset_id})
+        self._announce("removed", row)
+        return True
+
 
 # ---------------------------------------------------------------------------
 # SQLModel mirror

@@ -10,6 +10,9 @@ from ..utils.error_text import safe_error_text
 
 ASSET_ID_PATTERN = r"ma_[0-9A-Z]{26}"
 
+#: An upload this recent may be waiting for its message, so nothing names it yet.
+DEFAULT_GRACE_DAYS = 7
+
 #: Per-statement limit for one column's sweep.
 STATEMENT_TIMEOUT_MS = 120_000
 

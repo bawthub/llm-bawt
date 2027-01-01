@@ -22,7 +22,7 @@ class Media:
     def __init__(self, engine, fail=False):
         self.engine, self.fail, self.deleted = engine, fail, []
 
-    def delete(self, asset_id):
+    def delete_unless_reused(self, asset_id, *, days):
         if self.fail:
             raise OSError("storage is down")
         self.deleted.append(asset_id)
@@ -433,6 +433,91 @@ def test_a_file_somebody_else_or_a_task_shows_stays_without_the_name(store):
     with store.connect() as conn:
         assert conn.execute(text("SELECT id, owner_user_id FROM media_assets WHERE id LIKE 'ma_0%' ORDER BY id")).all() == [
             (shown[n], "deleted-user") for n in (1, 2, 4, 5)]
+
+
+@pytest.fixture
+def files(store, full_store_db, tmp_path):  # noqa: F811
+    """The real media store, holding one file of Alex's."""
+    from llm_bawt.media.assets import MediaAssetStore
+    from llm_bawt.media.object_store import FsBlobBackend
+    from llm_bawt.media.store import MediaStore
+
+    seed(store)
+    with store.begin() as conn:
+        conn.execute(text("DELETE FROM media_assets WHERE id = 'a-alex'"))
+    return MediaStore(tmp_path, db=MediaAssetStore(full_store_db[0]), backend=FsBlobBackend(tmp_path))
+
+
+def send(files, who):
+    return files.upload(b"the same bytes", "application/pdf", "chat_upload", who)
+
+
+@pytest.mark.parametrize("when", ["before the scan", "after the scan", "after the names are off"])
+def test_a_file_somebody_else_just_uploaded_again_stays(store, files, monkeypatch, when):
+    """Their message isn't sent yet, so nothing names the file."""
+    from llm_bawt.media import references
+    from llm_bawt.person_erasure import erase, erase_person
+
+    theirs = send(files, ALEX).id
+    sent = []
+
+    def after(real):
+        def wrapped(*args, **kwargs):
+            found = real(*args, **kwargs)
+            if not sent:
+                sent.append(send(files, SAM).id)
+            return found
+        return wrapped
+
+    if when == "before the scan":
+        sent.append(send(files, SAM).id)
+    elif when == "after the scan":
+        monkeypatch.setattr(references, "collect_local_references", after(references.collect_local_references))
+    else:
+        monkeypatch.setattr(erase, "_leave_shared_files", after(erase._leave_shared_files))
+    erase_person(store, ALEX, media=files, studio=Studio())
+    assert sent == [theirs]
+    assert files.read_variant(theirs, "original")[0] == b"the same bytes"
+    assert files.stat(theirs).owner_user_id == "deleted-user"
+
+
+def test_the_same_bytes_arriving_while_their_file_is_deleted_are_stored_afresh(store, files, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    from llm_bawt.person_erasure import erase_person
+
+    theirs = send(files, ALEX).id
+    remove = files.backend.delete
+    with ThreadPoolExecutor(1) as pool:
+        uploads = []
+
+        def delete(key):
+            remove(key)
+            uploads.append(pool.submit(send, files, SAM))
+            assert wait(uploads, timeout=1).not_done, "the upload has to wait for the row"
+
+        monkeypatch.setattr(files.backend, "delete", delete)
+        erase_person(store, ALEX, media=files, studio=Studio())
+        new, = [upload.result(timeout=10) for upload in uploads]
+    assert new.id != theirs and new.owner_user_id == SAM and files.stat(theirs) is None
+    assert files.read_variant(new.id, "original")[0] == b"the same bytes"
+
+
+def test_a_file_stays_known_until_storage_has_deleted_it(store, files, monkeypatch):
+    from llm_bawt.person_erasure import ErasureIncomplete, erase_person
+
+    theirs = send(files, ALEX).id
+
+    def down(key):
+        raise OSError("storage is down")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(files.backend, "delete", down)
+        with pytest.raises(ErasureIncomplete):
+            erase_person(store, ALEX, media=files, studio=Studio())
+    assert files.stat(theirs).owner_user_id == ALEX
+    erase_person(store, ALEX, media=files, studio=Studio())
+    assert files.stat(theirs) is None
 
 
 def test_what_a_bot_said_on_their_speakers_goes(store):

@@ -154,9 +154,11 @@ def _erase_rows(engine, user: str, redis) -> dict[str, int]:
 
 def _leave_shared_files(engine, user: str, keep: frozenset[str]) -> None:
     """Identical uploads are one file, owned by whoever sent it first. One that anything left
-    here or a task (``keep``) names stays, no longer as this person's. It gets ``GONE`` and
-    not "no owner", which would let everyone see it."""
-    from ..media.references import collect_local_references
+    here or a task (``keep``) names stays, no longer as this person's. So does one uploaded again
+    lately: that may be somebody else's, for a message they haven't sent, and the nightly cleanup
+    takes it if nothing comes to name it. It gets ``GONE`` and not "no owner", which would let
+    everyone see it."""
+    from ..media.references import DEFAULT_GRACE_DAYS, collect_local_references
 
     with engine.connect() as conn:
         if not conn.execute(text("SELECT 1 FROM media_assets WHERE owner_user_id = :user LIMIT 1"), {"user": user}).first():
@@ -166,12 +168,14 @@ def _leave_shared_files(engine, user: str, keep: frozenset[str]) -> None:
     with engine.begin() as conn:
         conn.execute(text(
             "UPDATE media_assets SET owner_user_id = :gone WHERE owner_user_id = :user AND (id = ANY(:shown) "
-            "OR id IN (SELECT asset_id FROM media_generations WHERE asset_id IS NOT NULL))"),
-            {"user": user, "gone": GONE, "shown": sorted(keep | shown)})
+            "OR id IN (SELECT asset_id FROM media_generations WHERE asset_id IS NOT NULL) "
+            "OR last_used_at > NOW() - make_interval(days => :days))"),
+            {"user": user, "gone": GONE, "shown": sorted(keep | shown), "days": DEFAULT_GRACE_DAYS})
 
 
 def _erase_files(engine, user: str, media, studio, keep: frozenset[str]) -> int:
     """Step 3: each of their stored files, then its row."""
+    from ..media.references import DEFAULT_GRACE_DAYS
     from ..sessions.tool_call_store import delete_stored_results
 
     results = delete_stored_results(engine, user)
@@ -192,8 +196,8 @@ def _erase_files(engine, user: str, media, studio, keep: frozenset[str]) -> int:
     with engine.connect() as conn:
         assets = list(conn.execute(text("SELECT id FROM media_assets WHERE owner_user_id = :user"),
                                    {"user": user}).scalars())
-    for asset in assets:
-        media.delete(asset)
+    for asset in assets:  # one uploaded again since the scan stays theirs until the next pass
+        media.delete_unless_reused(asset, days=DEFAULT_GRACE_DAYS)
     return results + len(made) + len(assets)
 
 

@@ -74,6 +74,7 @@ from sqlalchemy.exc import DBAPIError
 
 from llm_bawt.media.references import (
     ASSET_ID_PATTERN,
+    DEFAULT_GRACE_DAYS,
     STATEMENT_TIMEOUT_MS,
     ReferenceScanIncomplete,
     collect_local_references,
@@ -82,10 +83,6 @@ from llm_bawt.service_urls import internal_url
 from ..http_errors import safe_error_text
 
 logger = logging.getLogger(__name__)
-
-# Default grace period for unreferenced assets. Overridable per task via
-# ``payload["grace_days"]`` (the scheduler reads this from ``config_json``).
-DEFAULT_GRACE_DAYS = 7
 
 _ASSET_ID_RE = re.compile(ASSET_ID_PATTERN)
 

@@ -607,10 +607,18 @@ class MediaStore:
         if row is None:
             return  # nothing to do
 
+        self._delete_blobs(row)
+        self.db.delete(asset_id)
+
+    def delete_unless_reused(self, asset_id: str, *, days: int) -> bool:
+        """:meth:`delete`, unless anyone uploaded the same bytes in the last ``days``."""
+        if self.db is None:
+            raise MediaRegistryUnavailable()
+        return self.db.delete_unless_reused(asset_id, days=days, remove_blobs=self._delete_blobs)
+
+    def _delete_blobs(self, row: dict) -> None:
         for variant in kind_for_row(row).variants:
             self.backend.delete(_row_blob_key(row, variant))
-
-        self.db.delete(asset_id)
 
     # ------------------------------------------------------------------
     # Internal
