@@ -24,7 +24,7 @@ import json
 import logging
 import secrets
 import time
-from collections import Counter, deque
+from collections import deque
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
@@ -42,10 +42,9 @@ logger = logging.getLogger(__name__)
 LINK_PORT = 8652
 PREFIX = "/api/helper-pcs"
 CODE_SECONDS = 600
-#: Anyone who can open BawtHub can ask for a code, so these are shared out by address.
+#: Anyone who can open BawtHub can ask for a code, so these are shared out by caller.
 MAX_PAIRINGS = 100
-#: Where the web server says who is calling.
-CLIENT_HEADER = "X-BawtHub-Client-IP"
+MAX_HOPS = 8
 MAX_WRONG_CODES = 10
 #: The PC reports in every 20 seconds, so this long without a word means it is gone.
 SILENT_SECONDS = 60
@@ -60,20 +59,26 @@ def key_hash(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def _source(address: str) -> str:
-    """Who is asking: one IPv4 address, or one IPv6 network, since a single
-    computer can use any address in its network."""
+def _place(address: str) -> str:
+    """An address, or an IPv6 one's network, since one computer can use any address in it."""
     try:
-        ip = ipaddress.ip_address(address)
+        ip = ipaddress.ip_address(address.strip())
     except ValueError:
         return ""
+    ip = getattr(ip, "ipv4_mapped", None) or ip
     return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else str(ip)
+
+
+def _route(addresses: str) -> tuple[str, ...]:
+    """The addresses a caller came through, nearest first. Each is only as good
+    as the one before it, so none is believed: see _most_crowded."""
+    return tuple(_place(address) for address in reversed(addresses.split(",")[-MAX_HOPS:]))
 
 
 @dataclass(eq=False)
 class _Pairing:
     ws: ServerConnection
-    source: str
+    route: tuple[str, ...]
     expires: float
     #: Empty until the PC has said what it is; its code finds nothing before that.
     name: str = ""
@@ -81,6 +86,8 @@ class _Pairing:
     memory_mb: int | None = None
     #: Whether it can tell when someone is using it.
     knows_idle: bool = False
+    #: An admin has entered its code, so it keeps its place.
+    found: bool = False
     gone: bool = False
 
 
@@ -209,8 +216,8 @@ class HelperLink:
             logger.debug("helper PC connection ended: %r", exc)
 
     async def _pair(self, ws: ServerConnection) -> None:
-        source = _source(ws.request.headers.get(CLIENT_HEADER) or ws.remote_address[0])
-        pairing = _Pairing(ws, source, time.monotonic() + CODE_SECONDS)
+        route = _route(ws.request.headers.get("X-Forwarded-For") or ws.remote_address[0])
+        pairing = _Pairing(ws, route, time.monotonic() + CODE_SECONDS)
         code = self._admit_pairing(pairing)  # Before waiting for a word from it.
         try:
             hello = json.loads(await asyncio.wait_for(ws.recv(), REPLY_SECONDS))
@@ -229,21 +236,31 @@ class HelperLink:
                     del self._pairings[code]
 
     def _admit_pairing(self, pairing: _Pairing) -> str:
-        """Its code. When every place is taken, the address holding the most gives
+        """Its code. When every place is taken, the caller holding the most gives
         up its oldest, so one caller can't keep everyone else from pairing."""
         with self._lock:
             dropped = None
             if len(self._pairings) >= MAX_PAIRINGS:
-                held = Counter(p.source for p in self._pairings.values())
-                held[pairing.source] += 1
-                most = max(held.values())
-                oldest = next(c for c, p in self._pairings.items() if held[p.source] == most)
-                dropped = self._pairings.pop(oldest)
+                waiting = [p for p in self._pairings.values() if not p.found] or list(self._pairings.values())
+                dropped = self._most_crowded([*waiting, pairing])[0]
+                self._pairings = {code: p for code, p in self._pairings.items() if p is not dropped}
             code = next(c for c in iter(lambda: f"{secrets.randbelow(10 ** 6):06d}", None) if c not in self._pairings)
             self._pairings[code] = pairing
         if dropped is not None:
             dropped.ws.transport.abort()
         return code
+
+    @staticmethod
+    def _most_crowded(pairings: list[_Pairing]) -> list[_Pairing]:
+        """Those of the caller holding the most, oldest first: the fullest nearest
+        address, then the fullest one behind it, and so on. A made-up address only
+        divides the share of the caller that made it up, with any proxy or none."""
+        for hop in range(MAX_HOPS):
+            places: dict[str | None, list[_Pairing]] = {}
+            for p in pairings:
+                places.setdefault(p.route[hop] if hop < len(p.route) else None, []).append(p)
+            pairings = max(places.values(), key=len)  # The oldest's, when equal.
+        return pairings
 
     async def _linked(self, ws: ServerConnection) -> None:
         slug, link = ws.slug, _Link(ws, ws.key_sha256)
@@ -323,6 +340,7 @@ class HelperLink:
             if pairing is None or not pairing.name or pairing.expires <= now:
                 self._wrong.append(now)
                 raise OpsDispatchError("pairing_code", "That code doesn’t match.")
+            pairing.found = True
             if take:
                 del self._pairings[code]
             return pairing

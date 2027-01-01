@@ -35,7 +35,7 @@ def dial(link):
         ws = connect(f"ws://127.0.0.1:{link.port}{helper_link.PREFIX}/{path}", compression=None,
                      additional_headers={
                          **({"Authorization": f"Bearer {key}"} if key else {}),
-                         **({helper_link.CLIENT_HEADER: source} if source else {})})
+                         **({"X-Forwarded-For": source} if source else {})})
         opened.append(ws)
         return ws
     yield dial
@@ -130,20 +130,33 @@ def test_guessing_codes_is_limited(link, dial):
         link.find(code)
 
 
-@pytest.mark.parametrize("says_hello", [True, False])
-def test_one_address_cannot_take_every_pairing_place(link, dial, monkeypatch, says_hello):
-    monkeypatch.setattr(helper_link, "MAX_PAIRINGS", 4)
-
-    def flood(n):
-        source = f"2001:db8::{n + 1:x}"  # One network, a new address each time.
-        ws = _code(dial, source=source)[0] if says_hello else dial("pair", source=source)
+def _flood(link, dial, source, numbers, says_hello=True):
+    for n in numbers:
+        ws = _code(dial, source=source.format(n=n))[0] if says_hello else dial("pair", source=source.format(n=n))
         _until(lambda: any(p.ws.remote_address == ws.local_address for p in list(link._pairings.values())))
-    for n in range(4):
-        flood(n)
-    _, code = _code(dial, "Den PC", source="192.0.2.7")
-    for n in range(4, 12):
-        flood(n)
-        assert len(link._pairings) == 4
+        assert len(link._pairings) <= helper_link.MAX_PAIRINGS
+
+
+@pytest.mark.parametrize("says_hello", [True, False])
+@pytest.mark.parametrize("flooder,other", [
+    ("2001:db8::{n:x}", "192.0.2.7"),  # One network, a new address each time.
+    ("198.51.100.{n}, 203.0.113.9", "192.0.2.7"),  # Made-up addresses, no proxy.
+    ("198.51.100.{n}, 203.0.113.9, 172.18.0.5", "192.0.2.7, 172.18.0.5"),  # The same behind a shared proxy.
+])
+def test_one_caller_cannot_take_every_pairing_place(link, dial, monkeypatch, says_hello, flooder, other):
+    monkeypatch.setattr(helper_link, "MAX_PAIRINGS", 4)
+    _flood(link, dial, flooder, range(1, 5), says_hello)
+    _, code = _code(dial, "Den PC", source=other)
+    _flood(link, dial, flooder, range(5, 13), says_hello)
+    assert link.find(code)["name"] == "Den PC"
+
+
+def test_a_code_an_admin_entered_keeps_its_place(link, dial, monkeypatch):
+    """Even when every caller looks the same."""
+    monkeypatch.setattr(helper_link, "MAX_PAIRINGS", 4)
+    _, code = _code(dial, "Den PC", source="172.18.0.5")
+    link.find(code)
+    _flood(link, dial, "172.18.0.5", range(8))
     assert link.find(code)["name"] == "Den PC"
 
 
