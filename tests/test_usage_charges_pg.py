@@ -128,6 +128,50 @@ def test_background_work_is_listed_by_job_and_still_adds_up(conn):
         "pictures": 0.16, None: 0.96}
 
 
+def test_tokens_add_up_with_cache_writes_as_fresh_input_and_unmeasured_ones_stay_unknown(conn):
+    def charge(entry, model, **facts):
+        charge_ledger_entry(conn, entry_id=entry, adapter=get_adapter("openrouter"), path="openrouter-chat",
+                            created_at=NOW, cost=Decimal("0.01"), source=SOURCE_MAINTENANCE,
+                            usage_json=json.dumps({"model": model, "job": "title", **facts}))
+
+    def used(model, estimated, *counts):
+        conn.execute(text("INSERT INTO utility_usage (created_at, caller, model, input_tokens, cache_read_tokens,"
+                          " cache_write_tokens, output_tokens, estimated, elapsed_ms, outcome)"
+                          " VALUES (:at, 'title', :model, :i, :r, :w, :o, :estimated, 1, 'ok')"),
+                     {"at": NOW, "model": model, "estimated": estimated, **dict(zip("irwo", counts))})
+
+    charge("a", "m", input_tokens=4, cache_read_tokens=100, cache_write_tokens=20, output_tokens=3)
+    charge("b", "m", input_tokens=1, cache_read_tokens=0, output_tokens=2)
+    charge("c", "m")
+    charge("call", "voice", kind="live_voice")
+    _charge(conn, "gone", "0.04")
+    used("mine@ollama", False, 5, 50, 10, 1)
+    used("mine@ollama", True, 900, 0, 0, 900)
+    used("blank@ollama", False, 0, 0, 0, 0)
+
+    found = charges(conn, start=START, end=END)
+
+    def counts(row):
+        return tuple(row[key] for key in ("fresh_input_tokens", "cache_read_tokens", "output_tokens", "uncounted"))
+    assert {row["model"]: counts(row) for row in found["background"]} == {
+        "m": (25, 100, 5, 1), "voice": (None, None, None, 1), "mine": (15, 50, 1, 1), "blank": (None, None, None, 1)}
+    assert [counts(row) for row in found["deleted"]] == [(None, None, None, 1)]
+
+
+def test_edges_split_the_charges_by_time_and_still_add_up(conn):
+    middle = NOW - timedelta(days=1)
+    for entry, at in (("a", START), ("b", middle - timedelta(microseconds=1)), ("c", middle), ("d", NOW)):
+        _charge(conn, entry, "0.01", model="m", at=at)
+    _call(conn, None, 0, model="mine@ollama", at=middle)
+
+    def slots(edges):
+        found = charges(conn, start=START, end=END, edges=edges)["background"]
+        return sorted((row["model"], row["slot"], row["calls"]) for row in found)
+
+    assert slots([START, middle]) == [("m", 0, 2), ("m", 1, 2), ("mine", 1, 1)]
+    assert slots(None) == [("m", 0, 4), ("mine", 0, 1)]
+
+
 def test_an_older_charge_that_could_be_two_jobs_names_none(conn):
     def pair(entry, tokens, at):
         charge_ledger_entry(conn, entry_id=entry, adapter=get_adapter("openrouter"), path="openrouter-chat",

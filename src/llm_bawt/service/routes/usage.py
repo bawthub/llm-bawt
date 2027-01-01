@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
@@ -106,18 +106,24 @@ async def get_spending(
 
 
 @router.get("/v1/usage/charges", tags=["Usage"])
-def get_charges(start: AwareDatetime, end: AwareDatetime) -> dict[str, Any]:
-    """Who pays for each access path, and background and deleted-chat charges, for the Usage page (TASK-4556)."""
+def get_charges(start: AwareDatetime, end: AwareDatetime,
+                edge: Annotated[list[AwareDatetime] | None, Query()] = None) -> dict[str, Any]:
+    """Who pays for each access path, and background and deleted-chat charges, for the Usage page (TASK-4556).
+
+    Repeat ``edge``, in order, to split the charges by time: each row's ``slot`` is its edge's place.
+    """
     from ..usage.charges import charges
 
     # Local days: a range the clocks go back in is an hour longer.
     if not timedelta(0) < end - start <= timedelta(days=MAX_CHARGES_DAYS, hours=1):
         raise HTTPException(status_code=400, detail=f"The period must be positive and at most {MAX_CHARGES_DAYS} days")
+    if edge and (edge[0] != start or edge != sorted(edge)):
+        raise HTTPException(status_code=400, detail="Edges must begin at the start and be in order")
     engine = get_service()._turn_log_store.engine
     if engine is None or engine.dialect.name != "postgresql":
         raise HTTPException(status_code=503, detail="Charges need the PostgreSQL store")
     with engine.connect() as conn:
-        return charges(conn, start=start, end=end)
+        return charges(conn, start=start, end=end, edges=edge)
 
 
 @router.get("/v1/usage/tool-waste", tags=["Usage"])

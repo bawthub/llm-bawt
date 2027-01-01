@@ -16,6 +16,9 @@ bot has a null ``bot_id``.
 A ledger row names its job since TASK-4705. An older one takes the job of the
 ``utility_usage`` row with the same model and token counts written as it was
 charged; a picture or video is known by its model. ``job`` is null for the rest.
+
+Each row also has its tokens (TASK-5142) and how many of its calls have none
+recorded (``uncounted``): live calls, some pictures, and every deleted chat.
 """
 from __future__ import annotations
 
@@ -30,6 +33,8 @@ from .balance import SOURCE_CHAT, SOURCE_MAINTENANCE, balance_adapter_for_path
 from .spending import job_name
 
 _KINDS = {"metered": "api", "subscription": "subscription"}
+#: Counted as chat turns are: cache writes are part of fresh input. Null when no call of a row was measured.
+_TOKENS = ("fresh_input_tokens", "cache_read_tokens", "output_tokens")
 
 
 def access_path_kinds(conn: Any) -> dict[str, dict[str, Any]]:
@@ -47,12 +52,15 @@ def access_path_kinds(conn: Any) -> dict[str, dict[str, Any]]:
     } for path in sorted(vendors)}
 
 
-def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
-    """Everything above for [start, end)."""
+def charges(conn: Any, *, start: datetime, end: datetime, edges: list[datetime] | None = None) -> dict[str, Any]:
+    """Everything above for [start, end).
+
+    ``edges``, in order, split the rows by time as well: a row's ``slot`` is the last edge its calls don't precede.
+    """
     paths = access_path_kinds(conn)
     since = {path: facts["connected_at"] for path, facts in paths.items() if facts["connected_at"]}
     span = {"start": start, "end": end, "chat": SOURCE_CHAT, "maint": SOURCE_MAINTENANCE,
-            "keys": list(since), "since": list(since.values())}
+            "keys": list(since), "since": list(since.values()), "edges": edges or [start]}
     connected = "SELECT * FROM unnest(CAST(:keys AS text[]), CAST(:since AS timestamptz[])) AS k(path, since)"
     ledger = conn.execute(text(f"""
         WITH keys AS ({connected}), rows AS (
@@ -92,29 +100,41 @@ def charges(conn: Any, *, start: datetime, end: datetime) -> dict[str, Any]:
                COALESCE(r.facts ->> 'job', r.facts ->> 'kind', m.caller,
                         (SELECT min(kind) FROM media_models WHERE model_id = r.facts ->> 'model')) AS job,
                COALESCE(r.turn_created_at < k.since, false) AS earlier_key,
-               COUNT(*) AS calls, COUNT(*) FILTER (WHERE r.cost_usd IS NULL) AS unpriced, SUM(r.cost_usd) AS cost
+               width_bucket(r.turn_created_at, CAST(:edges AS timestamptz[])) - 1 AS slot,
+               COUNT(*) AS calls, COUNT(*) FILTER (WHERE r.cost_usd IS NULL) AS unpriced, SUM(r.cost_usd) AS cost,
+               SUM((r.facts ->> 'input_tokens')::bigint + COALESCE((r.facts ->> 'cache_write_tokens')::bigint, 0)) AS fresh_input_tokens,
+               SUM((r.facts ->> 'cache_read_tokens')::bigint) AS cache_read_tokens,
+               SUM((r.facts ->> 'output_tokens')::bigint) AS output_tokens,
+               COUNT(*) FILTER (WHERE r.facts ->> 'input_tokens' IS NULL) AS uncounted
         FROM rows r LEFT JOIN keys k ON k.path = r.access_path_key LEFT JOIN matched m ON m.turn_id = r.turn_id
-        GROUP BY 1, 2, 3, 4, 5, 6
+        GROUP BY 1, 2, 3, 4, 5, 6, 7
     """), span).mappings().all()
-    # A failed call that no provider reported usage for cost nothing that is known of.
+    # A failed call that no provider reported usage for cost nothing that is known of. These records store a count
+    # that wasn't reported as a guess or as zeros, so neither is a measurement.
     recorded = conn.execute(text(f"""
         WITH keys AS ({connected}), calls AS (
             SELECT NULLIF(split_part(model, '@', 2), '') AS path, NULLIF(split_part(model, '@', 1), '') AS model,
-                   bot_id, caller, created_at, cost_usd
+                   bot_id, caller, created_at, cost_usd,
+                   input_tokens + cache_write_tokens AS fresh, cache_read_tokens AS cached, output_tokens AS output,
+                   NOT estimated AND input_tokens + cache_write_tokens + cache_read_tokens + output_tokens > 0 AS counted
             FROM utility_usage WHERE created_at >= :start AND created_at < :end
               AND NOT (cost_usd IS NULL AND estimated AND outcome <> 'ok')
         )
         SELECT c.path, true AS background, c.model, c.bot_id, c.caller AS job, COALESCE(c.created_at < k.since, false) AS earlier_key,
-               COUNT(*) AS calls, COUNT(*) FILTER (WHERE c.cost_usd IS NULL) AS unpriced, SUM(c.cost_usd) AS cost
+               width_bucket(c.created_at, CAST(:edges AS timestamptz[])) - 1 AS slot,
+               COUNT(*) AS calls, COUNT(*) FILTER (WHERE c.cost_usd IS NULL) AS unpriced, SUM(c.cost_usd) AS cost,
+               SUM(c.fresh) FILTER (WHERE c.counted) AS fresh_input_tokens, SUM(c.cached) FILTER (WHERE c.counted) AS cache_read_tokens,
+               SUM(c.output) FILTER (WHERE c.counted) AS output_tokens, COUNT(*) FILTER (WHERE NOT c.counted) AS uncounted
         FROM calls c LEFT JOIN keys k ON k.path = c.path
-        GROUP BY 1, 2, 3, 4, 5, 6
+        GROUP BY 1, 2, 3, 4, 5, 6, 7
     """), span).mappings().all()
 
     rows = [*ledger, *(row for row in recorded if row["path"] and balance_adapter_for_path(row["path"]) is None)]
     found: dict[str, list] = {"background": [], "deleted": []}
     for row in rows:
         found["background" if row["background"] else "deleted"].append({
-            **{key: row[key] for key in ("path", "earlier_key", "model", "bot_id", "calls", "unpriced")},
+            **{key: row[key] for key in ("path", "earlier_key", "model", "bot_id", "calls", "unpriced", "uncounted", "slot")},
+            **{key: None if row[key] is None else int(row[key]) for key in _TOKENS},
             "job": job_name(row["job"]),
             "cost_usd": None if row["cost"] is None else str(row["cost"])})
     asked = {row["bot_id"] for row in rows if row["bot_id"]}
