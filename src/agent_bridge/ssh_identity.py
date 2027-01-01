@@ -7,8 +7,9 @@ and authorizes it on the host. An existing key, or a read-only ``~/.ssh`` (an
 operator bind mount), is left untouched. Never raises: host access is optional.
 
 Installations made before TASK-5097 hold an ``id_ed25519``. It stays beside the
-new key while any computer's ssh settings name it, and is deleted at a later
-bridge start once none does.
+new key while any computer may still need it: one whose ssh settings name it, or
+one the bots reached on their own (``known_hosts``). Then a later bridge start
+deletes it.
 """
 from __future__ import annotations
 
@@ -59,14 +60,22 @@ def ensure_ssh_identity(home: Path | None = None) -> str:
 
 
 def _retire_old_key(ssh_dir: Path) -> None:
+    """Delete the previous private key once nothing suggests a computer needs it.
+
+    Its public half stays: taking the key back off a computer finds it by that.
+    """
     old = ssh_dir / OLD_KEY_NAME
     if not old.exists() or not os.access(ssh_dir, os.W_OK):
+        return
+    confs = [conf.read_text() for conf in (ssh_dir / "bawthub").glob("*.conf")]
+    if not confs or any(OLD_KEY_NAME in conf for conf in confs):
         return
     config = ssh_dir / "config"
     if config.exists() and _OWN_BLOCK.search(config.read_text()):
         return
-    if any(OLD_KEY_NAME in conf.read_text() for conf in (ssh_dir / "bawthub").glob("*.conf")):
+    # Computers the bots reached without those settings; one may be switched off.
+    known = ssh_dir / "known_hosts"
+    if known.exists() and known.read_text().strip():
         return
     old.unlink()
-    old.with_suffix(".pub").unlink(missing_ok=True)
     logger.info("Deleted the previous SSH identity; no computer's settings use it")

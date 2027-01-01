@@ -458,6 +458,13 @@ def test_remove_takes_both_keys_and_checks_both_logins(tmp_path):
     assert keys.read_text() == f"# mine\n\nssh-ed25519 {OTHER} b\n"
 
 
+def test_remove_also_takes_an_old_entry_that_add_could_not():
+    _, receipt, _ = _run_worker("add", [], _old_api(REFUSED, ADDED, LOGGED_IN, OFF))
+    assert receipt["host_key"]["old_key"] == "kept"
+    api, _, _ = _run_worker("remove", [], _old_api(REMOVED, REFUSED, REFUSED))
+    assert any(OLD in str(call) for call in api.calls)
+
+
 def test_remove_fails_while_the_old_key_still_signs_in():
     with pytest.raises(hk.HostKeyFailed, match="still logs in"):
         _run_worker("remove", [], _old_api(REMOVED, REFUSED, LOGGED_IN))

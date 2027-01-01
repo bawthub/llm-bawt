@@ -349,7 +349,7 @@ def read_public_key(api, container: str) -> tuple[str, str, str]:
 
 
 def read_old_blob(api, container: str) -> str | None:
-    """The previous key's blob, while this installation still has that key."""
+    """The previous key's blob. Its .pub file outlives the key, so its entry can always be removed."""
     code, out, _err = _exec(api, container, ["cat", "--", OLD_KEY_PATH + ".pub"])
     try:
         return parse_public_key(out, OLD_KEY_ALGORITHM)[1] if code == 0 else None
