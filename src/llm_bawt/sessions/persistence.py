@@ -20,6 +20,7 @@ import copy
 from dataclasses import dataclass, field
 import threading
 import time
+from itertools import islice
 from typing import Any, Callable
 
 import logging
@@ -555,8 +556,10 @@ def bind_turn_for_session(turn_id: str | None, session_id: str | None,
 
 # Writers keyed only by turn id (tool events, turn-log updates) resolve the
 # sink the turn bound when its session was resolved. Unbound turns are durable.
-# Only private turns are held, bounded, and not released at finalize: a late
-# tool event after the turn ends must still find its private sink.
+# Only private turns are held, and not released at finalize: a late tool event
+# after the turn ends must still find its private sink. Past the limit the
+# oldest turns of ended chats go; one of an open chat never does, or its next
+# step would be written as an ordinary turn's.
 _turn_sinks: "OrderedDict[str, SessionPersistence]" = OrderedDict()
 _turn_sinks_lock = threading.Lock()
 _TURN_SINKS_SIZE = 4096
@@ -568,8 +571,11 @@ def bind_turn(turn_id: str | None, sink: SessionPersistence) -> None:
         return
     with _turn_sinks_lock:
         _turn_sinks[turn_id] = sink
-        while len(_turn_sinks) > _TURN_SINKS_SIZE:
-            _turn_sinks.popitem(last=False)
+        over = len(_turn_sinks) - _TURN_SINKS_SIZE
+        if over > 0:
+            ended = (tid for tid, kept in _turn_sinks.items() if not kept.accepts(tid))
+            for tid in list(islice(ended, over)):
+                del _turn_sinks[tid]
 
 
 def release_turn(turn_id: str | None) -> None:
