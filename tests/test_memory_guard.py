@@ -148,6 +148,34 @@ def test_a_real_command_reads_the_reason_in_its_own_output(monkeypatch, mark):
 
 
 @pytest.mark.skipif(not Path("/proc/self/status").exists(), reason="needs /proc")
+@pytest.mark.parametrize("into", [">", ">>", "|"])
+def test_the_whole_reason_survives_what_the_shell_says_next(tmp_path, into):
+    log, pid = tmp_path / "log", tmp_path / "pid"
+    log.write_text("earlier\n")
+    target = f"| cat > {log}" if into == "|" else f"{into} {log} 2>&1"
+    shell = subprocess.Popen(
+        ["/bin/sh", "-c", f"{{ echo building; sh -c 'echo $$ > {pid}.new; mv {pid}.new {pid}; exec sleep 30'; "
+                          f"echo Terminated; echo build failed; }} 2>&1 {target}"])
+    try:
+        until = time.monotonic() + 10
+        while not pid.exists() and time.monotonic() < until:
+            time.sleep(0.02)
+        command = replace(next(one for one in processes() if one.pid == int(pid.read_text())), size=GB)
+        guard = MemoryGuard(lambda _one: True, look=lambda: Room(0, 8 * GB), running=lambda: iter([command]))
+        assert guard.check()
+        shell.wait(timeout=10)
+    finally:
+        shell.kill()
+    said = log.read_text()
+    lines = [line.strip() for line in said.splitlines() if line.strip()]
+    notice = next(line for line in lines if "BawtHub stopped this command" in line)
+    assert notice.startswith("BawtHub stopped this command (") and notice.endswith("enough memory for it.")
+    assert {"building", "Terminated", "build failed"} <= set(lines)
+    assert ("earlier" in lines) is (into == ">>")
+    assert (" " * 100 in said) is (into == ">")  # blank room only where it is needed
+
+
+@pytest.mark.skipif(not Path("/proc/self/status").exists(), reason="needs /proc")
 def test_an_unmarked_process_is_not_a_command():
     clean = {name: value for name, value in os.environ.items() if name not in ("CLAUDECODE", "CODEX_CI")}
     other = subprocess.Popen(["sleep", "30"], env=clean)

@@ -123,10 +123,22 @@ def started_by_a_bot(process: Process, proc: Path = Path("/proc")) -> bool:
         return False
 
 
+#: $1 is the notice, $2 the pid, $3 the blank room. Output sent to a file with ``>`` goes on
+#: from where the command was, not from the end, so what the command's shell says next
+#: ("Terminated") would replace the start of the notice. It replaces the blanks instead.
+#: A pipe, or a file opened with ``>>`` (2000 in its flags), needs none.
+_SAY = r'''
+out=/proc/$2/fd/2 room=
+if [ -f "$out" ] && ! grep -q '^flags:.*[2367][0-7][0-7][0-7]$' "/proc/$2/fdinfo/2"; then room=$3; fi
+printf '%s\n%s\n' "$room" "$1" >> "$out"
+'''
+_BLANK_ROOM = " " * 2048
+
+
 def _say(process: Process, text: str, who: Mapping[str, Any]) -> None:
     """Write to the command's own error output, where the bot reads it."""
     try:
-        subprocess.run(["/bin/sh", "-c", 'printf "\\n%s\\n" "$1" >> "/proc/$2/fd/2"', "sh", text, str(process.pid)],
+        subprocess.run(["/bin/sh", "-c", _SAY, "sh", text, str(process.pid), _BLANK_ROOM],
                        **who, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False)
     except (OSError, subprocess.SubprocessError):
         pass  # stopping it matters more
