@@ -18,7 +18,7 @@ __all__ = ["pending_receipt"]
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
 
-def test_scheduled_command_and_receipt_survive_fresh_http_history_reads(pending_receipt, monkeypatch):
+def test_typed_command_and_receipt_survive_fresh_http_history_reads(pending_receipt, monkeypatch):
     state = pending_receipt
     rig = state.rig
     assert acknowledge(state)
@@ -60,9 +60,8 @@ def test_scheduled_command_and_receipt_survive_fresh_http_history_reads(pending_
     command, confirmation = pages[0]
     assert command["id"] == state.claim.user_message_id
     assert command["role"] == "user" and command["content"] == "/new"
-    assert command["author"]["entity_type"] == "bot"
-    assert command["author"]["entity_id"] == "system"
-    assert command["author"]["display_name"] == "System"
+    assert command["author"]["entity_type"] == "user"
+    assert command["author"]["entity_id"] == rig.user
     assert confirmation["id"] == receipt.receipt_message_id
     assert confirmation["role"] == "assistant" and confirmation["content"] == RESET_CONFIRMATION
     assert confirmation["reply_to_message_id"] == state.claim.user_message_id
