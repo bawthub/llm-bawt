@@ -9,8 +9,9 @@ puts one back. Don't write your own script. You turn it on; that needs
 disk or a stolen computer. Another computer reachable over SSH, a NAS folder or a plugged-in drive all
 work. If they don't know yet, turn it on without one and say plainly what that doesn't protect.
 
-A folder can look like a drive and not be one. On Linux, `findmnt -T <folder>` shows which disk it's on. If
-that's the same one as `~/bawthub`, tell them before you go on.
+A folder can look like a drive and not be one. If the owner is unsure, have them run `findmnt -T <folder>`
+on the Linux computer that hosts BawtHub, not in the bot's shell. If the backup folder is on the same disk
+as `~/bawthub`, tell them before you go on.
 
 ## First, the recovery file
 

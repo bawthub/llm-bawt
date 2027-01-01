@@ -33,6 +33,8 @@ ARGUMENT = re.compile(r" \[?(?:--?[a-zA-Z]|--(?: |$)|<[a-z][^>]*>)", re.I)
 # Named in text a bot reads, but not a program it runs inside the bridge.
 ELSEWHERE = {
     "docker": "runs on the machine that hosts BawtHub",
+    "findmnt": "the owner checks the backup disk on the Linux host",
+    "ssh-keygen": "the owner checks the server fingerprint directly on the other computer",
     "systemd-run": "runs on the machine that hosts BawtHub",
     "sudo": "runs on the machine that hosts BawtHub",
     "wsl": "runs on the Windows machine that hosts BawtHub",

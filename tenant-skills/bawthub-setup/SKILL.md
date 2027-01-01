@@ -114,8 +114,9 @@ The other computer needs an SSH server running: **Remote Login** on a Mac, OpenS
 2. They do the rest on **Settings › Host access** (take them there). It needs no more approvals. In this order:
    - Add the bots' public key, shown on that page, as a line in `~/.ssh/authorized_keys` on the other computer.
    - On its row press **Test SSH login**, then **Read host key**. Up to three fingerprints appear.
-   - On the other computer, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. If it matches the Ed25519
-     one, press **Trust this key**, then **Trust key** in the window that opens. If it doesn't, stop.
+   - Have them check the fingerprint directly on the other computer. On Linux or macOS they run
+     `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` there, not in the bot's shell. If the Ed25519
+     fingerprint matches, they press **Trust this key**, then **Trust key**. If it doesn't match, stop.
    - Press **Test SSH login** again. It should say the login passed.
 3. When they say it's done, prove it: `ssh bawthub-host-<id> whoami`. If it fails, `bh api get /v1/ops/host-access`
    shows which step is missing.
