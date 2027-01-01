@@ -47,7 +47,7 @@ def _recv(ws):
 
 def _code(dial, name="Studio PC"):
     ws = dial("pair")
-    ws.send(json.dumps({"name": name, "system": "Ubuntu"}))
+    ws.send(json.dumps({"name": name, "system": "Ubuntu", "memory_mb": 16384}))
     return ws, _recv(ws)["code"]
 
 
@@ -69,7 +69,7 @@ def paired(link, dial):
         ws.send('{"saved": true}')
     thread = threading.Thread(target=helper)
     thread.start()
-    got["row"] = link.confirm(code, "Studio PC", actor="sam")
+    got["row"] = link.confirm(code, {"name": "Studio PC"}, actor="sam")
     thread.join()
     return got
 
@@ -99,9 +99,9 @@ def test_a_code_adds_the_pc_that_shows_it_once(link, engine, dial, paired):
 
 def test_a_taken_name_can_be_corrected_with_the_same_code(link, dial, paired):
     ws, code = _code(dial)
-    assert link.find(code) == {"name": "Studio PC", "system": "Ubuntu"}
+    assert link.find(code) == {"name": "Studio PC", "system": "Ubuntu", "memory_mb": 16384, "knows_idle": False}
     with pytest.raises(OpsDispatchError, match="already has that name"):
-        link.confirm(code, "Studio PC")
+        link.confirm(code, {"name": "Studio PC"})
     assert link.find(code)["name"] == "Studio PC"
 
 
@@ -110,11 +110,11 @@ def test_a_pc_that_left_is_not_added(link, engine, dial):
     ws.close()
     _until(lambda: not link._pairings)
     with pytest.raises(OpsDispatchError, match="doesn’t match"):
-        link.confirm(code, "Studio PC")
+        link.confirm(code, {"name": "Studio PC"})
     ws, code = _code(dial)
     threading.Thread(target=lambda: (_recv(ws), ws.send('{"saved": false}'))).start()
     with pytest.raises(OpsDispatchError, match="stopped answering"):
-        link.confirm(code, "Studio PC")
+        link.confirm(code, {"name": "Studio PC"})
     assert helper_pcs.list_helpers(engine) == []
 
 
@@ -208,3 +208,36 @@ def test_only_when_idle_waits_until_nobody_uses_the_pc(link, engine, paired, soc
     assert [takes_work(idle) for idle in (None, 30, 900, 5)] == [False, False, True, False]
     helper_pcs.update_helper(engine, paired["row"]["id"], {"only_when_idle": False}, root=tmp_path)
     assert takes_work(5)
+
+
+def test_an_admin_pairs_over_the_app_route(link, dial, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from llm_bawt.ops import control_client
+    from llm_bawt.ops.control_http import OpsControlServer
+    from llm_bawt.service.routes import ops as routes
+
+    server = OpsControlServer(lambda: None, ("127.0.0.1", 0), token_source=lambda: "t", link=link)
+    real = control_client.OpsControlClient
+    monkeypatch.setattr(control_client, "OpsControlClient", lambda url: real(
+        f"http://127.0.0.1:{server.address[1]}", token_source=lambda: "t"))
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.require_service_token] = lambda: None
+    client, url = TestClient(app), "/v1/ops/helper-pcs/pairing"
+    server.start()
+    try:
+        ws, code = _code(dial)
+        assert client.post(url, json={"code": code}).json()["name"] == "Studio PC"
+        wrong = client.post(url, json={"code": f"{(int(code) + 1) % 10 ** 6:06d}"})
+        assert (wrong.status_code, wrong.json()["detail"]) == (400, "That code doesn’t match.")
+        helper = threading.Thread(target=lambda: (_recv(ws), ws.send('{"saved": true}')))
+        helper.start()
+        row = client.post(url, json={"code": code, "settings": {
+            "name": "Den PC", "suites": ["focused", "full"], "memory_limit_mb": 8192, "only_when_idle": True}}).json()
+        helper.join()
+        assert (row["name"], row["enabled"], row["memory_limit_mb"], row["only_when_idle"]) == ("Den PC", False, 8192, True)
+    finally:
+        server.close()
+    assert client.post(url, json={"code": code}).status_code == 503

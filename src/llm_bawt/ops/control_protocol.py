@@ -27,7 +27,7 @@ BOT_KEY_PATH = "/v1/ops/bot-key"
 AWAY_NETWORK_PATH = "/v1/ops/away-network"
 #: The submitting bot stops its own running job.
 CANCEL_PATH = "/v1/ops/cancel"
-#: TASK-4948: the PC that shows a pairing code; with a name, add it.
+#: TASK-4948: the PC that shows a pairing code; with settings, add it.
 HELPER_PAIRING_PATH = "/v1/ops/helper-pairing"
 #: How long the server lets one request's work run before answering 504.
 SERVER_BUDGET_SECONDS = 20.0

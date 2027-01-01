@@ -61,6 +61,9 @@ class _Pairing:
     ws: ServerConnection
     name: str
     system: str | None
+    memory_mb: int | None
+    #: Whether it can tell when someone is using it.
+    knows_idle: bool
     expires: float
 
 
@@ -192,7 +195,9 @@ class HelperLink:
         hello = json.loads(await asyncio.wait_for(ws.recv(), REPLY_SECONDS))
         name = " ".join("".join(c for c in str(hello["name"]) if c.isprintable()).split())[:helper_pcs.MAX_NAME]
         system = "".join(c for c in str(hello.get("system") or "") if c.isprintable())[:128] or None
-        pairing = _Pairing(ws, name or "Helper PC", system, time.monotonic() + CODE_SECONDS)
+        memory = hello.get("memory_mb")
+        pairing = _Pairing(ws, name or "Helper PC", system, memory if type(memory) is int and memory > 0 else None,
+                           hello.get("knows_idle") is True, time.monotonic() + CODE_SECONDS)
         with self._lock:
             if len(self._pairings) >= MAX_PAIRINGS:
                 code = None
@@ -274,7 +279,8 @@ class HelperLink:
     def find(self, code: str) -> dict:
         """The PC that shows this code."""
         pairing = self._waiting(code)
-        return {"name": pairing.name, "system": pairing.system}
+        return {"name": pairing.name, "system": pairing.system, "memory_mb": pairing.memory_mb,
+                "knows_idle": pairing.knows_idle}
 
     def _waiting(self, code: str, *, take=False) -> _Pairing:
         now = time.monotonic()
@@ -291,16 +297,16 @@ class HelperLink:
                 del self._pairings[code]
             return pairing
 
-    def confirm(self, code: str, name: str, *, actor: str | None = None) -> dict:
-        """Add the PC that shows this code and give it its key."""
+    def confirm(self, code: str, settings: dict, *, actor: str | None = None) -> dict:
+        """Add the PC that shows this code, with its name and limits, and give it its key."""
         pairing, key = self._waiting(code, take=True), secrets.token_urlsafe(32)
         engine = self._engine_factory()
         try:
-            row = helper_pcs.create_helper(engine, {"name": name}, key_sha256=key_hash(key), actor=actor, root=self.root)
-        except helper_pcs.HelperPcError as exc:  # A name to correct: the code still works.
+            row = helper_pcs.create_helper(engine, settings, key_sha256=key_hash(key), actor=actor, root=self.root)
+        except helper_pcs.HelperPcError as exc:  # Something to correct: the code still works.
             with self._lock:
                 self._pairings[code] = pairing
-            raise OpsDispatchError("pairing_name", str(exc)) from exc
+            raise OpsDispatchError("pairing_settings", str(exc)) from exc
         try:
             asyncio.run_coroutine_threadsafe(self._deliver(pairing.ws, key), self._loop).result(REPLY_SECONDS + 2)
         except Exception as exc:

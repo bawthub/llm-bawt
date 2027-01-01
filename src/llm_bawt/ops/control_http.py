@@ -140,12 +140,12 @@ def create_control_app(control: "OpsControlServer") -> FastAPI:
         body = await read_json(request)
         if isinstance(body, Response):
             return body
-        code, name, actor = body.get("code"), body.get("name"), body.get("actor")
-        if control.link is None or not isinstance(code, str) or not all(
-                value is None or isinstance(value, str) for value in (name, actor)):
-            return fail(400, "bad_request", "code must be a string")
+        code, settings, actor = body.get("code"), body.get("settings"), body.get("actor")
+        if control.link is None or not isinstance(code, str) or not isinstance(settings, dict | None) \
+                or not isinstance(actor, str | None):
+            return fail(400, "bad_request", "code must be a string and settings an object")
         return await control.run_bounded(lambda: {
-            "helper": control.link.find(code) if name is None else control.link.confirm(code, name, actor=actor)})
+            "helper": control.link.find(code) if settings is None else control.link.confirm(code, settings, actor=actor)})
 
     return app
 

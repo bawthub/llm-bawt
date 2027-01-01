@@ -202,8 +202,8 @@ def slug_for_key(engine, key_sha256: str) -> str | None:
 
 def create_helper(engine, fields: dict, *, key_sha256: str, actor: str | None = None, root: Path | None = None) -> dict:
     """A new helper takes no work until the person turns it on."""
-    if "name" not in fields or not set(fields) <= {"name", "suites", "memory_limit_mb"}:
-        raise HelperPcError("a helper PC takes a name, and optionally suites and memory_limit_mb")
+    if "name" not in fields or not set(fields) <= {"name", "suites", "memory_limit_mb", "only_when_idle"}:
+        raise HelperPcError("a helper PC takes a name, and optionally suites, memory_limit_mb and only_when_idle")
     values = _validate(fields)
     with Session(engine) as session:
         _require_free_name(session, values["name"])

@@ -89,9 +89,9 @@ class OpsControlClient:
             raise _unavailable("the response carries no remote access state")
         return view
 
-    def helper_pairing(self, code: str, *, name: str | None = None, actor: str | None = None) -> dict:
-        """The PC that shows this code; with a name, the helper PC it became."""
-        helper = self._call("POST", HELPER_PAIRING_PATH, {"code": code, "name": name, "actor": actor}).get("helper")
+    def helper_pairing(self, code: str, *, settings: dict | None = None, actor: str | None = None) -> dict:
+        """The PC that shows this code; with settings, the helper PC it became."""
+        helper = self._call("POST", HELPER_PAIRING_PATH, {"code": code, "settings": settings, "actor": actor}).get("helper")
         if not isinstance(helper, dict):
             raise _unavailable("the response carries no helper PC")
         return helper
