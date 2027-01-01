@@ -20,7 +20,7 @@ async def credit_human_request(headers: dict[str, str]) -> dict[str, str]:
             or turn.user_id != headers.get("X-Agent-For-User")):
         return headers
     headers = {**headers, "X-Agent-Task-Creator": "bot"}
-    if turn.identity_only:
+    if not turn.user_id or not turn.trigger_message_id:
         return headers
     try:
         storage = await asyncio.to_thread(get_storage)
@@ -33,7 +33,9 @@ async def credit_human_request(headers: dict[str, str]) -> dict[str, str]:
         # Attribution is optional; unavailable history must not fail a task write.
         logger.warning("Task creation credit: triggering message unavailable", exc_info=True)
         return headers
-    if (message and str(message.get("session_id")) == turn.session_id
+    # A regular chat bot's signed trigger ID is real; only its session ID is a placeholder.
+    if (message and str(message.get("id")) == turn.trigger_message_id
+            and (turn.identity_only or str(message.get("session_id")) == turn.session_id)
             and message.get("role") == "user" and message.get("author_entity_type") == "user"
             and message.get("author_entity_id") == turn.user_id):
         return {**headers, "X-Agent-Task-Creator": "human-request"}
