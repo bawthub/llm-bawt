@@ -17,10 +17,11 @@ that isn't in it stays closed. Deliberately absent, and to be kept so:
 
 ``/v1`` rules are applied by ``service/routes/service_auth.py``; ``/api`` rules by the
 BawtHub relay (``service/routes/bawthub_relay.py``), which then vouches for the turn's
-user. The setting is off by default. Off, a listed route tells the bot to ask for
-this one change with the ``admin_change`` tool (TASK-4792), which puts it to the
-person as an approval card and applies the same checks; any other route answers
-as it always has.
+user. The setting is off by default, and skips the approval only for a turn whose user
+is an admin, or on that user's own records (``runs_unasked``, TASK-5139). Otherwise a
+listed route tells the bot to ask for this one change with the ``admin_change`` tool
+(TASK-4792), which puts it to the person as an approval card an admin approves, and
+applies the same checks; any other route answers as it always has.
 
 A bot acts only for its turn's user, never names another actor, and can't
 touch a private bot's history or memory other than its own. Every write is
@@ -29,17 +30,24 @@ recorded before it runs; the record holds no query string or body.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+import httpx
+from agent_bridge.shared_tls import shared_tls
 from fastapi import HTTPException
 from sqlalchemy import Column, DateTime, text
 from sqlmodel import Field, Session, SQLModel, select
 
+from ..bawthub_auth import service_auth
+from ..service_urls import internal_url
 from ..task_turn_context import TaskTurnContext
+
+logger = logging.getLogger(__name__)
 
 SETTING_KEY = "bot_admin_access"
 NO_STORE = {"Cache-Control": "no-store"}
@@ -92,6 +100,9 @@ class Rule:
     loss: Loss | None = None
     #: When given, the loss is only in replacing one of these body fields.
     loss_fields: frozenset[str] = frozenset()
+    #: Reaches only the turn's user's own records, which anyone may change for
+    #: themselves in the web app, so that user needn't be an admin.
+    own: bool = False
 
 
 def _rule(methods: str, path: str, titles: str, **options) -> Rule:
@@ -154,21 +165,22 @@ RULES: tuple[Rule, ...] = (
     _rule("DELETE", "/v1/history", "Delete all chat messages with {bot_id}", scope="bot", user_in="query",
           loss=Loss("Delete messages", "Your whole chat with {bot_id}",
                     "Every message and summary in it is deleted for good. If {bot_id} is private, "
-                    "the pictures it made for you also leave Media.")),
-    _rule("DELETE", f"/v1/history/{SEG}", "Delete one chat message with {bot_id}", scope="bot", user_in="query"),
-    _rule("POST", "/v1/memory/forget", "Make {bot_id} forget messages", scope="bot", user_in="body"),
-    _rule("POST", "/v1/memory/restore", "Bring back messages {bot_id} forgot", scope="bot", user_in="query"),
+                    "the pictures it made for you also leave Media."), own=True),
+    _rule("DELETE", f"/v1/history/{SEG}", "Delete one chat message with {bot_id}",
+          scope="bot", user_in="query", own=True),
+    _rule("POST", "/v1/memory/forget", "Make {bot_id} forget messages", scope="bot", user_in="body", own=True),
+    _rule("POST", "/v1/memory/restore", "Bring back messages {bot_id} forgot", scope="bot", user_in="query", own=True),
     _rule("PATCH DELETE", f"/v1/memory/companion/moments/{SEG}",
-          "Change one of {bot_id}'s memories|Remove one of {bot_id}'s memories", scope="bot", user_in="query"),
-    _rule("POST", "/v1/memory/companion/update", "Update {bot_id}'s memories", scope="bot", user_in="query"),
+          "Change one of {bot_id}'s memories|Remove one of {bot_id}'s memories", scope="bot", user_in="query", own=True),
+    _rule("POST", "/v1/memory/companion/update", "Update {bot_id}'s memories", scope="bot", user_in="query", own=True),
     _rule("POST", f"/v1/memory/companion/update/{SEG}/apply", "Keep the update to {bot_id}'s memories",
-          scope="bot", user_in="query"),
+          scope="bot", user_in="query", own=True),
     _rule("POST", f"/v1/memory/companion/update/{_seg('update')}/discard", "Throw away the update to {bot_id}'s memories",
           scope="bot", user_in="query",
           loss=Loss("Discard update", "Memory update {update} of {bot_id}",
-                    "The memory changes waiting in it are dropped, and those messages aren't read for memories again.")),
+                    "The memory changes waiting in it are dropped, and those messages aren't read for memories again."), own=True),
     _rule("POST", f"/v1/memory/companion/moments/{SEG}/(?:restore|revert)", "Bring back one of {bot_id}'s memories",
-          scope="bot", user_in="query"),
+          scope="bot", user_in="query", own=True),
     # Deleting a memory for good stays with the person.
     _rule("PUT", "/v1/memory/companion/switch", "Turn {bot_id}'s memory on or off", scope="bot", user_in="query"),
     _rule("POST", "/v1/history/summarize", "Summarize the chat with {bot_id}", scope="bot"),
@@ -182,26 +194,26 @@ RULES: tuple[Rule, ...] = (
     _rule("GET", "/v1/internal/bot-secrets", "See the names of saved secrets, not the secrets"),
     # The user's own preferences, per-chat voice picks included.
     _rule("GET PUT DELETE", "/api/preferences",
-          "See your preferences|Change your preferences|Delete your preferences"),
-    _rule("PATCH", "/api/preferences/entry", 'Change your preference "{key}"'),
-    _rule("GET PUT", "/api/preferences/tool-chip-colors", "See your tool colors|Change your tool colors"),
+          "See your preferences|Change your preferences|Delete your preferences", own=True),
+    _rule("PATCH", "/api/preferences/entry", 'Change your preference "{key}"', own=True),
+    _rule("GET PUT", "/api/preferences/tool-chip-colors", "See your tool colors|Change your tool colors", own=True),
     _rule("GET PUT", "/api/preferences/tool-header-outline",
-          "See your tool outline setting|Change your tool outline setting"),
-    _rule("GET", "/api/preferences/navigation(?:/revisions)?", "See your menu setup"),
-    _rule("PUT", f"/api/preferences/navigation/menus/{SEG}", "Change your menu"),
-    _rule("PUT", "/api/preferences/navigation/favorites", "Change your favorites"),
-    _rule("PUT", "/api/preferences/navigation/shortcuts", "Change your shortcuts"),
-    _rule("POST", "/api/preferences/navigation/reset", "Reset your menu"),
-    _rule("POST", f"/api/preferences/navigation/revisions/{SEG}/restore", "Bring back an earlier menu"),
-    _rule("GET", "/api/preferences/look-at", "See your Look at list"),
-    _rule("POST", f"/api/preferences/look-at/{SEG}/dismiss", "Change one item on your Look at list"),
-    _rule("GET POST", "/api/preferences/slash-commands", "See your slash commands|Add a slash command"),
+          "See your tool outline setting|Change your tool outline setting", own=True),
+    _rule("GET", "/api/preferences/navigation(?:/revisions)?", "See your menu setup", own=True),
+    _rule("PUT", f"/api/preferences/navigation/menus/{SEG}", "Change your menu", own=True),
+    _rule("PUT", "/api/preferences/navigation/favorites", "Change your favorites", own=True),
+    _rule("PUT", "/api/preferences/navigation/shortcuts", "Change your shortcuts", own=True),
+    _rule("POST", "/api/preferences/navigation/reset", "Reset your menu", own=True),
+    _rule("POST", f"/api/preferences/navigation/revisions/{SEG}/restore", "Bring back an earlier menu", own=True),
+    _rule("GET", "/api/preferences/look-at", "See your Look at list", own=True),
+    _rule("POST", f"/api/preferences/look-at/{SEG}/dismiss", "Change one item on your Look at list", own=True),
+    _rule("GET POST", "/api/preferences/slash-commands", "See your slash commands|Add a slash command", own=True),
     _rule("PUT", f"/api/preferences/slash-commands/{_seg('command')}", "Change a slash command",
           loss=Loss("Replace text", "Slash command {command}",
                     "The text it has now is replaced and BawtHub keeps no copy."),
-          loss_fields=frozenset({"template", "title", "description", "promptShort", "args"})),
+          loss_fields=frozenset({"template", "title", "description", "promptShort", "args"}), own=True),
     _rule("DELETE", f"/api/preferences/slash-commands/{_seg('command')}", "Remove a slash command",
-          loss=Loss("Delete command", "Slash command {command}", "Its text is deleted and BawtHub keeps no copy.")),
+          loss=Loss("Delete command", "Slash command {command}", "Its text is deleted and BawtHub keeps no copy."), own=True),
     # What a saved avatar outfit is described as. Bots choose outfits by it
     # (TASK-3891); how the outfit looks stays with a person.
     _rule("GET", "/api/avatar/presets", "See your saved avatar outfits"),
@@ -279,6 +291,25 @@ def is_enabled() -> bool:
     return _store().get_value("global", "*", SETTING_KEY) is True
 
 
+def user_is_admin(user_id: str) -> bool:
+    """Whether BawtHub says this user is an admin; no usable answer counts as no."""
+    try:
+        with httpx.Client(verify=shared_tls(), base_url=internal_url(), timeout=5.0, auth=service_auth()) as client:
+            return client.get("/internal/auth/admin-user", params={"user": user_id}).raise_for_status().json()["admin"] is True
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        logger.warning("couldn't tell whether a bot's user is an admin, so it has to ask: %s", type(error).__name__)
+        return False
+
+
+def runs_unasked(user_id: str, method: str, path: str) -> bool:
+    """Whether the setting lets a bot make this call for this user without an approval."""
+    if not is_enabled():
+        return False
+    found = find_rule(method, path)
+    # ``check`` refuses an unlisted route, whoever the user is.
+    return found is None or found[0].own or user_is_admin(user_id)
+
+
 def set_enabled(enabled: bool) -> None:
     _store().set_value("global", "*", SETTING_KEY, enabled)
 
@@ -353,13 +384,13 @@ def _filled(words: str, known: Mapping[str, object], longest: int | None = None)
 
 
 def ask_first(method: str, path: str) -> HTTPException | None:
-    """While the setting is off: how the bot gets this one call approved, or None for a closed route."""
+    """Without ``runs_unasked``: how the bot gets this one call approved, or None for a closed route."""
     found = find_rule(method, path)
     if found is None:
         return _repos_list_themselves(path)
     if found[0].upload:
-        return _refuse("needs_approval: a bot can't send a file here while \"Let bots change admin settings\" "
-                       "is off; ask the person to add it in BawtHub")
+        return _refuse("needs_approval: a bot can send a file here only for an admin, with \"Let bots change admin "
+                       "settings\" on; ask the person to add it in BawtHub")
     return _refuse("needs_approval: call the admin_change tool with this same method, path and body. "
                    "The person gets an Approve card for this one change, and you're woken with the result")
 
@@ -454,12 +485,12 @@ def check(turn: TaskTurnContext, method: str, path: str,
 
 def authorize(turn: TaskTurnContext, method: str, path: str,
               query: Sequence[tuple[str, str]], body: bytes) -> None:
-    """Allow and record this call, or raise. The caller has checked that the
-    setting is on, or that the person approved exactly this call."""
+    """Allow and record this call, or raise. The caller has checked
+    ``runs_unasked``, or that an admin approved exactly this call."""
     check(turn, method, path, query, body)
     if method.upper() not in SAFE_METHODS:
         record_call(bot_id=turn.bot_id, user_id=turn.user_id, turn_id=turn.turn_id, method=method, path=path)
 
 
 __all__ = ["RULES", "SETTING_KEY", "ask_first", "authorize", "check", "effect_for", "find_rule", "is_enabled", "recent_calls",
-           "record_call", "set_enabled", "title_for"]
+           "record_call", "runs_unasked", "set_enabled", "title_for", "user_is_admin"]

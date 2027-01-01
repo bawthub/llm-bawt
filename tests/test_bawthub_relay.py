@@ -102,13 +102,13 @@ def test_refuses_routes_outside_scope(client, path):
 def test_refuses_writes(client, method):
     # Codex review: e.g. POST /api/tasks/tasks/reorder is UI-only; bot writes
     # go through the MCP task tools.
-    res = client.request(method, "/v1/bawthub/api/tasks/tasks/reorder", json={},
-                         headers={"X-LLM-Bawt-Task-Turn-Context": "good"})
+    headers = {"X-LLM-Bawt-Task-Turn-Context": "good"}
+    res = client.request(method, "/v1/bawthub/api/tasks/tasks/reorder", json={}, headers=headers)
     assert res.status_code == 405
     # Any other write is refused the same way while bot admin access is off,
     # and one a person may approve says how to ask (TASK-4792).
     expected = 403 if method == "PATCH" else 405
-    assert client.request(method, "/v1/bawthub/api/preferences/entry").status_code == expected
+    assert client.request(method, "/v1/bawthub/api/preferences/entry", headers=headers).status_code == expected
     assert not SEEN
 
 

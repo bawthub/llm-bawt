@@ -12,7 +12,7 @@ task writes go through the MCP tools. Two writes are open too: PATCH
 POST ``/api/tasks/releases/<name>/pick`` (TASK-4253), sent by ``release-pick``.
 
 Any other route must be listed in ``llm_bawt/bot_admin_access``, and only
-while that setting is on (TASK-3840). For those the relay also sends the turn's
+where its ``runs_unasked`` allows it (TASK-3840, TASK-5139). For those the relay also sends the turn's
 user (``X-Agent-Turn-User``), whom BawtHub then acts for as an admin.
 
 ``POST /v1/bawthub/task-associations/resolve`` is the one lookup relayed to
@@ -102,12 +102,17 @@ def get_client() -> httpx.AsyncClient:
     return _client
 
 
+def _read_only() -> HTTPException:
+    return HTTPException(405, "this relay path is read-only; task and feedback writes go through the MCP tools",
+                         headers={**NO_STORE, "Allow": "GET"})
+
+
 async def _admit(turn: TaskTurnContext, target: str, request: Request, body: bytes) -> None:
     """Allow a route outside ``RELAY_SCOPE``, or refuse it."""
-    # With the setting off, ``relay`` has already refused every write.
-    if request.method == "GET" and not await run_in_threadpool(bot_admin_access.is_enabled):
-        raise bot_admin_access.ask_first("GET", target) or HTTPException(403, f"the BawtHub relay serves only {', '.join(RELAY_SCOPE)}; "
-                            "use the MCP tool or an llm-bawt endpoint", headers=NO_STORE)
+    if not await run_in_threadpool(bot_admin_access.runs_unasked, turn.user_id, request.method, target):
+        raise bot_admin_access.ask_first(request.method, target) or (_read_only() if request.method != "GET" else HTTPException(
+            403, f"the BawtHub relay serves only {', '.join(RELAY_SCOPE)}; use the MCP tool or an llm-bawt endpoint",
+            headers=NO_STORE))
     await run_in_threadpool(bot_admin_access.authorize, turn, request.method, target,
                             request.query_params.multi_items(), body)
 
@@ -115,10 +120,8 @@ async def _admit(turn: TaskTurnContext, target: str, request: Request, body: byt
 async def relay(path: str, request: Request) -> Response:
     """Forward to BawtHub ``/api/{path}`` as the calling bot (see module doc)."""
     raw = "/api/" + path.lstrip("/")
-    if request.method != "GET" and not _is_open_write(raw, request.method) and (
-            relay_allowed(raw) or not await run_in_threadpool(bot_admin_access.is_enabled)):
-        raise bot_admin_access.ask_first(request.method, raw) or HTTPException(405, "this relay path is read-only; task and feedback writes go "
-                            "through the MCP tools", headers={**NO_STORE, "Allow": "GET"})
+    if request.method != "GET" and relay_allowed(raw) and not _is_open_write(raw, request.method):
+        raise _read_only()
     turn = relay_turn(request.headers.get(TASK_TURN_CONTEXT_HEADER))
     target = relay_path(path)
     body = await request.body()

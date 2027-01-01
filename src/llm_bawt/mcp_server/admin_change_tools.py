@@ -1,12 +1,13 @@
 """``admin_change`` (TASK-4792): one admin change, approved by the person in the chat.
 
 A gated tool (``tool_gates``) for the routes in ``bot_admin_access.RULES``
-while "Let bots change admin settings" is off: one Approve runs this one stored
+unless "Let bots change admin settings" lets it run at once: one Approve runs this one stored
 call, as the user of the bot's turn. It reaches nothing that setting wouldn't
 open, and the same checks run when the card is made and again before the change.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import Iterable
@@ -33,13 +34,13 @@ MAX_SHOWN = 8000
 MAX_RESULT = 20_000
 
 
-def said_yes_already() -> bool:
-    """Whether changes run without a card: only with that setting on, and computer access too.
+def said_yes_already(user_id: str, method: str, path: str) -> bool:
+    """Whether this change runs without a card: only where that setting covers it, with computer access on too.
 
     With computer access off, a change could still reach the home network (an MCP
     server's address, another computer), so each one is put to the person.
     """
-    return bot_admin_access.is_enabled() and not computer_access.tools_held()
+    return not computer_access.tools_held() and bot_admin_access.runs_unasked(user_id, method, split_path(path)[0])
 
 
 def _payload(body: dict[str, Any] | None) -> bytes:
@@ -132,7 +133,7 @@ def _answer(reply: httpx.Response) -> dict[str, Any]:
     description=(
         "Make one BawtHub settings change (or read) that answered needs_approval: same method, path and body. "
         "The user gets an Approve card for just this change and you are woken with the result, so tell them what "
-        "it does, then end your turn. Runs at once if they let bots change admin settings. "
+        "it does, then end your turn. Runs at once if they are an admin who lets bots change admin settings. "
         "Never put a password or key in it: use secret_request."
     ),
 )
@@ -153,9 +154,12 @@ async def admin_change(
             bot_id=caller.bot_id, user_id=caller.user_id, issued_at=0)
     except BotAccessError:
         turn = None
-    if turn is None or (approved is None and not said_yes_already()):
-        return {"status": "denied", "error": "This change needs the user's approval"}
+    denied = {"status": "denied", "error": "This change needs an admin's approval"}
+    if turn is None:
+        return denied
     try:
+        if approved is None and not await asyncio.to_thread(said_yes_already, turn.user_id, method, path):
+            return denied
         decoded, query = split_path(path)
         payload = _payload(body)
         bot_admin_access.authorize(turn, method, decoded, query, payload)

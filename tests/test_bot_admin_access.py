@@ -101,10 +101,11 @@ def env(monkeypatch):
                           "('secret','secretbot','exampleuser'),('other','openbot','other')"))
         conn.execute(text("CREATE TABLE ops_operations (id TEXT, slug TEXT, approval_required BOOLEAN)"))
         conn.execute(text("INSERT INTO ops_operations VALUES ('gated-id','gated.job',1),('free-id','free.job',0)"))
-    values: dict[str, object] = {access.SETTING_KEY: True}
+    values: dict[str, object] = {access.SETTING_KEY: True, "admins": {"exampleuser"}}
     store = SimpleNamespace(engine=engine, get_value=lambda scope, sid, key, **_: values.get(key),
                             set_value=lambda scope, sid, key, value: values.__setitem__(key, value))
     monkeypatch.setattr(access, "_store", lambda: store)
+    monkeypatch.setattr(access, "user_is_admin", lambda user: user in values["admins"])
     monkeypatch.setattr(policy, "is_protected", lambda bot, engine=None: bot not in ("openbot", "examplebot"))
 
     def fake_open(raw):
@@ -177,6 +178,78 @@ def test_switched_off_a_bot_is_told_how_to_ask_only_for_listed_routes(env, guard
     else:
         assert res.status_code == 401
     assert access.recent_calls() == []
+
+
+#: What anyone may do to their own records in the web app.
+OWN = [
+    ("DELETE", "/v1/history?bot_id=openbot&user_id=exampleuser", None),
+    ("DELETE", "/v1/history/m1?bot_id=openbot&user_id=exampleuser", None),
+    ("POST", "/v1/memory/forget?bot_id=examplebot", {"user_id": "exampleuser"}),
+    ("PATCH", "/v1/memory/companion/moments/1?bot_id=openbot&user_id=exampleuser", {"text": "t"}),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), OPEN + OWN)
+def test_for_someone_who_is_not_an_admin_the_setting_opens_only_their_own_records(env, guarded, method, path, body):
+    """TASK-5139: a bot in a non-admin's chat could change the whole install."""
+    env["admins"] = set()
+    res = guarded.request(method, path, json=body, headers=TURN)
+    if (method, path, body) in OWN:
+        assert res.status_code == 200, res.text
+    else:
+        assert res.status_code == 403 and "needs_approval: call the admin_change tool" in res.json()["detail"]
+        assert access.recent_calls() == []
+
+
+@pytest.mark.parametrize(("method", "path", "body"), CLOSED + REFUSED)
+def test_a_closed_route_stays_closed_for_someone_who_is_not_an_admin(env, guarded, method, path, body):
+    env["admins"] = set()
+    assert guarded.request(method, path, json=body, headers=TURN).status_code in (403, 404, 422)
+    assert access.recent_calls() == []
+
+
+def test_only_own_records_are_open_to_everyone():
+    """Each one names the user, or is a preference BawtHub binds to them."""
+    for rule in access.RULES:
+        path = rule.pattern.pattern
+        assert rule.own == (path.startswith("/api/preferences") or bool(rule.user_in and "switch" not in path)), path
+
+
+def test_relay_for_someone_who_is_not_an_admin(env, relay):
+    env["admins"] = set()
+    for method, path, body in [("GET", "v1/tts/admin/config", None), ("PATCH", "v1/tts/admin/settings/pocket", {"a": 1}),
+                               ("PUT", "system/updates/channel", {"channel": "beta"}),
+                               ("PUT", "avatar/presets/p1", {"description": "Red coat"})]:
+        res = relay.request(method, f"/v1/bawthub/api/{path}", json=body, headers=TURN)
+        assert res.status_code == 403 and "admin_change" in res.json()["detail"], path
+    assert not SENT and access.recent_calls() == []
+    assert relay.put("/v1/bawthub/api/preferences", json={"key": "k", "value": 1}, headers=TURN).status_code == 200
+    assert SENT[-1].headers["x-agent-turn-user"] == "exampleuser"
+    env["admins"] = {"exampleuser"}
+    assert relay.patch("/v1/bawthub/api/v1/tts/admin/settings/pocket", json={"a": 1}, headers=TURN).status_code == 200
+
+
+@pytest.mark.parametrize(("answer", "admin"), [
+    (httpx.Response(200, json={"admin": True}), True), (httpx.Response(200, json={"admin": False}), False),
+    (httpx.Response(200, json={"admin": "true"}), False), (httpx.Response(200, json=[]), False),
+    (httpx.Response(200, text="<html>"), False), (httpx.Response(404, json={}), False),
+    (httpx.Response(503), False), (httpx.ConnectError("down"), False),
+])
+def test_bawthub_says_who_is_an_admin_and_no_answer_means_ask(monkeypatch, answer, admin):
+    asked = []
+
+    def reply(request):
+        asked.append(request)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    real = httpx.Client
+    monkeypatch.setattr(access, "internal_url", lambda: "http://hub.test:3002")
+    monkeypatch.setattr(access.httpx, "Client", lambda **options: real(
+        base_url=options["base_url"], transport=httpx.MockTransport(reply)))
+    assert access.user_is_admin("sam&user=owner") is admin
+    assert asked[0].url.path == "/internal/auth/admin-user" and dict(asked[0].url.params) == {"user": "sam&user=owner"}
 
 
 def test_only_a_valid_turn_or_the_bearer_is_a_caller(guarded):

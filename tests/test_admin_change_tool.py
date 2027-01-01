@@ -122,6 +122,15 @@ def test_with_the_switch_on_it_runs_at_once(desk, path):
     assert [str(request.url) for request in desk.sent] == [f"http://app.test{SERVER['path']}"]
 
 
+def test_with_the_switch_on_someone_who_is_not_an_admin_still_needs_an_admins_yes(desk):
+    desk.env.update({access.SETTING_KEY: True, "admins": set()})
+    assert desk.ask(SERVER)["status"] == "approval_required" and not desk.sent
+    assert desk.approve()["status"] == "done" and len(desk.sent) == 1
+
+    own = {"method": "PATCH", "path": "/api/preferences/entry", "body": {"key": "k", "entry": "e", "value": 1}}
+    assert desk.ask(own)["status"] == "done" and len(desk.store.rows) == 1
+
+
 def test_the_web_apps_address_of_a_route_is_the_route(desk):
     """TASK-5026: a bot was told a person must do it, because it used the address the web app calls."""
     assert desk.ask({**SERVER, "path": f"/api/chat/proxy{SERVER['path']}"})["status"] == "approval_required"
