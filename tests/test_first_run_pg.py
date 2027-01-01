@@ -233,9 +233,33 @@ def test_a_message_gets_the_phone_note_in_the_first_week_and_the_tour_after_it(e
     assert note(phone) is None and note(tour) == first_run.tour(env.config, BOT, USER)
 
 
+PAGE_COMMAND = "bash ~/bawthub/deploy/install.sh configure --managed-https"
+QUOTED_STEP = ("Help me get your reports on my phone. The Phone app page says my phone can't open this BawtHub yet, "
+               f"and to run this on the BawtHub computer first: {PAGE_COMMAND}")
+
+
 @pytest.mark.parametrize(("message", "ready"), [
-    ("Help me get your reports on my phone. The Phone app page says my phone can't open this BawtHub yet, and to run "
-     "this on the BawtHub computer first: bash ~/bawthub/deploy/install.sh configure --managed-https", False),
+    (QUOTED_STEP, True),
+    (f"How do I get BawtHub on my phone?\nThe phone app page tells me to run `{PAGE_COMMAND}` first.", True),
+    (f"I want BawtHub on my iPhone. Phone app page says I need to run this: {PAGE_COMMAND}", True),
+    (f"{QUOTED_STEP} It failed with permission denied", False),
+    (f"{QUOTED_STEP}. I ran it, what next?", False),
+    (f"{QUOTED_STEP} and then reboot", False),
+    (f"{QUOTED_STEP} && rm -rf ~/old", False),
+    (f"{QUOTED_STEP}. Can you run it for me?", False),
+    (f"The Phone app page says to run this first: {PAGE_COMMAND}", False),
+    (f"What does {PAGE_COMMAND} do?", False),
+    ("Help me get BawtHub on my phone. The Phone app page says to run this first: sudo reboot", False),
+    ("Help me get BawtHub on my phone. The Phone app page says my phone can't open this BawtHub yet", False),
+])
+def test_the_phone_pages_own_first_step_is_answered_only_when_nothing_else_is_said(env, on_small_model, message, ready):
+    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
+    assert first_run.ready_reply(env.config, BOT, USER, message) == (first_run.PHONE_STEP_REPLY if ready else None)
+
+
+@pytest.mark.parametrize(("message", "ready"), [
+    ("How much free disk space does my computer have left?", False),
+    ("How do I list the files in a folder on Linux?", False),
     ("Help me get BawtHub on my phone", True),
     ("Can I get BawtHub on my phone?", True),
     ("how do I open bawthub\nfrom my new iPhone?", True),

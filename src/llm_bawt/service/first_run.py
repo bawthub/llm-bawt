@@ -40,8 +40,18 @@ PHONE_FOLLOWUP_KEY = "setup.phone_followup"
 _PHONE = re.compile(r"\b(?:(?:smart|cell)?phones?|iphones?|android|mobile)\b", re.IGNORECASE)
 #: A reply that sent them to the page. A small model often names it and drops the link.
 _PHONE_PAGE = re.compile(r"/settings/phone-app|\bphone app page\b", re.IGNORECASE)
-#: A whole message that only asks to have BawtHub, or the bot's reports, on a phone. Anything added to it, such
-#: as what went wrong, needs the bot, so this must match all of it.
+#: The Phone app page's own first step, passed on by someone who hasn't run it yet: its exact command, and nothing
+#: about how it went.
+_PAGE_COMMAND = r"[`'\"]?(?:bash\s+)?~/bawthub/deploy/install\.sh\s+configure\s+--managed-https[`'\"]?"
+_ON_COMPUTER = r"\s+on\s+(?:the\s+bawthub\s+computer|(?:the|my)\s+computer\s+(?:that\s+runs|running)\s+bawthub)"
+_PAGE_STEP = (
+    r"(?:the\s+)?phone\s+app\s+page\s+(?:says|said|tells\s+me|told\s+me|wants\s+me|asks\s+me)\s+(?:that\s+)?"
+    r"(?:(?:my|the|this)\s+phone\s+(?:can['’]?t|cannot|can\s+not)\s+open\s+(?:this\s+)?bawthub(?:\s+yet)?[\s,.;]+(?:and\s+)?)?"
+    r"(?:i\s+(?:have|need)\s+)?(?:to\s+)?(?:first\s+)?run\s+"
+    rf"(?:this(?:\s+command)?(?:{_ON_COMPUTER})?(?:\s+first)?\s*:?\s*{_PAGE_COMMAND}"
+    rf"|{_PAGE_COMMAND}(?:{_ON_COMPUTER})?(?:\s+first)?)[\s.!]*")
+#: A whole message that only asks to have BawtHub, or the bot's reports, on a phone, with or without that step.
+#: Anything else added to it, such as what went wrong, needs the bot, so this must match all of it.
 _BAWTHUB_ON_PHONE = re.compile(
     r"\s*(?:(?:hi|hey|hello|ok|okay)\b[\s,.!]*)?(?:please\s+)?"
     r"(?:(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:help\s+(?:me|us)|show\s+(?:me|us)\s+how)\s+(?:to\s+)?"
@@ -51,10 +61,16 @@ _BAWTHUB_ON_PHONE = re.compile(
     r"(?:(?:get|open|use|run|install|set\s*up|set|put|send|see|read|sign\s+in\s+to|log\s+in\s+to)\s+)?"
     r"(?:(?:the\s+)?bawthub(?:\s+app)?|your\s+reports?)\s+(?:(?:up|working|running)\s+)?"
     r"(?:on|onto|to|from|with)\s+(?:my|our|the|a|an)\s+(?:\w+\s+)?(?:(?:smart|cell)?phone|iphone|android)"
-    r"(?:\s+too|\s+as\s+well)?(?:[\s,]+(?:please|thanks|thank\s+you))?[\s.!?]*", re.IGNORECASE)
+    r"(?:\s+too|\s+as\s+well)?(?:[\s,]+(?:please|thanks|thank\s+you))?[\s.!?]*"
+    rf"(?P<step>{_PAGE_STEP})?", re.IGNORECASE)
 PHONE_REPLY = (
     "The steps for your phone and the address to use are on [the Phone app page](/settings/phone-app)."
     " If you get stuck on one, tell me which step and what you see.")
+#: For someone who already has that page open and passed on its first step.
+PHONE_STEP_REPLY = (
+    "Yes, that command comes first. [The Phone app page](/settings/phone-app) says where to run it and what it makes"
+    " public. When it finishes, press \"Check for my address\" on that page, then open the address it shows in your"
+    " phone's browser. If it stops with an error, tell me what it says.")
 #: What people add after asking for the tour: where, when, how fast, and manners. Phrases, not any words, so
 #: "the tour dates" and "the tour of Rome" stay ordinary messages.
 _TOUR_EXTRAS = (
@@ -387,15 +403,17 @@ def _first_week_now(config, bot_id: str, user_id: str) -> bool | None:
 def ready_reply(config, bot_id: str, user_id: str, message: str, *, session_id: str | None = None) -> str | None:
     """The whole reply BawtHub sends itself, in place of a first-week bot on a local model.
 
-    Only for a message that asks for BawtHub on a phone and nothing else. Told to send this same text, a small
-    model still refused, or made up steps, an address or a report, in about half of its replies (TASK-5043).
-    Any other mention of a phone, a problem with the page included, stays the bot's to answer, with ``phone_note``.
+    Only for a message that asks for BawtHub on a phone and nothing else but the page's own first step. Told to
+    send this same text, a small model still refused, or made up steps, an address or a report, in about half of
+    its replies, and in all of them when the step was quoted (TASK-5043). Any other mention of a phone, a problem
+    with the page included, stays the bot's to answer, with ``phone_note``.
     """
-    if not _BAWTHUB_ON_PHONE.fullmatch(message):
+    asks = _BAWTHUB_ON_PHONE.fullmatch(message)
+    if not asks or not _first_week_now(config, bot_id, user_id):
         return None
-    if not _first_week_now(config, bot_id, user_id):
+    if _phone_case(config, bot_id, user_id, message, session_id) != PHONE_PROMPT_KEY:
         return None
-    return PHONE_REPLY if _phone_case(config, bot_id, user_id, message, session_id) == PHONE_PROMPT_KEY else None
+    return PHONE_STEP_REPLY if asks["step"] else PHONE_REPLY
 
 
 def phone_note(config, bot_id: str, user_id: str, message: str, *, session_id: str | None = None) -> str | None:
