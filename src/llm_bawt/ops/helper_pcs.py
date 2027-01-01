@@ -21,8 +21,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event
 
-from sqlalchemy import Column, DateTime, Text
-from sqlmodel import Field, Session, SQLModel, select
+from sqlalchemy import DateTime, MetaData, String, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlmodel import Session, select
 
 from ..utils.commit_wake import notify_in_transaction
 from . import job_protocol, test_host, test_run
@@ -48,27 +49,32 @@ def _iso(value):
     return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
 
 
-class OpsHelperPc(SQLModel, table=True):
+class _Base(DeclarativeBase):
+    #: Its own, not SQLModel's: only migration 0081 makes this table.
+    metadata = MetaData()
+
+
+class OpsHelperPc(_Base):
     __tablename__ = "ops_helper_pcs"
-    id: int | None = Field(default=None, primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True)
     #: Names its folder and its ledger, so it never changes, whatever the PC is called.
-    slug: str = Field(unique=True, max_length=32)
-    name: str = Field(unique=True, max_length=MAX_NAME)
-    enabled: bool = False
-    suites_json: str = Field(default='["focused"]', sa_column=Column(Text, nullable=False))
+    slug: Mapped[str] = mapped_column(String(32), unique=True)
+    name: Mapped[str] = mapped_column(String(MAX_NAME), unique=True)
+    enabled: Mapped[bool] = mapped_column(default=False)
+    suites_json: Mapped[str] = mapped_column(Text, default='["focused"]')
     #: For all tests there together; None is everything but the system's share.
-    memory_limit_mb: int | None = None
+    memory_limit_mb: Mapped[int | None]
     # What the ops service last saw.
-    system: str | None = Field(default=None, max_length=128)
-    cpus: int | None = None
-    memory_mb: int | None = None
+    system: Mapped[str | None] = mapped_column(String(128))
+    cpus: Mapped[int | None]
+    memory_mb: Mapped[int | None]
     #: None until the first look.
-    answering: bool | None = None
-    answering_since: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
-    running_json: str = Field(default="[]", sa_column=Column(Text, nullable=False))
-    created_by: str | None = Field(default=None, max_length=128)
-    created_at: datetime = Field(default_factory=_utcnow, sa_column=Column(DateTime(timezone=True), nullable=False))
-    updated_at: datetime = Field(default_factory=_utcnow, sa_column=Column(DateTime(timezone=True), nullable=False))
+    answering: Mapped[bool | None]
+    answering_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    running_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_by: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     def to_api(self) -> dict:
         return {"id": self.id, "slug": self.slug, "name": self.name, "enabled": self.enabled,

@@ -17,6 +17,7 @@ MODELS = (OpsOperation, OpsJob, OpsOperationRevision, OpsBellOutbox,
 
 def create_ops_tables(engine):
     """Create them on ``engine`` and return it."""
-    SQLModel.metadata.create_all(engine, tables=[model.__table__ for model in MODELS])
+    for model in MODELS:
+        model.metadata.create_all(engine, tables=[model.__table__])
     system_events._metadata.create_all(engine)  # the store records an event with each change
     return engine

@@ -53,7 +53,7 @@ NOT_BOT_REFERENCES = frozenset({
     "bot_slug_aliases.old_slug", "bot_renames.old_slug", "bot_renames.new_slug",
     "bot_renames.bawthub_slug",
     # Other identities and opaque ids/types.
-    "mcp_servers.slug", "mcp_server_grants.server_slug", "ops_operations.slug",
+    "mcp_servers.slug", "mcp_server_grants.server_slug", "ops_operations.slug", "ops_helper_pcs.slug",
     "ops_catalog_proposals.operation_slug", "ops_operation_revisions.operation_slug",
     "ops_jobs.operation_slug", "remote_installs.connection_slug", "ops_operations.target_host",
     "bot_profiles.bot_type", "bot_profiles.agent_backend", "bot_profiles.agent_backend_config",
