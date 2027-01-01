@@ -27,6 +27,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 
 from .bot_identities import RESERVED_JOB_BOT_IDS
+from .bot_profile_changes import VIA_TEST
 from .bot_purge_inventory import DELETED, REQUIRED
 from .bot_purge_preview import collect_preview, normalize_slug
 from .utils.bot_partition import lock_bot_storage, sanitize_table_name
@@ -75,16 +76,24 @@ class PurgeUnavailable(PurgeRefused):
 
 
 class NotThrowaway(PurgeRefused):
-    """The bot is older than the throwaway window: a throwaway delete refuses it."""
+    """The bot wasn't made as a test bot: a throwaway delete refuses it."""
 
     status = 409
     code = "not_throwaway"
 
+    def __init__(self, slug: str):
+        super().__init__(f"{slug} was not made as a test bot; use the previewed purge.")
 
-# TASK-3321: ``throwaway=true`` deletes a test bot and its data in one call
-# with no preview, but only one created this recently. Fixtures live minutes to
-# hours; an older bot needs the previewed purge.
-THROWAWAY_MAX_AGE_HOURS = 48
+
+def made_as_test_bot(conn, slug: str) -> bool | None:
+    """Whether ``bawt-testbot`` made this bot; None if there is no such profile.
+
+    The one rule for a delete with no preview (TASK-3321), at any age
+    (TASK-5144). A bot an agent made any other way ('bot') may be one a person
+    asked for, so it doesn't count. ``created_via`` never changes.
+    """
+    row = conn.execute(text("SELECT created_via FROM bot_profiles WHERE slug=:s"), {"s": slug}).first()
+    return None if row is None else row[0] == VIA_TEST
 
 
 PARTITION_PARENTS = ("messages", "forgotten_messages")
@@ -279,21 +288,13 @@ def _check_active(conn, slug: str, tables: set[str]) -> None:
                               "then preview again", code="active")
 
 
-def _is_older_than_throwaway(conn, slug: str) -> bool:
-    """True only for an existing profile created before the throwaway window."""
-    young = conn.execute(text(
-        "SELECT created_at >= now() - make_interval(hours => :h) FROM bot_profiles WHERE slug=:s"),
-        {"s": slug, "h": THROWAWAY_MAX_AGE_HOURS}).scalar()
-    return young is False
-
-
 def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profile: bool,
                        tables: set[str]) -> tuple[dict[str, Any], dict[str, int], list[str], list[str]]:
     """The confirmed purge in one REPEATABLE READ transaction (the bot's fences already held).
 
     ``manifest_digest=None`` is the throwaway delete (TASK-3321): no preview
-    round trip, allowed only for a profile created within
-    ``THROWAWAY_MAX_AGE_HOURS``, checked in the same snapshot.
+    round trip, allowed only for a bot made as a test bot, checked in the same
+    snapshot.
     """
     from .prompts.purge import PromptPurgeGuard
 
@@ -308,13 +309,11 @@ def _purge_in_snapshot(raw, slug: str, manifest_digest: str | None, delete_profi
         except ValueError as exc:
             raise PurgeLocked(str(exc), code="active") from exc
         if manifest_digest is None:
-            young = conn.execute(text(
-                "SELECT created_at >= now() - make_interval(hours => :h) FROM bot_profiles WHERE slug=:s"),
-                {"s": slug, "h": THROWAWAY_MAX_AGE_HOURS}).scalar()
-            if young is None:
+            test_bot = made_as_test_bot(conn, slug)
+            if test_bot is None:
                 raise PurgeRefused(f"Bot profile {slug} not found", code="not_found")
-            if not young:
-                raise NotThrowaway(f"{slug} is older than {THROWAWAY_MAX_AGE_HOURS}h")
+            if not test_bot:
+                raise NotThrowaway(slug)
         current = collect_preview(conn, slug, delete_profile=delete_profile)
         if manifest_digest is not None and current["manifest_digest"] != manifest_digest:
             raise PurgeStale("The bot's data changed since the preview; preview again")
@@ -366,8 +365,8 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
     """Run one confirmed purge; raise ``PurgeRefused`` (nothing deleted) otherwise.
 
     ``throwaway=True`` deletes the profile and its data with no preview digest,
-    only for a bot created within ``THROWAWAY_MAX_AGE_HOURS``; an older bot
-    raises ``NotThrowaway`` and nothing is deleted.
+    only for a bot made as a test bot, whatever its age; any other raises
+    ``NotThrowaway`` and nothing is deleted.
     """
     slug = normalize_slug(slug)
     if throwaway:
@@ -383,10 +382,9 @@ def execute_bot_purge(engine, slug: str, *, manifest_digest: str | None, delete_
         # transaction would fix its REPEATABLE READ snapshot before the fences.
         with engine.connect() as probe:
             tables = set(inspect(probe).get_table_names())
-            if throwaway and _is_older_than_throwaway(probe, slug):
+            if throwaway and made_as_test_bot(probe, slug) is False:
                 # Refuse early; rechecked under the purge locks.
-                raise NotThrowaway(f"{slug} is older than {THROWAWAY_MAX_AGE_HOURS}h, so it is not a "
-                                   "throwaway; use the previewed purge")
+                raise NotThrowaway(slug)
             from .bot_reference_sweep import clear_redis_streams, recent_run_ids
             run_ids = recent_run_ids(probe, slug) if "turn_logs" in tables else []
         with engine.connect() as raw:

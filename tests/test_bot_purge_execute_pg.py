@@ -622,19 +622,23 @@ def test_snapshot_is_taken_after_locks(db):
     assert count(db, "SELECT count(*) FROM bot_profile_tags WHERE bot_slug='source'") == 3
 
 
-def _throwaway_fixture(engine, *, age_hours: int):
-    """TASK-3321: profile age, a spoken reply and a pending question."""
+def _throwaway_fixture(engine, *, age_hours: int, created_via: str | None = "test"):
+    """TASK-3321: how the profile was made, its age, a spoken reply and a pending question."""
     with engine.begin() as conn:
         conn.exec_driver_sql("ALTER TABLE bot_profiles ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now()")
-        conn.exec_driver_sql(f"UPDATE bot_profiles SET created_at = now() - interval '{age_hours} hours'")
+        conn.exec_driver_sql("ALTER TABLE bot_profiles ADD COLUMN created_via VARCHAR(16)")
+        conn.execute(text("UPDATE bot_profiles SET created_at = now() - make_interval(hours => :h), "
+                          "created_via = :via"), {"h": age_hours, "via": created_via})
         conn.exec_driver_sql("CREATE TABLE response_audio (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL)")
         conn.exec_driver_sql("INSERT INTO response_audio VALUES ('a1','source'),('a2','dash')")
         conn.exec_driver_sql("CREATE TABLE chat_pending_questions (id TEXT, bot_id TEXT)")
         conn.exec_driver_sql("INSERT INTO chat_pending_questions VALUES ('q1','source'),('q2','dash')")
 
 
-def test_throwaway_delete_needs_no_preview_and_leaves_nothing(db):
-    _throwaway_fixture(db, age_hours=1)
+@pytest.mark.parametrize("age_hours", [1, 5000])
+def test_throwaway_delete_needs_no_preview_and_leaves_nothing(db, age_hours):
+    """TASK-5144: a test bot of any age."""
+    _throwaway_fixture(db, age_hours=age_hours)
     result = ex.execute_bot_purge(db, "source", manifest_digest=None, delete_profile=True, throwaway=True)
     assert result["throwaway"] is True and result["profile_deleted"] is True
     assert result["deleted_rows"]["response_audio"] == 1
@@ -700,25 +704,43 @@ def test_digest_purge_also_takes_response_audio(db):
     assert count(db, "SELECT count(*) FROM response_audio WHERE bot_id='dash'") == 1
 
 
-def test_older_bot_is_not_a_throwaway_even_while_busy(db):
-    """An older bot falls back to a plain delete, never a purge refusal."""
-    _throwaway_fixture(db, age_hours=49)
+@pytest.mark.parametrize("age_hours", [1, 5000])
+@pytest.mark.parametrize("created_via", ["bot", "user", "api", None])
+def test_throwaway_refuses_a_bot_not_made_as_a_test_bot(db, created_via, age_hours):
+    """TASK-5144: 'bot' is a real bot an agent made for a person. Refused before any lock, even while busy."""
+    _throwaway_fixture(db, age_hours=age_hours, created_via=created_via)
     with db.begin() as conn:
         conn.exec_driver_sql("INSERT INTO turn_logs (id, bot_id, status) VALUES ('t-busy','source','running')")
     with pytest.raises(ex.NotThrowaway):
         ex.execute_bot_purge(db, "source", manifest_digest=None, delete_profile=True, throwaway=True)
-    assert count(db, "SELECT count(*) FROM bot_profiles WHERE slug='source'") == 1
+    assert_untouched(db)
     assert count(db, "SELECT count(*) FROM response_audio WHERE bot_id='source'") == 1
 
 
-def test_bot_aged_out_while_waiting_is_rechecked_under_lock(db, monkeypatch):
+def test_a_slug_taken_by_a_real_bot_while_waiting_is_refused_under_lock(db, monkeypatch):
+    """The early check saw a test bot; by the time the locks are held the slug is someone's bot."""
     _throwaway_fixture(db, age_hours=1)
-    monkeypatch.setattr(ex, "_is_older_than_throwaway", lambda conn, slug: False)
-    with db.begin() as conn:
-        conn.exec_driver_sql("UPDATE bot_profiles SET created_at = now() - interval '72 hours'")
+    check, seen = ex.made_as_test_bot, []
+
+    def then_replaced(conn, slug):
+        seen.append(check(conn, slug))
+        if len(seen) == 1:
+            with db.begin() as other:
+                other.exec_driver_sql("UPDATE bot_profiles SET created_via = 'user' WHERE slug='source'")
+        return seen[-1]
+
+    monkeypatch.setattr(ex, "made_as_test_bot", then_replaced)
     with pytest.raises(ex.NotThrowaway):
         ex.execute_bot_purge(db, "source", manifest_digest=None, delete_profile=True, throwaway=True)
+    assert seen == [True, False]
     assert_untouched(db)
+
+
+def test_throwaway_of_a_missing_bot_is_not_found(db):
+    _throwaway_fixture(db, age_hours=1)
+    with pytest.raises(ex.PurgeRefused) as refused:
+        ex.execute_bot_purge(db, "no-such-bot", manifest_digest=None, delete_profile=True, throwaway=True)
+    assert refused.value.code == "not_found"
 
 
 def test_profileless_bot_with_empty_storage_purges_and_drops_partitions(db):

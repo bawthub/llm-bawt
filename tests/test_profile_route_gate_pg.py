@@ -394,14 +394,14 @@ def test_complete_create_commits_profile_tags_and_only_explicit_settings(rig):
 
 
 @pytest.mark.parametrize("signed,user_id,test_bot,created_via,disposable", [
-    (True, "owner", False, "bot", True),  # an agent's own signed turn
-    (True, "owner", True, "test", True),  # the same through bawt-testbot
+    (True, "owner", False, "bot", False),  # an agent made it, maybe because a person asked
+    (True, "owner", True, "test", True),  # bawt-testbot
     (False, "owner", True, "user", False),  # any UI version, or an agent posing as the user
     (False, None, False, "api", False),  # the service client / unidentified caller
 ])
 def test_create_records_created_via_for_the_plain_delete_purge(rig, monkeypatch, signed, user_id, test_bot,
                                                                created_via, disposable):
-    """TASK-3327: only an agent's signed create makes a bot disposable."""
+    """TASK-3327, TASK-5144: only bawt-testbot makes a bot disposable, and its age never matters."""
     monkeypatch.setattr(settings, "open_task_turn_context", lambda _cap: SimpleNamespace(bot_id="Agent"))
     request = SimpleNamespace(headers={settings.TASK_TURN_CONTEXT_HEADER: "signed"} if signed else {})
     slug = rig.new_slug()
@@ -412,16 +412,16 @@ def test_create_records_created_via_for_the_plain_delete_purge(rig, monkeypatch,
     assert rig.store.get(slug).created_via == created_via
     assert settings._is_disposable(rig.config, slug) is disposable
     with rig.engine.begin() as conn:
-        conn.execute(text("UPDATE bot_profiles SET created_at = now() - interval '49 hours' WHERE slug=:s"),
+        conn.execute(text("UPDATE bot_profiles SET created_at = now() - interval '200 days' WHERE slug=:s"),
                      {"s": slug})
-    assert settings._is_disposable(rig.config, slug) is False
+    assert settings._is_disposable(rig.config, slug) is disposable
 
 
 def test_older_rows_without_created_via_are_never_disposable(rig):
     slug = rig.new_slug()
     _create(rig, slug)
     with rig.engine.begin() as conn:
-        conn.execute(text("UPDATE bot_profiles SET created_via = 'bot' WHERE slug=:s"), {"s": slug})
+        conn.execute(text("UPDATE bot_profiles SET created_via = 'test' WHERE slug=:s"), {"s": slug})
     assert settings._is_disposable(rig.config, slug) is True
     with rig.engine.begin() as conn:
         conn.execute(text("UPDATE bot_profiles SET created_via = NULL WHERE slug=:s"), {"s": slug})

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # bawt-testbot — create and delete a throwaway test bot (TASK-3327).
-# The delete always removes the bot with all its data (?throwaway=true; only
-# for a bot created in the last 48 hours, an older one is refused), and its
-# rows in BawtHub's database; if that second step fails, it says how to retry.
+# The delete always removes the bot with all its data (?throwaway=true; only for
+# a bot made with this command, of any age; any other is refused), and its rows
+# in BawtHub's database; if that second step fails, it says how to retry.
 #
 # usage:
 #   bawt-testbot create <slug> --endpoint <id> [--harness chat|claude-code]

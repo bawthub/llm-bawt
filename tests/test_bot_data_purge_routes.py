@@ -150,8 +150,8 @@ def test_throwaway_delete_ignores_a_digest(env):
     assert env.execute.call_args.kwargs["manifest_digest"] is None
 
 
-def test_throwaway_delete_of_an_older_bot_deletes_nothing(env):
-    env.execute.side_effect = ex.NotThrowaway("source is older than 48h")
+def test_throwaway_delete_of_a_real_bot_deletes_nothing(env):
+    env.execute.side_effect = ex.NotThrowaway("source")
     response = env.client.delete("/v1/bots/source/profile?throwaway=true")
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "not_throwaway"
@@ -168,7 +168,7 @@ def test_purge_and_throwaway_together_are_rejected(env):
 
 
 def test_plain_delete_of_a_disposable_bot_takes_its_data(env, monkeypatch):
-    """TASK-3327: an agent's signed delete of its young test bot needs no flag."""
+    """TASK-3327: an agent's signed delete of a test bot needs no flag."""
     monkeypatch.setattr(settings, "_is_disposable", lambda config, slug: slug == "source")
     monkeypatch.setattr(settings, "open_task_turn_context", lambda _cap: SimpleNamespace(bot_id="agent"))
     response = env.client.delete("/v1/bots/source/profile", headers={settings.TASK_TURN_CONTEXT_HEADER: "signed"})
@@ -240,7 +240,7 @@ def test_created_via_records_how_the_bot_was_created(monkeypatch, signed, user_i
 
 @pytest.mark.parametrize("query, signed, disposable, allowed", [
     ("throwaway=true", True, True, True),    # bawt-testbot
-    ("throwaway=true", True, False, False),  # a person's bot, however new
+    ("throwaway=true", True, False, False),  # a bot that isn't a test bot
     ("", True, True, True),                  # a test bot an agent made
     ("", True, False, False),                # anyone else's bot
     ("purge=false", True, True, False),

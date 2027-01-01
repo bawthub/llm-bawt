@@ -1130,12 +1130,6 @@ def profile_actor(http_request: Request, user_id: str | None, claimed: str | Non
     return claimed or API_ASSIGNER
 
 
-# Creates a plain delete may purge while young (TASK-3327): only a bot's own
-# signed turn proves the creator was an agent. The owner's UI, the service
-# client and any unidentified caller keep profile-only deletes.
-DISPOSABLE_CREATED_VIA = frozenset({"bot", profile_changes.VIA_TEST})
-
-
 def signed_bot(http_request: Request) -> str | None:
     """The agent whose valid signed turn capability came with the request, else None.
 
@@ -1348,7 +1342,7 @@ def _guarded_purge_or_raise(config, slug: str, manifest_digest: str | None, *, d
     """Run the TASK-2045 confirmed purge; map refusals to the 1897 contract.
 
     ``throwaway`` (TASK-3321) purges with no preview digest; the executor
-    refuses a bot older than the throwaway window (409 not_throwaway).
+    refuses a bot that wasn't made as a test bot (409 not_throwaway).
     """
     from ...agent_backends import workspace_files
     from ...bot_purge_execute import PurgeRefused, execute_bot_purge
@@ -1369,22 +1363,14 @@ def _guarded_purge_or_raise(config, slug: str, manifest_digest: str | None, *, d
 
 
 def _is_disposable(config, slug: str) -> bool:
-    """A young bot an agent created in its own signed turn: a plain delete purges it (TASK-3327).
-
-    The executor rechecks the age under its locks; ``created_via`` never changes.
-    """
-    from ...bot_purge_execute import THROWAWAY_MAX_AGE_HOURS
+    """A test bot: a bot's plain delete purges it (TASK-3327). The executor rechecks under its locks."""
+    from ...bot_purge_execute import made_as_test_bot
 
     store = get_bot_profile_store(config)
     if store.engine is None or store.engine.dialect.name != "postgresql":
         return False
-    from sqlalchemy import text
-
     with store.engine.connect() as conn:
-        return bool(conn.execute(text(
-            "SELECT created_via = ANY(:kinds) AND created_at >= now() - make_interval(hours => :h) "
-            "FROM bot_profiles WHERE slug=:s"),
-            {"s": slug, "h": THROWAWAY_MAX_AGE_HOURS, "kinds": sorted(DISPOSABLE_CREATED_VIA)}).scalar())
+        return bool(made_as_test_bot(conn, slug))
 
 
 @router.delete("/v1/bots/{slug}/profile", tags=["System"])
@@ -1396,19 +1382,18 @@ async def delete_bot_profile(
         "and keep the data. Omitted: profile only, except a test bot (below).")),
     manifest_digest: str | None = Query(None, description="Digest of GET purge-preview?delete_profile=true"),
     throwaway: bool = Query(False, description=(
-        "Delete a test bot created within the last 48 hours together with all its data in one call, "
-        "with no preview. An older bot is refused and nothing is deleted.")),
+        "Delete a test bot (made by bawt-testbot) together with all its data in one call, with no "
+        "preview. Any other bot is refused and nothing is deleted.")),
 ):
     """Delete a bot profile. ``?purge=true`` deletes it with its data in one guarded transaction.
 
     Needs BawtHub's service token, except that a bot in its own signed turn may
-    delete a test bot (below), never one a person made.
+    delete a test bot (below), never one a person made or asked for.
 
     ``?throwaway=true`` is the one-call cleanup for a test fixture (TASK-3321).
     Without either, only the profile goes and its data is kept, except for a
-    test bot (TASK-3327): one an agent created in its own signed turn within
-    the throwaway window, deleted in an agent's signed turn without
-    ``purge=false``. That one goes with its data. Any unsigned delete (the
+    test bot (TASK-3327): one ``bawt-testbot`` made, of any age, deleted in an
+    agent's signed turn without ``purge=false``. That one goes with its data. Any unsigned delete (the
     UI, the service client, an unidentified caller) keeps it; unsigned
     callers use ``throwaway=true`` explicitly.
     """
