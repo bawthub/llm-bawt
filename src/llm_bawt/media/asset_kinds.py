@@ -66,10 +66,6 @@ MAX_LONG_EDGE = 1568
 #: Longest edge WebP can hold: the only cap on a picture kept at full size.
 WEBP_MAX_EDGE = 16383
 
-#: Most bytes a tall picture may take at the size models read; a heavier one is
-#: shrunk until it fits, as the browser did before upload (``tallPicture.ts``).
-TALL_MAX_BYTES = 10 * 1024 * 1024
-
 #: Largest picture decoded, in pixels: about 200 MB of memory at 4 bytes each.
 MAX_DECODED_PIXELS = 50_000_000
 
@@ -260,17 +256,6 @@ def _webp(image: Image.Image, quality: int, method: int = WEBP_METHOD) -> bytes:
     return buf.getvalue()
 
 
-def _tall_within_limit(image: Image.Image, encoded: bytes) -> tuple[bytes, Image.Image]:
-    """``image`` and its stored bytes, shrunk until those take at most ``TALL_MAX_BYTES``."""
-    fitted, scale = image, 1.0
-    while scale > 0.25 and len(encoded) > TALL_MAX_BYTES:
-        scale *= 0.75
-        fitted = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
-                              Image.Resampling.LANCZOS)
-        encoded = _webp(fitted, FULL_SIZE_WEBP_QUALITY, FULL_SIZE_WEBP_METHOD)
-    return encoded, fitted
-
-
 def _normalize_to_original(raw_bytes: bytes, *, full_size: bool = False) -> tuple[bytes, Image.Image, int, int]:
     """Run the full image normalization pipeline on raw bytes.
 
@@ -423,11 +408,8 @@ class ImageAssetKind(AssetKind):
                            f"full:{prepared.sha256}:{hashlib.sha256(data).hexdigest()}")
 
     def prepare(self, raw: bytes, declared_mime: str) -> PreparedAsset:
-        tall = not self.full_size and self._keeps_size(raw)
-        original_bytes, normalized, width, height = _normalize_to_original(raw, full_size=self.full_size or tall)
-        if tall and len(raw) > TALL_MAX_BYTES:
-            original_bytes, normalized = _tall_within_limit(normalized, original_bytes)
-            width, height = normalized.size
+        original_bytes, normalized, width, height = _normalize_to_original(
+            raw, full_size=self.full_size or self._keeps_size(raw))
         sha256_hex = hashlib.sha256(original_bytes).hexdigest()
         # Variants derive from the same normalized buffer (NOT re-decoding
         # the WebP we just produced — that would stack lossy compression).

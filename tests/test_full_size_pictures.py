@@ -11,7 +11,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image, ImageCms, PngImagePlugin
 
-from llm_bawt.media import asset_kinds
 from llm_bawt.media.asset_kinds import IMAGE_KIND, full_picture, picture_shape
 from llm_bawt.media.color_profile import plain_profile
 from llm_bawt.media.store import MediaStore
@@ -360,18 +359,33 @@ def test_pictures_that_only_look_alike_when_small_stay_apart(client):
     assert send(client, animation("green"), "image/gif", "b.gif")["asset_id"] == first["asset_id"]
 
 
-def test_a_heavy_tall_picture_is_shrunk_for_models_and_kept_whole(client, monkeypatch):
-    raw = saved(pixels((600, 3000)), "PNG")
-    whole = send(client, raw)
-    assert (whole["width"], whole["height"]) == (600, 3000)  # tall: its text needs its own size
-    # What counts is the size it is stored at, not that of a lighter encoding.
-    limit = len(asset_kinds._webp(opened(raw), 92, 4)) - 1
-    assert len(raw) > limit > len(asset_kinds._webp(opened(raw), 86, 4))
-    monkeypatch.setattr(asset_kinds, "TALL_MAX_BYTES", limit)
-    asset = send(client, raw)
-    assert (asset["width"], asset["height"]) == (450, 2250)
-    assert opened(client.get(asset["urls"]["original"]).content).size == (450, 2250)
-    assert opened(client.get(asset["urls"]["full"]).content).size == (600, 3000)
+@pytest.mark.parametrize("fmt", ["WEBP", "JPEG"])
+@pytest.mark.parametrize("size", [(600, 3000), (450, 2250)], ids=["re-encoded", "shrunk"])
+def test_models_get_the_copy_the_browser_made_and_the_picture_is_kept_whole(client, store, size, fmt):
+    raw = saved(pixels((600, 3000)), "PNG", exif=gps_exif())
+    small = saved(pixels((600, 3000)).resize(size), fmt, quality=85)
+    reply = client.post("/v1/uploads", headers=OWNER, files={
+        "file": ("page.png", raw, "image/png"), "model_copy": ("page.webp", small, f"image/{fmt.lower()}")})
+    asset = reply.json()
+    # Exactly what sending only the small copy stored before full copies existed.
+    before = IMAGE_KIND.prepare(small, f"image/{fmt.lower()}")
+    assert (asset["width"], asset["height"]) == (before.width, before.height) == size
+    for blob in before.blobs:
+        assert store.read_variant(asset["asset_id"], blob.variant) == (blob.data, "image/webp")
+    full = client.get(asset["urls"]["full"])
+    assert full.headers["content-type"] == "image/png" and 'filename="page.png"' in full.headers["content-disposition"]
+    assert same_pixels(full.content, raw) and SECRET not in full.content
+
+
+def test_a_copy_for_models_that_is_too_big_or_unreadable_is_refused(client, monkeypatch):
+    def status(small):
+        return client.post("/v1/uploads", headers=OWNER, files={
+            "file": ("a.png", raw, "image/png"), "model_copy": ("a.webp", small, "image/webp")}).status_code
+
+    raw = saved(Image.new("RGB", (30, 20)), "PNG")
+    assert status(b"not a picture") == 400
+    monkeypatch.setattr(uploads, "MAX_RAW_UPLOAD_BYTES", len(raw))
+    assert status(b"x" * (len(raw) + 1)) == 413
 
 
 @pytest.mark.parametrize("library", [False, True])

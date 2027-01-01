@@ -268,8 +268,12 @@ class MediaStore:
         private_bot_id: str | None = None,
         private_session: str | None = None,
         for_bot: str | None = None,
+        model_copy: bytes | None = None,
     ) -> MediaAsset:
         """Prepare, deduplicate, and persist an upload of any kind.
+
+        ``model_copy`` is the same picture as the sender's app already shrank
+        it: models get that one, and ``raw_bytes`` is kept as the full copy.
 
         ``private_session`` keeps the file as that private session's own copy:
         shared with nothing outside it and deleted when it ends.
@@ -307,7 +311,7 @@ class MediaStore:
                 raise ValueError("A private session's file can't fill a named slot")
             if self.db is None:
                 raise MediaRegistryUnavailable()
-            prepared = self._prepare(strategy, raw_bytes, original_mime, source, private_bot_id)
+            prepared = self._prepare(strategy, raw_bytes, original_mime, source, private_bot_id, model_copy)
             existing = self.db.private_copy(private_session, prepared.sha256)
             if existing is not None:
                 return _row_to_asset(existing)
@@ -338,7 +342,7 @@ class MediaStore:
 
         # Step 1: prepare. For images this is the only place we hold the
         # full decoded image; everything else just shuffles bytes around.
-        prepared = self._prepare(strategy, raw_bytes, original_mime, source, private_bot_id)
+        prepared = self._prepare(strategy, raw_bytes, original_mime, source, private_bot_id, model_copy)
         sha256_hex = prepared.sha256
 
         # Step 2: dedup hit? Return early before touching the backend.
@@ -615,9 +619,10 @@ class MediaStore:
     @staticmethod
     def _prepare(
         strategy: AssetKind, raw: bytes, mime: str, source: str, private_bot_id: str | None = None,
+        model_copy: bytes | None = None,
     ) -> PreparedAsset:
         """Every blob this upload stores, under the keys of whoever owns it."""
-        prepared = strategy.prepare(raw, mime)
+        prepared = strategy.prepare(model_copy or raw, mime)
         if source in KEEP_FULL_SOURCES:
             prepared = strategy.with_full(prepared, raw)
         return strategy.owned_by(prepared, private_bot_id) if private_bot_id else prepared

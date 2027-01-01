@@ -8,6 +8,8 @@ Endpoints
     POST   /v1/uploads
         body: multipart `file=...`  OR
               application/json {"data_url": "...", "filename": "..."}
+              A multipart picture may bring `model_copy=...`, the same picture
+              already shrunk: models get that one, and `file` is kept as `full`.
         query: ?source=chat_upload | tool_generated | agent_attachment
                &session_id=<conversation> (or the signed turn header): a
                private conversation's files are deleted when it ends
@@ -359,6 +361,7 @@ async def upload_asset(
     x_entity_id: Optional[str] = Header(default=None, alias="X-Entity-Id"),
     turn_context: Optional[str] = Header(default=None, alias=TASK_TURN_CONTEXT_HEADER),
     file: Optional[UploadFile] = File(default=None),
+    model_copy: Optional[UploadFile] = File(default=None),
 ):
     """Accept an image upload via multipart or JSON-with-data-URL.
 
@@ -437,6 +440,10 @@ async def upload_asset(
     if not raw:
         raise HTTPException(status_code=400, detail="Empty upload body")
 
+    small = await model_copy.read() if model_copy is not None and kind is IMAGE_KIND else None
+    if small:
+        _check_size(small, kind)
+
     store = _store()
     if store.db is None:
         # Without the metadata DB the asset ID could never be read back.
@@ -462,6 +469,7 @@ async def upload_asset(
                 private_bot_id=private_bot_id,
                 for_bot=target_bot or maker or None,
                 private_session=private_session,
+                model_copy=small,
             )
     except ValueError as e:
         # ``source`` not in ALLOWED_SOURCES surfaces here.
