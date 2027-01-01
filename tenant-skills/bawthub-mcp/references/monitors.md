@@ -16,10 +16,16 @@ Edit monitors › Add check** (admins only).
 1. `<mcp>monitors_list`: is it already watched? Which `group` names exist?
 2. Pick the kind, create it, read the reply for an `error`.
 3. `<mcp>monitors_test` it. Expect `status: "ok"`; otherwise `reason` says what to fix.
-4. Tell the user what is watched, how fast a failure is noticed, and who is told.
+4. Tell the user what is watched, how fast a failure is noticed, and where they will be
+   told. A `phone_note` from step 1 or 2 means no phone is connected: follow it.
 
-A failing monitor sends **no phone notification** by itself. If they want to be told
-away from the app, set `wake` and write that in the runbook.
+With computer access off, step 2 is refused. If you tell the user how to add the check
+themselves or offer to ask for access, follow the `phone_note` there too: access alone
+doesn't bring phone alerts.
+
+Only a `critical` monitor sends a phone notification by itself, once it has been down
+for 3 minutes. For any other, if they want to be told away from the app, set `wake` and
+write that in the runbook.
 
 ## Kinds
 

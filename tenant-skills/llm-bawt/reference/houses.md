@@ -64,9 +64,12 @@ The preview starts within seconds of the move, whichever turn is running. Give t
 user the preview URL only after `<mcp>self_house list` shows your worktree `up`
 there; until then, say it isn't live yet.
 
-Lifecycle: `/new` and the idle janitor vacate unpinned tenants (unless the
-reset asked to keep the house); a pinned tenant stays until it unpins
-or moves out, which also clears its pin. An emptied house recycles to a fresh container.
+Lifecycle: an unpinned tenant leaves on `/new` (unless the reset asked to keep the
+house), with its next message after 5 quiet minutes, or when another bot wants a
+house and none is free. A pinned tenant stays until it unpins or moves out, which
+also clears its pin. An emptied house recycles to a fresh container. So call
+`move_in` even when every house looks occupied: if it answers `recycling`, an idle
+one was freed for you; try again shortly.
 
 Verify a move: the next turn appears on the house stream and is acked by its
 group. Test with disposable bots on spare houses, never assuming a house is

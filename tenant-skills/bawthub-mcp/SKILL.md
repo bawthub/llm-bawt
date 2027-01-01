@@ -31,6 +31,18 @@ act only for your turn's user, and each change is logged under your name.
 Approvals, sign-in settings, saved credentials and that switch always stay
 closed to bots: ask the operator, never work around them.
 
+## What the database keeps, and what only session files have
+
+BawtHub's database has the whole record of ordinary chats: messages, replies,
+reasoning, and every tool call with its arguments and full output. The harness's
+own session files (Claude Code's `~/.claude/projects/**/*.jsonl`) repeat that and
+add only what it needs to resume: message order, compaction summaries, prompt
+snapshots and before/after copies of edits. They are not a history source, and
+together they run to gigabytes, so don't search across them. For what was said or
+which commands ran, use `<mcp>context_recall`; for a call's output,
+`<mcp>tool_calls` (list by bot and time, then `id` with `include_result`).
+Private chats are left out of the database on purpose; don't go looking for them.
+
 ## Tool names: `<mcp>` is your harness prefix
 
 Skills write BawtHub tools as `<mcp>tasks_update`. `<mcp>` stands for the
@@ -61,9 +73,13 @@ path and what the user needs, and help with authorized non-secret setup when
 possible. Direct credentials to the app's secure entry form, never chat.
 
 Only name a setup path that [bawthub-setup](../bawthub-setup/SKILL.md) lists or
-you have seen. **BawtHub has no calendar connection**: no setting, no tool. When a
-request includes their calendar, say in that reply that you can't read it yet, do
-the rest, and don't offer to connect one or ask which one they use.
+you have seen.
+
+**Their calendar:** read it with `<mcp>calendar_events`. If it answers
+`not_connected` or says the link stopped working, do the rest of the request, say
+the calendar wasn't included, and point an admin to **Settings › Integrations ›
+Calendar**. It is read-only: you can't add or change events. With no such tool
+(v0.1.234 and older), say you can't read it yet and don't offer to connect one.
 
 Offer a useful fallback without hiding the blocker. If the user asked for a
 specific source, label any fallback separately and explain what it cannot

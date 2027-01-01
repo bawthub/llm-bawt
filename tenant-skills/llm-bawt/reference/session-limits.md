@@ -16,7 +16,6 @@ the model's own window is rarely the one that acts.
 | Start fresh on expired cache | `agent_auto_new_cache_expired` (per bot), `agent_auto_new_cache_min_tokens` (global) | off, 100000 | See below. |
 | Cache lifetime | `prompt_cache_ttl` (per bot or global), `5m` or `1h` | unset, so the CLI decides | How long after its last request a session's prompt stays cached. |
 | Idle gap | `conversation_gap_hours` | 0.5 for chat bots | Agents use it only when their own bot row sets it. |
-| Nearly full, bot message | `agent_context_critical_percent`, `agent_context_critical_policy` | 90%, reset and keep history | A bot message to a nearly full session resets it first. Usually unreachable, because starting fresh acts earlier. |
 
 Installations change these, so read the live values:
 
@@ -38,27 +37,40 @@ At the start of a turn, in this order (`fresh_session_due`):
 2. **Start fresh before compacting** (Claude Code and Codex). With a 250K
    threshold at 70%, that is 175K. It normally fires before compaction, so this
    is the limit people notice. Raising the threshold moves it too.
-3. **Expired cache** (Claude Code only).
+3. **Expired cache**, an out-of-date prompt or an idle house (Claude Code and Codex).
+
+Nothing resets a bot between messages: this check, when a message arrives, is the
+only automatic reset.
 
 Native compaction is the fallback for a single turn that outgrows the threshold.
 
 Starting fresh works like a typed `/new <message>`: the old thread is summarized
 and the usual recap carries over. It never happens in an explicitly opened
-thread, on retries, setup or maintenance turns, or when the sender chose the
-session policy. If a limit can't be read, the session is kept.
+thread, on retries, setup or maintenance turns, when the sender chose the
+session policy, or on a turn only its session can make sense of: an answered
+question or a native tool approval. Who sent the message never matters. If a
+limit can't be read, the session is kept.
 
 ## Expired cache
 
-A new session starts only when all of these are true:
+With `agent_auto_new_cache_expired` on, any message starts a new session, from a
+person, a bot, a schedule or a finished job, when one of these is true. The turn
+records which as `context_action_reason`:
 
-- a **person** wrote the message. Bot messages, schedules, job receipts and
-  approvals keep the session;
-- the session's own recorded cache expiry has passed. Unknown expiry keeps it;
-- the session is larger than `agent_auto_new_cache_min_tokens`.
+- `cache_expired`: the cache has expired and the session is larger than
+  `agent_auto_new_cache_min_tokens`;
+- `prompt_stale`: the cache has expired and the bot's system prompt changed at
+  least 10 minutes ago, at any size;
+- `house_idle`: the bot is in a house it didn't pin and has been quiet for 5
+  minutes, at any size. The reset frees the house.
 
-It is independent of the compact threshold. So it does not limit a session that
-only bots write to: that one can grow to the start-fresh point, and each message
-after the cache expires re-reads all of it uncached.
+A session that recorded no cache lifetime (Codex, a proxied model) counts as
+expired 5 minutes after its last use. A session with no finished turn is kept. A
+private or inactive bot starts fresh only for `cache_expired`, and only on a
+lifetime its session recorded.
+
+It is independent of the compact threshold. A scheduled wake-up with no card runs
+in its own automation thread, so it never touches the main session.
 
 ## Size of the new session
 
@@ -93,11 +105,10 @@ on a 32K window, 37K on 128K and 65K on 200K.
 
 | Topic | File (`src/`) |
 |---|---|
-| Start-fresh decisions, who counts as a person | `llm_bawt/service/session_lifecycle/auto_new.py` |
+| Start-fresh decisions, which turns keep their session | `llm_bawt/service/session_lifecycle/auto_new.py` |
 | Chat too long for its model | `llm_bawt/service/session_lifecycle/context_fit.py`, limits in `agent_bridge/context_limits.py` |
 | Cache expiry | `llm_bawt/service/session_lifecycle/cache_expiry.py` |
 | Resolving the threshold for a bot | `llm_bawt/service/core.py` |
 | Passing it to the CLI | `claude_code_bridge/context_env.py`, `codex_bridge/context_window.py` |
-| Reset for bot messages | `llm_bawt/delivery/send.py` (`_preventive_policy`) |
 | New-session size | `llm_bawt/service/routes/history_seed.py` |
 | Defaults and help text | `llm_bawt/setting_definitions.py` |

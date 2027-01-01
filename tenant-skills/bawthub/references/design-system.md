@@ -185,7 +185,10 @@ Rules:
   (header-row views). Views that are separate routes keep link semantics.
 - Hold a view in the URL where it matters (`useUrlView`, `lib/useUrlView.ts`),
   so Back, reload and deep links work.
-- **Reuse the controls:** `toolButton` and `SearchControl` from
+- **Actions are raised, choices are flat** (TASK-4959). A header-row button that
+  does something (Refresh, Restart, New, Reset, Columns, previous/next) uses
+  `headerAction`; an on/off filter or pick-one switch uses `toolButton`.
+- **Reuse the controls:** `headerAction`, `toolButton` and `SearchControl` from
   `tasks/board/BoardViewControls.tsx`, `Select size="sm"`, `BotSelect`, and
   `AnchoredPopover` + `floating-glass-surface` for menus.
 
@@ -306,7 +309,7 @@ Paths are under `frontend/src/`; `(dash)` is `app/(app)/(dashboard)`. A new cont
 - **Sheets and dialogs** (`lib/ui/PopupShell.tsx`, `lib/ui/FormSheet.tsx`): bottom sheet with grab handle on phone (`rounded-t-2xl`), centred `sm:` and up; title left, **close X top-right**, `h-11 w-11` with an `h-4` X. Footer (`lib/ui/ConfirmDialog.tsx`, `(dash)/tasks/_components/TaskCreateDialog.tsx`): `flex justify-end gap-2 border-t`, **Cancel left, primary right**, both `Button` (`lib/ui/Button.tsx`) with `min-h-11`.
 - **Menus** (`app/AnchoredPopover.tsx`, `floating-glass-surface rounded-xl p-1`): items `min-h-11 gap-2 px-3 rounded-lg` with a leading `h-4` icon.
 - **Headers and toolbars** (`(dash)/tools/_components/PageHeader.tsx`, `app/tools/toolsPageControls`): toolbar right-aligned `gap-1.5`, actions `h-8` with `touch-hit`; when space runs out, actions **fold into a `MoreHorizontal` overflow menu**, never vanish.
-- **Buttons and icons**: lucide only, sized `h-3.5` (dense rows, toolbars), `h-4` (general), `h-5` (primary send, labelled call buttons). Radius: buttons `rounded-lg`, panels `rounded-xl`, dialogs/cards `rounded-2xl`, voice controls `rounded-full`. Touch: 44 px via `min-h-11`, `.touch-target`, or `.touch-hit` around a smaller visual (`app/globals.css`). `lib/ui/Button.tsx` has the variants (primary emerald, danger red, warning amber, accent blue).
+- **Buttons and icons**: lucide only, sized `h-3.5` (dense rows, toolbars), `h-4` (general), `h-5` (primary send, labelled call buttons). Radius: buttons `rounded-lg`, panels `rounded-xl`, dialogs/cards `rounded-2xl`, voice controls `rounded-full`. Touch: 44 px via `min-h-11`, `.touch-target`, or `.touch-hit` around a smaller visual (`app/globals.css`). `lib/ui/Button.tsx` has the variants (primary emerald, secondary slate, danger red, warning amber, accent blue), all raised; `ghost` is only for the unpicked half of a two-way switch. For a plain `<button>`, use `border btn-raised`, or `btn-raised btn-edged` when it has no border, plus one tone if needed (`btn-lead` cyan, `btn-go`, `btn-info`, `btn-danger`, `btn-warn`, `btn-violet`). These set the fill, edge, shadow, text colour, hover and disabled look, so add no `bg-*`, `text-white/*` or `hover:bg-*` beside them. The page shows through the fill; add `btn-floating` (solid) to a button that lies over a picture or scrolling content, or its label gets lost.
 - **Phone width**: `sm:` is the phone/desktop split; components inside panes use container queries (`@container`, `@md:`). Touch-only behaviour is gated on `isTouchDevice`, not width. Narrow rows wrap (`flex-wrap`, right-anchored action group) or fold into overflow; they do not drop labels or controls.
 
 ### Saving and form controls — one way everywhere (TASK-3089)

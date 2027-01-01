@@ -68,7 +68,7 @@ Direct calls need a caller key (TASK-2380): prefer MCP tools and keyed helpers s
 | `/v1/personas` · `/v1/personas/{id}` | CRUD | Persona registry → `reference/personas.md` |
 | `/v1/admin/*` | POST | Reload bots, models, settings, tool-approval policies |
 | `/v1/usage` | GET | Subscription/plan usage → `reference/claude-credentials-usage.md` |
-| `/v1/uploads` · `/v1/uploads/{id}[/thumb|/preview]` | POST/GET/DELETE | Content-addressed media store on Garage S3 — **any file type** (TASK-847): images → WebP + variants, everything else verbatim. Response carries `public_url` (BawtHub `/api/chat/uploads/<id>`). Agents: `bawt-upload <path>` prints the user-clickable link — paste it as a markdown link; `http://app:8642/...` URLs are curl-only |
+| `/v1/uploads` · `/v1/uploads/{id}[/full|/thumb|/preview]` | POST/GET/DELETE | Content-addressed media store on Garage S3 — **any file type** (TASK-847): images → WebP at most 1568px (what models read) + variants, plus the picture at its own size at `/full` when it came from the user or was generated; everything else verbatim. Response carries `public_url` (BawtHub `/api/chat/uploads/<id>`). Agents: `bawt-upload <path>` prints the user-clickable link — paste it as a markdown link; `http://app:8642/...` URLs are curl-only |
 | `/v1/inter-bot-deliveries*` | POST/GET | Durable deliveries → `reference/inter-bot-deliveries.md` |
 | `/v1/turn-changed-files*` | GET/POST | Turn-time file snapshots → `reference/task-conversation.md` |
 | `/health` | GET | Service diagnostics |

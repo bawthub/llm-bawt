@@ -23,8 +23,8 @@ handlers are plain sync `_process_*` methods registered in
 `BackgroundTasksMixin.TASK_HANDLERS`, and must not submit to `_bg_executor`
 themselves (a bounded pool waiting on itself deadlocks). Async loops that
 must live on the loop push every DB/HTTP call through
-`asyncio.to_thread`/`run_in_executor`; the scheduler DB loop, prompt sweep
-and idle context reset were checked against this rule for TASK-1358.
+`asyncio.to_thread`/`run_in_executor`; the scheduler DB loop and prompt
+sweep were checked against this rule for TASK-1358.
 
 ## Terminal recovery (running, app container)
 
@@ -51,7 +51,7 @@ and idle context reset were checked against this rule for TASK-1358.
 | Agent tool-event persister | continuous Redis drain | no | `tool_call_records`, partial assistant text | `api.py` `_tool_event_sink` |
 | Claude OAuth refresher | check every 300s | no — the app is the **sole** refresher | app-owned Claude credential bundle | `usage/claude_oauth.py` |
 | ChatGPT/Codex OAuth refresher | check every 300s, refresh 20 min before expiry | no | Codex credential bundle | `usage/codex_oauth.py` |
-| Scheduler: DB jobs | checks every `SCHEDULER_CHECK_INTERVAL_SECONDS` (default 30s) | no | see next table | `scheduler.py` `_run_loop` |
+| Scheduler: DB jobs | checks every `SCHEDULER_CHECK_INTERVAL_SECONDS` (default 30s) | no | see Scheduler jobs below | `scheduler.py` `_run_loop` |
 | Scheduler: prompt sweep | every 5s, independent of maintenance | no | `prompt_occurrences`; sends scheduled prompts | `scheduler.py` `_run_prompt_loop` |
 | Background task worker | queue-driven | no | memory/history/profile maintenance from `POST /v1/tasks` and scheduler jobs. Each job runs whole on `_bg_executor`, never the loop (TASK-1358; live only after the app restart that ships it) | `background_service.py` `worker_loop`, `background_tasks.py` `process_task` |
 
@@ -59,11 +59,10 @@ and idle context reset were checked against this rule for TASK-1358.
 
 The schedule is data. Read the live set instead of trusting this snapshot:
 `pgq llm-bawt -c "select job_type, bot_id, enabled, interval_minutes, next_run_at from scheduled_jobs order by 1,2"`.
-Each run is recorded in `job_runs`. Job types include `IDLE_CONTEXT_RESET` (resets idle agent sessions; appears as `/new` from `system` in delivery lists), `HISTORY_SUMMARIZATION`, `PROFILE_MAINTENANCE`, `MEDIA_GC`, `TOOL_RESULT_GC` and `SEND_PROMPT`. `bot_id='*'` expands to every bot at run time.
+Each run is recorded in `job_runs`. Job types include `HISTORY_SUMMARIZATION`, `PROFILE_MAINTENANCE`, `MEDIA_GC`, `TOOL_RESULT_GC` and `SEND_PROMPT`. `bot_id='*'` expands to every bot at run time.
 
-| Job | Cadence / owner | Writes and fences | Code |
-|---|---|---|---|
-| `IDLE_CONTEXT_RESET` prompt-staleness trigger (TASK-1771; pending publication and app restart) | Existing DB job and cadence, no second timer | Opt-in `reset_when_prompt_stale=false` by default; `prompt_stale_settle_minutes=10` waits after the last observed render change. A settled `sessions.session_metadata.system_prompt_stale` marker can replace only the resident-size criterion. Completed-turn identity, accepted session/owner, idle threshold, private/inactive/protected exclusions, active/reserved/queued-work fences and claim-time rechecks still apply. Uses the existing session lifecycle, receipt and `job_runs` audit; the reset key includes the marker's last-change timestamp. Detection runs on kept-pin turns, not a global prompt sweep. Health/live-state expose `prompt_stale` with timestamps and changed section names, never prompt bodies. Verified adoption or rollback to a verified pin clears the marker; unverified fallback promotion does not. Code delivery does not enable the live job option. | `service/prompt_stale.py`, `service/system_prompt_pin.py`, `service/jobs/idle_context_candidates.py`, `service/jobs/idle_context_reset.py`, `service/session_lifecycle/lifecycle.py` |
+No job resets idle sessions: a bot starts fresh when its next message arrives
+([session limits](session-limits.md#which-one-acts-first)).
 
 ### Not timers, but they write on their own
 

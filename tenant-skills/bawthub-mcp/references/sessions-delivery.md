@@ -231,6 +231,7 @@ current turn. Check any of it with `action="list"`: `you` shows your house and
 | `already_housed` | You live in another house. `move_out` first, then `move_in`. |
 | `not_housed` | There is no house to pin. Use `move_in` with `pin=true`. |
 | `unsupported_harness`, `no_pool` | Houses aren't available to your kind of bot, or on this installation. Stay where you are and say so. |
+| `computer_access_off` | Your turns run in your own space in the workspace, so a house would do nothing. Carry on there. A house you already have stays yours; you can still `unpin` or `move_out`. |
 | `profile_changed`, `unavailable` | `list`, then retry once. |
 
 Placing or pinning another bot is a coordinator's job, through its profile
@@ -251,6 +252,9 @@ restart that ships it).
   default_voice, system_prompt, prompt_override_id, requires_memory,
   voice_optimized, tts_mode, uses_tools, uses_search, uses_home_assistant.
   Other runtime fields are refused; `harness` is derived, never set.
+- `default_voice` is saved only if it can speak now: `voice_unavailable` says why not,
+  `voice_unchecked` means the voice server didn't answer, so try again. `find_voice="British man"`
+  (without `changes`) lists voices that can, and `need_connection` for those that need setup first.
 - Switching another bot's model (TASK-1818, TASK-3746): `changes={"endpoint_id": <catalog
   id>}`, optionally with the `default_model` that endpoint must serve. Any
   bot may do it. Any role tag (coordinator included) may be added or removed; only grant tags
