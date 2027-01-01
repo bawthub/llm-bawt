@@ -19,11 +19,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import logging
 import secrets
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
@@ -41,7 +42,10 @@ logger = logging.getLogger(__name__)
 LINK_PORT = 8652
 PREFIX = "/api/helper-pcs"
 CODE_SECONDS = 600
-MAX_PAIRINGS = 20
+#: Anyone who can open BawtHub can ask for a code, so these are shared out by address.
+MAX_PAIRINGS = 100
+#: Where the web server says who is calling.
+CLIENT_HEADER = "X-BawtHub-Client-IP"
 MAX_WRONG_CODES = 10
 #: The PC reports in every 20 seconds, so this long without a word means it is gone.
 SILENT_SECONDS = 60
@@ -56,15 +60,28 @@ def key_hash(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+def _source(address: str) -> str:
+    """Who is asking: one IPv4 address, or one IPv6 network, since a single
+    computer can use any address in its network."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return ""
+    return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else str(ip)
+
+
 @dataclass(eq=False)
 class _Pairing:
     ws: ServerConnection
-    name: str
-    system: str | None
-    memory_mb: int | None
-    #: Whether it can tell when someone is using it.
-    knows_idle: bool
+    source: str
     expires: float
+    #: Empty until the PC has said what it is; its code finds nothing before that.
+    name: str = ""
+    system: str | None = None
+    memory_mb: int | None = None
+    #: Whether it can tell when someone is using it.
+    knows_idle: bool = False
+    gone: bool = False
 
 
 @dataclass(eq=False)
@@ -192,28 +209,41 @@ class HelperLink:
             logger.debug("helper PC connection ended: %r", exc)
 
     async def _pair(self, ws: ServerConnection) -> None:
-        hello = json.loads(await asyncio.wait_for(ws.recv(), REPLY_SECONDS))
-        name = " ".join("".join(c for c in str(hello["name"]) if c.isprintable()).split())[:helper_pcs.MAX_NAME]
-        system = "".join(c for c in str(hello.get("system") or "") if c.isprintable())[:128] or None
-        memory = hello.get("memory_mb")
-        pairing = _Pairing(ws, name or "Helper PC", system, memory if type(memory) is int and memory > 0 else None,
-                           hello.get("knows_idle") is True, time.monotonic() + CODE_SECONDS)
-        with self._lock:
-            if len(self._pairings) >= MAX_PAIRINGS:
-                code = None
-            else:
-                code = next(c for c in iter(lambda: f"{secrets.randbelow(10 ** 6):06d}", None) if c not in self._pairings)
-                self._pairings[code] = pairing
-        if code is None:
-            await ws.send(json.dumps({"error": "Too many PCs are being added right now. Try again in ten minutes."}))
-            return
+        source = _source(ws.request.headers.get(CLIENT_HEADER) or ws.remote_address[0])
+        pairing = _Pairing(ws, source, time.monotonic() + CODE_SECONDS)
+        code = self._admit_pairing(pairing)  # Before waiting for a word from it.
         try:
+            hello = json.loads(await asyncio.wait_for(ws.recv(), REPLY_SECONDS))
+            name = " ".join("".join(c for c in str(hello["name"]) if c.isprintable()).split())[:helper_pcs.MAX_NAME]
+            pairing.system = "".join(c for c in str(hello.get("system") or "") if c.isprintable())[:128] or None
+            memory = hello.get("memory_mb")
+            pairing.memory_mb = memory if type(memory) is int and memory > 0 else None
+            pairing.knows_idle = hello.get("knows_idle") is True
+            pairing.name = name or "Helper PC"
             await ws.send(json.dumps({"code": code, "expires_in": CODE_SECONDS}))
             await asyncio.wait_for(ws.wait_closed(), CODE_SECONDS)  # _deliver closes it.
         finally:
             with self._lock:
+                pairing.gone = True
                 if self._pairings.get(code) is pairing:
                     del self._pairings[code]
+
+    def _admit_pairing(self, pairing: _Pairing) -> str:
+        """Its code. When every place is taken, the address holding the most gives
+        up its oldest, so one caller can't keep everyone else from pairing."""
+        with self._lock:
+            dropped = None
+            if len(self._pairings) >= MAX_PAIRINGS:
+                held = Counter(p.source for p in self._pairings.values())
+                held[pairing.source] += 1
+                most = max(held.values())
+                oldest = next(c for c, p in self._pairings.items() if held[p.source] == most)
+                dropped = self._pairings.pop(oldest)
+            code = next(c for c in iter(lambda: f"{secrets.randbelow(10 ** 6):06d}", None) if c not in self._pairings)
+            self._pairings[code] = pairing
+        if dropped is not None:
+            dropped.ws.transport.abort()
+        return code
 
     async def _linked(self, ws: ServerConnection) -> None:
         slug, link = ws.slug, _Link(ws, ws.key_sha256)
@@ -290,7 +320,7 @@ class HelperLink:
             if len(self._wrong) >= MAX_WRONG_CODES:
                 raise OpsDispatchError("pairing_locked", "Too many wrong codes. Wait ten minutes, then try again.")
             pairing = self._pairings.get(code)
-            if pairing is None or pairing.expires <= now:
+            if pairing is None or not pairing.name or pairing.expires <= now:
                 self._wrong.append(now)
                 raise OpsDispatchError("pairing_code", "That code doesn’t match.")
             if take:
@@ -305,7 +335,8 @@ class HelperLink:
             row = helper_pcs.create_helper(engine, settings, key_sha256=key_hash(key), actor=actor, root=self.root)
         except helper_pcs.HelperPcError as exc:  # Something to correct: the code still works.
             with self._lock:
-                self._pairings[code] = pairing
+                if not pairing.gone:
+                    self._pairings[code] = pairing
             raise OpsDispatchError("pairing_settings", str(exc)) from exc
         try:
             asyncio.run_coroutine_threadsafe(self._deliver(pairing.ws, key), self._loop).result(REPLY_SECONDS + 2)
@@ -334,6 +365,10 @@ class HelperLink:
             for slug, link in list(self._links.items()):
                 if keys.get(slug) != link.key_sha256:
                     link.ws.transport.abort()
-                    self._drop_streams(slug)
-        if self._loop is not None and self._links:
+            # Runs outlive a dropped link for a while, so a removed PC may have only these.
+            for streams in list(self._streams.values()):
+                for ws in list(streams):
+                    if keys.get(ws.slug) != ws.key_sha256:
+                        ws.transport.abort()
+        if self._loop is not None:
             self._loop.call_soon_threadsafe(drop)

@@ -31,9 +31,11 @@ def link(engine, tmp_path):
 def dial(link):
     opened = []
 
-    def dial(path, key=None):
+    def dial(path, key=None, source=None):
         ws = connect(f"ws://127.0.0.1:{link.port}{helper_link.PREFIX}/{path}", compression=None,
-                     additional_headers={"Authorization": f"Bearer {key}"} if key else None)
+                     additional_headers={
+                         **({"Authorization": f"Bearer {key}"} if key else {}),
+                         **({helper_link.CLIENT_HEADER: source} if source else {})})
         opened.append(ws)
         return ws
     yield dial
@@ -45,8 +47,8 @@ def _recv(ws):
     return json.loads(ws.recv(timeout=5))
 
 
-def _code(dial, name="Studio PC"):
-    ws = dial("pair")
+def _code(dial, name="Studio PC", source=None):
+    ws = dial("pair", source=source)
     ws.send(json.dumps({"name": name, "system": "Ubuntu", "memory_mb": 16384}))
     return ws, _recv(ws)["code"]
 
@@ -128,6 +130,23 @@ def test_guessing_codes_is_limited(link, dial):
         link.find(code)
 
 
+@pytest.mark.parametrize("says_hello", [True, False])
+def test_one_address_cannot_take_every_pairing_place(link, dial, monkeypatch, says_hello):
+    monkeypatch.setattr(helper_link, "MAX_PAIRINGS", 4)
+
+    def flood(n):
+        source = f"2001:db8::{n + 1:x}"  # One network, a new address each time.
+        ws = _code(dial, source=source)[0] if says_hello else dial("pair", source=source)
+        _until(lambda: any(p.ws.remote_address == ws.local_address for p in list(link._pairings.values())))
+    for n in range(4):
+        flood(n)
+    _, code = _code(dial, "Den PC", source="192.0.2.7")
+    for n in range(4, 12):
+        flood(n)
+        assert len(link._pairings) == 4
+    assert link.find(code)["name"] == "Den PC"
+
+
 @pytest.mark.parametrize("path,key,status", [
     ("link", None, 401), ("link", "wrong", 401), ("stream?id=x", "wrong", 401), ("other", None, 404)])
 def test_nothing_else_opens(dial, path, key, status):
@@ -192,6 +211,22 @@ def test_a_removed_pc_is_cut_off(link, engine, dial, paired, socket_path, tmp_pa
     _until(lambda: not path.exists())
     with pytest.raises(InvalidStatus):
         dial("link", paired["key"])
+
+
+def test_a_pc_removed_while_its_link_is_down_loses_its_streams(link, engine, dial, paired, socket_path, tmp_path):
+    path, ws = socket_path
+    client = _connect(path)
+    stream = dial(f"stream?id={_recv(ws)['open']}", paired["key"])
+    ws.close()
+    _until(lambda: not path.exists())
+    watcher = helper_pcs.HelperWatch(engine, root=tmp_path, link=link, connect=lambda path: None)
+    watcher.look = lambda row: {}
+    watcher.tick()
+    stream.send(b"still here")
+    assert client.recv(100) == b"still here"
+    helper_pcs.delete_helper(engine, paired["row"]["id"], root=tmp_path)
+    watcher.tick()
+    assert client.recv(100) == b""
 
 
 def test_only_when_idle_waits_until_nobody_uses_the_pc(link, engine, paired, socket_path, tmp_path, monkeypatch):
