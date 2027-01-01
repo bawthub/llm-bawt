@@ -33,8 +33,9 @@ from .balance import SOURCE_CHAT, SOURCE_MAINTENANCE, balance_adapter_for_path
 from .spending import job_name
 
 _KINDS = {"metered": "api", "subscription": "subscription"}
-#: Counted as chat turns are: cache writes are part of fresh input. Null when no call of a row was measured.
-_TOKENS = ("fresh_input_tokens", "cache_read_tokens", "output_tokens")
+#: Counted as chat turns are: cache writes are part of fresh input, and given apart too. Null when no call of a
+#: row was measured.
+_TOKENS = ("fresh_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens")
 
 
 def access_path_kinds(conn: Any) -> dict[str, dict[str, Any]]:
@@ -104,6 +105,7 @@ def charges(conn: Any, *, start: datetime, end: datetime, edges: list[datetime] 
                COUNT(*) AS calls, COUNT(*) FILTER (WHERE r.cost_usd IS NULL) AS unpriced, SUM(r.cost_usd) AS cost,
                SUM((r.facts ->> 'input_tokens')::bigint + COALESCE((r.facts ->> 'cache_write_tokens')::bigint, 0)) AS fresh_input_tokens,
                SUM((r.facts ->> 'cache_read_tokens')::bigint) AS cache_read_tokens,
+               SUM((r.facts ->> 'cache_write_tokens')::bigint) AS cache_write_tokens,
                SUM((r.facts ->> 'output_tokens')::bigint) AS output_tokens,
                COUNT(*) FILTER (WHERE r.facts ->> 'input_tokens' IS NULL) AS uncounted
         FROM rows r LEFT JOIN keys k ON k.path = r.access_path_key LEFT JOIN matched m ON m.turn_id = r.turn_id
@@ -115,7 +117,8 @@ def charges(conn: Any, *, start: datetime, end: datetime, edges: list[datetime] 
         WITH keys AS ({connected}), calls AS (
             SELECT NULLIF(split_part(model, '@', 2), '') AS path, NULLIF(split_part(model, '@', 1), '') AS model,
                    bot_id, caller, created_at, cost_usd,
-                   input_tokens + cache_write_tokens AS fresh, cache_read_tokens AS cached, output_tokens AS output,
+                   input_tokens + cache_write_tokens AS fresh, cache_read_tokens AS cached, cache_write_tokens AS written,
+                   output_tokens AS output,
                    NOT estimated AND input_tokens + cache_write_tokens + cache_read_tokens + output_tokens > 0 AS counted
             FROM utility_usage WHERE created_at >= :start AND created_at < :end
               AND NOT (cost_usd IS NULL AND estimated AND outcome <> 'ok')
@@ -124,6 +127,7 @@ def charges(conn: Any, *, start: datetime, end: datetime, edges: list[datetime] 
                width_bucket(c.created_at, CAST(:edges AS timestamptz[])) - 1 AS slot,
                COUNT(*) AS calls, COUNT(*) FILTER (WHERE c.cost_usd IS NULL) AS unpriced, SUM(c.cost_usd) AS cost,
                SUM(c.fresh) FILTER (WHERE c.counted) AS fresh_input_tokens, SUM(c.cached) FILTER (WHERE c.counted) AS cache_read_tokens,
+               SUM(c.written) FILTER (WHERE c.counted) AS cache_write_tokens,
                SUM(c.output) FILTER (WHERE c.counted) AS output_tokens, COUNT(*) FILTER (WHERE NOT c.counted) AS uncounted
         FROM calls c LEFT JOIN keys k ON k.path = c.path
         GROUP BY 1, 2, 3, 4, 5, 6, 7

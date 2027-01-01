@@ -152,10 +152,12 @@ def test_tokens_add_up_with_cache_writes_as_fresh_input_and_unmeasured_ones_stay
     found = charges(conn, start=START, end=END)
 
     def counts(row):
-        return tuple(row[key] for key in ("fresh_input_tokens", "cache_read_tokens", "output_tokens", "uncounted"))
+        return tuple(row[key] for key in ("fresh_input_tokens", "cache_read_tokens", "cache_write_tokens",
+                                          "output_tokens", "uncounted"))
+    unknown = (None, None, None, None, 1)
     assert {row["model"]: counts(row) for row in found["background"]} == {
-        "m": (25, 100, 5, 1), "voice": (None, None, None, 1), "mine": (15, 50, 1, 1), "blank": (None, None, None, 1)}
-    assert [counts(row) for row in found["deleted"]] == [(None, None, None, 1)]
+        "m": (25, 100, 20, 5, 1), "voice": unknown, "mine": (15, 50, 10, 1, 1), "blank": unknown}
+    assert [counts(row) for row in found["deleted"]] == [unknown]
 
 
 def test_edges_split_the_charges_by_time_and_still_add_up(conn):
