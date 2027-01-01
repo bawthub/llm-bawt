@@ -153,19 +153,30 @@ def on_small_model(env, monkeypatch):
         conn.execute(text("DELETE FROM models WHERE id = :m"), {"m": model})
 
 
-def ending(env):
-    """What BawtHub will put at the end of the hello itself."""
+def written(env):
+    """What BawtHub writes of the hello itself: all of it, and its last paragraph."""
     with env.engine.connect() as conn:
-        return conn.execute(text("SELECT metadata_json ->> 'reply_ending' FROM inter_bot_deliveries"
-                                 " WHERE target_bot_id = :b"), {"b": BOT}).scalar_one()
+        return tuple(conn.execute(text(
+            "SELECT metadata_json ->> 'whole_reply', metadata_json ->> 'reply_ending' FROM inter_bot_deliveries"
+            " WHERE target_bot_id = :b"), {"b": BOT}).one())
 
 
-def test_a_very_small_model_promises_no_job_and_says_where_to_change_it(env, on_small_model):
+@pytest.mark.parametrize(("name", "greeting"), [("Sam  Sample", "Hi Sam Sample, I'm Rowan."), (None, "Hi, I'm Rowan.")])
+def test_bawthub_writes_the_whole_hello_of_a_very_small_model(env, on_small_model, monkeypatch, name, greeting):
+    people = ProfileManager(env.config)
+    people.get_or_create_profile(EntityType.USER, USER)
+    people.update_profile(EntityType.USER, USER, display_name=name or "")
+    monkeypatch.setattr(first_run, "get_profile_manager", lambda config: people)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
-    (hello,) = asked(env)
-    assert ending(env) == first_run.TOO_SMALL and "/settings/models" in first_run.TOO_SMALL
-    assert "{" not in hello and "word for word" not in hello and "online model" not in hello
-    assert "show" not in hello
+    assert written(env) == (
+        f"{greeting}\n\nI can do more than chat: plan a trip, compare something you want to buy, or take on a job you"
+        " keep putting off. Tell me about anything like that and I'll write it down.\n\n" + first_run.TOO_SMALL, None)
+    (request,) = asked(env)
+    assert request.startswith("[First hello]\n") and "Begin with" not in request
+
+
+def test_a_very_small_model_promises_no_job(env, on_small_model):
+    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     said = first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
     assert "Don't offer one" in said and "playground_send" not in said and "word for word" not in said
@@ -189,7 +200,7 @@ def test_a_local_model_that_is_big_enough_or_of_unknown_size_keeps_the_offer(env
     window(env, 65536)
     env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
-    assert ending(env) is None and first_run.TOO_SMALL not in asked(env)[0]
+    assert written(env) == (None, None) and first_run.TOO_SMALL not in asked(env)[0]
     assert first_run.OFFERS["faster"] in first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
 
 

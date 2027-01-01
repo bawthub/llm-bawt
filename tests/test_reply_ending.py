@@ -1,6 +1,7 @@
 """TASK-5155: BawtHub ends a reply with a paragraph itself, so a small model can't drop or garble it."""
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -73,9 +74,18 @@ def test_other_replies_get_no_paragraph(run, items, more):
     assert ENDING not in live and ENDING not in (row.response_text or "") + (row.error_text or "")
 
 
+def test_a_whole_reply_is_the_bots_own_and_asks_no_model(run):
+    """TASK-5158: signed by the bot, unlike BawtHub's answers to a message about the phone app."""
+    hello = f"Hi Sam, I'm Rowan.\n\n{ENDING}"
+    live, row = run(RuntimeError("the model was asked"), metadata={"first_hello": True, reply_ending.WHOLE_KEY: hello})
+    assert live == row.response_text == hello and row.status == "ok"
+    assert "assistant_author" not in json.loads(row.terminal_snapshot_json)["completion"]
+
+
 def test_its_request_is_never_answered_together_with_others():
     fields = {"session_policy": None, "task_id": None, "message_kind": "FIRST_HELLO"}
     assert runs_alone(ASKED, **fields) and not runs_alone({"first_hello": True}, **fields)
+    assert runs_alone({reply_ending.WHOLE_KEY: "Hi."}, **fields)
 
 
 @pytest.mark.integration

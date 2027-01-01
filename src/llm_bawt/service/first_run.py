@@ -19,7 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from agent_bridge.context_limits import short_on_room
 
-from ..delivery.reply_ending import METADATA_KEY as REPLY_ENDING
+from ..delivery.reply_ending import METADATA_KEY as REPLY_ENDING, WHOLE_KEY as WHOLE_REPLY
 from ..integrations.home_audio import voice_on
 from ..models.message import Message
 from ..prompts.text import prompt_text
@@ -154,6 +154,12 @@ TOO_SMALL = (
     " to pay. To switch, open [Settings › Models](/settings/models) and press “Add model” next to “Chat models”. Choose a"
     " provider, press “Connect or fix a connection” to connect it, then add one of its models. Last, select my name under"
     " “Who runs what” and choose the new model.")
+#: The rest of that hello when no report comes with it. Asked for one, such a model made up a task, left out the
+#: hello, or called itself by the person's name, whatever the wording (TASK-5158).
+SMALL_HELLO = (
+    "Hi{user}, I'm {bot}.\n\n"
+    "I can do more than chat: plan a trip, compare something you want to buy, or take on a job you keep putting off."
+    " Tell me about anything like that and I'll write it down.\n\n" + TOO_SMALL)
 
 
 def _own_model(config, bot_id: str) -> tuple[bool, bool, bool]:
@@ -245,12 +251,18 @@ def runs_small(config, access_key: str, model: str) -> bool:
 def hello(config, bot_id: str, user_id: str, *, report: bool) -> tuple[str, dict[str, str]]:
     """What to ask of the coordinator for its first message, and the metadata to ask it with.
 
-    ``report`` when the message comes with one.
+    ``report`` when the message comes with one. Without one, BawtHub writes a very small model's hello itself.
     """
+    from ..bots import BotManager
+
     then = {"then": "Then give the report. " if report else ""}
-    if _own_model(config, bot_id)[1]:
+    if not _own_model(config, bot_id)[1]:
+        return prompt_text(HELLO_PROMPT_KEY, bot_id, then, config=config), {}
+    if report:
         return prompt_text(HELLO_SMALL_KEY, bot_id, then, config=config), {REPLY_ENDING: TOO_SMALL}
-    return prompt_text(HELLO_PROMPT_KEY, bot_id, then, config=config), {}
+    user = get_profile_manager(config).get_user_display_name(user_id)
+    return "BawtHub writes this hello itself, because the model is very small.", {WHOLE_REPLY: SMALL_HELLO.format(
+        user=f" {user}" if user else "", bot=BotManager(config).get_bot(bot_id).name)}
 
 
 def owes_hello(config, bot_id: str, user_id: str) -> bool:

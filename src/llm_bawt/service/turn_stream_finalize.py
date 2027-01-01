@@ -216,7 +216,7 @@ class TurnStreamFinalizer:
             (bool(suffix) and not (ctx.progress.text or "").strip())
             or ctx.bridge_reset_action == "reset_only"
             or (ctx.chat_reset is not None and ctx.chat_reset.follow_up is None)
-            or ctx.progress.ready_reply is not None
+            or (ctx.progress.ready_reply is not None and not ctx.progress.ready_as_bot)
             or is_compact_receipt(usage)
         )
         content = prepare_terminal_content(
@@ -224,7 +224,8 @@ class TurnStreamFinalizer:
             tool_context=ctx.progress.tool_context, tool_call_details=ctx.progress.tool_calls,
             token_usage=usage,
         )
-        no_tools = status == "ok" and reason == "stop" and not app_wrote and _is_unbacked_work_claim(
+        no_model = app_wrote or ctx.progress.ready_reply is not None
+        no_tools = status == "ok" and reason == "stop" and not no_model and _is_unbacked_work_claim(
             is_bridge_turn=ctx.is_agent_backend, tool_call_details=content["tool_calls"],
             response_text=content["terminal"]["response_text"],
         ) and not _turn_has_reset_ack(ctx.svc.config, ctx.turn_log_id)

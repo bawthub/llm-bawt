@@ -799,6 +799,11 @@ class ProfileManager:
         return self.get_profile_summary(EntityType.USER, user_id, use_summary=False,
                                         viewer_bot_id=viewer_bot_id)
     
+    def get_user_display_name(self, user_id: str) -> str:
+        """The profile's display name on one line, or "" when it has none."""
+        profile = self.get_profile(EntityType.USER, user_id)
+        return " ".join(((profile.display_name if profile else None) or "").split())[:100]
+
     def get_user_name_summary(self, user_id: str) -> str:
         """Name-only profile text for a bot that doesn't carry the full profile.
 
@@ -807,8 +812,7 @@ class ProfileManager:
         this section; orientation fills an empty display name when it learns
         one. Empty when the profile has no display name (TASK-2643).
         """
-        profile = self.get_profile(EntityType.USER, user_id)
-        display = " ".join(((profile.display_name if profile else None) or "").split())[:100]
+        display = self.get_user_display_name(user_id)
         return f"User's name: {display}" if display else ""
 
     def get_bot_profile_summary(self, bot_id: str) -> str:

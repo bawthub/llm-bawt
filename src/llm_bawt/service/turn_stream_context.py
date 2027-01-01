@@ -61,6 +61,8 @@ class TurnProgress:
     reasoning: str = ""
     # TASK-5043: BawtHub's own whole reply; no model runs and nothing reaches a bridge.
     ready_reply: str | None = None
+    # TASK-5158: that reply is the bot's own words, such as its first hello, so it is saved as the bot's.
+    ready_as_bot: bool = False
     # Picked by the embedding classifier once the reply is written (TASK-215).
     animation: str | None = None
     # What the tools returned, kept for the bot's next turn.

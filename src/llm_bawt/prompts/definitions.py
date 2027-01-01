@@ -1547,8 +1547,9 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         category="setup",
         required_vars=("then",),
         metadata={"notes": (
-            "In place of setup.first_hello for a bot on a very small local model. It offers no tour (TASK-4916). "
-            "then is what follows the hello. BawtHub itself ends the reply with how to change the model."
+            "In place of setup.first_hello inside the first report's request, for a bot on a very small local "
+            "model. It offers no tour (TASK-4916). then is what follows the hello. BawtHub itself ends the reply "
+            "with how to change the model, and writes the whole hello when no report comes with it (TASK-5158)."
         )},
     ),
     "media.prompt_expansion.video": PromptDefinition(

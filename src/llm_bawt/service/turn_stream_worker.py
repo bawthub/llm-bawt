@@ -15,7 +15,7 @@ from ..avatar.moves import played_in_turn
 from ..calls.handover import with_handover_note
 from ..core.base import uses_tool_loop
 from ..delivery.reply_channel import append_request_reply_channel_note
-from ..delivery.reply_ending import ending_of, tell_what_was_added, with_reply_ending
+from ..delivery.reply_ending import tell_what_was_added, with_reply_ending, written_for
 from agent_bridge.stage_clock import StageClock
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
@@ -235,7 +235,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
 
             # TASK-1318: send (and log) the session's pinned system prompt.
             system_prompt_pin = None
-            ctx.progress.ready_reply = self._ready_reply()
+            whole, ending = written_for(svc, request)
+            ctx.progress.ready_reply, ctx.progress.ready_as_bot = whole or self._ready_reply(), bool(whole)
             # With a ready reply no model reads these, so its next turn still has to get them.
             told = is_agent_backend and ctx.progress.ready_reply is None
             if told:
@@ -445,7 +446,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                         on_empty=progress.note_empty_reply,
                         turn_id=turn_log_id,
                     )
-            if ending := ending_of(svc, request):
+            if ending:
                 stream_iter = with_reply_ending(
                     stream_iter, ending, lambda: progress.cancelled or cancel_event.is_set())
             stream_iter = with_cut_off_note(stream_iter)

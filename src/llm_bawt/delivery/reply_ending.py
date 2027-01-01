@@ -1,12 +1,13 @@
-"""A paragraph BawtHub puts at the end of a bot's reply itself (TASK-5155).
+"""What BawtHub writes of a bot's reply itself: its last paragraph (TASK-5155), or all of it (TASK-5158).
 
 For words a person has to get exactly, which a small model drops or garbles. The
-notice that asks for the reply carries the paragraph in its metadata. It is
-ordinary reply text, so the live chat, the saved message and the spoken reply all
-get it. A reply that failed, was stopped or says nothing gets none.
+notice that asks for the reply carries them in its metadata. They are ordinary
+reply text, so the live chat, the saved message and the spoken reply all get them.
+A reply that failed, was stopped or says nothing gets no last paragraph.
 
 An agent keeps its own transcript, which ends where its model stopped writing, so
-its next turn is told what was added.
+its next turn is told what was added. A whole reply starts no transcript: the
+chat's next turn opens one from the saved messages, which have it.
 """
 from __future__ import annotations
 
@@ -25,22 +26,24 @@ log = logging.getLogger(__name__)
 
 #: Metadata of the delivery that asks for the reply. Such a delivery gets its own turn.
 METADATA_KEY = "reply_ending"
+#: The same, for a whole reply in the bot's name. No model is asked.
+WHOLE_KEY = "whole_reply"
 NOTE_KEY = "chat.reply_ending_added"
 #: How many of the bot's latest turns are searched for this chat's last one.
 _RECENT_TURNS = 50
 
 
-def ending_of(service: Any, request: Any) -> str | None:
-    """The paragraph the reply to ``request`` must end with. Never raises."""
+def written_for(service: Any, request: Any) -> tuple[str | None, str | None]:
+    """The whole reply to ``request``, and the paragraph it must end with, where BawtHub writes them. Never raises."""
     delivery_id = getattr(request, "inter_bot_delivery_id", None)
     if not delivery_id:
-        return None
+        return None, None
     try:
-        record = service.dispatcher.store.get(delivery_id)
-        return (getattr(record, "metadata", None) or {}).get(METADATA_KEY)
+        metadata = getattr(service.dispatcher.store.get(delivery_id), "metadata", None) or {}
+        return metadata.get(WHOLE_KEY), metadata.get(METADATA_KEY)
     except Exception:
-        log.warning("reply ending of delivery %s unreadable", delivery_id, exc_info=True)
-        return None
+        log.warning("reply words of delivery %s unreadable", delivery_id, exc_info=True)
+        return None, None
 
 
 def ending_of_turn(engine: Any, turn_id: str) -> str | None:
