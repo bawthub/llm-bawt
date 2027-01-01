@@ -4,6 +4,9 @@
 file. A count may only fall. If this test fails because you added one, write an
 Alembic revision instead (``migrations/README.md``). If it fails because you
 removed some, lower the number (or delete the line) so they can't come back.
+
+``sessions/private_tools.py`` is counted for good: its tables are in a database
+that exists only in memory, which no migration can reach (TASK-5131).
 """
 
 from __future__ import annotations

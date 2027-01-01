@@ -8,27 +8,33 @@ from typing import Any
 from agent_bridge.tool_results import payload_from_event
 
 from ..media.serializers import attachment_refs
-from .llm_response_store import LlmResponseStore
+from ..sessions.llm_response_store import LlmResponseStore
 from ..sessions.tool_call_store import ToolCallStore
-from .worker_lifecycle_store import WorkerLifecycleStore
+from ..sessions.worker_lifecycle_store import WorkerLifecycleStore
 
 logger = logging.getLogger(__name__)
 
 
-def _sink(event: dict[str, Any]):
-    """The turn's persistence sink (TASK-3002); private turns keep no tool rows."""
-    from ..sessions.persistence import persistence_for_turn
-
-    return persistence_for_turn(event.get("turn_id"))
-
-
 class ToolEventCoordinator:
-    """Persist canonical tool rows before shaping bounded public events."""
+    """Persist canonical tool rows before shaping bounded public events.
+
+    A private turn's rows go to its session's in-memory database instead
+    (TASK-5131). Their ids mean nothing elsewhere, so no event carries one.
+    """
 
     def __init__(self, engine) -> None:
         self.store = ToolCallStore(engine)
         self.responses = LlmResponseStore(engine)
         self.workers = WorkerLifecycleStore(engine)
+
+    def _place(self, event: dict[str, Any]) -> tuple[ToolEventCoordinator, bool]:
+        """Whose stores hold the event's turn, and whether that turn is private."""
+        from ..sessions.persistence import persistence_for_turn
+
+        sink = persistence_for_turn(event.get("turn_id"))
+        if not sink.private:
+            return self, False
+        return ToolEventCoordinator(sink.tool_engine(event.get("turn_id"), None)), True
 
     def worker(self, event: dict[str, Any]) -> dict[str, Any]:
         """Persist one sub-agent lifecycle event (TASK-2169).
@@ -38,7 +44,7 @@ class ToolEventCoordinator:
         persistence failure never drops the live event.
         """
         try:
-            record = _sink(event).record(self.workers.record, event)
+            record = self._place(event)[0].workers.record(event)
         except Exception:
             logger.exception("Worker lifecycle upsert failed turn=%s", event.get("turn_id"))
             return event
@@ -50,8 +56,8 @@ class ToolEventCoordinator:
         return public
 
     def start(self, event: dict[str, Any]) -> dict[str, Any]:
-        record_id = _sink(event).record(
-            self.store.save_start,
+        place, private = self._place(event)
+        record_id = place.store.save_start(
             turn_id=event.get("turn_id"),
             bot_id=event.get("bot_id"),
             user_id=event.get("user_id"),
@@ -68,7 +74,7 @@ class ToolEventCoordinator:
             response_id=event.get("response_id"),
         )
         public = dict(event)
-        if record_id is not None:
+        if record_id is not None and not private:
             public["record_id"] = record_id
         public["_tool_persisted"] = True
         return public
@@ -80,8 +86,7 @@ class ToolEventCoordinator:
         so replays and duplicate deliveries converge on the same record.
         """
         try:
-            record = _sink(event).record(
-                self.responses.upsert,
+            record = self._place(event)[0].responses.upsert(
                 turn_id=event.get("turn_id"),
                 response_id=event.get("response_id"),
                 first_seen_seq=event.get("first_seen_seq"),
@@ -110,8 +115,7 @@ class ToolEventCoordinator:
         }
 
     def executing(self, event: dict[str, Any]) -> dict[str, Any]:
-        _sink(event).record(
-            self.store.mark_executing,
+        self._place(event)[0].store.mark_executing(
             turn_id=event.get("turn_id"),
             call_id=event.get("call_id"),
             tool_use_id=event.get("tool_use_id"),
@@ -132,8 +136,8 @@ class ToolEventCoordinator:
         )
         if not isinstance(skill_tokens, int) or isinstance(skill_tokens, bool) or skill_tokens <= 0:
             skill_tokens = None
-        record_id, available = _sink(event).record(
-            self.store.save_result,
+        place, private = self._place(event)
+        record_id, available = place.store.save_result(
             turn_id=event.get("turn_id"),
             call_id=event.get("call_id"),
             tool_use_id=event.get("tool_use_id"),
@@ -149,11 +153,11 @@ class ToolEventCoordinator:
             # only the refs so /v1/tool-calls can re-enrich on reload.
             attachments=attachment_refs(event.get("attachments")) or None,
             skill_context_tokens=skill_tokens,
-        ) or (None, False)
+        )
         public = dict(event)
         public.pop("tool_result_payload", None)
         public["result"] = payload.preview
-        public["result_meta"] = payload.result_meta(record_id=record_id, available=available)
+        public["result_meta"] = payload.result_meta(record_id=None if private else record_id, available=available)
         if skill_tokens is not None:
             public["result_meta"]["skill_context_tokens"] = skill_tokens
         public["_tool_persisted"] = True

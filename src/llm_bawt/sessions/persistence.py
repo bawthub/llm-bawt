@@ -6,7 +6,7 @@ calling its store directly. The sink is resolved once per turn from the
 session; writers never ask "is this session private?" themselves.
 
 ``DurableSink`` writes every record straight to its store. A private session
-(``sessions.is_private``) gets ``EphemeralSink``: its messages live only in
+(``sessions.is_private``) gets ``EphemeralSink``: its messages and tool steps live only in
 this process's memory until the session ends, sits idle for
 ``PRIVATE_IDLE_SECONDS`` or the app restarts, and nothing else about its content is kept.
 """
@@ -83,10 +83,15 @@ class SessionPersistence(ABC):
 
     @abstractmethod
     def record(self, writer: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        """Run one durable side record of the turn (tool calls, lineage, title,
+        """Run one durable side record of the turn (lineage, title,
         working-memory bump, context snapshot, prompt pin, continuity manifest,
         scheduled-run notice). A sink that keeps nothing returns ``None``.
         """
+
+    def tool_engine(self, turn_id: str, durable: Any) -> Any:
+        """The database the turn's tool steps are in: ``durable``, unless the
+        session is private. ``None`` once that has ended."""
+        return durable
 
     def accepts(self, turn_id: str | None) -> bool:
         """Whether the turn may still be shown: not once its private session ended."""
@@ -159,10 +164,12 @@ class _PrivateSession:
     #: turn id -> what that turn said (see ``EphemeralSink``). Only turns that
     #: started in this entry are here.
     turns: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: The turns' tool steps (``private_tools``), from the first one on.
+    tools: Any = None
 
 
 class PrivateHistoryStore:
-    """Private sessions' messages and replies, in this app process's memory only.
+    """Private sessions' messages, replies and tool steps, in this app process's memory only.
 
     Keyed by session. A session's content is dropped when it ends: the user
     moves the same bot to another session, deletes it, it sits idle past
@@ -243,6 +250,20 @@ class PrivateHistoryStore:
             self._sweep(self._clock())
             entry = self._sessions.get(session_id)
             return dict(entry.turns.get(turn_id, {})) if entry else {}
+
+    def tool_engine(self, session_id: str, turn_id: str) -> Any:
+        """The in-memory database of the session's tool steps; ``None`` once it
+        has ended. Asking does not keep it alive."""
+        from .private_tools import new_tool_engine
+
+        with self._lock:
+            self._sweep(self._clock())
+            entry = self._sessions.get(session_id)
+            if entry is None or turn_id not in entry.turns:
+                return None
+            if entry.tools is None:
+                entry.tools = new_tool_engine()
+            return entry.tools
 
     def enter(self, session_id: str | None, bot_id: str | None, user_id: str | None) -> bool:
         """A turn for (bot, user) runs in ``session_id``: end that owner's
@@ -325,9 +346,9 @@ def _publish_command(fields: dict, stream: str) -> None:
 
 
 class EphemeralSink(SessionPersistence):
-    """A private session: messages live only in app memory, nothing else is kept.
+    """A private session: messages and tool steps live only in app memory, nothing else is kept.
 
-    History rows go to ``PRIVATE_HISTORY`` until the session ends; side
+    Both go to ``PRIVATE_HISTORY`` until the session ends; side
     records and the debug file are skipped; the turn-log row is kept as the
     admission fence with its content stripped.
     """
@@ -408,6 +429,9 @@ class EphemeralSink(SessionPersistence):
 
     def record(self, writer, *args, **kwargs):
         return None
+
+    def tool_engine(self, turn_id, durable):
+        return self._store.tool_engine(self.session_id, turn_id)
 
     def store_partial(self, turn_id, fields):
         self._store.keep_turn(self.session_id, turn_id, **fields)

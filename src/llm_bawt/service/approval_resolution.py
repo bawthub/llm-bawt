@@ -23,6 +23,7 @@ from ..ops.approved_admission import OPS_FAILURE_STATES, TOOL_ERROR_RESULT
 from ..sessions.approval_events import publish_approval_resolved
 from .approval_execution import ApprovalExecutionLeaseLost, run_with_execution_lease
 from .dependencies import get_turn_log_store
+from ..sessions.persistence import persistence_for_turn
 from ..sessions.tool_call_store import ToolCallStore
 
 log = logging.getLogger(__name__)
@@ -239,7 +240,8 @@ async def resolve_mcp_card(store, row, *, outcome: str, message: str, resolved_b
 
     def _reconcile_card_and_reread():
         try:
-            cards = ToolCallStore(get_turn_log_store().engine)
+            engine = get_turn_log_store().engine
+            cards = ToolCallStore(persistence_for_turn(row.turn_id).tool_engine(row.turn_id, engine))
             if awaiting:
                 cards.mark_approval_status(
                     tool_use_id=row.tool_use_id or "",

@@ -7,7 +7,7 @@ import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from claude_code_bridge.response_tracker import FINAL, PROVISIONAL, ResponseTracker
-from llm_bawt.service.llm_response_store import (
+from llm_bawt.sessions.llm_response_store import (
     LlmResponseRecord,
     LlmResponseStore,
     serialize_responses,

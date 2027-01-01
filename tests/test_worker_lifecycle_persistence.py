@@ -11,7 +11,7 @@ from llm_bawt.service.routes.turn_logs import _turn_workers
 from llm_bawt.sessions.tool_call_store import ToolCallRecord, ToolCallResultPayloadRecord, ToolCallStore
 from llm_bawt.service.tool_event_coordinator import ToolEventCoordinator
 from llm_bawt.service.turn_logs import TurnLog
-from llm_bawt.service.worker_lifecycle_store import WorkerLifecycleRecord
+from llm_bawt.sessions.worker_lifecycle_store import WorkerLifecycleRecord
 
 TURN = "turn-delivery-a64e866ac9f7466fb4cc6d4cb1a935f7"
 PARENT = "call_006761bcab634a38ad4c727fc2913c56"

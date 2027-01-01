@@ -19,6 +19,7 @@ from sqlmodel import Field, SQLModel, Session, select
 
 from agent_bridge.tool_results import ToolResultPayload
 
+from .private_tools import PREVIEW_ONLY
 from .turn_log_schema import TurnLog
 
 if TYPE_CHECKING:
@@ -496,7 +497,8 @@ class ToolCallStore:
                 # TASK-1443: Postgres TEXT cannot hold NUL. The preview column gets
                 # a same-length U+FFFD copy; the exact bytes go to the overflow path.
                 has_nul = "\x00" in payload.content
-                overflow = payload.total_chars > len(payload.preview) or has_nul
+                overflow = (payload.total_chars > len(payload.preview) or has_nul) and not (
+                    self.engine.get_execution_options().get(PREVIEW_ONLY))
                 blobs = _get_tool_blob_backend() if overflow else None
                 if blobs is not None:
                     try:

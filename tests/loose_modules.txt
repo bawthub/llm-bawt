@@ -107,7 +107,6 @@ service.inter_bot_steer_lifecycle
 service.job_parameters
 service.leader_side_pumps
 service.lifespan_shutdown
-service.llm_response_store
 service.logging
 service.loop_watchdog
 service.maintenance_default
@@ -217,7 +216,6 @@ service.turn_wipe
 service.utility_completion
 service.voice_step
 service.wakeup_failure
-service.worker_lifecycle_store
 service.workspace_provenance
 service_urls
 setting_definitions

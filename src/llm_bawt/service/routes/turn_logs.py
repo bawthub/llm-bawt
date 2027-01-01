@@ -3,6 +3,7 @@
 import json
 import logging
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
@@ -38,8 +39,8 @@ from .service_auth import LimitedTo, web_user
 from ..request_body import capped_route
 from ..http_errors import store_errors
 from ..tool_call_events import extract_trigger_message, message_id_matches, parse_message_filters
-from ..llm_response_store import LlmResponseStore, serialize_responses
-from ..worker_lifecycle_store import WorkerLifecycleStore
+from ...sessions.llm_response_store import LlmResponseStore, serialize_responses
+from ...sessions.worker_lifecycle_store import WorkerLifecycleStore
 from ..trigger_authors import trigger_authors
 from ...sessions.tool_call_store import ToolCallRecord, ToolCallStore
 from ..turn_logs import MAX_TURN_IDENTITY_BATCH, MAX_TURN_IDENTITY_ID_LENGTH, TurnLogStore
@@ -293,6 +294,31 @@ def _live_tool_calls(store: TurnLogStore, turn_id: str) -> list[dict]:
     _enrich_call_attachments(calls)
     _enrich_call_approvals(calls)
     return calls
+
+
+def _private_steps(row, signed_in: str | None) -> dict | None:
+    """An open private turn's tool steps, for the signed-in user it belongs to.
+
+    They are held in memory (TASK-5131), so their record ids name nothing a
+    result could be fetched by. ``None`` for anyone else, an ordinary turn, or
+    once the private chat has ended.
+    """
+    sink = persistence_for_turn(row.id)
+    if not sink.private or not signed_in or signed_in != row.user_id:
+        return None
+    held = SimpleNamespace(engine=sink.tool_engine(row.id, None))
+    if held.engine is None:
+        return None
+    with store_errors("read the tool calls"), Session(held.engine) as session:
+        records = list(session.exec(select(ToolCallRecord).where(ToolCallRecord.turn_id == row.id)).all())
+    calls = _records_to_calls(records, turn_ended_at=row.ended_at)
+    for call in calls:
+        call["result_meta"]["record_id"] = None
+    return {
+        "tool_calls": calls,
+        "responses": _turn_responses(held, [row]).get(row.id, []),
+        "workers": _turn_workers(held, [row]).get(row.id, []),
+    }
 
 
 def _in_flight_steer_caps(service, rows) -> dict[str, list[str]]:
@@ -836,8 +862,8 @@ def get_turn_log(
 ):
     """Get one persisted turn log by ID. A signed-in person gets only their own.
 
-    BawtHub's window also gets a running private reply so far, which no row
-    holds, when the turn belongs to its signed-in user."""
+    BawtHub's window also gets a running private reply and its tool steps so
+    far, which no row holds, when the turn belongs to its signed-in user."""
     service = get_service()
     store = get_turn_log_store()
     if store.engine is None:
@@ -853,10 +879,20 @@ def get_turn_log(
     parsed_request = _parse_json(row.request_json)
     parsed_request = request_for_viewer(parsed_request, view)
     # TASK-364: tool cards render from the canonical tool_call_records rows.
-    parsed_tools = _live_tool_calls(store, row.id)
+    steps = None
     said = {"response_text": row.response_text, "reasoning": getattr(row, "reasoning", None)}
     if signed_in and getattr(row, "ended_at", None) is None:
         said = persistence_for_turn(row.id).load_partial(row.id, said)  # TASK-4084
+        steps = _private_steps(row, signed_in)
+    if steps is None:
+        steps = {
+            "tool_calls": _live_tool_calls(store, row.id),
+            "responses": _turn_responses(store, [row]).get(row.id, []),
+            "workers": _turn_workers(store, [row]).get(row.id, []),
+        }
+    else:
+        _enrich_call_attachments(steps["tool_calls"])
+        _enrich_call_approvals(steps["tool_calls"])
 
     return TurnLogDetail(
         id=row.id,
@@ -873,9 +909,7 @@ def get_turn_log(
         request=parsed_request,
         response=said["response_text"],
         reasoning=said["reasoning"],
-        tool_calls=parsed_tools,
-        responses=_turn_responses(store, [row]).get(row.id, []),
-        workers=_turn_workers(store, [row]).get(row.id, []),
+        **steps,
         egress_requests=[] if view.limited else _turn_egress(store, row.id),
         error_text=row.error_text,
         animation=getattr(row, "animation", None),
@@ -930,8 +964,12 @@ def get_tool_call_events(
     before: float | None = Query(None, description="Only include turns created before this unix timestamp"),
     since_hours: int = Query(168, ge=1, le=168, description="Only include turns from recent N hours (ignored if after/before set)"),
     limit: int = Query(200, ge=1, le=1000, description="Max tool-call events to return"),
+    signed_in: Annotated[str | None, Depends(web_user)] = None,
 ):
-    """List tool-call events keyed by trigger message ID for history annotation."""
+    """List tool-call events keyed by trigger message ID for history annotation.
+
+    An open private chat's steps come back only to its signed-in user, and only
+    when the request names the messages: a general listing never has them."""
     store = get_turn_log_store()
     if store.engine is None:
         raise HTTPException(status_code=503, detail="Turn logs DB unavailable")
@@ -972,8 +1010,14 @@ def get_tool_call_events(
         # TASK-364: tool cards render straight from the canonical
         # tool_call_records rows (batch-fetched above), which already carry
         # per-call timing — no blob, no separate timing-enrich pass.
-        parsed_tools = _records_to_calls(records_by_turn.get(row.id, []), turn_ended_at=row.ended_at)
-        if not parsed_tools:
+        steps = _private_steps(row, signed_in) if target_ids else None
+        if steps is None:
+            steps = {
+                "tool_calls": _records_to_calls(records_by_turn.get(row.id, []), turn_ended_at=row.ended_at),
+                "responses": responses_by_turn.get(row.id, []),
+                "workers": workers_by_turn.get(row.id, []),
+            }
+        if not steps["tool_calls"]:
             continue
 
         trigger_id = row.trigger_message_id
@@ -1006,10 +1050,8 @@ def get_tool_call_events(
                 message_id=trigger_id,
                 message_role=trigger_role,
                 message_timestamp=trigger_timestamp,
-                tool_call_count=len(parsed_tools),
-                tool_calls=parsed_tools,
-                responses=responses_by_turn.get(row.id, []),
-                workers=workers_by_turn.get(row.id, []),
+                tool_call_count=len(steps["tool_calls"]),
+                **steps,
             )
         )
         if len(events) >= limit:

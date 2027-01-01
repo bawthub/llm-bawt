@@ -114,7 +114,7 @@ def test_held_update_after_failed_notification_stays_failed():
 
 
 def test_reordered_frames_persist_as_running_until_final_done():
-    from llm_bawt.service.worker_lifecycle_store import _advance, event_status
+    from llm_bawt.sessions.worker_lifecycle_store import _advance, event_status
 
     kinds = {AgentEventKind.SUBAGENT_PROGRESS: "subagent_progress",
              AgentEventKind.SUBAGENT_DONE: "subagent_done"}

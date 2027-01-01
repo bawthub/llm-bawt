@@ -52,6 +52,9 @@ def test_durable_sink_runs_side_records_and_returns_their_result():
 class _KeepNothing(DurableSink):
     private = True
 
+    def tool_engine(self, turn_id, durable):
+        return None
+
     def record(self, writer, *args, **kwargs):
         return None
 

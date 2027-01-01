@@ -20,7 +20,7 @@ from ..approvals.request_store import _continuation_id
 from ..delivery.retry import bridge_command_never_sent
 from ..ops.approved_admission import ops_receipt_is_error
 from ..ops.receipt_facts import receipt_facts
-from ..sessions.persistence import is_private_session
+from ..sessions.persistence import is_private_session, persistence_for_turn
 from ..mcp_result_envelope import (
     MCP_RESULT_ENVELOPE_PREFIX, append_reset_guidance, format_mcp_result_envelope,
 )
@@ -119,7 +119,7 @@ def _persist_terminal_ops_tool_result(service, row, result: Any) -> None:
     if engine is None or not row.tool_use_id:
         return
     try:
-        ToolCallStore(engine).resolve_approval_result(
+        ToolCallStore(persistence_for_turn(row.turn_id).tool_engine(row.turn_id, engine)).resolve_approval_result(
             tool_use_id=row.tool_use_id,
             approval_request_id=row.id,
             approval_status=row.status,
