@@ -1,19 +1,24 @@
-"""Run test jobs on a second machine's Docker (TASK-4163). STANDARD LIBRARY ONLY.
+"""Run test jobs on helper PCs' Docker (TASK-4163, TASK-4948). STANDARD LIBRARY ONLY.
 
-A ``test_run`` spec may name a ``test_host``: another machine whose Docker
-socket appears in ``socket_dir`` on this host, for example through an SSH
-tunnel. Workers have no network, so a mounted socket is the only way there. A
-run goes to it when it answers and has no queue of runs, and runs on this
-host otherwise, or again on this host when the machine is lost partway. A run
-that has to wait for room here goes there as soon as it can take one, and one
-that waits there with no test started comes back once this host has room; a run
-moves once at most, so it never goes back and forth. The
-commit and the images travel over the same socket, so that machine needs
-Docker and nothing else: no checkout, no registry login, no credentials.
+The service keeps a folder of helper PCs beside the job receipts, which every
+worker already mounts: ``helpers.json`` holds what the person allows on each,
+and ``<slug>/docker.sock`` is that PC's Docker, kept connected by the service.
+Workers have no network, so that socket is the only way there. Settings are
+read when they are needed, so turning a PC off also reaches a run that waits.
+
+A run goes to the least busy PC that is on, answers, allows that kind of test
+and has room for it, and runs on this host otherwise, or again on this host
+when the PC is lost partway. A run that has to wait for room here goes to a PC
+as soon as one can take it, and one that waits there with no test started comes
+back once this host has room or the PC is turned off; a run moves once at most,
+so it never goes back and forth. The commit and the images travel over the same
+socket, so a helper needs Docker and nothing else: no checkout, no registry
+login, no credentials.
 """
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -22,10 +27,11 @@ if __package__:
 else:  # pragma: no cover - standalone worker image
     import test_run
 
-#: Where the launcher mounts ``socket_dir`` in the worker. The directory, not
-#: the socket: a tunnel replaces the socket file each time it reconnects.
-MOUNT = "/run/test-host"
-SOCKET = f"{MOUNT}/docker.sock"
+#: The helper PCs' folder, beside the job receipt directories.
+HELPERS_DIR = ".helper-pcs"
+SETTINGS = "helpers.json"
+FOCUSED, FULL = "focused", "full"
+_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 PING_SECONDS = 5
 #: One silent request to it, such as an image load. A dead tunnel closes sooner.
 REQUEST_SECONDS = 600
@@ -43,10 +49,26 @@ _CHUNK = 256 * 1024
 _KILLED = (137, 143)
 
 
-def mounts(spec: dict) -> dict:
-    """The worker container's extra volume for this spec, if any."""
-    host = spec.get("test_host")
-    return {host["socket_dir"]: {"bind": MOUNT, "mode": "ro"}} if host else {}
+def helpers(jobs_root) -> list[dict]:
+    """The helper PCs as the person has them set now. An unreadable file means
+    none: the run then happens on this host."""
+    try:
+        rows = json.loads((Path(jobs_root) / HELPERS_DIR / SETTINGS).read_text())["helpers"]
+        return [row for row in rows if _SLUG.fullmatch(row["slug"]) and isinstance(row["name"], str)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def allowed(helper: dict, spec: dict, suite: str) -> bool:
+    """Whether this PC takes new work of this kind."""
+    kind = FOCUSED if test_run.focused(spec["suites"][suite]) else FULL
+    return helper.get("enabled") is True and kind in (helper.get("suites") or ())
+
+
+def largest_need_mb(spec: dict, suite: str) -> int:
+    """The most memory any one part of this run asks for at once."""
+    needs = [test_run.job_need(job)["memory_mb"] for job in spec["suites"][suite] if not job.get("warn_only")]
+    return max([test_run.EXPORT_MEMORY_MB, *needs, *([test_run.DEPS_MEMORY_MB] if spec.get("deps") else [])])
 
 
 def _get(api, path: str):
@@ -140,22 +162,26 @@ def ship_source(local, remote, spec: dict, commit: str, job_id: str) -> str:
 
 
 class TestHost:
-    """One other Docker host, with its own memory budget and queue."""
+    """One helper PC, with its own memory budget and queue."""
 
     __test__ = False  # Not a pytest class.
 
-    def __init__(self, name: str, api, lock_root):
-        self.name, self.api = name, api
+    def __init__(self, helper: dict, api, lock_root):
+        self.slug, self.name, self.api = helper["slug"], helper["name"], api
         info = _get(api, "/info") or {}
         self.cpus, self.memory_mb = info.get("NCPU"), (info.get("MemTotal") or 0) // (1024 * 1024)
+        if helper.get("memory_mb"):  # The person's limit is for the tests alone.
+            self.memory_mb = min(self.memory_mb, helper["memory_mb"] + HEADROOM_MB)
         self.ledger = test_run.AdmissionLedger(
-            Path(lock_root) / f"host-{name}", jobs_root=Path(lock_root).parent, host=name,
+            Path(lock_root) / f"host-{self.slug}", jobs_root=Path(lock_root).parent, host=self.name,
             capacity_mb=self.memory_mb, headroom_mb=HEADROOM_MB)
 
-    def refusal(self) -> str | None:
+    def refusal(self, need_mb: int = 0) -> str | None:
         """Why a new run can't go there now, or None."""
         if not self.cpus or not self.memory_mb:
             return "not answering"
+        if need_mb > self.memory_mb - HEADROOM_MB:
+            return "too small for these tests"
         return "full" if len(self.ledger.waiting_jobs()) >= MAX_WAITING_RUNS else None
 
     def lost(self, result: dict) -> bool:
@@ -196,71 +222,101 @@ def claim(ledger, api, spec: dict, suite: str, job_id: str) -> bool:
     return True
 
 
-def run(local, remote, snapshot: dict, job_id: str, receipt: dict, *, lock_root, checkpoint=None) -> str:
-    """Run on the test host when it can take the job, else on this host. A run
-    that waits on either moves to the other when that has room, once."""
+def run(local, connect, snapshot: dict, job_id: str, receipt: dict, *, lock_root, checkpoint=None) -> str:
+    """Run on a helper PC when one can take the job, else on this host. A run
+    that waits on either moves to the other when that has room, once.
+    ``connect(socket_path)`` returns a client for the Docker behind it."""
     spec = test_run.validate_spec(snapshot["spec"])
+    suite = snapshot["resolved_args"]["suite"]
+    jobs_root = Path(lock_root).parent
 
     def here(room_elsewhere=None):
         return test_run.run_worker(local, snapshot, job_id, receipt, lock_root=lock_root, checkpoint=checkpoint,
                                    room_elsewhere=room_elsewhere)
 
-    if "test_host" not in spec:
+    if not helpers(jobs_root):
         return here()
-
-    def probe():
-        host = TestHost(spec["test_host"]["name"], remote, lock_root)
-        reason = host.refusal()
-        check_deadline()
-        return host, reason
-
-    def prepare(pinned_spec, commit, volumes):
-        volumes.append(f"{test_run.names(job_id)['volume']}-repo")
-        ship_image(local, remote, pinned_spec["toolchain_image"])
-        if any(job.get("postgres") is True for job in pinned_spec["suites"][snapshot["resolved_args"]["suite"]]):
-            ship_image(local, remote, test_run.PG_IMAGE)
-        return {**pinned_spec, "repo_volume": ship_source(local, remote, pinned_spec, commit, job_id)}
+    need_mb = largest_need_mb(spec, suite)
 
     def check_deadline():
         if getattr(local, "deadline_passed", False):  # A broad except may have eaten the signal.
             raise TimeoutError("operation execution deadline exceeded")
 
-    def room_here(begun):
-        ledger = test_run.AdmissionLedger(lock_root, jobs_root=Path(lock_root).parent)
-        ready = not begun and claim(ledger, local, spec, snapshot["resolved_args"]["suite"], job_id)
+    def probe():
+        """The least busy PC that can take this run now, or None, and why the others can't."""
+        ready, skipped = [], []
+        for helper in helpers(jobs_root):
+            if not allowed(helper, spec, suite):
+                continue
+            api = connect(str(jobs_root / HELPERS_DIR / helper["slug"] / "docker.sock"))
+            host = TestHost(helper, api, lock_root)
+            reason = host.refusal(need_mb)
+            check_deadline()
+            if reason is None:
+                ready.append(host)
+            else:
+                skipped.append({"name": host.name, "reason": reason})
+        return min(ready, key=lambda host: len(host.ledger.units()), default=None), skipped
+
+    def turned_off(host):
+        return not any(row["slug"] == host.slug and allowed(row, spec, suite) for row in helpers(jobs_root))
+
+    def note(skipped):
+        return "".join(f"\nran on this host: {row['name']} was {row['reason']}" for row in skipped)
+
+    host, skipped = probe()
+    moved = host is None
+    if moved:
+        if skipped:
+            receipt["test_host_skipped"] = skipped
+        try:
+            return here(lambda _begun: probe()[0] is not None) + note(skipped)
+        except test_run.Moved:
+            for stale in ("test_host_skipped", "test_run_cleanup"):  # The next run here reaps what is left.
+                receipt.pop(stale, None)
+            host, skipped = probe()
+            if host is None:  # Taken or turned off in the meantime.
+                if skipped:
+                    receipt["test_host_skipped"] = skipped
+                return here() + note(skipped)
+            receipt["test_host_moved"] = {"name": host.name}
+
+    def prepare(pinned_spec, commit, volumes):
+        volumes.append(f"{test_run.names(job_id)['volume']}-repo")
+        ship_image(local, host.api, pinned_spec["toolchain_image"])
+        if any(job.get("postgres") is True for job in pinned_spec["suites"][suite]):
+            ship_image(local, host.api, test_run.PG_IMAGE)
+        return {**pinned_spec, "repo_volume": ship_source(local, host.api, pinned_spec, commit, job_id)}
+
+    def come_back(begun):
+        if begun:
+            return False
+        if turned_off(host):
+            return True
+        if moved:
+            return False
+        ledger = test_run.AdmissionLedger(lock_root, jobs_root=jobs_root)
+        ready = claim(ledger, local, spec, suite, job_id)
         check_deadline()
         if ready and begun:  # A test started there meanwhile, so it stays there.
             ledger.release_job(job_id)
             return False
         return ready
 
-    host, reason = probe()
-    come_back = room_here
-    if reason is not None:
-        receipt["test_host_skipped"] = {"name": host.name, "reason": reason}
-        try:
-            return here(lambda _begun: probe()[1] is None) + f"\nran on this host: {host.name} was {reason}"
-        except test_run.Moved:
-            for stale in ("test_host_skipped", "test_run_cleanup"):  # The next run here reaps what is left.
-                receipt.pop(stale, None)
-            receipt["test_host_moved"] = {"name": host.name, "was": reason}
-            host, _ = probe()
-            come_back = None
     try:
-        return test_run.run_worker(remote, snapshot, job_id, receipt, lock_root=lock_root, checkpoint=checkpoint,
+        return test_run.run_worker(host.api, snapshot, job_id, receipt, lock_root=lock_root, checkpoint=checkpoint,
                                    host_cpus=host.cpus, ledger=host.ledger, prepare=prepare,
-                                   room_elsewhere=come_back
-                                   ) + f"\nran on {host.name}"
+                                   room_elsewhere=come_back) + f"\nran on {host.name}"
     except test_run.Cancelled:
         raise
     except test_run.Moved:
-        reason = "full while this host had room"
-        receipt.pop("test_run_cleanup", None)  # Its next run reaps what is left there.
+        reason = "turned off" if turned_off(host) else "full while this host had room"
     except Exception as exc:
         if getattr(local, "deadline_passed", False) or not host.lost(receipt.get("test_run") or {}):
             raise
         reason = f"lost during the run ({str(exc).strip().splitlines()[0][:200] if str(exc).strip() else type(exc).__name__})"
-        receipt.pop("test_run_cleanup", None)  # Its next run reaps what is left there.
+    receipt.pop("test_run_cleanup", None)  # Its next run reaps what is left there.
     check_deadline()
-    receipt["test_host_skipped"] = {"name": host.name, "reason": reason}
-    return here() + f"\nran on this host: {host.name} was {reason}"
+    skipped = [{"name": host.name, "reason": reason}]
+    receipt["test_host_skipped"] = skipped
+    return here() + note(skipped)

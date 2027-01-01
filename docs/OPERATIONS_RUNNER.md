@@ -177,19 +177,22 @@ more. The row's argument `enum` is the list of names it may touch.
 never touches a live database. Its jobs run in the test runner image, which holds
 none of the code that restarts or recreates this installation's containers, and a
 suite that already passed at that commit on the same toolchain image is not run
-again. With `"test_host": {"name": "spare", "socket_dir":
-"/abs/dir"}` in its spec it uses a second machine, whose Docker listens on
-`<socket_dir>/docker.sock` here, for example through an SSH tunnel kept up by a user
-service. That machine needs only Docker, with the same image store as this host,
-and gets no checkout or credentials. Create the directory first, and let the socket
-be connectable by everyone who may reach it. If the machine does not answer, is
-busy or is lost partway, the run happens here and `test_host_skipped` says so. A run
-that then has to wait for room here moves to that machine once it can take one, until
-one of its tests has finished; `test_host_moved` says so. A run waiting for room on
-that machine, with none of its tests started, comes back once this host has room for
-it, and `test_host_skipped` says so. A run moves once at most. The tests admitted
-there never have limits above that machine's memory less 1 GB. A
-test that fails there is a failure and is not run again.
+again.
+
+It can use helper PCs: other computers whose Docker takes test runs. The folder
+`.helper-pcs` beside the job receipts holds `helpers.json` (for each PC its `slug`,
+`name`, `enabled`, `suites` with `focused` and/or `full`, and an optional `memory_mb`
+limit for all tests there) and `<slug>/docker.sock`, that PC's Docker. A helper needs
+only Docker, with the same image store as this host, and gets no checkout or
+credentials. A run goes to the least busy PC that is on, answers, allows that kind of
+test and can fit its largest job. Otherwise, or if the PC is lost partway, it runs
+here and `test_host_skipped` lists each PC and why. A run waiting for room here moves
+to a PC once one can take it, until one of its tests has finished; `test_host_moved`
+names the PC. A run waiting on a PC with none of its tests started comes back once
+this host has room or that PC is turned off. A run moves once at most. Turning a PC
+off lets tests already running there finish. The tests admitted there never have
+limits above that machine's memory less 1 GB. A test that fails there is a failure and
+is not run again.
 
 A job with `"warn_only": true` runs beside the suite's other jobs and never decides
 the result: when it fails, the receipt shows `rules=WARNING` with the end of its

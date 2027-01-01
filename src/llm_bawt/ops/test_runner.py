@@ -77,6 +77,10 @@ class PassedRuns:
             print(f"passed run not recorded: {exc}", file=sys.stderr)
 
 
+def _helper_docker(socket_path: str):
+    return job_protocol.DockerAPI(test_host.REQUEST_SECONDS, socket_path=socket_path)
+
+
 class TestJob(job_protocol.JobContainer):
     __test__ = False  # Not a pytest class.
 
@@ -100,8 +104,7 @@ class TestJob(job_protocol.JobContainer):
                 # Run exactly the image the key names, even if the tag moves meanwhile.
                 snapshot = {**snapshot, "spec": {**spec, "toolchain_image": image_id}}
             before_submit()
-            remote = job_protocol.DockerAPI(test_host.REQUEST_SECONDS, socket_path=test_host.SOCKET)
-            output = test_host.run(api, remote, snapshot, job_id, receipt, lock_root=lock_root,
+            output = test_host.run(api, _helper_docker, snapshot, job_id, receipt, lock_root=lock_root,
                                    checkpoint=checkpoint)
             if key:
                 passed.record(key, job_id, output)

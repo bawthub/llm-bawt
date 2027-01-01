@@ -144,25 +144,11 @@ def validate_deps(deps: object) -> dict:
     return deps
 
 
-def validate_test_host(host: object) -> dict:
-    """Another machine that runs these tests when it can (:mod:`test_host`)."""
-    if not isinstance(host, dict) or set(host) != {"name", "socket_dir"}:
-        raise ValueError("test_run test_host needs exactly name and socket_dir")
-    if not isinstance(host["name"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", host["name"]):
-        raise ValueError("test_run test_host name must be a short lowercase slug")
-    path = host["socket_dir"]
-    if not isinstance(path, str) or not re.fullmatch(r"/[A-Za-z0-9._/-]+", path) or ".." in path.split("/"):
-        raise ValueError("test_run test_host socket_dir must be an absolute host path")
-    return host
-
-
 def validate_spec(spec: object) -> dict:
-    if (not isinstance(spec, dict) or not _SPEC_KEYS <= set(spec) <= _SPEC_KEYS | {"deps", "test_host"}
+    if (not isinstance(spec, dict) or not _SPEC_KEYS <= set(spec) <= _SPEC_KEYS | {"deps"}
             or spec.get("action") != ACTION):
         raise ValueError("test_run requires exactly repo, source_path, toolchain_image and suites "
-                         "(optional deps, test_host)")
-    if "test_host" in spec:
-        validate_test_host(spec["test_host"])
+                         "(optional deps)")
     if "deps" in spec:
         validate_deps(spec["deps"])
     if not isinstance(spec["repo"], str) or not _NAME.fullmatch(spec["repo"]):

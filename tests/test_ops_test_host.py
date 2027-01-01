@@ -16,22 +16,20 @@ from llm_bawt.ops import test_host, test_run
 from llm_bawt.ops.job_protocol import DockerAPI
 from tests.test_ops_test_run import SHA, FakeAPI, _spec
 
-HOST = {"name": "spare", "socket_dir": "/srv/test-host"}
+SPARE = {"slug": "spare", "name": "Spare PC", "enabled": True, "suites": ["focused", "full"]}
 
 
-@pytest.mark.parametrize("bad", [
-    {}, {"name": "spare"}, {**HOST, "x": 1}, {**HOST, "name": "Spare host"},
-    {**HOST, "socket_dir": "relative"}, {**HOST, "socket_dir": "/a/../b"}, "spare",
-])
-def test_spec_names_the_host_and_its_socket_directory(bad):
-    assert test_run.validate_spec(_spec(test_host=HOST))["test_host"] == HOST
+def test_a_spec_no_longer_names_a_machine():
     with pytest.raises(ValueError):
-        test_run.validate_spec(_spec(test_host=bad))
+        test_run.validate_spec(_spec(test_host={"name": "spare", "socket_dir": "/srv/test-host"}))
 
 
-def test_only_a_spec_with_a_test_host_gets_its_mount():
-    assert test_host.mounts(_spec()) == {}
-    assert test_host.mounts(_spec(test_host=HOST)) == {"/srv/test-host": {"bind": test_host.MOUNT, "mode": "ro"}}
+@pytest.mark.parametrize("text", [None, "{", "[]", '{"helpers": [{"slug": "../x", "name": "x"}]}'])
+def test_unreadable_settings_or_an_unsafe_folder_name_mean_no_helpers(tmp_path, text):
+    if text is not None:
+        (tmp_path / test_host.HELPERS_DIR).mkdir()
+        (tmp_path / test_host.HELPERS_DIR / test_host.SETTINGS).write_text(text)
+    assert test_host.helpers(tmp_path) == []
 
 
 @pytest.fixture
@@ -47,11 +45,19 @@ def hosts(monkeypatch, tmp_path):
     lock_root.mkdir()
     state["lock_root"] = lock_root
 
+    def have(*rows):
+        folder = tmp_path / test_host.HELPERS_DIR
+        folder.mkdir(exist_ok=True)
+        (folder / test_host.SETTINGS).write_text(json.dumps({"helpers": rows}))
+    state["have"] = have
+    have(SPARE)
+
     def go(local, remote, **over):
         receipt = {}
-        snapshot = {"spec": _spec(test_host=HOST), "resolved_args": {"commit": SHA, "suite": "gate"}, **over}
+        snapshot = {"spec": _spec(), "resolved_args": {"commit": SHA, "suite": "gate"}, **over}
         try:
-            return test_host.run(local, remote, snapshot, "job1", receipt, lock_root=lock_root), receipt
+            connect = remote if callable(remote) else lambda _path: remote
+            return test_host.run(local, connect, snapshot, "job1", receipt, lock_root=lock_root), receipt
         except RuntimeError as exc:
             return exc, receipt
     state["go"] = go
@@ -65,7 +71,7 @@ def _ok():
 def test_a_run_goes_to_the_test_host_from_the_shipped_repository(hosts):
     local, remote = _ok(), _ok()
     summary, receipt = hosts["go"](local, remote)
-    assert "PASSED" in summary and summary.endswith("ran on spare")
+    assert "PASSED" in summary and summary.endswith("ran on Spare PC")
     assert not local.created and "test_host_skipped" not in receipt
     assert hosts["shipped"] == ["sample-toolchain:1", test_run.PG_IMAGE, "source"]
     mounts = [m for body in remote.created.values() for m in body.get("HostConfig", {}).get("Mounts", [])]
@@ -83,12 +89,12 @@ def test_a_host_that_is_off_or_full_is_skipped(hosts, why):
             ledger._locked(lambda s: s["units"].update({f"{job}:x": {
                 "job": job, "mb": 1, "cpus": 1, "ticket": 1, "granted": False, "seen": ledger.clock()}}))
         queue("o")
-        assert test_host.TestHost("spare", None, hosts["lock_root"]).refusal() is None  # One waiting run is normal.
+        assert test_host.TestHost(SPARE, None, hosts["lock_root"]).refusal() is None  # One waiting run is normal.
         queue("q")
     local, remote = _ok(), _ok()
     summary, receipt = hosts["go"](local, remote)
     assert "PASSED" in summary and local.created and not remote.created
-    assert receipt["test_host_skipped"]["reason"] == {"off": "not answering", "queued": "full"}[why]
+    assert receipt["test_host_skipped"][0]["reason"] == {"off": "not answering", "queued": "full"}[why]
 
 
 @pytest.fixture
@@ -123,8 +129,8 @@ def test_a_run_waiting_here_moves_once_the_host_has_room(short_here, stage):
         return 0
     short_here["free"] = free
     summary, receipt = short_here["go"](local, remote)
-    assert summary.endswith("ran on spare") and receipt["test_run"]["verdict"] == "PASSED"
-    assert receipt["test_host_moved"] == {"name": "spare", "was": "full"} and "test_host_skipped" not in receipt
+    assert summary.endswith("ran on Spare PC") and receipt["test_run"]["verdict"] == "PASSED"
+    assert receipt["test_host_moved"] == {"name": "Spare PC"} and "test_host_skipped" not in receipt
     assert set(local.created) <= local.removed and len(local.created) == (stage == "tests")
     assert short_here["here"].units() == {}  # It no longer holds a place in the queue here.
 
@@ -152,7 +158,7 @@ def test_a_run_with_a_finished_test_stays_here(short_here, exits):
 def full_there(hosts, monkeypatch):
     """The spare host has ``left`` MB of its test budget; this one's memory is ``state["free"]()``."""
     def fill(left):
-        ledger = test_host.TestHost("spare", None, hosts["lock_root"]).ledger
+        ledger = test_host.TestHost(SPARE, None, hosts["lock_root"]).ledger
         ledger.reserve("busy", "busy", memory_mb=20480 - test_host.HEADROOM_MB - left, cpus=1, host_cpus=16)
         hosts["there"] = ledger
     hosts["fill"] = fill
@@ -180,8 +186,8 @@ def test_a_run_waiting_there_comes_back_once_this_host_has_room_for_it(full_ther
     full_there["fill"](left)
     summary, receipt = full_there["go"](local, remote)
     assert receipt["test_run"]["verdict"] == "PASSED" and len(asked) >= 6
-    assert summary.endswith("ran on this host: spare was full while this host had room")
-    assert receipt["test_host_skipped"]["reason"] == "full while this host had room"
+    assert summary.endswith("ran on this host: Spare PC was full while this host had room")
+    assert receipt["test_host_skipped"][0]["reason"] == "full while this host had room"
     assert not any(role.startswith("job-") for role in _roles(remote)) and set(remote.created) <= remote.removed
     assert ("DELETE", "/volumes/llm-bawt-ops-test-" + test_run.names("job1")["tag"] + "-repo") in remote.calls
     assert set(full_there["there"].units()) == {"busy"} and full_there["here"].units() == {}
@@ -210,8 +216,53 @@ def test_a_run_that_moved_there_never_comes_back(short_here, monkeypatch):
         return worker(api, *a, **kw)
     monkeypatch.setattr(test_run, "run_worker", spy)
     short_here["free"] = lambda: short_here["free_spare"]() or 0
+    monkeypatch.setattr(test_host, "claim", lambda *_a: pytest.fail("asked for room here again"))
     short_here["go"](local, remote)
-    assert moves == [(False, True), (True, False)]
+    assert [there for there, _ in moves] == [False, True]
+
+
+ATTIC = {**SPARE, "slug": "attic", "name": "Attic PC"}
+
+
+def test_a_run_goes_to_the_least_busy_helper(hosts):
+    hosts["have"](SPARE, ATTIC)
+    test_host.TestHost(SPARE, None, hosts["lock_root"]).ledger.reserve("x", "x", memory_mb=1, cpus=1, host_cpus=16)
+    used = []
+    remote = _ok()
+    summary, _ = hosts["go"](_ok(), lambda path: used.append(path.split("/")[-2:]) or remote)
+    assert summary.endswith("ran on Attic PC") and used == [["spare", "docker.sock"], ["attic", "docker.sock"]]
+
+
+@pytest.mark.parametrize("change", [{"enabled": False}, {"suites": ["focused"]}, {"suites": []}])
+def test_a_helper_that_is_off_or_not_for_this_test_is_left_alone(hosts, change):
+    hosts["have"]({**SPARE, **change})
+    local = _ok()
+    summary, receipt = hosts["go"](local, lambda _path: pytest.fail("contacted a PC that takes no such work"))
+    assert "PASSED" in summary and "ran on" not in summary and local.created and "test_host_skipped" not in receipt
+
+
+@pytest.mark.parametrize("limit, fits", [(4096, False), (7168, True)])  # Its largest test needs 7168 MB.
+def test_a_memory_limit_below_the_largest_test_skips_the_helper(hosts, limit, fits):
+    hosts["have"]({**SPARE, "memory_mb": limit})
+    local, remote = _ok(), _ok()
+    summary, receipt = hosts["go"](local, remote)
+    assert "PASSED" in summary and bool(remote.created) is fits and bool(local.created) is not fits
+    assert fits or receipt["test_host_skipped"] == [{"name": "Spare PC", "reason": "too small for these tests"}]
+
+
+def test_turning_a_helper_off_brings_back_a_run_that_waits_there(full_there):
+    local, remote, asked = _ok(), _ok(), []
+
+    def free():  # No room here either, until after the switch.
+        asked.append(1)
+        if len(asked) == 3:
+            full_there["have"]({**SPARE, "enabled": False})
+        return 0 if len(asked) < 6 else 1 << 20
+    full_there["free"] = free
+    full_there["fill"](0)
+    summary, _ = full_there["go"](local, remote)
+    assert summary.endswith("ran on this host: Spare PC was turned off")
+    assert not any(role.startswith("job-") for role in _roles(remote))
 
 
 @pytest.mark.parametrize("when", ["before", "while asking"])
@@ -234,7 +285,7 @@ def test_a_run_with_a_test_started_there_stays_there(full_there, monkeypatch, wh
         full_there["fill"](2000)
         monkeypatch.setattr(test_host, "claim", claim)
     summary, receipt = full_there["go"](local, remote)
-    assert summary.endswith("ran on spare") and not local.created and "test_host_skipped" not in receipt
+    assert summary.endswith("ran on Spare PC") and not local.created and "test_host_skipped" not in receipt
     assert receipt["test_run"]["verdict"] == "PASSED" and full_there["here"].units() == {}
     assert claimed == ([True] if when == "while asking" else [])
 
@@ -257,7 +308,7 @@ def test_a_real_test_failure_there_is_the_answer(hosts):
 
 @pytest.mark.parametrize("sibling", [None, 0, 137])
 def test_a_failed_job_outranks_every_sign_of_a_lost_host(hosts, monkeypatch, sibling):
-    host = test_host.TestHost("spare", None, hosts["lock_root"])
+    host = test_host.TestHost(SPARE, None, hosts["lock_root"])
     monkeypatch.setattr(test_host, "_get", lambda api, path: None)
     jobs = [{"exit": sibling}, {"exit": 1}]
     assert not host.lost({"verdict": "FAILED", "jobs": jobs})
@@ -279,7 +330,7 @@ def test_a_host_lost_partway_reruns_here(hosts, monkeypatch, fault):
     summary, receipt = hosts["go"](local, remote)
     assert "PASSED" in summary and local.created
     assert receipt["test_run"]["verdict"] == "PASSED"
-    assert receipt["test_host_skipped"]["reason"].startswith("lost during the run")
+    assert receipt["test_host_skipped"][0]["reason"].startswith("lost during the run")
 
 
 def test_a_run_past_its_deadline_is_not_started_again(hosts, monkeypatch):
@@ -313,7 +364,7 @@ def test_the_host_ledger_counts_limits_against_its_whole_memory(tmp_path):
 
 
 def test_the_limits_granted_there_fit_in_its_memory(hosts):
-    ledger = test_host.TestHost("spare", None, hosts["lock_root"]).ledger  # 20 GB
+    ledger = test_host.TestHost(SPARE, None, hosts["lock_root"]).ledger  # 20 GB
 
     def full(_s):
         raise test_run.Stopped("full")
@@ -327,17 +378,17 @@ def test_the_limits_granted_there_fit_in_its_memory(hosts):
 def test_a_wait_there_names_that_host_and_asks_for_nothing(hosts):
     from llm_bawt.ops.wait_notice import notice_text
 
-    ledger, seen = test_host.TestHost("spare", None, hosts["lock_root"]).ledger, []
+    ledger, seen = test_host.TestHost(SPARE, None, hosts["lock_root"]).ledger, []
     ledger.reserve("a", "gate-1", memory_mb=16000, cpus=1, host_cpus=16)
     with pytest.raises(StopIteration):
         ledger.reserve("b", "b", memory_mb=12000, cpus=1, host_cpus=16, on_wait=seen.append,
                        sleep=lambda _s: (_ for _ in ()).throw(StopIteration))
     wait = {**seen[-1], "waited_s": 360}
-    assert wait["reason"] == "memory" and wait["host"] == "spare" and "shmem_mb" not in wait
+    assert wait["reason"] == "memory" and wait["host"] == "Spare PC" and "shmem_mb" not in wait
     text = notice_text(wait)
-    assert "waited 6 min for room on the test host spare" in text
+    assert "waited 6 min for room on the test host Spare PC" in text
     assert "gate-1 16000 MB" in text and "Nothing to do" in text
-    assert "spare has 20480 MB for tests" in text
+    assert "Spare PC has 20480 MB for tests" in text
     assert "tmpfs" not in text and "free it" not in text and "{" not in text
 
 
@@ -389,10 +440,10 @@ def test_a_missing_image_is_streamed_between_the_daemons_and_a_load_error_is_rai
 
 
 def test_a_host_that_does_not_answer_is_refused(tmp_path):
-    host = test_host.TestHost("spare", DockerAPI(1, socket_path=str(tmp_path / "none")), tmp_path / "locks")
+    host = test_host.TestHost(SPARE, DockerAPI(1, socket_path=str(tmp_path / "none")), tmp_path / "locks")
     assert host.refusal() == "not answering"
     up = _serve(tmp_path / "up", lambda *_: (200, json.dumps({"NCPU": 8, "MemTotal": 8 << 30}).encode()))
-    assert test_host.TestHost("spare", up, tmp_path / "locks").refusal() is None
+    assert test_host.TestHost(SPARE, up, tmp_path / "locks").refusal() is None
 
 
 @pytest.mark.parametrize("prefix", [False, True])

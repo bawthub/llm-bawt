@@ -109,15 +109,11 @@ def test_old_records_are_dropped_when_a_new_one_is_written(tmp_path):
     assert runs.find("old") is None and runs.find("new")["job_id"] == "job2"
 
 
-def test_the_executor_uses_its_own_image_and_mounts_the_test_host(monkeypatch):
+def test_the_executor_uses_its_own_image(monkeypatch):
     monkeypatch.setenv("LLM_BAWT_OPS_WORKER_IMAGE", "sha256:" + "1" * 64)
     monkeypatch.setenv("LLM_BAWT_OPS_TEST_RUNNER_IMAGE", "sha256:" + "2" * 64)
     executor = TestRunExecutor()
     assert executor.execution_settings()["worker_image"] == "sha256:" + "2" * 64
-    assert executor.worker_volumes(SPEC) == {}
-    host = {"name": "spare", "socket_dir": "/srv/spare"}
-    assert executor.worker_volumes({**SPEC, "test_host": host}) == {
-        "/srv/spare": {"bind": test_host.MOUNT, "mode": "ro"}}
     monkeypatch.delenv("LLM_BAWT_OPS_TEST_RUNNER_IMAGE")
     with pytest.raises(ExecutorError, match="LLM_BAWT_OPS_TEST_RUNNER_IMAGE"):
         TestRunExecutor()._check_settings({"worker_image": ""})

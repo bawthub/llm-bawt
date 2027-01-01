@@ -708,10 +708,6 @@ class DockerExecutor(Executor):
                 raise ExecutorError("worker receipt already exists; never replay")
             return self._dispatch_locked(job_id=job_id, snapshot=snapshot, fence=fence)
 
-    def worker_volumes(self, spec: dict) -> dict:
-        """Mounts this job's container needs beyond the receipts and the Docker socket."""
-        return {}
-
     def _dispatch_locked(self, *, job_id: str, snapshot: dict, fence: dict | None = None):
         settings = snapshot["execution"]
         try:
@@ -743,8 +739,7 @@ class DockerExecutor(Executor):
             if path.read_bytes() != raw:
                 raise ExecutorError("immutable request conflict")
             digest = hashlib.sha256(raw).hexdigest()
-            name = self._launcher.launch(job_id=job_id, settings=settings, directory=directory, digest=digest,
-                                         volumes=self.worker_volumes(snapshot["spec"]))
+            name = self._launcher.launch(job_id=job_id, settings=settings, directory=directory, digest=digest)
             return DispatchResult(name, str(directory / "receipt.json"))
         except ExecutorError:
             raise
