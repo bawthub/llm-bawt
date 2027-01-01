@@ -22,7 +22,7 @@ from sqlmodel import Session, select
 from . import host_access, host_key
 from .host_access import HostAccessError, OpsHostAccess
 
-REASONS = ("timeout", "host_key_mismatch", "key_refused", "dns_failed", "connection_refused",
+REASONS = ("new_key_login_failed", "timeout", "host_key_mismatch", "key_refused", "dns_failed", "connection_refused",
            "unreachable", "ssh_failed")
 
 
@@ -71,6 +71,8 @@ def record_check(engine, host_id: int, *, ok: bool, reason: str | None = None) -
             row.status = "verified"
         else:
             result = {"state": "failed", "error": f"login check failed: {reason if reason in REASONS else 'ssh_failed'}"}
+            if key := host_access.login_key(row):
+                result["login_key_fingerprint"] = key
             row.status = "login_failed"
         row.last_op, row.last_job_id = "verify", None
         row.last_result_json = json.dumps(result, sort_keys=True)

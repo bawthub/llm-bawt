@@ -117,6 +117,27 @@ def test_unknown_outcome_and_failures(engine):
     assert ha.list_hosts(engine)[0]["status"] == "unknown"
 
 
+def test_the_key_that_last_worked_outlives_scans_and_failures(engine):
+    """Settings compares it with the bots' current key to show who still has the old one."""
+    row = _host(engine)
+    _trust(engine, row)
+    key = lambda: ha.list_hosts(engine)[0]["login_key_fingerprint"]  # noqa: E731
+    target = ha.pin(engine, row["id"], FP, "verify")
+
+    def settle(op, job):
+        ha.settle(engine, job, {"spec": {"op": op}, "host_key": target})
+
+    assert key() is None
+    settle("verify", _job("succeeded", "host login verified: " + json.dumps({"login_ok": True, "key_fingerprint": "old"})))
+    assert key() == "old"
+    settle("add", _job("failed", error="key not added: connection_refused"))
+    settle("scan", _job("succeeded", "host keys scanned: " + json.dumps({"scanned_host_keys": [], "key_fingerprint": "new"})))
+    settle("verify", _job("failed", error="login check failed: unreachable"))
+    assert key() == "old"
+    settle("add", _job("succeeded", "bot key present on host: " + json.dumps({"key_fingerprint": "new"})))
+    assert key() == "new"
+
+
 def test_delete(engine):
     row = _host(engine)
     assert ha.delete_host(engine, row["id"]) and not ha.delete_host(engine, row["id"])

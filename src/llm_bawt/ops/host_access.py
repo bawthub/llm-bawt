@@ -65,8 +65,17 @@ class OpsHostAccess(SQLModel, table=True):
                 "status": self.status, "passwordless_sudo": self.passwordless_sudo,
                 "last_op": self.last_op, "last_job_id": self.last_job_id,
                 "last_result": json.loads(self.last_result_json) if self.last_result_json else None,
+                "login_key_fingerprint": login_key(self),
                 "last_checked_at": _iso(self.last_checked_at), "created_by": self.created_by,
                 "created_at": _iso(self.created_at), "updated_at": _iso(self.updated_at)}
+
+
+def login_key(row: OpsHostAccess) -> str | None:
+    """Fingerprint of the bot key that last worked on this host, if known. A
+    scan or a failed check says nothing new about it, so those carry it along."""
+    result = json.loads(row.last_result_json) if row.last_result_json else {}
+    worked = row.last_op in ("verify", "add") and "error" not in result
+    return result.get("key_fingerprint" if worked else "login_key_fingerprint")
 
 
 class HostAccessError(ValueError):
@@ -260,9 +269,10 @@ def settle(engine, job, snapshot: dict) -> None:
         row = session.get(OpsHostAccess, target["host_id"])
         if row is None or (row.host, row.port, row.login_user) != (target["host"], target["port"], target["login_user"]):
             return  # deleted or re-pointed since; this result is about another destination
+        known = {"login_key_fingerprint": key} if (key := login_key(row)) else {}
         row.last_op, row.last_job_id, row.last_checked_at = op, job.id, _utcnow()
         if job.state == "succeeded" and result:
-            row.last_result_json = json.dumps(result, sort_keys=True)
+            row.last_result_json = json.dumps({**result, **known} if op == "scan" else result, sort_keys=True)
             if op == "scan":
                 # Offered, not trusted: the operator confirms a fingerprint.
                 row.status = "scanned" if row.status in ("unverified", "scanned", "login_failed") else row.status
@@ -273,7 +283,7 @@ def settle(engine, job, snapshot: dict) -> None:
             else:
                 row.status = "key_present" if op == "add" else "key_removed"
         else:
-            row.last_result_json = json.dumps({"state": job.state, "error": (job.error_text or "")[:500]})
+            row.last_result_json = json.dumps({"state": job.state, "error": (job.error_text or "")[:500], **known})
             row.status = "login_failed" if op == "verify" and job.state == "failed" else (
                 row.status if op == "scan" else
                 row.status if job.state == "failed" else "unknown")
