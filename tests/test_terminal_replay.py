@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import uuid
@@ -91,6 +92,120 @@ def test_large_pending_snapshot_is_reused_until_terminal_arrives(replay_case):
         complete = await read_retained_run(client, **identity, previous=pending)
         assert fold_retained_run(complete).response_text == "Finished"
     replay_case(scenario)
+
+
+@pytest.mark.integration
+@pytest.mark.offline_integration
+@pytest.mark.parametrize("finished", [True, False])
+def test_tens_of_thousands_of_progress_updates_do_not_hide_the_ending(replay_case, finished):
+    from llm_bawt.service.turn_terminal_fold import fold_retained_run, reply_finished, stopped_mid_reply
+
+    async def scenario(client, identity, key):
+        async def append(*events):
+            async with client.pipeline(transaction=False) as pipe:
+                for item in events:
+                    pipe.xadd(key, {"payload": json.dumps(event(**item))})
+                await pipe.execute()
+
+        await append({"kind": AgentEventKind.LLM_RESPONSE, "text": None, "raw": {"response_id": "r"}},
+                     {"text": "Looking."})
+        written = {"input": "x" * 900}
+        stamps = {"provider": "claude-code", "model": "claude-opus-5-6", "trigger_message_id": uuid.uuid4().hex}
+        for start in range(0, 32_000, 1_000):
+            await append(*({"kind": AgentEventKind.TOOL_PENDING, "text": None, "tool_name": "Write",
+                            "tool_use_id": f"call-{n // 100}", "tool_arguments": written, **stamps}
+                           for n in range(start, start + 1_000)))
+        if finished:
+            await append({"kind": AgentEventKind.TOOL_END, "text": None, "tool_name": "Write",
+                          "tool_use_id": "call-319", "tool_result": "saved"},
+                         {"text": "Done."}, {"kind": AgentEventKind.ASSISTANT_DONE, "text": "Looking.Done."})
+        await client.xadd(key, done(identity))
+        result = await read_retained_run(client, **identity)
+        assert result.disposition is ReplayDisposition.COMPLETE and result.terminal.proves_exit
+        assert len(result.events) < 400
+        assert stopped_mid_reply(result.events) is not finished
+        assert reply_finished(result.events) is finished
+        if finished:
+            content = fold_retained_run(result)
+            assert content.response_text == "Looking.\n\nDone."
+            assert [tool["result"] for tool in content.tools] == ["saved"]
+    replay_case(scenario)
+
+
+@pytest.mark.integration
+@pytest.mark.offline_integration
+@pytest.mark.parametrize("fault", [{"session_key": "other:user"}, {"provider": "codex"}, {"event_id": "twice"}])
+def test_an_event_that_is_not_kept_is_still_checked(replay_case, monkeypatch, fault):
+    monkeypatch.setattr(terminal_replay, "REPLAY_BYTES", 2_000)
+
+    async def scenario(client, identity, key):
+        unread = dict(kind=AgentEventKind.FILE_CHANGED, text=None)
+        bulk = event(kind=AgentEventKind.TOOL_PENDING, text=None, tool_use_id="t", tool_arguments={"input": "x" * 2_000})
+        for item in (bulk, event(text="y", event_id="twice"), event(**unread)):
+            await client.xadd(key, {"payload": json.dumps(item)})
+        await client.xadd(key, {"payload": json.dumps(event(**unread, **fault))})
+        await client.xadd(key, done(identity))
+        result = await read_retained_run(client, **identity, max_payload_bytes=2_000)
+        assert result.disposition is ReplayDisposition.INVALID
+    replay_case(scenario)
+
+
+@pytest.mark.parametrize("seed", range(200))
+def test_compact_evidence_reads_back_the_same_as_the_full_run(seed):
+    from llm_bawt.service.turn_terminal_fold import fold_retained_run, reply_finished, stopped_mid_reply
+
+    rng = random.Random(seed)
+    kinds = [AgentEventKind.TOOL_PENDING] * 4 + [
+        AgentEventKind.ASSISTANT_DELTA, AgentEventKind.REASONING_DELTA, AgentEventKind.LLM_RESPONSE,
+        AgentEventKind.TOOL_START, AgentEventKind.TOOL_END, AgentEventKind.TOOL_WITHDRAWN,
+        AgentEventKind.TOOL_EXECUTING, AgentEventKind.FILE_CHANGED, AgentEventKind.USAGE_UPDATE,
+        AgentEventKind.APPROVAL_REQUIRED, AgentEventKind.SUBAGENT_PROGRESS,
+    ]
+    items, reply = [], ""
+    for _ in range(60):
+        kind = rng.choice(kinds)
+        item = dict(kind=kind, text=None, provider="claude-code")
+        if kind is AgentEventKind.ASSISTANT_DELTA:
+            item["text"] = rng.choice(["One.", " \n", "Two", "\n\n"])
+            reply += item["text"]
+        elif kind is AgentEventKind.REASONING_DELTA:
+            item["text"] = "hm "
+        elif kind is AgentEventKind.LLM_RESPONSE:
+            item["raw"] = {"response_id": rng.choice("ab"), "usage_state": rng.choice(["partial", "final"])}
+        elif kind is AgentEventKind.USAGE_UPDATE:
+            item["token_usage"] = {"input_tokens": rng.randrange(1, 99)}
+        else:
+            item["tool_use_id"] = rng.choice(["t1", "t2", "t3", None])
+        if kind is AgentEventKind.TOOL_END:
+            item.update(tool_name="Read", tool_result=rng.choice([None, "", "ok"]), tool_error=rng.random() < 0.3)
+        if rng.random() < 0.2:
+            item["parent_tool_use_id"] = "agent"
+        items.append(event(**item))
+    ending = event(kind=AgentEventKind.ASSISTANT_DONE, text=reply, run_id="run", provider="claude-code",
+                   raw=rng.choice([{}, {"end_reason": "aborted"}, {"new_session_ack": {"clean_start": True}},
+                                   {"finish_reason": "length"}]))
+
+    def load(rows):
+        return [AgentEvent.from_dict(json.loads(json.dumps(row))) for row in rows]
+
+    def compact(events):
+        compactor = terminal_replay._Compactor()
+        return [item for item in events if compactor.keep(item)]
+
+    def seen(events):
+        content = fold_retained_run(terminal_replay.RetainedRun(
+            ReplayDisposition.COMPLETE, "test", tuple(events),
+            RunTerminal(request_id="r", backend="claude-code", boot_id="boot",
+                        teardown=TeardownReport(exited=True))))
+        values = dict(vars(content))
+        values["tools"] = [{k: v for k, v in tool.items() if k not in ("arguments", "tool_result_payload")}
+                           for tool in content.tools]
+        values["interactions"] = [(item.kind, item.tool_use_id) for item in content.interactions]
+        return values
+
+    assert stopped_mid_reply(compact(load(items))) == stopped_mid_reply(load(items))
+    assert reply_finished(compact(load(items))) == reply_finished(load(items))
+    assert seen(compact(load([*items, ending]))) == seen(load([*items, ending]))
 
 
 @pytest.mark.integration

@@ -34,33 +34,77 @@ async def _snapshot(redis, key, info):
         del page
 
 
-def _compact(event: AgentEvent) -> int:
+_Kind = AgentEventKind
+# The only kinds recovery reads back. Every other one is checked, then let go.
+_EVIDENCE_KINDS = frozenset({
+    _Kind.ASSISTANT_DELTA, _Kind.REASONING_DELTA, _Kind.ASSISTANT_DONE, _Kind.ERROR,
+    _Kind.LLM_RESPONSE, _Kind.USAGE_UPDATE, _Kind.UPSTREAM_STATUS, _Kind.RUN_ACCEPTED,
+    _Kind.TOOL_PENDING, _Kind.TOOL_START, _Kind.TOOL_END,
+    _Kind.AWAIT_TOOL_RESULT, _Kind.APPROVAL_REQUIRED,
+})
+# A reset acknowledgement is matched on the aggregate's own run and provider.
+_WHOLE_KINDS = frozenset({_Kind.ASSISTANT_DONE, _Kind.ERROR, _Kind.RUN_ACCEPTED})
+
+
+class _Compactor:
     """Keep recovery evidence, not a second copy of provider traffic.
 
-    Only used for oversized runs. The evidence merger prefers durable tool
-    results. Where those are absent, keep an explicitly marked excerpt for
-    tool_context. Never turn a missing result into an observed one.
+    Only used for oversized runs, on events already checked, in stream order.
+    The evidence merger prefers durable tool results. Where those are absent,
+    keep an explicitly marked excerpt for tool_context. Never turn a missing
+    result into an observed one, and never merge text chunks: saved tool
+    offsets count the breaks between them.
     """
-    kind = event.kind
-    event.tool_arguments = None
-    event.tool_result_payload = None
-    if kind != AgentEventKind.TOOL_END:
-        event.tool_result = None
-    elif event.tool_result is not None:
-        text = event.tool_result
-        if not isinstance(text, str):
-            text = json.dumps(text, ensure_ascii=False)
-        if len(text) > 4096:
-            event.tool_result = text[:4096] + "\n[Tool output shortened during recovery.]"
-    if kind not in (AgentEventKind.ASSISTANT_DONE, AgentEventKind.ASSISTANT_DELTA,
-                    AgentEventKind.REASONING_DELTA, AgentEventKind.ERROR, AgentEventKind.UPSTREAM_STATUS):
-        event.text = None
-    if kind == AgentEventKind.LLM_RESPONSE:
-        event.raw = {k: event.raw.get(k) for k in ("usage_state", "response_id")}
-    elif kind not in (AgentEventKind.RUN_ACCEPTED, AgentEventKind.ASSISTANT_DONE,
-                      AgentEventKind.ERROR, AgentEventKind.UPSTREAM_STATUS):
-        event.raw = {}
-    return len(json.dumps(event.to_dict(), ensure_ascii=False).encode())
+
+    def __init__(self) -> None:
+        self._pending: set[tuple] = set()
+
+    def _repeated(self, event: AgentEvent) -> bool:
+        """A pending call shown again, which tells the fold nothing new.
+
+        It does again once the call starts or ends, or another model response
+        begins: a response counts only the tool calls that follow it.
+        """
+        if event.kind == _Kind.LLM_RESPONSE:
+            self._pending.clear()
+        elif event.kind in (_Kind.TOOL_START, _Kind.TOOL_END):
+            self._pending -= {(event.tool_use_id, True), (event.tool_use_id, False)}
+        elif event.kind == _Kind.TOOL_PENDING:
+            call = (event.tool_use_id, bool(event.parent_tool_use_id))
+            if call in self._pending:
+                return True
+            self._pending.add(call)
+        return False
+
+    def keep(self, event: AgentEvent) -> int:
+        """Strip the event to its evidence; its size, or 0 when it holds none."""
+        kind = event.kind
+        if kind not in _EVIDENCE_KINDS or self._repeated(event):
+            return 0
+        event.tool_arguments = None
+        event.tool_result_payload = None
+        if kind != _Kind.TOOL_END:
+            event.tool_result = None
+        elif event.tool_result is not None:
+            text = event.tool_result
+            if not isinstance(text, str):
+                text = json.dumps(text, ensure_ascii=False)
+            if len(text) > 4096:
+                event.tool_result = text[:4096] + "\n[Tool output shortened during recovery.]"
+        if kind not in (_Kind.ASSISTANT_DONE, _Kind.ASSISTANT_DELTA,
+                        _Kind.REASONING_DELTA, _Kind.ERROR, _Kind.UPSTREAM_STATUS):
+            event.text = None
+        if kind == _Kind.LLM_RESPONSE:
+            event.raw = {k: event.raw.get(k) for k in ("usage_state", "response_id")}
+        elif kind not in _WHOLE_KINDS and kind != _Kind.UPSTREAM_STATUS:
+            event.raw = {}
+        if kind not in _WHOLE_KINDS:
+            event.run_id = event.model = event.seq = event.timestamp = None
+            event.db_id = event.trigger_message_id = None
+            if kind != _Kind.UPSTREAM_STATUS:
+                event.provider = None
+        return len(json.dumps({key: value for key, value in event.to_dict().items() if value is not None},
+                              ensure_ascii=False).encode())
 
 
 class ReplayDisposition(str, Enum):
@@ -146,7 +190,7 @@ async def read_retained_run(
         seen_ids = set()
         count = size = 0
         first = last = None
-        compact = False
+        compactor = None
         async for last, fields in _snapshot(redis, key, info):
             count += 1
             if count == 1:
@@ -180,11 +224,15 @@ async def read_retained_run(
                     raise ValueError("acceptance identity mismatch")
                 if boot_id is not None and accepted.boot_id != boot_id:
                     raise ValueError("acceptance boot mismatch")
-            events.append(event)
-            size += _compact(event) if compact else len(fields["payload"].encode())
-            if not compact and size > max_payload_bytes and max_payload_bytes == REPLAY_BYTES:
-                compact = True
-                size = sum(_compact(item) for item in events)
+            added = compactor.keep(event) if compactor else len(fields["payload"].encode())
+            if added:
+                events.append(event)
+                size += added
+            if compactor is None and size > max_payload_bytes and max_payload_bytes == REPLAY_BYTES:
+                compactor = _Compactor()
+                sized = [(item, compactor.keep(item)) for item in events]
+                events = [item for item, kept in sized if kept]
+                size = sum(kept for _, kept in sized)
             if size > max_payload_bytes:
                 return RetainedRun(ReplayDisposition.LIMIT, "run_stream_payload_limit")
         after = await _stream_info(redis, key)
