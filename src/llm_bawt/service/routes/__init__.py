@@ -48,6 +48,7 @@ from .search_settings import router as search_settings_router
 from .settings import router as settings_router
 from .bot_job_model import router as bot_job_model_router
 from .outside_ai import router as outside_ai_router
+from .person_erasure import router as person_erasure_router
 from .bot_purge_preview import router as bot_purge_preview_router
 from .ready_tools import router as ready_tools_router
 from .turn_tasks import router as turn_tasks_router
@@ -131,6 +132,7 @@ all_routers = [
     settings_router,
     bot_job_model_router,
     outside_ai_router,
+    person_erasure_router,
     bot_purge_preview_router,
     ready_tools_router,
     turn_tasks_router,

@@ -1,0 +1,218 @@
+"""Delete one person's data from this store, for "Delete my account" (TASK-4766).
+
+BawtHub checks who is asking, calls this, and removes the sign-in only after it
+succeeds. So every step here can be run again: a failure leaves someone who can
+still sign in and finish.
+
+1. Refuse while one of their turns or server jobs is running.
+2. One transaction deletes their rows and strips them from the records that stay.
+3. Stored files go after the commit. A media file's row stays until its file is
+   gone, so what is left is found again on the next try.
+4. Look for rows written meanwhile; report the deletion incomplete if any remain.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from ..bot_reference_sweep import schema_columns
+from .rules import GONE, KEPT, LAST, LINKED, deleted_predicates
+
+log = logging.getLogger(__name__)
+
+LOCK_TIMEOUT = "5s"
+# Their rows can be written while the first pass runs; a second one takes those.
+PASSES = 3
+# Deleted through the media store after the commit, file first.
+_MEDIA = "media_assets"
+
+
+class ErasureRefused(RuntimeError):
+    """Nothing was deleted."""
+
+    def __init__(self, message: str, code: str):
+        super().__init__(message)
+        self.code = code
+
+
+class ErasureIncomplete(RuntimeError):
+    """Some of it is deleted. Running it again finishes the job."""
+
+
+def _predicates(schema: dict[str, set[str]]) -> list[tuple[str, str]]:
+    """``(table, predicate)`` for the person's own rows, the ones others are found through last."""
+    found = []
+    for table, columns in schema.items():
+        mine = deleted_predicates(table, columns)
+        if mine and table != _MEDIA:
+            found.append((table, " OR ".join(f"({p})" for p in mine.values())))
+    return sorted(found, key=lambda item: (LAST.index(item[0]) + 1 if item[0] in LAST else 0, item[0]))
+
+
+def _refuse_while_active(conn, user: str, schema: dict[str, set[str]]) -> None:
+    if "turn_logs" in schema and conn.execute(text(
+            "SELECT 1 FROM turn_logs WHERE user_id = :user AND ended_at IS NULL LIMIT 1"), {"user": user}).first():
+        raise ErasureRefused("A bot is still working on something for you. Stop it or wait for it to finish, "
+                             "then try again.", "active")
+    if "ops_jobs" in schema:
+        from ..ops.models import JOB_TERMINAL_STATES
+
+        if conn.execute(text("SELECT 1 FROM ops_jobs WHERE caller_user_id = :user AND state <> ALL(:done) LIMIT 1"),
+                        {"user": user, "done": sorted(JOB_TERMINAL_STATES)}).first():
+            raise ErasureRefused("A server job you started is still running. Wait for it to finish, then try again.",
+                                 "active")
+
+
+def _close_open_approvals(conn, user: str, schema: dict[str, set[str]]) -> None:
+    """Nobody is left to answer them, and nothing may run from one whose details are gone."""
+    from ..approvals.models import (
+        CONT_DISPATCHING, CONT_PENDING, CONT_SUPPRESSED, EXEC_PENDING, EXEC_RUNNING, EXEC_SKIPPED,
+        KIND_MCP, REQ_APPROVED, REQ_CANCELLED, REQ_PENDING,
+    )
+
+    if "tool_approval_requests" not in schema:
+        return
+    # Unanswered, or approved with the work not done: cancelled, and its claim revoked.
+    conn.execute(text(
+        "UPDATE tool_approval_requests SET status = :cancelled, continuation_state = :suppressed, "
+        "continuation_claim_token = NULL, continuation_next_attempt_at = NULL, execution_claim_token = NULL, "
+        "execution_state = CASE WHEN request_kind = :mcp THEN :skipped ELSE execution_state END "
+        "WHERE user_id = :user AND (status = :pending "
+        "OR (status = :approved AND request_kind = :mcp AND execution_state = ANY(:unfinished)))"),
+        {"user": user, "cancelled": REQ_CANCELLED, "suppressed": CONT_SUPPRESSED, "pending": REQ_PENDING,
+         "approved": REQ_APPROVED, "mcp": KIND_MCP, "skipped": EXEC_SKIPPED,
+         "unfinished": [EXEC_PENDING, EXEC_RUNNING]})
+    # Done, with its result still to be told to a bot: it stays approved and is told to nobody.
+    conn.execute(text(
+        "UPDATE tool_approval_requests SET continuation_state = :suppressed, continuation_claim_token = NULL, "
+        "continuation_next_attempt_at = NULL WHERE user_id = :user AND continuation_state = ANY(:open)"),
+        {"user": user, "suppressed": CONT_SUPPRESSED, "open": [CONT_PENDING, CONT_DISPATCHING]})
+
+
+def _retire_playground(conn, user: str) -> None:
+    from ..playground.store import PlaygroundStore
+
+    PlaygroundStore.retire_owned_by(conn, user)
+
+
+def _stored_results(conn, user: str) -> list[str]:
+    return list(conn.execute(text(
+        "SELECT DISTINCT result_blob_key FROM tool_call_records WHERE result_blob_key IS NOT NULL "
+        "AND (user_id = :user OR turn_id IN (SELECT id FROM turn_logs WHERE user_id = :user))"),
+        {"user": user}).scalars())
+
+
+def _erase_rows(engine, user: str) -> tuple[dict[str, int], list[str]]:
+    """Step 2. Returns the rows changed per table and the stored tool results they named."""
+    changed: dict[str, int] = {}
+
+    def run(table: str, sql: str, params: dict[str, Any]) -> None:
+        count = conn.execute(text(sql), params).rowcount
+        if count:
+            changed[table] = changed.get(table, 0) + count
+
+    with engine.begin() as conn:
+        conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+        schema = schema_columns(conn)
+        _refuse_while_active(conn, user, schema)
+        jobs = list(conn.execute(text("SELECT job_id FROM prompt_schedules WHERE owner_user_id = :user FOR UPDATE"),
+                                 {"user": user}).scalars()) if "prompt_schedules" in schema else []
+        results = _stored_results(conn, user) if {"tool_call_records", "turn_logs"} <= schema.keys() else []
+        _close_open_approvals(conn, user, schema)
+        if "playground_artifacts" in schema:
+            _retire_playground(conn, user)
+        mine = {"user": user, "jobs": jobs}
+        for link in LINKED:
+            if {link.table, *link.needs} <= schema.keys():
+                run(link.table, f"DELETE FROM {link.table} WHERE {link.predicate}", mine)
+        for rule in KEPT:
+            if rule.table not in schema:
+                continue
+            changes = ", ".join(f'"{c}" = {v}' for c, v in rule.changes.items() if c in schema[rule.table])
+            run(rule.table, f"UPDATE {rule.table} SET {changes} WHERE {rule.predicate}", {"user": user, "gone": GONE})
+        for table, predicate in _predicates(schema):
+            run(table, f'DELETE FROM "{table}" WHERE {predicate}', {"user": user})
+        if "runtime_settings" in schema:
+            # The server has no owner until somebody sets it up again.
+            conn.execute(text("DELETE FROM runtime_settings WHERE scope_type = 'global' "
+                              "AND key = 'install_owner_user_id' AND value_json = to_json(CAST(:user AS text))::text"),
+                         {"user": user})
+    return changed, results
+
+
+def _erase_files(engine, user: str, media) -> int:
+    """Step 3: each of their stored files, then its row."""
+    with engine.connect() as conn:
+        assets = list(conn.execute(text("SELECT id FROM media_assets WHERE owner_user_id = :user"),
+                                   {"user": user}).scalars())
+    for asset in assets:
+        media.delete(asset)
+    return len(assets)
+
+
+def remaining(engine, user: str) -> dict[str, int]:
+    """Rows that still name the person, by table."""
+    left = {}
+    with engine.connect() as conn:
+        schema = schema_columns(conn)
+        checks = [*_predicates(schema), (_MEDIA, "owner_user_id = :user"),
+                  *((rule.table, rule.predicate) for rule in KEPT)]
+        for table, predicate in checks:
+            if table not in schema:
+                continue
+            count = conn.execute(text(f'SELECT count(*) FROM "{table}" WHERE {predicate}'), {"user": user}).scalar_one()
+            if count:
+                left[table] = left.get(table, 0) + count
+    return left
+
+
+def erase_person(engine, user: str, *, media=None) -> dict[str, int]:
+    """Delete everything of ``user``'s here; the rows changed per table.
+
+    Raises ``ErasureRefused`` with nothing deleted, or ``ErasureIncomplete``
+    when a later try has to finish it.
+    """
+    user = (user or "").strip()
+    if not user or user == GONE:
+        raise ValueError("a person's id is required")
+    if media is None:
+        from ..media.store import get_media_store
+
+        media = get_media_store()
+    from ..sessions.tool_call_store import delete_unreferenced_blobs
+
+    total: dict[str, int] = {}
+    left: dict[str, int] = {}
+    for attempt in range(PASSES):
+        try:
+            changed, results = _erase_rows(engine, user)
+        except ErasureRefused as exc:
+            if attempt:
+                raise ErasureIncomplete(str(exc)) from exc
+            raise
+        except IntegrityError as exc:
+            log.warning("a record still points at a deleted person's data", exc_info=True)
+            raise ErasureIncomplete("Some records couldn't be deleted.") from exc
+        except SQLAlchemyError as exc:
+            log.warning("could not delete a person's rows", exc_info=True)
+            if attempt:
+                raise ErasureIncomplete("The database stopped answering.") from exc
+            raise ErasureRefused("The database is busy. Try again in a moment.", "busy") from exc
+        for table, count in changed.items():
+            total[table] = total.get(table, 0) + count
+        try:
+            delete_unreferenced_blobs(engine, results)
+            files = _erase_files(engine, user, media)
+        except Exception as exc:  # noqa: BLE001 - the rows are gone; the next try takes the files
+            log.warning("could not delete a person's stored files", exc_info=True)
+            raise ErasureIncomplete("Some stored files couldn't be deleted.") from exc
+        if files:
+            total["files"] = total.get("files", 0) + files
+        left = remaining(engine, user)
+        if not left:
+            return total
+    log.warning("rows still name a deleted person: %s", sorted(left))
+    raise ErasureIncomplete("New records appeared while yours were being deleted.")

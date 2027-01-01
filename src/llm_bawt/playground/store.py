@@ -392,8 +392,17 @@ class PlaygroundStore:
     @staticmethod
     def retire_sent_by(conn, bot_id: str) -> None:
         """Retire all that a bot's artifacts hold, on the caller's transaction, which deletes their rows."""
+        PlaygroundStore._retire_where(conn, artifacts.c.sender_bot_id == bot_id)
+
+    @staticmethod
+    def retire_owned_by(conn, user_id: str) -> None:
+        """The same for everything in a person's Playground."""
+        PlaygroundStore._retire_where(conn, artifacts.c.user_id == user_id)
+
+    @staticmethod
+    def _retire_where(conn, chosen) -> None:
         c, now = artifacts.c, _now()
-        rows = conn.execute(select(c.id, c.blob_key).where(c.sender_bot_id == bot_id).with_for_update()).all()
+        rows = conn.execute(select(c.id, c.blob_key).where(chosen).with_for_update()).all()
         for artifact_id, blob_key in rows:
             if blob_key is not None:
                 conn.execute(insert(retired_blobs).values(
