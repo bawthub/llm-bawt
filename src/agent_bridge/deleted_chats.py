@@ -36,6 +36,8 @@ FILE = "gone-chats"
 PERSON = "person:"
 #: The harnesses that keep transcripts.
 HARNESSES = ("claude-code", "codex")
+#: The one whose bridge speaks for the workspace, where the others' bots have homes too.
+WORKSPACE_HARNESS = "claude-code"
 RETRY_SECONDS = 30.0
 #: How often a bridge asks whether the workspace has deleted its own copies.
 ASK_SECONDS = 2.0
@@ -119,5 +121,5 @@ def delete_codex_rows(home: Path, ids: frozenset[str]) -> int:
     return deleted
 
 
-__all__ = ["ACTION", "ASK_SECONDS", "FILE", "HARNESSES", "KEY", "PERSON", "RETRY_SECONDS", "claude_files", "claude_home_files",
+__all__ = ["ACTION", "ASK_SECONDS", "FILE", "HARNESSES", "KEY", "PERSON", "RETRY_SECONDS", "WORKSPACE_HARNESS", "claude_files", "claude_home_files",
            "codex_files", "delete", "delete_codex_rows", "deleted_key", "digest", "marks", "person_mark"]

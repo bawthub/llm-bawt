@@ -365,6 +365,36 @@ def test_it_is_not_finished_until_the_bridge_says_the_transcripts_are_gone(store
     assert not [key for key in redis.keys() if ALEX in key]
 
 
+@pytest.mark.parametrize("saved", [{"agent_session_keys": {"codex": chat_id(ALEX, 1)}}, {}], ids=["only Codex chats", "no saved chat"])
+def test_the_workspace_is_always_asked_for_their_homes(store, monkeypatch, saved):
+    from llm_bawt.person_erasure import ErasureIncomplete, erase_person, traces
+
+    monkeypatch.setattr(traces, "WAIT_SECONDS", 0)
+    seed(store)
+    with store.begin() as conn:
+        conn.execute(text("UPDATE sessions SET session_metadata = :m WHERE user_id = :u"),
+                     {"m": json.dumps(saved), "u": ALEX})
+    redis = live_redis(["codex"])
+    with pytest.raises(ErasureIncomplete, match="The Claude Code bridge"):
+        erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
+    assert MARK in redis.smembers("agent:chats:gone")
+    deleted_by_bridges(redis, "claude-code")
+    erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
+    assert not [key for key in redis.keys() if ALEX in key]
+
+
+def test_no_mark_is_left_for_a_workspace_that_was_never_there(store):
+    from llm_bawt.person_erasure import erase_person
+
+    seed(store)
+    with store.begin() as conn:
+        conn.execute(text("UPDATE sessions SET session_metadata = '{}' WHERE user_id = :u"), {"u": ALEX})
+    redis = live_redis([])
+    redis.delete("agent:mansion:versions:claude-code")
+    erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
+    assert not redis.exists("agent:chats:gone")
+
+
 def test_their_words_go_from_the_streams_to_and_from_the_bridges(store):
     from agent_bridge.houses import commands_stream
     from llm_bawt.person_erasure import erase_person
