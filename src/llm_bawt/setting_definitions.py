@@ -529,7 +529,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Start fresh when the prompt cache expires",
         help=(
-            "When a Claude bot's prompt cache has expired, your next message starts a new session. The usual recap carries over, but finer detail from the old session doesn't. Messages from other bots, schedules and finished jobs keep the session."
+            "When a Claude bot's prompt cache has expired, the next message starts a new session, whoever it comes from. The usual recap carries over, but finer detail from the old session doesn't."
         ),
     ),
     "agent_auto_new_cache_min_tokens": SettingDefinition(

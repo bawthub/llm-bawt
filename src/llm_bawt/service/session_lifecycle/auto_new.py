@@ -29,7 +29,7 @@ class AutoNewDecision:
     usage_turn_id: str | None
     # TASK-3394: "compact" (the previous turn ended near the threshold),
     # "idle_gap" (the session went quiet for conversation_gap_hours) or
-    # "cache_expired" (TASK-3918: a person wrote after the prompt cache expired).
+    # "cache_expired" (TASK-3918: a message came after the prompt cache expired).
     # MODEL_WINDOW keeps the thread: compact_threshold is then the model's window.
     reason: str = "compact"
     idle_seconds: float | None = None
@@ -112,13 +112,13 @@ def idle_gap_hours(llm_bawt: Any, *, is_agent: bool) -> float:
 def fresh_session_due(
     service: Any, llm_bawt: Any, *, bot_id: str, user_id: str,
     backend_name: str, thread_binding: dict | None, is_agent: bool,
-    from_person: bool = False,
 ) -> AutoNewDecision | None:
     """The one automatic fresh-session decision for chat and agent bots.
 
     The idle gap applies to both bot types. The compact-threshold trigger is
     agent-only: chat bots compact in place at turn end (TASK-3189). The expired
-    cache trigger is agent-only too, and only for a person's message.
+    cache trigger is agent-only too. Who sent the message never matters;
+    ``auto_new_source_allowed`` names the turns that keep their session.
     """
     if is_agent and backend_name not in AUTO_NEW_BACKENDS:
         return None  # no bridge that can reset with the message attached
@@ -132,7 +132,7 @@ def fresh_session_due(
         service, llm_bawt, bot_id=bot_id, user_id=user_id,
         backend_name=backend_name, thread_binding=thread_binding,
     )
-    if decision is not None or not from_person:
+    if decision is not None:
         return decision
     return cache_expired_due(
         service, llm_bawt, bot_id=bot_id, user_id=user_id,
@@ -275,13 +275,21 @@ NO_AUTO_NEW_PRODUCERS = frozenset({"retry", "setup", "maintenance"})
 
 
 def auto_new_source_allowed(service: Any, request: Any) -> bool:
-    """Whether this turn's source may start a fresh session (TASK-3303).
+    """Whether this turn may start a fresh session, for every trigger (TASK-3303).
 
-    The requirement is "any turn that ends > 80%". Human turns, bot sends, schedules
-    and wake-ups all rotate; retries, setup and maintenance never do, and an
-    explicit session policy on a delivery is the caller's own choice. The
-    producer comes from the trusted admission stamp, never request fields.
+    What the turn resumes decides, never who sent it (TASK-5143). Retries,
+    setup and maintenance never rotate, and an explicit session policy on a
+    delivery is the caller's own choice. Neither does a turn that only its
+    session can make sense of: an answer names a choice, not the question, and
+    a native tool approval is for the session that asked. (An MCP approval
+    result is pinned to its session, so no trigger reaches it.) The producer
+    comes from the trusted admission stamp, never request fields.
     """
+    if getattr(request, "answered_question_id", None):
+        return False
+    if (getattr(request, "_internal_approval_claim", None) is not None
+            and getattr(request, "continuation_payload", None) is None):
+        return False
     inbound = getattr(request, "inter_bot_delivery_id", None)
     if not inbound:
         return True
@@ -299,29 +307,6 @@ def auto_new_source_allowed(service: Any, request: Any) -> bool:
         return False
     producer = metadata.get("_request_identity_producer")
     return bool(producer) and producer not in NO_AUTO_NEW_PRODUCERS
-
-
-def sent_by_person(service: Any, request: Any) -> bool:
-    """Whether a person wrote this turn's message (TASK-3918).
-
-    A bot woken by another bot, a schedule, a finished job or an approval is
-    mid-task. The delivery row's admission stamp decides, never request fields.
-    """
-    if (getattr(request, "_internal_approval_claim", None) is not None
-            or getattr(request, "_internal_inter_bot_sender_id", None)
-            or getattr(request, "answered_question_id", None)):
-        return False
-    inbound = getattr(request, "inter_bot_delivery_id", None)
-    if not inbound:
-        return True
-    try:
-        record = service.dispatcher.store.get(inbound)
-    except Exception:
-        return False
-    metadata = getattr(record, "metadata", None) or {}
-    author = getattr(record, "author", None)
-    return (metadata.get("_request_identity_producer") == "ordinary"
-            and getattr(author, "entity_type", None) == "user")
 
 
 def replayed_auto_new(

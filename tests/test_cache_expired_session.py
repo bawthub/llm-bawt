@@ -1,4 +1,4 @@
-"""TASK-3918: a person's message starts fresh once the session's prompt cache expired."""
+"""TASK-3918: a message starts fresh once the session's prompt cache expired, whoever sent it."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ import pytest
 
 from llm_bawt.service.session_lifecycle import auto_new, cache_expiry as expiry_module
 from llm_bawt.service.session_lifecycle.auto_new import (
-    AutoNewDecision, cache_expired_due, fresh_session_due, sent_by_person,
+    AutoNewDecision, auto_new_source_allowed, cache_expired_due, fresh_session_due,
 )
 from llm_bawt.service.session_lifecycle.cache_expiry import CacheExpiry, cache_expiry
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
@@ -190,28 +190,32 @@ def _service(producer, author="user"):
         store=SimpleNamespace(get=lambda _id: record)))
 
 
-@pytest.mark.parametrize(("producer", "author", "person"), [
-    ("ordinary", "user", True), ("ordinary", "bot", False), ("bot", "bot", False),
-    ("bot", "user", False), ("schedule", "bot", False), ("retry", "user", False),
+@pytest.mark.parametrize(("producer", "author", "allowed"), [
+    ("ordinary", "user", True), ("ordinary", "bot", True), ("bot", "bot", True),
+    ("bot", "user", True), ("schedule", "bot", True), ("retry", "user", False),
+    ("retry", "bot", False), ("setup", "bot", False), ("maintenance", "user", False),
 ])
-def test_only_a_persons_own_message_counts(producer, author, person):
+def test_what_a_turn_resumes_decides_not_who_sent_it(producer, author, allowed):
     request = SimpleNamespace(inter_bot_delivery_id="d1")
-    assert sent_by_person(_service(producer, author), request) is person
+    assert auto_new_source_allowed(_service(producer, author), request) is allowed
 
 
-def test_a_direct_chat_request_is_a_person_but_a_continuation_is_not():
-    assert sent_by_person(None, SimpleNamespace())
-    assert not sent_by_person(None, SimpleNamespace(_internal_approval_claim=("r", "t")))
-    assert not sent_by_person(None, SimpleNamespace(answered_question_id="q1"))
+def test_a_turn_only_its_session_can_make_sense_of_keeps_it():
+    assert auto_new_source_allowed(None, SimpleNamespace())
+    # A native tool approval; an MCP result carries its payload and its session.
+    assert not auto_new_source_allowed(None, SimpleNamespace(_internal_approval_claim=("r", "t")))
+    assert auto_new_source_allowed(None, SimpleNamespace(
+        _internal_approval_claim=("r", "t"), continuation_payload=object()))
+    answer = SimpleNamespace(answered_question_id="q1", inter_bot_delivery_id="d1")
+    assert not auto_new_source_allowed(_service("ordinary"), answer)
 
 
-@pytest.mark.parametrize("from_person", [True, False])
-def test_the_shared_decision_skips_wake_ups(monkeypatch, from_person):
+def test_the_shared_decision_includes_an_expired_cache(monkeypatch):
     expired = AutoNewDecision(0, 0, 0, 0, "t1", reason="cache_expired")
     monkeypatch.setattr(auto_new, "idle_gap_due", lambda *_a, **_kw: None)
     monkeypatch.setattr(auto_new, "idle_gap_hours", lambda *_a, **_kw: 0)
     monkeypatch.setattr(auto_new, "auto_new_due", lambda *_a, **_kw: None)
     monkeypatch.setattr(auto_new, "cache_expired_due", lambda *_a, **_kw: expired)
     decision = fresh_session_due(None, None, bot_id="b", user_id="u", backend_name="claude-code",
-                                 thread_binding=None, is_agent=True, from_person=from_person)
-    assert decision is (expired if from_person else None)
+                                 thread_binding=None, is_agent=True)
+    assert decision is expired
