@@ -1,4 +1,4 @@
-"""Typed /new must commit the same exact bridge-backed receipt as scheduled /new."""
+"""Typed /new must commit an exact bridge-backed receipt."""
 from __future__ import annotations
 
 import asyncio
@@ -158,8 +158,9 @@ def test_explicit_archived_thread_command_has_no_reset_receipt_intent(rig):
     assert NewSessionReceipt.typed_intent(record) is None
 
 
-def _codex_seeded_finish(rig, *, count: int = 45):
-    """Bare /new on Codex: the bridge restores a bound seed into a minted thread."""
+def _seeded_finish(rig, provider: str = "codex", *, count: int = 45):
+    """Bare /new where the bridge restores a bound seed into a minted provider session."""
+    key = provider.replace("-", "_")
     deliveries, record = _admit(rig)
     claim, payload, new_id, _event = _finish_bridge(rig, deliveries, record)
     digest = f"seed-digest-{count}"
@@ -167,13 +168,13 @@ def _codex_seeded_finish(rig, *, count: int = 45):
     with rig.engine.begin() as conn:
         conn.execute(text("""
             UPDATE sessions SET session_metadata=jsonb_set(session_metadata,
-                '{agent_session_keys}', '{"codex": "codex-thread"}'::jsonb) WHERE id=:id
-        """), {"id": new_id})
+                '{agent_session_keys}', jsonb_build_object(CAST(:key AS text), 'seeded-thread')) WHERE id=:id
+        """), {"id": new_id, "key": key})
     event = SimpleNamespace(
-        run_id=payload["inter_bot_bridge_request_id"], provider="codex",
+        run_id=payload["inter_bot_bridge_request_id"], provider=provider,
         trigger_message_id=claim.user_message_id,
         raw={"new_session_ack": {"thread_session_id": new_id, "clean_start": False,
-                                 "provider_session_id": "codex-thread",
+                                 "provider_session_id": "seeded-thread",
                                  "seed_digest": digest, "seeded_count": count}},
     )
     assert NewSessionReceipt.record_provider_ack(
@@ -182,9 +183,10 @@ def _codex_seeded_finish(rig, *, count: int = 45):
     return deliveries, record, claim, payload, new_id
 
 
-def test_seeded_codex_bare_new_commits_receipt(rig):
-    """TASK-1787: a seed-bound Codex thread is reset proof, not a failure."""
-    deliveries, record, claim, payload, new_id = _codex_seeded_finish(rig)
+@pytest.mark.parametrize("provider", ["codex", "claude-code"])
+def test_seeded_bare_new_commits_receipt(rig, provider):
+    """TASK-1787: a seed-bound provider session is reset proof, not a failure."""
+    deliveries, record, claim, payload, new_id = _seeded_finish(rig, provider)
     delivered = deliveries.mark_delivered(claim.id, claim.claim_token,
                                           response_model="fixture", response_chars=12)
     dispatcher = _dispatcher(deliveries)
@@ -192,14 +194,14 @@ def test_seeded_codex_bare_new_commits_receipt(rig):
     assert dispatcher._emit.await_args.args[0].status == "DELIVERED"
     receipt = deliveries.get(record.id).metadata["new_session_receipt"]
     assert receipt["new_session_id"] == new_id
-    assert receipt["provider_session_id"] == "codex-thread"
+    assert receipt["provider_session_id"] == "seeded-thread"
     assert receipt["message_id"] == payload["assistant_message_id"]
 
 
 @pytest.mark.parametrize("damage", ["digest", "count", "unbound_key"])
 def test_seeded_codex_bare_new_without_exact_seed_evidence_fails_closed(rig, damage):
     """The Codex provider key counts only with the exact bound seed and binding."""
-    deliveries, record, claim, _payload, new_id = _codex_seeded_finish(rig)
+    deliveries, record, claim, _payload, new_id = _seeded_finish(rig)
     with rig.engine.begin() as conn:
         if damage == "unbound_key":
             conn.execute(text("""

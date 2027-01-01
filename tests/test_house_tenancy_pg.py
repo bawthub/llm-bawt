@@ -21,6 +21,14 @@ from tests.test_bot_tags_pg import rig, upsert  # noqa: F401
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def work(rig):  # noqa: F811
+    """A taken house is released only when its tenant's own work says it is idle."""
+    with rig.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE turn_logs (bot_id text, ended_at timestamptz)"))
+        conn.execute(text("CREATE TABLE inter_bot_deliveries (target_bot_id text, status text)"))
+
+
 def LIVE():  # noqa: N802
     return HouseState(leases={"h1": {"claude-code": "1"}, "h2": {"claude-code": "1"}},
                       pool={"h1": "claude-code", "h2": "claude-code"})
@@ -175,3 +183,15 @@ def test_a_bot_pins_and_unpins_its_own_house(rig):  # noqa: F811
             "WHERE bot_slug = 'fixture-a' ORDER BY id DESC LIMIT 1")).one()
     assert audit.changed_by == "bot:fixture-a"
     assert audit.changes["house_pinned"] == {"before": True, "after": False}
+
+
+def test_an_idle_tenant_gives_its_house_up_to_a_bot_that_asks(rig):  # noqa: F811
+    store = rig.store()
+    agent(store, "fixture-a", house="h1")
+    agent(store, "fixture-b")
+    with rig.engine.begin() as conn:
+        conn.execute(text("INSERT INTO turn_logs VALUES ('fixture-a', now() - interval '6 minutes')"))
+    with pytest.raises(HouseMoveRefused) as refused:
+        move_in(store, "fixture-b", "h1", LIVE)
+    assert refused.value.code == "recycling"
+    assert store.get("fixture-a").house is None and store.get("fixture-b").house is None

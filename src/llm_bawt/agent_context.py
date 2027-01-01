@@ -111,36 +111,6 @@ def validate_session_policy(backend: str | None, policy: SessionPolicy) -> None:
         )
 
 
-def preventive_session_policy(
-    *,
-    requested: SessionPolicy,
-    health_state: str,
-    configured_critical_policy: str | None,
-    backend: str | None,
-) -> tuple[SessionPolicy, str | None]:
-    """Select one persisted pre-delivery action from health + capabilities."""
-    if requested != SessionPolicy.CONTINUE or health_state != "critical":
-        return requested, None
-    try:
-        candidate = normalize_session_policy(configured_critical_policy)
-    except ValueError:
-        candidate = SessionPolicy.RESET_RETAIN_HISTORY
-    if candidate == SessionPolicy.CONTINUE:
-        return candidate, "critical context policy explicitly continues"
-    caps = capabilities_for_backend(backend)
-    if candidate == SessionPolicy.RESET_RETAIN_HISTORY and caps.reset_retain_history:
-        return candidate, "critical context threshold reached"
-    if caps.reset_without_history:
-        if candidate == SessionPolicy.RESET_WITHOUT_HISTORY:
-            return candidate, "critical context threshold reached"
-        return SessionPolicy.RESET_WITHOUT_HISTORY, (
-            "critical context threshold reached; backend cannot retain seed history"
-        )
-    return SessionPolicy.CONTINUE, (
-        "critical context threshold reached; backend has no safe reset capability"
-    )
-
-
 def rotate_delivery_session(
     conn,
     *,

@@ -72,8 +72,8 @@ def job_api(monkeypatch):
                 id=f"run-{bot}", job_id=f"job-{bot}", bot_id=bot, status=JobStatus.FAILED,
                 error_message="alice's run failed", result_json=json.dumps({"user_id": "alice"})))
         session.add(ScheduledJob(
-            id="job-broken", job_type=JobType.IDLE_CONTEXT_RESET, bot_id="*", interval_minutes=60,
-            config_json=json.dumps({"protected_bot_ids": "secretive"})))
+            id="job-broken", job_type=JobType.MEDIA_GC, bot_id="*", interval_minutes=60,
+            config_json=json.dumps({"grace_days": "secretive"})))
         # A job for every bot runs once per bot, so its runs name them.
         session.add(JobRun(id="run-shared", job_id="job-*", bot_id="secretive", status=JobStatus.SUCCESS))
         session.commit()
@@ -104,7 +104,7 @@ def test_jobs(job_api, caller):
         assert len(listed) == 7
         assert helper["parameters"] == {"user_id": "alice", "max_evidence": 50}
         assert helper["last_error"] == "alice's run failed"
-        assert broken["stored_parameters"] == {"protected_bot_ids": "secretive"}
+        assert broken["stored_parameters"] == {"grace_days": "secretive"}
 
 
 @everyone

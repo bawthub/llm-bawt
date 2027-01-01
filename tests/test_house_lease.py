@@ -1,8 +1,6 @@
-"""TASK-2080: a new session ends a house tenancy; the janitor evicts idle tenants."""
+"""TASK-2080: a new session ends a house tenancy."""
 from __future__ import annotations
 
-import json
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -10,74 +8,11 @@ from fastapi import HTTPException
 
 from llm_bawt.houses import lease as house_lease
 from llm_bawt.message_authorship import AuthorReference
-from llm_bawt.service.jobs.idle_context_candidates import IdleContextCandidates
 from llm_bawt.service.routes.bot_profile_validation import _validate_profile_payload
-from llm_bawt.service.session_lifecycle import lifecycle as lifecycle_module
 from llm_bawt.service.session_lifecycle.intent import (
     Admission, Continuity, NewSessionIntent, Origin,
 )
 from llm_bawt.service.session_lifecycle.lifecycle import NewSessionLifecycle
-from tests.bot_tag_fixtures import static_tags
-
-NOW = datetime(2026, 11, 6, tzinfo=timezone.utc)
-
-
-def candidate(**overrides):
-    return {
-        "bot_id": "disposable", "session_id": "session", "user_id": "owner",
-        "usage_turn_id": "turn", "latest_turn_id": "turn",
-        "ended_at": NOW - timedelta(minutes=16),
-        "last_completed_at": NOW - timedelta(minutes=16),
-        "token_usage_json": json.dumps({"resident_tokens": 5}),
-        "house": None, "house_pinned": False, **overrides,
-    }
-
-
-# ------------------------------------------------------------------ janitor
-
-
-@pytest.mark.parametrize("changes,expected", [
-    ({"house": "h1"}, None),  # idle tenant: no context threshold
-    ({"house": "h1", "token_usage_json": "{"}, None),
-    ({"house": "h1", "house_pinned": True}, "resident context within threshold"),
-    ({}, "resident context within threshold"),  # mansion bot: unchanged rule
-    ({"house": "h1", "last_completed_at": NOW - timedelta(minutes=5)}, "idle less than threshold"),
-    ({"house": "h1", "latest_turn_id": "later"}, "newer bot activity invalidated measurement"),
-])
-def test_idle_house_tenant_is_evicted_without_a_context_threshold(changes, expected):
-    assert IdleContextCandidates.skip_reason(candidate(**changes), now=NOW) == expected
-
-
-class Conn:
-    def execute(self, *_args, **_kwargs):
-        return SimpleNamespace(first=lambda: None)
-
-
-def _scheduled(row, monkeypatch):
-    monkeypatch.setattr(lifecycle_module, "BotTags", static_tags())
-    monkeypatch.setattr(IdleContextCandidates, "read_one", lambda self, conn, bot: row)
-    monkeypatch.setattr(lifecycle_module, "classify_target",
-                        lambda conn, bot, exclude_turn_id, lane="main": SimpleNamespace(idle=True))
-    monkeypatch.setattr(lifecycle_module, "datetime",
-                        SimpleNamespace(now=lambda tz=None: NOW))
-    intent = NewSessionIntent(
-        bot_id="disposable", user_id="owner", author=AuthorReference.bot("system"),
-        continuity=Continuity.CONFIGURED, admission=Admission.SKIP,
-        origin=Origin.SCHEDULER, idempotency_key="k", job_id="j", run_id="r",
-        expected_session_id="session", expected_usage_turn_id="turn",
-    )
-    return NewSessionLifecycle.scheduled_skip_reason(Conn(), intent)
-
-
-def test_scheduled_recheck_admits_an_idle_tenant_with_unbounded_measurement(monkeypatch):
-    usage = json.dumps({"input_tokens": 9})  # no provider window
-    assert _scheduled(candidate(house="h1", token_usage_json=usage), monkeypatch) is None
-    pinned = candidate(house="h1", house_pinned=True,
-                       token_usage_json=json.dumps({"resident_tokens": 200000}))
-    assert _scheduled(pinned, monkeypatch) is None  # pinned: ordinary size rule applies
-    assert _scheduled(candidate(house="h1", house_pinned=True), monkeypatch) == (
-        "resident context within threshold")
-
 
 # ------------------------------------------------------------------ intent
 
@@ -231,13 +166,9 @@ def test_failed_eviction_never_fails_the_reset(monkeypatch):
     assert llm.client._bot_config["house"] == "h1" and calls.recycled == []
 
 
-@pytest.mark.parametrize("intent, reason", [
-    ({"origin": "scheduler"}, "idle_evict"),     # the idle janitor
-    ({"origin": "chat_command"}, "new_session"),  # a manual /new
-    (None, "new_session"),
-])
-def test_eviction_names_its_campus_reason(monkeypatch, intent, reason):
+@pytest.mark.parametrize("intent", [{"origin": "chat_command"}, None])
+def test_eviction_names_its_campus_reason(monkeypatch, intent):
     store = Store()
     service, llm, _ = _rig(monkeypatch, store=store, intent=intent)
     house_lease.evict_for_reset(service, llm, "b", delivery_id="d")
-    assert store.writes[0][0]["_location_reason"] == reason
+    assert store.writes[0][0]["_location_reason"] == "new_session"

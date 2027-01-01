@@ -137,6 +137,31 @@ def test_the_previous_release_can_read_every_job_this_one_keeps(existing):
     assert "HISTORY_SUMMARIZATION" in kept and kept <= known
 
 
+@pytest.mark.parametrize("enabled,chosen,ends", [
+    (True, None, "true"), (True, "false", "false"), (False, None, None),
+])
+def test_the_idle_reset_job_goes_and_its_choice_carries_over(existing, enabled, chosen, ends):
+    """TASK-5143: starting fresh moves to the next message, on only where the sweep was."""
+    with existing.begin() as conn:
+        run = conn.exec_driver_sql
+        run("DELETE FROM scheduled_jobs")
+        run("DELETE FROM runtime_settings WHERE key LIKE 'agent_auto_new%%' OR key LIKE 'agent_context_%%'")
+        run("INSERT INTO scheduled_jobs (id, job_type, bot_id, enabled, interval_minutes)"
+            " VALUES ('sweep', 'IDLE_CONTEXT_RESET', '*', %s, 5)", (enabled,))
+        run("INSERT INTO job_runs (id, job_id, bot_id, status, started_at)"
+            " VALUES ('r1', 'sweep', '*', 'SUCCESS', now())")
+        run("INSERT INTO runtime_settings (scope_type, scope_id, key, value_json, updated_at)"
+            " VALUES ('global', '*', 'agent_context_critical_percent', '90', now())")
+        if chosen:
+            run("INSERT INTO runtime_settings (scope_type, scope_id, key, value_json, updated_at)"
+                " VALUES ('global', '*', 'agent_auto_new_cache_expired', %s, now())", (chosen,))
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    assert _rows(existing, "SELECT id FROM scheduled_jobs") == _rows(existing, "SELECT id FROM job_runs") == []
+    assert _rows(existing, "SELECT key, value_json FROM runtime_settings WHERE key LIKE 'agent_auto_new%%'"
+                           " OR key LIKE 'agent_context_%%'") == (
+        [("agent_auto_new_cache_expired", ends)] if ends else [])
+
+
 def test_the_dreams_job_of_an_earlier_build_goes_with_its_runs(existing):
     with existing.begin() as conn:
         conn.exec_driver_sql("ALTER TYPE jobtype ADD VALUE IF NOT EXISTS 'DREAMS'")

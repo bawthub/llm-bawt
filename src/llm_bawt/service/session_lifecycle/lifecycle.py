@@ -1,30 +1,25 @@
 """Durable new-session submission and observation on the ordinary delivery path.
 
-A scheduled reset is a literal System-authored /new, not a synthetic session
-rotation. Candidate selection is only a prefilter: both admission and claim
-recheck the same measurement under the target lock. A delivery terminal state
-is not a successful reset until its provider and receipt evidence is verified.
+Admission and claim both check the accepted session under the target lock. A
+delivery terminal state is not a successful reset until its provider and receipt
+evidence is verified.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import uuid
-from dataclasses import asdict, replace
-from datetime import datetime, timezone
+from dataclasses import asdict, fields, replace
 from typing import Any
 
 from sqlalchemy import text
 
-from ...bot_tags import BotTags
 from ...bot_types import durable_agent_backend
 from ...bots import BotManager
 from ...delivery.settle import FAILED, QUEUED, settle
 from ...delivery.record import DeliveryRecord
 from ...delivery.store import fail_reserved_turn
-from ..jobs.cache_reset_protection import CACHE_WRITE_HOLD
-from ..jobs.idle_context_candidates import IdleContextCandidates
-from ...delivery.turn_admission import SIDE_LANE, classify_target
+from ...delivery.turn_admission import classify_target
 from ...utils.bot_lock import lock_target
 from .intent import Admission, Continuity, NewSessionIntent, NewSessionResult, Origin, Outcome, Stage
 
@@ -108,73 +103,14 @@ class NewSessionLifecycle:
         return payload, old_session, new_session
 
     @staticmethod
-    def scheduled_skip_reason(
-        conn, intent: NewSessionIntent, *, own_delivery_id: str | None = None,
-    ) -> str | None:
-        """Recheck pointer, ownership, context and idle state inside target lock.
-
-        Never query a private, inactive or operator-protected bot's
-        sessions/turns; the tags are read on ``conn``. The target lock is held by
-        both ordinary enqueue and claim, so no new turn can enter between these
-        checks and reservation. No producer may turn SKIP into a delayed queue.
-        """
-        parameters = intent.scheduler_parameters
-        candidates = IdleContextCandidates(
-            None, protected_bot_ids=parameters.protected_bot_ids if parameters else (),
-        )
-        if intent.bot_id.strip().lower() in candidates.protected_bot_ids:
-            return "protected bot"
-        excluded = BotTags().snapshot(conn).excluded_reason(intent.bot_id)
-        if excluded:
-            return excluded
-        row = candidates.read_one(conn, intent.bot_id)
-        if row is None:
-            return "target bot not eligible"
-        if row["session_id"] != intent.expected_session_id or row["user_id"] != intent.user_id:
-            return "accepted session or owner changed"
-        if row["usage_turn_id"] != intent.expected_usage_turn_id:
-            return "context measurement changed"
-        reason = candidates.skip_reason(row, now=datetime.now(timezone.utc), parameters=parameters)
-        if reason:
-            return reason
-        # TASK-2080: an idle, unpinned house tenant is reset (and so evicted)
-        # at any context size; its resident measurement is not a criterion.
-        # TASK-1771: a settled stale prompt is the reason, not context size.
-        now = datetime.now(timezone.utc)
-        if not (IdleContextCandidates.house_idle_only(row)
-                or IdleContextCandidates.stale_trigger(row, now=now, parameters=parameters)):
-            try:
-                usage = json.loads(row["token_usage_json"] or "null")
-                native = int(usage.get("resident_tokens") or 0)
-                if not native:
-                    # Input tokens are only a credible resident-context fallback if
-                    # the provider supplied a window for this exact observation.
-                    # Billing-wide input totals can be larger than a context window.
-                    window = int(usage.get("context_window") or 0)
-                    if window <= 0 or int(usage.get("input_tokens") or 0) > window:
-                        return "resident context measurement is not bounded by provider window"
-            except (AttributeError, TypeError, ValueError, OverflowError):
-                return "resident context measurement is invalid"
-        state = classify_target(conn, intent.bot_id, exclude_turn_id=None)
-        if not state.idle:
-            return "target has active or reserved work"
-        if not classify_target(conn, intent.bot_id, exclude_turn_id=None, lane=SIDE_LANE).idle:
-            return "target has a running side chat"
-        queued = conn.execute(text("""
-            SELECT 1 FROM inter_bot_deliveries
-            WHERE target_bot_id=:bot AND status='QUEUED' AND id != :own LIMIT 1
-        """), {"bot": intent.bot_id, "own": own_delivery_id or ""}).first()
-        if queued:
-            return "target has queued work"
-        return candidates.cache_hold_reason(conn, row)
-
-    @staticmethod
     def _decode(raw: dict) -> NewSessionIntent:
         from ...message_authorship import AuthorReference
 
         author = raw.get("author") or {}
+        # A stored intent can carry fields a later version retired.
+        known = {field.name for field in fields(NewSessionIntent)}
         return NewSessionIntent(**{
-            **raw, "author": AuthorReference(
+            **{key: value for key, value in raw.items() if key in known}, "author": AuthorReference(
                 author.get("entity_type"), author.get("entity_id"),
                 author.get("status", "canonical"),
             ),
@@ -187,7 +123,6 @@ class NewSessionLifecycle:
         Enqueue-time observations are informational: earlier queued /new commands
         can rotate the thread before this delivery starts. Store the claim-time
         predecessor atomically with the turn reservation under the target lock.
-        Scheduler SKIP observations are never rewritten.
         """
         raw = (head.get("metadata_json") or {}).get("new_session_intent")
         if not isinstance(raw, dict) or raw.get("origin") != Origin.CHAT_COMMAND:
@@ -243,46 +178,33 @@ class NewSessionLifecycle:
 
     @classmethod
     def skip_stale_claim(cls, conn, head: dict) -> bool:
-        """Terminate a stale scheduled command before any reservation or rotation."""
+        """Terminate a stale standalone reset before any reservation or rotation."""
         raw = (head.get("metadata_json") or {}).get("new_session_intent")
         if not isinstance(raw, dict):
             return False
         intent = cls._decode(raw)
-        if intent.origin not in {Origin.SCHEDULER, Origin.CONTEXT_API, Origin.SESSION_API}:
+        if intent.origin not in {Origin.CONTEXT_API, Origin.SESSION_API}:
             return False
         # Once the bridge accepted this exact deterministic run, a retry must
-        # reattach even if its own rotation/turn invalidated the original gauge.
+        # reattach even if its own rotation moved the accepted session.
         # Never turn accepted work into a new stale-work admission decision.
         if head.get("transport_accepted_at") is not None:
             return False
-        if intent.origin is Origin.SCHEDULER:
-            reason = cls.scheduled_skip_reason(
-                conn, intent, own_delivery_id=head["id"],
-            )
-        else:
-            from ...bot_session_state import BotSessionState
+        from ...bot_session_state import BotSessionState
 
-            pointer = BotSessionState.resolve(conn, bot_id=intent.bot_id)
-            if pointer is None:
-                reason = NO_ACCEPTED_SESSION
-            elif (pointer["id"] != intent.expected_session_id
-                    or pointer["user_id"] != intent.user_id
-                    or pointer["status"] != "active" or pointer["ended_at"] is not None):
-                reason = "accepted session or owner changed"
-            elif not classify_target(conn, intent.bot_id,
-                                     exclude_turn_id=head["turn_id"]).idle:
-                reason = "target has active or reserved work"
-            else:
-                reason = None
-        if reason is None:
+        pointer = BotSessionState.resolve(conn, bot_id=intent.bot_id)
+        if pointer is None:
+            reason = NO_ACCEPTED_SESSION
+        elif (pointer["id"] != intent.expected_session_id
+                or pointer["user_id"] != intent.user_id
+                or pointer["status"] != "active" or pointer["ended_at"] is not None):
+            reason = "accepted session or owner changed"
+        elif not classify_target(conn, intent.bot_id, exclude_turn_id=head["turn_id"]).idle:
+            reason = "target has active or reserved work"
+        else:
             return False
-        # A write can be persisted after admission without changing the latest
-        # turn id (late usage enrichment). Do not let a temporary hold consume
-        # the reset key forever. Keep the skipped delivery and its intent for
-        # audit, but let a later sweep re-admit it through every normal check.
-        released_key = {"idempotency_key": None} if reason == CACHE_WRITE_HOLD else {}
         settle(conn, head["id"], FAILED, expect=QUEUED, error=reason,
-               metadata={"new_session_skip_reason": reason}, reason_code="stale_reset", **released_key)
+               metadata={"new_session_skip_reason": reason}, reason_code="stale_reset")
         # An expired lease requeues the row with the turn its first claim reserved.
         fail_reserved_turn(conn, head["turn_id"], reason)
         return True
@@ -293,80 +215,7 @@ class NewSessionLifecycle:
             return record, None
         if intent.origin in {Origin.CONTEXT_API, Origin.SESSION_API}:
             return self._admit_api_reset(intent)
-        if intent.origin is not Origin.SCHEDULER:
-            raise NotImplementedError("new-session origin has no admitted adapter")
-        if intent.admission is not Admission.SKIP:
-            raise ValueError("scheduled reset must skip rather than wait")
-        excluded = BotTags(self.store.engine).snapshot().excluded_reason(intent.bot_id)
-        if excluded:  # rechecked under the target lock by scheduled_skip_reason
-            return None, excluded
-        bot = BotManager(self.service.config).get_bot(intent.bot_id)
-        if bot is None or not self._supports_scheduled_reset(bot, intent):
-            return None, "target does not support scheduled fresh provider sessions"
-        engine = self.store.engine
-        with engine.begin() as conn:
-            lock_target(conn, intent.bot_id)
-            # A keyed retry attaches before re-evaluating an observation that
-            # was intentionally invalidated by its own accepted /new.
-            existing = conn.execute(text("""
-                SELECT * FROM inter_bot_deliveries
-                WHERE author_entity_type=:type AND author_entity_id=:author
-                  AND sender_bot_id=:sender AND target_bot_id=:bot
-                  AND idempotency_key=:key
-            """), {"type": intent.author.entity_type, "author": intent.author.entity_id,
-                    "sender": intent.author.entity_id, "bot": intent.bot_id,
-                    "key": intent.idempotency_key}).mappings().first()
-            if existing:
-                record = DeliveryRecord.from_mapping(existing)
-                stored = record.metadata.get("new_session_intent")
-                if not isinstance(stored, dict):
-                    raise ValueError("existing delivery lacks verifiable new-session intent")
-                stored = dict(stored)
-                submitted = self._encode(intent)
-                # A sweep may have new settings, but the same measured context
-                # must attach to the original operation, never replay a reset.
-                # Claim-time checks keep the ORIGINAL persisted policy snapshot.
-                for key in ("run_id", "scheduler_parameters"):
-                    stored.pop(key, None)
-                    submitted.pop(key, None)
-                if stored != submitted:
-                    raise ValueError("idempotency key belongs to another reset intent")
-                return record, None
-            reason = self.scheduled_skip_reason(conn, intent)
-            if reason:
-                return None, reason
-            payload = {
-                "bot_id": intent.bot_id, "user": intent.user_id,
-                "messages": [{"role": "user", "content": "/new"}],
-                "prefer_steer": False, "stream": False,
-                "augment_memory": True,
-            }
-            record, _ = self.store.enqueue(
-                sender_bot_id=intent.author.entity_id,
-                target_bot_id=intent.bot_id, author=intent.author,
-                message="/new", payload=payload, connection=conn,
-                idempotency_key=intent.idempotency_key,
-                metadata={"new_session_intent": self._encode(intent)},
-                producer="bot", on_gate="hold",  # scheduled /new waits out a gate
-            )
-            return record, None
-
-    def _supports_scheduled_reset(self, bot: Any, intent: NewSessionIntent) -> bool:
-        """Reset support is mode-specific, independent of inspect/compact APIs."""
-        from ...agent_context import capabilities_for_backend
-        from ...config_resolver import ConfigResolver
-        from ...setting_definitions import HISTORY_SCOPES
-        from ...memory.history import effective_history_scope
-
-        caps = capabilities_for_backend(durable_agent_backend(bot))
-        override = (
-            intent.scheduler_parameters.history_scope_override
-            if intent.scheduler_parameters else None
-        )
-        scope = effective_history_scope(ConfigResolver(self.service.config, bot=bot), override)
-        if scope not in HISTORY_SCOPES:
-            return False
-        return caps.reset_without_history if scope == "none" else caps.reset_retain_history
+        raise NotImplementedError("new-session origin has no admitted adapter")
 
     def admit_bot_delivery(
         self, intent: NewSessionIntent, *, payload: dict | None = None,
@@ -415,7 +264,7 @@ class NewSessionLifecycle:
             connection=connection, on_gate=on_gate, sender_turn_id=sender_turn_id,
             refusal=refusal,
         )
-        if record.metadata.get("new_session_intent") != self._encode(intent):
+        if not self._same_intent(record.metadata.get("new_session_intent"), intent):
             raise ValueError("idempotency key belongs to another reset intent")
         return record, duplicate
 
@@ -452,7 +301,8 @@ class NewSessionLifecycle:
                     raise ValueError("existing delivery lacks verifiable reset intent")
                 expected = stamped.get("expected_session_id")
                 if (not isinstance(expected, str) or not expected
-                        or stamped != self._encode(replace(intent, expected_session_id=expected))
+                        or not self._same_intent(
+                            stamped, replace(intent, expected_session_id=expected))
                         or record.session_policy != policy.value
                         or record.message != "/new"
                         or not (existing["payload_json"] or {}).get("inter_bot_reset_only")):
@@ -495,17 +345,19 @@ class NewSessionLifecycle:
     def _encode(intent: NewSessionIntent) -> dict:
         value = asdict(intent)
         value["author"] = intent.author.to_dict()
-        if intent.scheduler_parameters is not None:
-            value["scheduler_parameters"] = intent.scheduler_parameters.model_dump(mode="json")
-        else:
-            # Preserve the byte shape of pre-parameter intents during recovery.
-            value.pop("scheduler_parameters", None)
         if intent.include_working_memory is None:
-            # Same for intents admitted before the working-memory flag existed.
             value.pop("include_working_memory", None)
         if not intent.keep_house:
             value.pop("keep_house", None)
         return value
+
+    @classmethod
+    def _same_intent(cls, stored: Any, intent: NewSessionIntent) -> bool:
+        """Whether a keyed retry asks for the reset already stored under its key."""
+        try:
+            return isinstance(stored, dict) and cls._decode(stored) == intent
+        except (TypeError, ValueError):
+            return False
 
     @classmethod
     def working_memory_mode(cls, metadata: dict | None, session_policy: str | None) -> str:
@@ -545,13 +397,10 @@ class NewSessionLifecycle:
         if record.status != "DELIVERED":
             return None
         from .policy_receipt import BotPolicyReceipt
-        from .receipt import NewSessionReceipt
         from .reset_proof import ReceiptPending, ResetUnproven
 
         try:
-            if intent.origin in {Origin.BOT_DELIVERY, Origin.CONTEXT_API, Origin.SESSION_API}:
-                return BotPolicyReceipt.ensure(self.store.engine, record)
-            return NewSessionReceipt.ensure(self.store.engine, record, intent)
+            return BotPolicyReceipt.ensure(self.store.engine, record)
         except ReceiptPending:
             return None
         except ResetUnproven as exc:

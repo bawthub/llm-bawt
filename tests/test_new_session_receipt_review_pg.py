@@ -17,52 +17,20 @@ from agent_bridge.continuity import RESET_CONFIRMATION
 from llm_bawt.service.session_lifecycle.receipt import NewSessionReceipt
 from llm_bawt.service.session_lifecycle.recovery import NewSessionRecovery
 from llm_bawt.service.session_lifecycle.reset_proof import ResetUnproven
-from tests.session_lifecycle_pg_fixtures import scheduled_intent
 from tests.service_stub import ServiceStub
 from tests.support.terminal_turns import start_run
+from tests.test_new_session_typed_pg import _admit, _finish_bridge
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
 
 @pytest.fixture
-def pending_receipt(rig, real_lifecycle):
-    intent = scheduled_intent(rig)
-    result = asyncio.run(real_lifecycle.submit(intent, timeout_seconds=0))
-    claim = real_lifecycle.store.claim_next(rig.bot, claim_owner="review", steer_capable=False)
-    assert claim is not None and claim.id == result.delivery_id
-    payload = real_lifecycle.store.payload(claim.id)
-    successor = str(uuid.uuid4())
-    with rig.engine.begin() as conn:
-        SessionResetLineage.rotate(
-            None, connection=conn, bot_id=rig.bot, user_id=rig.user,
-            new_id=successor, idempotency_key=claim.id, accept_pointer=True,
-            working_memory_mode="pinned",
-        )
-        conn.execute(text("""
-            INSERT INTO messages (bot_id, id, role, content, timestamp,
-                session_id, author_entity_type, author_entity_id)
-            VALUES (:bot, :id, 'user', '/new', 2, :session, 'bot', 'system')
-        """), {"bot": rig.bot, "id": claim.user_message_id, "session": successor})
-        conn.execute(text("""
-            INSERT INTO messages (bot_id, id, role, content, timestamp, session_id,
-                                  author_entity_type, author_entity_id)
-            VALUES (:bot, :id, 'assistant', :reply, 3, :session, 'bot', :bot)
-        """), {"bot": rig.bot, "id": payload["assistant_message_id"], "session": successor,
-               "reply": RESET_CONFIRMATION})
-        conn.execute(text("""
-            UPDATE turn_logs SET status='ok', terminal_protocol_state='published', terminal_history_projected_at=now(),
-                ended_at=now(),
-                response_text=:reply, assistant_message_id=:assistant,
-                trigger_message_id=:trigger WHERE id=:turn
-        """), {"assistant": payload["assistant_message_id"], "trigger": claim.user_message_id,
-               "turn": claim.turn_id, "reply": RESET_CONFIRMATION})
+def pending_receipt(rig):
+    deliveries, record = _admit(rig)
+    claim, payload, successor, event = _finish_bridge(rig, deliveries, record)
+    intent = NewSessionReceipt.typed_intent(record)
     outbox = NewSessionOutbox(rig.engine)
-    event = SimpleNamespace(
-        run_id=payload["inter_bot_bridge_request_id"], provider="claude-code",
-        session_key=rig.bot, trigger_message_id=claim.user_message_id,
-        raw={"new_session_ack": {"thread_session_id": successor, "clean_start": True}},
-    )
-    state = SimpleNamespace(rig=rig, lifecycle=real_lifecycle, intent=intent,
+    state = SimpleNamespace(rig=rig, lifecycle=SimpleNamespace(store=deliveries), intent=intent,
                             claim=claim, payload=payload, successor=successor,
                             event=event, outbox=outbox)
     try:
@@ -106,9 +74,8 @@ def test_empty_provider_evidence_cannot_ack(pending_receipt):
         finish(state)
 
 
-@pytest.mark.parametrize("lifecycle_backend", ["codex"], indirect=True)
 @pytest.mark.parametrize("damage", ["digest", "count", "clean_start", "empty_provider", "trigger"])
-def test_codex_scheduled_seed_ack_remains_exact(pending_receipt, damage):
+def test_codex_seed_ack_remains_exact(pending_receipt, damage):
     import json
 
     state = pending_receipt
@@ -166,7 +133,7 @@ def test_receipt_requires_exact_completed_turn_and_message_identity(pending_rece
                   "turn": state.claim.turn_id, "old": rig.session_id}
         statements = {
             "user_author": "UPDATE messages SET author_entity_id='someone-else' WHERE bot_id=:bot AND id=:user_msg",
-            "user_author_type": "UPDATE messages SET author_entity_type='user' WHERE bot_id=:bot AND id=:user_msg",
+            "user_author_type": "UPDATE messages SET author_entity_type='bot' WHERE bot_id=:bot AND id=:user_msg",
             "user_session": "UPDATE messages SET session_id=:old WHERE bot_id=:bot AND id=:user_msg",
             "assistant_missing": "DELETE FROM messages WHERE bot_id=:bot AND id=:assistant",
             "assistant_session": "UPDATE messages SET session_id=:old WHERE bot_id=:bot AND id=:assistant",
@@ -209,7 +176,7 @@ def test_repeated_receipt_and_drain_publish_once_sequentially(pending_receipt):
     ("legacy_receipt_message_content", False),
 ])
 def test_bare_receipt_replay_requires_the_committed_content(pending_receipt, drift, completes):
-    """TASK-1225: a bare /new or scheduler replay compares the committed bubble
+    """TASK-1225: replaying a bare /new compares the committed bubble
     with the receipt's recorded content; a legacy receipt means the plain text."""
     state = pending_receipt
     rig = state.rig
@@ -318,8 +285,7 @@ def test_concurrent_drain_keeps_one_stable_invalidation_identity(pending_receipt
 
 def accepted_reset(rig, lifecycle, mode):
     if mode == "structured":
-        result = asyncio.run(lifecycle.submit(scheduled_intent(rig), timeout_seconds=0))
-        assert result.delivery_id
+        _admit(rig)
     else:
         lifecycle.store.enqueue(
             sender_bot_id="test-sender", target_bot_id=rig.bot,
@@ -343,10 +309,6 @@ def test_accepted_reset_expiry_never_replays_unknown_provider_outcome(rig, real_
     assert row.status == "FAILED" and "ambiguous" in row.last_error.lower()
     assert row.next_retry_at is None
     assert real_lifecycle.store.claim_next(rig.bot, claim_owner="retry", steer_capable=False) is None
-    if mode == "structured":
-        from llm_bawt.service.session_lifecycle.intent import Outcome
-        observed = asyncio.run(real_lifecycle.submit(scheduled_intent(rig), timeout_seconds=0))
-        assert observed.outcome is Outcome.AMBIGUOUS
 
 
 @pytest.mark.parametrize("mode", ["structured", "policy"])

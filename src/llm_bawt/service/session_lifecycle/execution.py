@@ -14,7 +14,7 @@ from typing import Any
 from agent_bridge.continuity import RESET_CONFIRMATION
 from agent_bridge.maintenance import is_new_command, new_command_follow_up
 
-from .intent import Continuity, Origin
+from .intent import Continuity
 
 
 @dataclass(frozen=True)
@@ -257,9 +257,9 @@ class NewSessionExecution:
     def working_memory_mode(service: Any, delivery_id: str | None) -> str:
         """The successor mode of a durable /new, from its own persisted intent.
 
-        Read like ``scheduled_history_scope``: only the server-stamped
-        ``new_session_intent`` decides (docs/WORKING_MEMORY.md 10.1), never a
-        request field. A /new without a delivery is a human /new and pins (N1).
+        Only the server-stamped ``new_session_intent`` decides
+        (docs/WORKING_MEMORY.md 10.1), never a request field. A /new without a
+        delivery is a human /new and pins (N1).
         """
         from ...working_memory.session_state import PINNED
         from .lifecycle import NewSessionLifecycle
@@ -270,28 +270,6 @@ class NewSessionExecution:
         if record is None:
             raise ValueError("durable /new delivery is missing")
         return NewSessionLifecycle.working_memory_mode(record.metadata, record.session_policy)
-
-    @staticmethod
-    def scheduled_history_scope(service: Any, delivery_id: str | None) -> str | None:
-        """A scheduled /new's continuity override, from its own durable intent.
-
-        The scope comes only from the server-stamped ``new_session_intent``
-        policy snapshot persisted at admission, never from request fields, so
-        a later parameter edit or a public caller cannot change what an
-        admitted reset carries. Every non-scheduler /new returns ``None``.
-        """
-        if not delivery_id:
-            return None
-        record = service.dispatcher.store.get(delivery_id)
-        if record is None:
-            raise ValueError("durable /new delivery is missing")
-        raw = record.metadata.get("new_session_intent")
-        if not isinstance(raw, dict) or raw.get("origin") != Origin.SCHEDULER:
-            return None
-        from .lifecycle import NewSessionLifecycle
-
-        parameters = NewSessionLifecycle._decode(raw).scheduler_parameters
-        return parameters.history_scope_override if parameters else None
 
     @staticmethod
     def typed_follow_up(user_prompt: str) -> str | None:
@@ -380,18 +358,15 @@ class NewSessionExecution:
             raise ValueError("typed reset follow-up needs a supported agent bridge")
         # Resolve one concrete scope per configured /new and hand the same value
         # to the summarize gate, the seed and the continuity receipt, so a
-        # concurrent bot-setting edit cannot split them. Only a scheduled reset
-        # can override the bot's scope. If the bot setting cannot be resolved to
-        # a canonical scope, None keeps each consumer's established fallback.
+        # concurrent bot-setting edit cannot split them. If it cannot be resolved
+        # to a canonical scope, None keeps each consumer's established fallback.
         reset_scope = None
         if plan and plan.continuity is not Continuity.CLEAN and not prompt_record:
             from ...setting_definitions import HISTORY_SCOPES
             from ...memory.history import effective_history_scope
 
-            if plan.continuity is Continuity.CONFIGURED:
-                reset_scope = NewSessionExecution.scheduled_history_scope(service, delivery_id)
             try:
-                resolved = effective_history_scope(llm_bawt.config_resolver, reset_scope)
+                resolved = effective_history_scope(llm_bawt.config_resolver)
             except Exception:
                 resolved = None
             if resolved in HISTORY_SCOPES:

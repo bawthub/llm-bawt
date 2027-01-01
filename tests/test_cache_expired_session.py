@@ -1,4 +1,4 @@
-"""TASK-3918: a message starts fresh once the session's prompt cache expired, whoever sent it."""
+"""TASK-3918: a message to a quiet session starts fresh when there is a reason to, whoever sent it."""
 from __future__ import annotations
 
 import json
@@ -10,10 +10,11 @@ import pytest
 
 from llm_bawt.service.session_lifecycle import auto_new, cache_expiry as expiry_module
 from llm_bawt.service.session_lifecycle.auto_new import (
-    AutoNewDecision, auto_new_source_allowed, cache_expired_due, fresh_session_due,
+    AutoNewDecision, auto_new_source_allowed, fresh_session_due, quiet_session_due,
 )
-from llm_bawt.service.session_lifecycle.cache_expiry import CacheExpiry, cache_expiry
+from llm_bawt.service.session_lifecycle.cache_expiry import UNRECORDED_SECONDS, CacheExpiry, cache_expiry
 from llm_bawt.setting_definitions import SETTING_DEFINITIONS
+from tests.bot_tag_fixtures import static_tags
 
 LAST_USE = 1_000_000.0
 KEY = "agent_auto_new_cache_expired"
@@ -49,11 +50,16 @@ def test_expiry_counts_from_the_last_cache_use(fields, seconds):
 
 
 @pytest.mark.parametrize("turns", [
-    [], [turn(sdk_ttl="unset")], [turn(route="proxy", sdk_ttl="not_applicable")],
+    [turn(sdk_ttl="unset", written_ttl="unset", route="proxy")], [turn(route="proxy", sdk_ttl="not_applicable")],
     [turn("failed", record=False), turn(route="proxy", sdk_ttl="not_applicable")],
 ])
-def test_unknown_expiry_is_not_guessed(turns):
-    assert expires(turns, configured="5m") is None
+def test_a_lifetime_nobody_recorded_is_assumed_short(turns):
+    found = cache_expiry(turns, configured_ttl="1h", native_model=True)
+    assert (found.recorded, found.ttl_seconds) == (False, UNRECORDED_SECONDS)
+
+
+def test_a_session_with_no_finished_turn_has_nothing_to_expire():
+    assert expires([], configured="5m") is None
 
 
 def test_a_later_turn_without_a_record_only_extends_the_expiry():
@@ -92,8 +98,9 @@ def test_an_expired_or_foreign_one_hour_prefix_does_not_count():
 def test_no_record_at_all_uses_the_resolved_ttl_for_a_native_model():
     bare = [turn(record=False)]
     assert expires(bare, configured="1h") == LAST_USE + 40 + 3600
-    assert expires(bare, configured=None) is None
-    assert expires(bare, configured="1h", native=False) is None
+    for unknown in ({"configured": None}, {"configured": "1h", "native": False}):
+        found = cache_expiry(bare, configured_ttl=unknown["configured"], native_model=unknown.get("native", True))
+        assert not found.recorded
 
 
 @pytest.fixture
@@ -114,7 +121,24 @@ def rows(monkeypatch):
     monkeypatch.setattr(expiry_module, "session_cache_expiry",
                         lambda *_a, **_kw: CacheExpiry(LAST_USE, 300, "t1"))
     session_size(monkeypatch, 250_000)
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: object())
+    monkeypatch.setattr("llm_bawt.bot_tags.BotTags", static_tags())
+    prompt_and_house(monkeypatch)
     return stored
+
+
+def prompt_and_house(monkeypatch, marker=None, house=False):
+    monkeypatch.setattr(auto_new, "_prompt_marker_and_house", lambda *_a: (marker, house))
+
+
+def lifetime(monkeypatch, seconds, *, recorded=True):
+    monkeypatch.setattr(expiry_module, "session_cache_expiry",
+                        lambda *_a, **_kw: CacheExpiry(LAST_USE, seconds, "t1", recorded))
+
+
+def stale_prompt(changed_at):
+    stamp = datetime.fromtimestamp(changed_at, timezone.utc).isoformat()
+    return {"since": stamp, "changed_at": stamp, "sections": ["Rules"]}
 
 
 def session_size(monkeypatch, resident, *, session="s1", error=None):
@@ -126,7 +150,7 @@ def session_size(monkeypatch, resident, *, session="s1", error=None):
 
 def due(now=LAST_USE + 300, *, backend="claude-code", binding=None):
     llm = SimpleNamespace(client=SimpleNamespace(_bot_config={"model": "claude-fixture"}))
-    return cache_expired_due(
+    return quiet_session_due(
         SimpleNamespace(config=SimpleNamespace()), llm, bot_id="sample", user_id="u",
         backend_name=backend, thread_binding=binding or {"thread_session_id": "s1"}, now=now)
 
@@ -149,10 +173,9 @@ def test_rotates_only_from_the_moment_of_expiry(rows):
     assert (decision.reason, decision.usage_turn_id, decision.idle_seconds) == ("cache_expired", "t1", 300)
 
 
-def test_threads_other_backends_and_failed_reads_keep_the_session(rows, monkeypatch):
+def test_threads_and_failed_reads_keep_the_session(rows, monkeypatch):
     rows[("global", "*")] = {KEY: True}
     assert due(binding={"thread_session_id": "s1", "explicit_thread": True}) is None
-    assert due(backend="codex") is None
     monkeypatch.setattr(expiry_module, "session_cache_expiry", Mock(side_effect=RuntimeError("db")))
     assert due() is None
 
@@ -181,6 +204,48 @@ def test_the_decision_carries_the_size_and_an_unreadable_one_keeps_the_session(r
 def test_the_minimum_size_is_global_only():
     size = SETTING_DEFINITIONS[MIN_KEY]
     assert (size.type, size.default, size.applies_to) == ("int", 100_000, ())
+
+
+def test_codex_records_no_lifetime_and_starts_fresh_once_quiet_and_large(rows, monkeypatch):
+    rows[("global", "*")] = {KEY: True}
+    lifetime(monkeypatch, UNRECORDED_SECONDS, recorded=False)
+    assert due(LAST_USE + 299, backend="codex") is None
+    assert due(backend="codex").reason == "cache_expired"
+    session_size(monkeypatch, 90_000)
+    assert due(backend="codex") is None
+
+
+def test_an_out_of_date_prompt_starts_fresh_at_any_size_once_settled(rows, monkeypatch):
+    rows[("global", "*")] = {KEY: True}
+    session_size(monkeypatch, 5_000)
+    prompt_and_house(monkeypatch, stale_prompt(LAST_USE))
+    assert due(LAST_USE + 599) is None  # changed less than ten minutes ago
+    assert due(LAST_USE + 600).reason == "prompt_stale"
+    lifetime(monkeypatch, 3600)  # its cache is still warm
+    assert due(LAST_USE + 600) is None
+    assert due(LAST_USE + 3600).reason == "prompt_stale"
+
+
+def test_a_quiet_house_tenant_leaves_whatever_its_cache_or_size(rows, monkeypatch):
+    rows[("global", "*")] = {KEY: True}
+    session_size(monkeypatch, 5_000)
+    lifetime(monkeypatch, 3600)
+    prompt_and_house(monkeypatch, house=True)
+    assert due(LAST_USE + 299) is None
+    assert due(LAST_USE + 300).reason == "house_idle"
+
+
+@pytest.mark.parametrize("excluded", ["private", "inactive"])
+def test_a_private_or_inactive_bot_only_starts_fresh_on_a_recorded_lifetime(rows, monkeypatch, excluded):
+    rows[("global", "*")] = {KEY: True}
+    monkeypatch.setattr("llm_bawt.bot_tags.BotTags", static_tags(**{excluded: {"sample"}}))
+    monkeypatch.setattr(auto_new, "_prompt_marker_and_house", Mock(side_effect=AssertionError("read")))
+    assert due().reason == "cache_expired"
+    session_size(monkeypatch, 5_000)
+    assert due() is None
+    session_size(monkeypatch, 250_000)
+    lifetime(monkeypatch, UNRECORDED_SECONDS, recorded=False)
+    assert due() is None
 
 
 def _service(producer, author="user"):
@@ -215,7 +280,7 @@ def test_the_shared_decision_includes_an_expired_cache(monkeypatch):
     monkeypatch.setattr(auto_new, "idle_gap_due", lambda *_a, **_kw: None)
     monkeypatch.setattr(auto_new, "idle_gap_hours", lambda *_a, **_kw: 0)
     monkeypatch.setattr(auto_new, "auto_new_due", lambda *_a, **_kw: None)
-    monkeypatch.setattr(auto_new, "cache_expired_due", lambda *_a, **_kw: expired)
+    monkeypatch.setattr(auto_new, "quiet_session_due", lambda *_a, **_kw: expired)
     decision = fresh_session_due(None, None, bot_id="b", user_id="u", backend_name="claude-code",
                                  thread_binding=None, is_agent=True)
     assert decision is expired

@@ -92,17 +92,3 @@ def real_lifecycle(rig, monkeypatch, lifecycle_backend):
         store=store, wake=lambda bot: None,
     ))
     return NewSessionLifecycle(service)
-
-
-
-def scheduled_intent(rig, *, run_id="test-run"):
-    from llm_bawt.message_authorship import AuthorReference
-    from llm_bawt.service.session_lifecycle.intent import Admission, Continuity, NewSessionIntent, Origin
-
-    return NewSessionIntent(
-        bot_id=rig.bot, user_id=rig.user, author=AuthorReference.bot("system"),
-        continuity=Continuity.CONFIGURED, admission=Admission.SKIP, origin=Origin.SCHEDULER,
-        idempotency_key=f"test-idle:{rig.session_id}:{rig.turn_id}",
-        expected_session_id=rig.session_id, expected_usage_turn_id=rig.turn_id,
-        job_id="test-job", run_id=run_id,
-    )

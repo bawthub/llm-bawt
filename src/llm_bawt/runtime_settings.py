@@ -159,7 +159,7 @@ class BotProfile(SQLModel, table=True):
     agent_backend_config: dict[str, Any] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
     # TASK-2077: command slot; NULL/'' = mansion (agent_bridge.houses).
     house: str | None = Field(default=None, sa_column=Column(String(32), nullable=True))
-    # TASK-2080: keep the house through /new and the idle janitor.
+    # TASK-2080: keep the house through /new and idling.
     house_pinned: bool = Field(
         default=False, sa_column=Column(Boolean, nullable=False, server_default=text("false"))
     )

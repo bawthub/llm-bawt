@@ -54,16 +54,9 @@ shared across users and do not hold a single global context gauge. A reset
 therefore starts at `unknown`; the prior thread's critical usage cannot leak
 into the new one. Turn logs remain the authoritative audit/recheck source.
 
-Defaults are runtime settings and can be overridden per bot:
-
-- `agent_context_warning_percent = 75`
-- `agent_context_critical_percent = 90`
-- `agent_context_critical_policy = reset_retain_history`
-
-Before a durable inter-bot send, a critical `continue` delivery is automatically
-escalated according to capability. Claude uses retained reset by default; Codex
-falls back to clean reset; a backend with no safe rotation primitive continues.
-Explicit caller policy always wins.
+A session reads `warning` from 75% of its window and `critical` from 90%. These are
+readings only. What starts a fresh session is decided when a message's turn
+begins; see "Automatic fresh sessions" below.
 
 MCP: `agent_context_health(bot_id, user_id?)`.
 
@@ -164,49 +157,27 @@ Native Codex retains clean reset support, including standalone reset with a
 verified empty successor provider binding. It rejects retained/configured
 history it cannot seed instead of silently discarding it.
 
-## Idle oversized-context job (TASK-1185 / TASK-1188)
+## Automatic fresh sessions
 
-**The shared lifecycle is implemented and verified across callers.** The app
-registers one disabled `IDLE_CONTEXT_RESET` job with a five-minute interval;
-source reload never enables it. Activation requires explicit operator approval
-and a successful disposable-provider/browser check. Eligibility defaults to **strictly above
-100,000 resident tokens** and **strictly more than 15 minutes since completion**,
-not turn creation time. TASK-1197 makes these thresholds configurable; see
-[SCHEDULER_PARAMETERS.md](SCHEDULER_PARAMETERS.md). Each sweep persists its effective
-parameters and passes an immutable snapshot through submission and claim-time checks.
+`fresh_session_due` (`service/session_lifecycle/auto_new.py`) is the only automatic
+reset (TASK-5143). It runs when a message's turn starts, whoever sent it, and the
+turn then runs like a typed `/new <message>`. No job resets a bot between messages.
+An agent bot on Claude Code or Codex starts fresh when:
 
-`IdleContextCandidates` selects at most one session per bot through
-`bot_profiles.last_session_id`. It never enumerates per-user active sessions or
-guesses a missing pointer. Explicitly resumed archived sessions are valid.
-Canonical session-linked turn usage supplies the measurement; newer bot activity
-invalidates an older gauge. Protected bots are excluded before their sessions or
-turns are read. Unknown measurements and invalid/missing pointers are skipped.
+| Reason | When |
+| --- | --- |
+| `idle_gap` | The bot sets its own `conversation_gap_hours` and the session was quiet longer |
+| `compact` | The last turn ended above `agent_auto_new_percent` of the compact size |
+| `cache_expired` | The prompt cache is gone and the session is over `agent_auto_new_cache_min_tokens` |
+| `prompt_stale` | The prompt cache is gone and the system prompt last changed over 10 minutes ago, at any size |
+| `house_idle` | An unpinned house tenant was quiet for 5 minutes, at any size |
 
-The job is a thin caller of `NewSessionLifecycle.submit`: a literal visible
-`/new`, authored by **BOT:system**, targeting the existing session's owner.
-System is not a new protocol role or conversation owner. The intent requests
-`CONFIGURED` continuity (the same policy as typed `/new`), standalone reset,
-`SKIP` admission, exact expected session/usage-turn fences, and job/run provenance.
-The lifecycle rechecks eligibility, queued/active/reserved work and both fences
-under the target lock at submission and claim. It owns execution, history,
-provider acknowledgment, confirmation and thread-change events; the scheduler
-performs no session writes or event publication.
-
-The normal scheduler owns **one JobRun for the entire sweep**, including start,
-finish, duration and a per-bot result dictionary. A transactional due-slot claim
-prevents duplicate workers executing the same occurrence. Only a shared-handler
-`COMPLETED` result with a persisted receipt counts as a reset; queueing or a
-successful transport alone does not. Failed and ambiguous/unconfirmed outcomes
-remain visible and make the run fail rather than falsely report success. A
-stable job/session/measurement key reattaches to the same delivery across later
-sweeps; the run ID is provenance, not a fresh reset key. No per-candidate JobRun
-or job-owned event outbox remains.
-
-Verification includes `test_idle_context_reset.py`,
-`test_idle_context_reset_pg.py` (test-owned PostgreSQL only), and preserved
-projection regressions in `test_turn_context_snapshot_pg.py`. Full cross-caller
-parity and disposable-provider/browser proof are separate completion gates;
-passing candidate/queue tests alone does not authorize activation.
+The last three need `agent_auto_new_cache_expired`. The cache lifetime is the one the
+session's own turns recorded (`cache_expiry.py`). A session that recorded none, such as
+a Codex one, counts as expired 5 minutes after its last use. A private or inactive bot
+starts fresh only on a recorded lifetime. An explicitly selected thread, a retry, a
+system turn, an answer to a question and a send that chose its own session never
+start fresh (`auto_new_source_allowed`).
 
 ## Durable inter-bot ordering and idempotency
 

@@ -72,8 +72,10 @@ async def _run(fn, *args) -> Any:
     try:
         return await asyncio.to_thread(fn, *args)
     except house_tenancy.HouseMoveRefused as refused:
+        # The tenants an idle release moved out stay out of the caller's reply: one may be private.
+        released = refused.extra.pop("released", [])
         if refused.extra.get("recycle"):
-            await asyncio.to_thread(_recycle_stale, refused.extra["recycle"])
+            await asyncio.to_thread(_recycle, refused.extra["recycle"], released)
         raise HTTPException(refused.status_code, refused.detail(), headers=NO_STORE) from refused
     except HTTPException:
         raise
@@ -90,11 +92,13 @@ async def _run(fn, *args) -> Any:
                             headers=NO_STORE) from exc
 
 
-def _recycle_stale(houses: list[str]) -> None:
-    """TASK-3069: a free house on code older than the mansion restarts onto
-    current code; the refused bot retries once it is back."""
+def _recycle(houses: list[str], released: list[str]) -> None:
+    """Restart an empty house on older code (TASK-3069) or one just taken from idle
+    tenants (TASK-5143); the refused bot retries once it is back."""
     from ...houses import lease as house_lease
 
+    for slug in released:
+        house_lease._refresh_bot(get_service(), None, slug)
     for house in houses:
         house_lease.request_recycle(get_service().config, house)
 

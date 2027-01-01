@@ -1056,7 +1056,7 @@ class InterBotDeliveryDispatcher:
         from .session_lifecycle.reset_proof import ReceiptPending
 
         raw = record.metadata.get("new_session_intent")
-        typed = isinstance(raw, dict) and raw.get("origin") in {"chat_command", "scheduler"}
+        typed = isinstance(raw, dict) and raw.get("origin") == "chat_command"
         if not typed and record.session_policy not in RESET_POLICIES:
             await self._emit(record)
             return

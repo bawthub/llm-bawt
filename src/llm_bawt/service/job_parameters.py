@@ -8,22 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
-from ..setting_definitions import HISTORY_SCOPES
 from .tasks import TaskType
-
-# Scheduled-reset continuity: the bot's own ``history_scope`` or one explicit
-# canonical scope for this job's resets only. Titles ride the JSON schema
-# (``x-enum-titles``, parallel to ``enum``) so the generic editor can label them.
-_SCOPE_TITLES = {
-    "inline+summaries": "Messages + summaries",
-    "inline": "Messages only",
-    "summaries": "Summaries only",
-    "none": "Nothing (clean start)",
-}
-if tuple(_SCOPE_TITLES) != HISTORY_SCOPES:
-    raise RuntimeError("continuity titles must cover every history scope, in order")
-RESET_CONTINUITY_TITLES = {"configured": "Use bot setting", **_SCOPE_TITLES}
-ResetContinuity = Literal[tuple(RESET_CONTINUITY_TITLES)]  # type: ignore[valid-type]
 
 
 class JobParameters(BaseModel):
@@ -50,52 +35,6 @@ class HistorySummarizationParameters(JobParameters):
     protected_recent_turns: int = Field(default=3, strict=True, ge=0, title="Protected recent turns")
     trigger_tokens: int = Field(default=12000, strict=True, ge=0, title="Summarization trigger",
                                 description="Zero uses the model context budget.")
-
-
-class IdleContextResetParameters(JobParameters):
-    resident_tokens_gt: int = Field(
-        default=100_000, strict=True, ge=1, le=2_000_000,
-        title="Context threshold", description="Reset only above this resident context size (tokens).",
-    )
-    idle_minutes_gt: int = Field(
-        default=15, strict=True, ge=1, le=10_080,
-        title="Idle threshold", description="Reset only after more than this many idle minutes.",
-    )
-    protected_bot_ids: tuple[str, ...] = Field(
-        default=(), title="Additional protected bots",
-        description="Additional bot IDs to exclude. Bots tagged private or inactive are always excluded.",
-    )
-    continuity: ResetContinuity = Field(
-        default="configured", title="Continuity",
-        description=("What the new session carries over. 'Use bot setting' follows each bot's "
-                     "history scope; the other choices apply to this job's resets only and never "
-                     "change the bot's setting."),
-        json_schema_extra={"x-enum-titles": list(RESET_CONTINUITY_TITLES.values())},
-    )
-    reset_when_prompt_stale: bool = Field(
-        default=False, strict=True, title="Reset stale prompts",
-        description=("Also reset an idle session whose pinned system prompt is older than the "
-                     "current one, at any context size."),
-    )
-    prompt_stale_settle_minutes: int = Field(
-        default=10, strict=True, ge=0, le=1_440, title="Stale settle time",
-        description=("Wait this many minutes after the prompt last changed, so a burst of edits "
-                     "costs one reset."),
-    )
-
-    @property
-    def history_scope_override(self) -> str | None:
-        """The scope a scheduled reset must use instead of the bot's, if any."""
-        return None if self.continuity == "configured" else self.continuity
-
-    @field_validator("protected_bot_ids", mode="before")
-    @classmethod
-    def validate_protected(cls, value):
-        if not isinstance(value, (list, tuple)) or any(
-            not isinstance(item, str) or not item.strip() for item in value
-        ):
-            raise ValueError("protected_bot_ids must be a list of nonempty bot IDs")
-        return tuple(dict.fromkeys(item.strip().lower() for item in value))
 
 
 class SystemJobParameters(JobParameters):
@@ -171,11 +110,6 @@ class JobSpec:
 # Keyed by JobType value, seeded in this order. The daily sweeps start at
 # different times so they don't overlap.
 JOB_SPECS: dict[str, JobSpec] = {
-    # Off until an operator turns it on, never as a side effect of a restart.
-    "idle_context_reset": JobSpec(IdleContextResetParameters, seed=JobSeed(
-        5, enabled=False, wildcard=True,
-        parameters=lambda _config: IdleContextResetParameters().model_dump(mode="json"),
-    )),
     "history_summarization": JobSpec(
         HistorySummarizationParameters, TaskType.HISTORY_SUMMARIZATION, seed=JobSeed(
             30, wildcard=True, absorbs_per_bot_rows=True,
@@ -275,11 +209,9 @@ class JobParameterRegistry:
         if not isinstance(values, dict):
             raise ValueError("Stored job parameters must be a JSON object")
         merged = {**values, **patch}
-        resolved = cls.resolve(job_type, json.dumps(merged), config=config)
         # Do not pin inherited controls as a side effect of an unrelated edit.
-        # Idle reset retains its original fully materialized repair contract.
-        return resolved.model_dump_json(
-            include=None if job_type == "idle_context_reset" else set(merged),
+        return cls.resolve(job_type, json.dumps(merged), config=config).model_dump_json(
+            include=set(merged),
         )
 
 

@@ -190,7 +190,7 @@ class BotProfilePatchRequest(BaseModel):
     house: str | None = None
     house_pinned: bool | None = Field(
         default=None,
-        description="Keep the house through /new and the idle janitor (TASK-2080).")
+        description="Keep the house through /new and idling (TASK-2080).")
     tags: list[str] | None = Field(
         default=None,
         description="Full-set replace of the bot's tags, validated against the catalog "

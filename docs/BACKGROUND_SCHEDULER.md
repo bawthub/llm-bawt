@@ -26,7 +26,6 @@ and the API surface is in
 | `tool_result_gc` | system | daily, 04:30 UTC | Deletes old saved tool results |
 | `thread_auto_archive` | system | daily, 05:00 UTC, **off** | Archives threads nobody has used for a while |
 | `harness_version_check` | system | daily, 13:00 UTC | Looks for newer agent harness versions and keeps one upgrade task open |
-| `idle_context_reset` | every bot | every 5 min, **off** | Starts a fresh session for idle bots with a large context |
 
 "Off" jobs do nothing until someone turns them on. Two more job types have no
 built-in row: `guidance_run` drafts guidance from one person's history with one bot,

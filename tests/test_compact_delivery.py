@@ -11,7 +11,6 @@ from llm_bawt.prompts.synced_defaults import shipped_body
 from tests.bridge_send_helpers import prepare_send
 from llm_bawt.delivery import send
 from llm_bawt.service.routes import inter_bot_deliveries as route
-from tests.setting_doubles import settings_reader
 
 COMPACT_SUMMARY_DEFAULT = shipped_body("agents.compaction_summary")
 
@@ -122,23 +121,13 @@ def test_bot_authored_delivery_uses_configured_default(delivery_route):
     assert dispatcher.store.enqueue.call_args.kwargs["payload"]["user"] == "casey"
 
 
-def test_preventive_health_uses_explicit_owner_not_empty_default(delivery_route, monkeypatch):
-    from llm_bawt import runtime_settings
-
+def test_explicit_owner_is_used_not_an_empty_default(delivery_route):
     dispatcher, _bot = delivery_route
     route.get_service().config.DEFAULT_USER = None
-    health = Mock(return_value={"state": "healthy"})
-    monkeypatch.setattr(send, "AgentContextStore", lambda config: SimpleNamespace(health=health))
-    monkeypatch.setattr(send, "_target_context_window", lambda config, bot: None)
-    monkeypatch.setattr(runtime_settings, "RuntimeSettingsResolver", lambda *a, **kw: SimpleNamespace(
-        resolve=settings_reader(),
-    ))
-
     asyncio.run(route.create_delivery(route.DeliveryCreate(
         target_bot_id="fixture-target", message="hello", sender_bot_id="fixture-sender",
         author_entity_type="user", author_entity_id="  Casey  ",
     )))
-    assert health.call_args.kwargs["user_id"] == "casey"
     assert dispatcher.store.enqueue.call_args.kwargs["payload"]["user"] == "casey"
 
 

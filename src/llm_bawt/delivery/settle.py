@@ -35,7 +35,6 @@ UNSET: Any = object()
 # Columns a caller may set beside the ones every settlement writes.
 _EXTRA_COLUMNS = frozenset({
     "outcome", "delivery_mode", "kind", "delivered_at", "response_model", "response_chars",
-    "idempotency_key",
 })
 
 

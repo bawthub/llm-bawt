@@ -13,20 +13,24 @@ may take which house:
   that lease's epoch, with no tenant, no admitted turn still running there and
   no send on its stream unread or unacked (a released bot's work finishes where
   it was sent). Anything else is refused; there is no force path.
+* A tenant that did not pin its house keeps it only while in use: when a bot
+  wants a house and none is free, one whose tenants have all been idle for
+  :data:`IDLE_TENANT_S` is released and recycled, and the caller retries once it
+  is back (TASK-5143). Nothing is released until somebody asks.
 * Recycling an emptied house rechecks for tenants and sets its marker under the
   same lock (:func:`llm_bawt.houses.lease.request_recycle`), so a claim either
   lands first and the recycle is skipped, or sees ``recycling`` and is refused.
 * A bot already housed elsewhere is refused (``already_housed``) and keeps its
   house: it moves out first, so a failed move never strands it.
 * A bot may pin or unpin its own tenancy, while moving in or later
-  (TASK-4150). Without a pin, ``/new`` and the idle janitor vacate the house;
+  (TASK-4150). Without a pin, ``/new`` and idling vacate the house;
   moving in again never drops a pin. Moving out ends the tenancy and its pin.
 * With computer access off every turn runs in the workspace, so a house would
   do nothing: moving in and pinning are refused (TASK-5091). A tenant keeps its
   house, and may still unpin it or leave.
 
 Every write of ``bot_profiles.house`` (self-moves here, a profile PATCH, the
-``/new`` eviction, the janitor) takes :data:`HOUSE_LOCK_SQL` inside
+``/new`` eviction, an idle release) takes :data:`HOUSE_LOCK_SQL` inside
 :meth:`BotProfileStore.upsert`, and a self-move takes it before reading, so
 two bots racing for one house get one winner and one ``occupied`` refusal. The
 write goes through ``upsert`` with ``expected_fields``, which audits it.
@@ -41,10 +45,10 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import DateTime, text
 
 from agent_bridge.houses import commands_stream, normalize_house
 
@@ -65,6 +69,16 @@ _HOUSED_SQL = text(
     "SELECT slug, house, house_pinned FROM bot_profiles "
     "WHERE house IS NOT NULL AND house <> '' ORDER BY slug")
 PRIVATE_TENANT = "(private)"
+
+#: An unpinned tenant quiet for this long gives its house up to a bot that asks.
+IDLE_TENANT_S = 300
+_LAST_TURN_SQL = text("""
+    SELECT MAX(ended_at) AS last_ended,
+           COUNT(*) FILTER (WHERE ended_at IS NULL) AS running,
+           (SELECT COUNT(*) FROM inter_bot_deliveries
+            WHERE target_bot_id = :bot AND status = 'QUEUED') AS queued
+    FROM turn_logs WHERE bot_id = :bot
+""").columns(last_ended=DateTime(timezone=True))
 
 
 def recycle_marker_key(house: str, backend: str) -> str:
@@ -346,8 +360,55 @@ def list_houses(store: Any, slug: str, read_state: StateReader,
             "houses": houses}
 
 
+def _idle_since(conn: Any, slug: str, now: datetime) -> datetime | None:
+    """When ``slug`` last finished work, or None unless it is idle with nothing waiting."""
+    row = conn.execute(_LAST_TURN_SQL, {"bot": slug}).one()
+    if row.running or row.queued or row.last_ended is None:
+        return None
+    last = row.last_ended if row.last_ended.tzinfo else row.last_ended.replace(tzinfo=timezone.utc)
+    return last if now - last >= timedelta(seconds=IDLE_TENANT_S) else None
+
+
+def _release_idle(store: Any, session: Any, state: HouseState, backend: str,
+                  tenants: dict[str, list[tuple[str, bool]]], houses: list[str]) -> None:
+    """Empty the longest-idle of ``houses`` and refuse with it, recycling, for a retry.
+
+    The caller holds the house lock. Returns when none can be released. A tenant's
+    turn that starts meanwhile is safe: the recycling house drains it first.
+    """
+    from ..bot_tags import BotTags
+
+    conn, now = session.connection(), datetime.now(timezone.utc)
+    tags = BotTags(store.engine)
+    found: list[tuple[datetime, str]] = []
+    for house in houses:
+        held = tenants.get(house, [])
+        if (not held or state.status(house, backend, []) not in {"free", "stale"}
+                or any(pinned or tags.excluded_reason(slug) for slug, pinned in held)):
+            continue
+        idle = [_idle_since(conn, slug, now) for slug, _ in held]
+        if all(idle):
+            found.append((max(idle), house))
+    if not found:
+        return
+    house = min(found)[1]
+    released = [slug for slug, _ in tenants[house]]
+    for slug in released:
+        store.upsert({
+            "slug": slug, "house": None, "house_pinned": False,
+            "_location_reason": "idle_evict",
+            "expected_fields": {"house": house, "house_pinned": False},
+            "_changed_by": "system:house-lease",
+            "change_note": "idle; another bot asked for its house",
+        }, session=session, require_existing=True)
+    session.commit()
+    logger.info("released idle house %s from %s", house, ", ".join(released))
+    raise HouseMoveRefused("recycling", _REFUSALS["recycling"].format(house=house, backend=backend),
+                           house=house, recycle=[house], released=released)
+
+
 _REFUSALS = {
-    "occupied": "{house} is occupied; houses are never taken from a tenant",
+    "occupied": "{house} is occupied by a bot that is using it or has pinned it",
     "unconfigured": "{house} is not in the configured house pool",
     "incompatible": "{house} is configured for another harness than {backend}",
     "down": "{house} has no live {backend} bridge; pick a free house from the list",
@@ -395,7 +456,7 @@ def set_pin(store: Any, slug: str, pinned: bool) -> MoveResult:
 
 def move_in(store: Any, slug: str, house: str | None, read_state: StateReader,
             pin: bool = False) -> MoveResult:
-    """Claim ``house`` (or any free one) for ``slug``; refuse anything not free.
+    """Claim ``house`` (or any free one) for ``slug``; refuse anything not free or idle.
 
     ``pin`` keeps it through ``/new`` and idling, and also pins a house the bot
     already lives in; without it an existing pin is left alone.
@@ -428,6 +489,8 @@ def move_in(store: Any, slug: str, house: str | None, read_state: StateReader,
                                    status_code=503)
         if wanted:
             status = state.status(wanted, backend, tenants.get(wanted, []))
+            if status == "occupied":
+                _release_idle(store, session, state, backend, tenants, [wanted])
             if status != "free":
                 raise HouseMoveRefused(
                     "house_unavailable" if status == "down" else status,
@@ -439,6 +502,8 @@ def move_in(store: Any, slug: str, house: str | None, read_state: StateReader,
             free = sorted(h for h, st in statuses.items() if st == "free")
             if not free:
                 stale = sorted(h for h, st in statuses.items() if st == "stale")
+                if not stale:
+                    _release_idle(store, session, state, backend, tenants, sorted(state.pool))
                 raise HouseMoveRefused(
                     "no_free_house", f"no {backend} house is free right now"
                     + ("; stale houses are restarting onto current code, try again shortly"

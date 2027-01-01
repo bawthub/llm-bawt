@@ -3,7 +3,9 @@
 The expiry is what the session itself recorded: the TTL its last turn ran with
 (or the provider reported writing), counted from that turn's last request. A
 one-hour prefix from an earlier turn counts for as long as it can still be alive.
-``None`` means unknown, and an unknown expiry never costs a session.
+A session that recorded no lifetime (Codex, a proxied model) is taken as expired
+``UNRECORDED_SECONDS`` after its last use (TASK-5143). ``None`` means it has no
+finished turn yet.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from sqlalchemy import text
 from agent_bridge.prompt_cache import normalize_prompt_cache_ttl
 
 TTL_SECONDS = {"5m": 300, "1h": 3600}
+UNRECORDED_SECONDS = 300
 
 # The thread's newest finished turns. A failed turn can end without a usage
 # record, and an earlier turn can have written a longer-lived prefix.
@@ -35,6 +38,8 @@ class CacheExpiry:
     last_used_at: float
     ttl_seconds: int
     turn_id: str
+    #: False when the lifetime is assumed, not recorded by the session.
+    recorded: bool = True
 
     @property
     def expires_at(self) -> float:
@@ -56,7 +61,7 @@ def cache_expiry(
     """The expiry shown by a thread's finished turns, newest first.
 
     ``configured_ttl`` is only for a thread with no cache record at all. A
-    record that says its TTL was unset or not applicable is an answer: unknown.
+    record that says its TTL was unset or not applicable is an answer: assumed.
     """
     if not turns:
         return None
@@ -68,13 +73,11 @@ def cache_expiry(
         ttl = None
     else:
         ttl = _record_ttl(record)
-    if ttl is None:
-        return None
     last_used = _last_used(newest, _record(newest))
-    seconds = TTL_SECONDS[ttl]
+    seconds = TTL_SECONDS[ttl] if ttl else UNRECORDED_SECONDS
     if _hour_prefix_until(turns) > last_used:
         seconds = TTL_SECONDS["1h"]
-    return CacheExpiry(last_used, seconds, str(newest["id"]))
+    return CacheExpiry(last_used, seconds, str(newest["id"]), recorded=ttl is not None)
 
 
 def _record_ttl(record: Mapping[str, Any]) -> str | None:

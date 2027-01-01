@@ -119,40 +119,6 @@ def test_unbound_stream_and_compaction_cannot_claim_reuse():
     assert "estimated_reuse_until_ms" not in cache.snapshot()
 
 
-def test_only_supported_native_relay_write_has_clock_bound_evidence(monkeypatch):
-    clock_samples = iter([("fixture-domain", 1_000), ("fixture-domain", 2_000), None])
-    monkeypatch.setattr("claude_code_bridge.turn_prompt_cache.prompt_cache_clock", lambda: next(clock_samples))
-    relay = "http://127.0.0.1:1/claude-oauth"
-    env = {**prompt_cache_ttl_env("1h"), "ANTHROPIC_BASE_URL": relay}
-
-    def open_attempt(url):
-        cache = TurnPromptCache.from_sdk_env(env, use_proxy=False, access_path="anthropic-oauth",
-                                            model="claude-fixture", resumed=True, oauth_gateway_url=url)
-        cache.bind_session("sdk-fixture")
-        return cache
-
-    direct = open_attempt(None)
-    direct.observe_start(activity(hour=3000), session_id="sdk-fixture", parent=None)
-    assert "protection_write" not in direct.snapshot()
-
-    cache = open_attempt(relay)
-    cache.observe_start(activity(five=1000, hour=1000), session_id="sdk-fixture", parent=None)
-    assert "protection_write" not in cache.snapshot()
-    cache.observe_start(activity(hour=3500), session_id="sdk-fixture", parent=None)
-    assert cache.snapshot()["protection_write"] == {
-        "source": "native_oauth_relay_1h_write", "clock_domain": "fixture-domain",
-        "observed_ms": 1_000, "model": "claude-fixture", "write_tokens": 3500,
-    }
-    cache.observe_start(activity(read=3500), session_id="sdk-fixture", parent=None)
-    assert cache.snapshot()["protection_write"]["observed_ms"] == 1_000
-    cache.observe_start(activity(hour=4000), session_id="sdk-fixture", parent=None)
-    assert cache.snapshot()["protection_write"]["observed_ms"] == 2_000
-    cache.observe_start(activity(hour=4000), session_id="sdk-fixture", parent=None)
-    assert cache.snapshot()["protection_write"]["observed_ms"] == 2_000
-    cache.bind_session("replacement-fixture")
-    assert "protection_write" not in cache.snapshot()
-
-
 def test_usage_transport_preserves_metadata_without_inventing_counts():
     import json
 

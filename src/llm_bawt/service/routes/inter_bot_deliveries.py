@@ -21,7 +21,6 @@ from ...delivery.send import (  # noqa: F401  (re-exported for importers and tes
     DeliverySender,
     _format_delivery_message,
     _gate_disposition,
-    _target_context_window,
 )
 from ...message_authorship import AuthorReference
 from ...request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity

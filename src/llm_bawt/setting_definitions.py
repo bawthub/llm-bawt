@@ -460,38 +460,6 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
             "When the agent is idle, handle several waiting messages from other bots in one turn."
         ),
     ),
-    "agent_context_warning_percent": SettingDefinition(
-        key="agent_context_warning_percent",
-        type="int",
-        default=75,
-        applies_to=("agent",),
-        storage=STORAGE_RUNTIME_SETTING,
-        group=GROUP_AGENTS,
-        label="Agent context warning (%)",
-        help="How full an agent's context can get before it shows a warning.",
-    ),
-    "agent_context_critical_percent": SettingDefinition(
-        key="agent_context_critical_percent",
-        type="int",
-        default=90,
-        applies_to=("agent",),
-        storage=STORAGE_RUNTIME_SETTING,
-        group=GROUP_AGENTS,
-        label="Agent context critical (%)",
-        help="How full an agent's context can get before it is cleaned up before new work.",
-    ),
-    "agent_context_critical_policy": SettingDefinition(
-        key="agent_context_critical_policy",
-        type="str",
-        default="reset_retain_history",
-        applies_to=("agent",),
-        storage=STORAGE_RUNTIME_SETTING,
-        group=GROUP_AGENTS,
-        label="Agent critical-context action",
-        help=(
-            "What to do when an agent's context is critically full before new work arrives."
-        ),
-    ),
     # TASK-3279: a turn that ends close to the compact threshold starts the
     # next turn on a fresh session (the same path as a typed /new <message>).
     "agent_auto_new": SettingDefinition(
@@ -529,7 +497,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Start fresh when the prompt cache expires",
         help=(
-            "When a Claude bot's prompt cache has expired, the next message starts a new session, whoever it comes from. The usual recap carries over, but finer detail from the old session doesn't."
+            "When a bot's prompt cache has expired, or its system prompt has changed since, the next message starts a new session, whoever it comes from. Codex bots don't report a cache time, so five quiet minutes counts as expired. The usual recap carries over, but finer detail from the old session doesn't."
         ),
     ),
     "agent_auto_new_cache_min_tokens": SettingDefinition(
@@ -541,7 +509,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
         group=GROUP_AGENTS,
         label="Expired cache: only sessions over (tokens)",
         help=(
-            "When the prompt cache expires, only sessions larger than this start fresh. Smaller ones carry on as they are. 0 means any size."
+            "When the prompt cache expires, only sessions larger than this start fresh. Smaller ones carry on as they are, unless the bot's system prompt has changed. 0 means any size."
         ),
     ),
     "bot_send_wait_seconds": SettingDefinition(

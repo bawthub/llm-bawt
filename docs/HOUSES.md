@@ -30,12 +30,20 @@ turn only, no bot argument; rules in `llm_bawt/houses/tenancy.py`):
   chat gets no follow-up: its move applies from the next turn. Rules in
   `llm_bawt/delivery/house_continuation.py`.
 - `pin` / `unpin`: the caller's own house. A pinned tenant keeps it through
-  `/new` and the idle janitor; the current turn is not affected.
+  `/new` and idling; the current turn is not affected.
 - `move_out`: leaves the caller's own house from the next turn, with no
   follow-up turn; idempotent in the mansion. A pin
   bound to that tenancy goes with it. An emptied house recycles.
 
-Every write of a bot's `house` (profile PATCH, `/new`, the idle janitor, self
+An unpinned tenant keeps its house only while it uses it. Nothing watches for
+idle tenants. When a bot asks for a house and none is free, the one whose
+tenants have all been idle for 5 minutes is emptied and recycled, and that
+`move_in` is refused with `recycling` until the house is back. Private and
+inactive bots are never moved this way. An idle tenant nobody displaced leaves
+its house with a fresh session on its next message, where the bot starts fresh
+on an expired cache (`agent_auto_new_cache_expired`).
+
+Every write of a bot's `house` (profile PATCH, `/new`, an idle release, self
 moves) takes one advisory lock in `BotProfileStore.upsert`, so a race has one
 winner. Recycling an emptied house rechecks for tenants under that lock, so a
 claim racing a release either cancels the recycle or is refused. Unreadable

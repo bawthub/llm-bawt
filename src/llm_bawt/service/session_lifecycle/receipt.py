@@ -35,18 +35,17 @@ class NewSessionReceipt:
                 JOIN sessions s ON s.id=d.metadata_json->'new_session_provider_ack'->>'thread_session_id'
                 WHERE d.turn_id=:turn AND d.delivery_mode='turn'
                   AND (d.payload_json->>'inter_bot_reset_only'='true'
-                       OR (d.metadata_json->'new_session_intent'->>'origin'
-                               IN ('chat_command', 'scheduler')
+                       OR (d.metadata_json->'new_session_intent'->>'origin'='chat_command'
                            AND d.payload_json->>'inter_bot_typed_follow_up' IS DISTINCT FROM 'true'))
             """), {"turn": turn_id}).mappings().one_or_none()
         return reset_confirmation(row["session_metadata"]) if row is not None else None
 
     @staticmethod
     def typed_intent(record) -> NewSessionIntent | None:
-        """Reconstruct a persisted typed or scheduled command, not model prose."""
+        """Reconstruct a persisted typed command, not model prose."""
         raw = record.metadata.get("new_session_intent")
         if (not isinstance(raw, dict)
-                or raw.get("origin") not in {Origin.CHAT_COMMAND, Origin.SCHEDULER}
+                or raw.get("origin") != Origin.CHAT_COMMAND
                 or record.session_policy != "continue"):
             return None
         from .execution import NewSessionExecution
@@ -110,8 +109,7 @@ class NewSessionReceipt:
                             AND COALESCE(metadata_json->'new_session_seed'->>'count', '0')='0')))
                   )
                   AND (
-                    (metadata_json->'new_session_intent'->>'origin'
-                       IN ('scheduler', 'chat_command')
+                    (metadata_json->'new_session_intent'->>'origin'='chat_command'
                        AND (:provider='claude-code'
                             OR (:provider='codex'
                                 AND ((:clean_start=true AND :provider_session_id='')
@@ -147,7 +145,7 @@ class NewSessionReceipt:
 
     @staticmethod
     def ensure(engine, record, intent) -> NewSessionResult:
-        """Prove a typed or scheduled reset, then commit its receipt.
+        """Prove a typed reset, then commit its receipt.
 
         This transaction can be retried after an app crash. The turn already
         committed the app's confirmation as its reply (``frozen_text``); this
@@ -159,8 +157,7 @@ class NewSessionReceipt:
         require(ack is None if chat else isinstance(ack, dict),
                 "a chat model's reset has a bridge acknowledgement" if chat
                 else "the bridge never acknowledged the reset")
-        require(intent.origin in {Origin.SCHEDULER, Origin.CHAT_COMMAND},
-                "the reset was neither typed nor scheduled")
+        require(intent.origin is Origin.CHAT_COMMAND, "the reset was not typed")
         with engine.begin() as conn:
             proof = ResetProof(conn, record, bot_id=intent.bot_id, author=intent.author,
                                user_id=intent.user_id, ack=ack)
@@ -173,9 +170,7 @@ class NewSessionReceipt:
                     "the command is still in the old session")
             require(chat or new_id == ack.get("thread_session_id"),
                     "the bridge acknowledged another session")
-            predecessor = intent.expected_session_id
-            if intent.origin is Origin.CHAT_COMMAND:
-                predecessor = NewSessionReceipt._typed_predecessor(proof)
+            predecessor = NewSessionReceipt._typed_predecessor(proof)
             provider_key = (NewSessionReceipt._require_stateless(proof) if chat
                             else NewSessionReceipt._provider_key(proof, ack, intent))
             if intent.follow_up is not None:
@@ -193,8 +188,7 @@ class NewSessionReceipt:
 
         WAIT commands may sit behind another /new: the predecessor observed at
         enqueue is not the one this delivery rotates. Require the claim-time
-        binding and the rotation's durable successor link to agree; SKIP
-        scheduler fences stay unchanged.
+        binding and the rotation's durable successor link to agree.
         """
         require(proof.new_session_id == SessionResetLineage.delivery_successor_id(proof.record.id),
                 "another reset made the new session")

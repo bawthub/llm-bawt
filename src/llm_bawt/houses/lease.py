@@ -2,8 +2,7 @@
 
 A bot's ``house`` (``bot_profiles.house``) is its tenancy. A new session ends
 it unless the reset asked to keep it (``keep_house``) or the profile pins it
-(``house_pinned``). The idle janitor reaches this through its own scheduled
-/new. Eviction happens inside the reset turn, after the bot's previous turn has
+(``house_pinned``). Eviction happens inside the reset turn, after the bot's previous turn has
 finished, so it never interrupts a running turn of this bot.
 
 When the last tenant leaves, the app asks the house to restart itself over the
@@ -69,9 +68,7 @@ def evict_for_reset(service: Any, llm_bawt: Any, bot_id: str, *,
             return None
         store.upsert({
             "slug": slug, "house": None, "house_pinned": False,
-            # TASK-2120: the idle janitor resets through the scheduler.
-            "_location_reason": ("idle_evict" if intent.get("origin") == "scheduler"
-                                 else "new_session"),
+            "_location_reason": "new_session",
             # Rechecked under the bot lock: a pin or house change that landed
             # after the read above refuses the eviction (ProfileFieldsChanged).
             "expected_fields": {"house": house, "house_pinned": False},

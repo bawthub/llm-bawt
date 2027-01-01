@@ -15,54 +15,11 @@ from llm_bawt.agent_context import (
     SessionPolicy,
     capabilities_for_backend,
     normalize_session_policy,
-    preventive_session_policy,
     validate_session_policy,
 )
 from llm_bawt.service.inter_bot_dispatcher import InterBotDeliveryDispatcher
-from llm_bawt.model_catalog import AccessPath, ModelCatalog, ModelEndpoint, ModelIdentity
-from llm_bawt.service.routes.inter_bot_deliveries import _target_context_window
-from llm_bawt.utils.config import Config
 from tests.publish_eval_args import split_publish_eval
 from tests.turn_fakes import finished_turn
-
-
-def test_delivery_context_health_uses_pinned_endpoint_for_ambiguous_model():
-    model = ModelIdentity(
-        id=1,
-        key="claude-opus-5",
-        vendor="anthropic",
-        display_name="Claude Opus 5",
-        default_context_window=200_000,
-    )
-    oauth = AccessPath(
-        id=1,
-        key="anthropic-oauth",
-        vendor="anthropic",
-        protocol="anthropic-messages",
-        base_url=None,
-        auth_mechanism="oauth",
-    )
-    api = AccessPath(
-        id=2,
-        key="anthropic-api",
-        vendor="anthropic",
-        protocol="anthropic-messages",
-        base_url=None,
-        auth_mechanism="api-key",
-    )
-    config = Config()
-    config.install_model_catalog(ModelCatalog([
-        ModelEndpoint(1, model, oauth, "claude-opus-5"),
-        ModelEndpoint(2, model, api, "claude-opus-5", context_window_override=1_000_000),
-    ]))
-    bot = SimpleNamespace(
-        default_model="claude-opus-5",
-        endpoint_id=2,
-        harness="claude-code",
-    )
-
-    assert _target_context_window(config, bot) == 1_000_000
-
 
 
 def _run(coro):
@@ -134,32 +91,6 @@ def test_session_policy_normalization_and_capabilities():
     validate_session_policy("codex", SessionPolicy.RESET_RETAIN_HISTORY)
     with pytest.raises(ValueError, match="does not support"):
         validate_session_policy("local", SessionPolicy.RESET_WITHOUT_HISTORY)
-
-    selected, reason = preventive_session_policy(
-        requested=SessionPolicy.CONTINUE,
-        health_state="critical",
-        configured_critical_policy="reset_retain_history",
-        backend="claude-code",
-    )
-    assert selected == SessionPolicy.RESET_RETAIN_HISTORY
-    assert "critical" in reason
-    selected, reason = preventive_session_policy(
-        requested=SessionPolicy.CONTINUE,
-        health_state="critical",
-        configured_critical_policy="reset_retain_history",
-        backend="codex",
-    )
-    # Codex seeds retained history into a fresh thread (TASK-1579).
-    assert selected == SessionPolicy.RESET_RETAIN_HISTORY
-    assert "critical" in reason
-    selected, reason = preventive_session_policy(
-        requested=SessionPolicy.CONTINUE,
-        health_state="critical",
-        configured_critical_policy="reset_retain_history",
-        backend="local",
-    )
-    assert selected == SessionPolicy.CONTINUE
-    assert "no safe reset" in reason
 
 
 def test_context_overflow_classifier_is_narrow():

@@ -2,8 +2,8 @@
 
 Adapters may parse a chat command or public reset policy, but only the lifecycle
 service may execute an accepted intent. The owner of a conversation is not its
-message author: a scheduled command is authored by BOT:system while targeting
-an existing bot/user session.
+message author: a session API reset can be authored by BOT:system while
+targeting an existing bot/user session.
 """
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from ...message_authorship import AuthorReference
-from ..job_parameters import IdleContextResetParameters
 
 
 class Continuity(StrEnum):
@@ -22,13 +21,12 @@ class Continuity(StrEnum):
 
 class Admission(StrEnum):
     WAIT = "wait"  # user or bot delivery waits for the target
-    SKIP = "skip"  # unattended maintenance must not queue stale work
+    SKIP = "skip"  # a standalone reset must not queue stale work
 
 
 class Origin(StrEnum):
     CHAT_COMMAND = "chat_command"
     BOT_DELIVERY = "bot_delivery"
-    SCHEDULER = "scheduler"
     CONTEXT_API = "context_api"
     SESSION_API = "session_api"
     OVERFLOW_RECOVERY = "overflow_recovery"
@@ -55,9 +53,8 @@ class Outcome(StrEnum):
 class NewSessionIntent:
     """A durable instruction; ``follow_up=None`` means reset only.
 
-    ``expected_session_id`` fences an unattended reset against a changed target;
-    ``expected_usage_turn_id`` also fences the observed resident-context gauge.
-    These are not inferred from the sender or from the visible command text.
+    ``expected_session_id`` fences an unattended reset against a changed target.
+    It is not inferred from the sender or from the visible command text.
     """
 
     bot_id: str
@@ -69,14 +66,7 @@ class NewSessionIntent:
     idempotency_key: str
     follow_up: str | None = None
     expected_session_id: str | None = None
-    expected_usage_turn_id: str | None = None
-    job_id: str | None = None
-    run_id: str | None = None
     reason: str | None = None
-    # Scheduled resets stay ``Continuity.CONFIGURED`` (a literal /new). Their
-    # optional per-job scope override is ``scheduler_parameters.continuity``,
-    # read back from this persisted snapshot at execution time.
-    scheduler_parameters: IdleContextResetParameters | None = None
     # The explicit working-memory request of a session or context API reset
     # (docs/WORKING_MEMORY.md 10.1, N1). None means not asked; only False
     # suppresses. Persisted with the intent so the claim-time rotation
@@ -92,7 +82,7 @@ class NewSessionIntent:
 
         Suppressed only on an explicit request: ``include_working_memory=False``
         on the session or context API, or a bot delivery resetting without
-        history. Everything else (typed /new, scheduler, overflow) pins.
+        history. Everything else (typed /new, overflow) pins.
         """
         from ...working_memory.session_state import PINNED, SUPPRESSED, mode_from_flag
 
@@ -109,12 +99,6 @@ class NewSessionIntent:
         for name, enum in (("continuity", Continuity), ("admission", Admission),
                            ("origin", Origin)):
             object.__setattr__(self, name, enum(getattr(self, name)))
-        if self.scheduler_parameters is not None:
-            if self.origin is not Origin.SCHEDULER:
-                raise ValueError("scheduler parameters require scheduler origin")
-            object.__setattr__(self, "scheduler_parameters", IdleContextResetParameters.model_validate(
-                self.scheduler_parameters,
-            ))
         for name in ("bot_id", "user_id", "idempotency_key"):
             if not isinstance(getattr(self, name), str) or not getattr(self, name).strip():
                 raise ValueError(f"new-session {name} must be nonempty")
@@ -123,15 +107,6 @@ class NewSessionIntent:
         if (self.admission is Admission.SKIP and not self.expected_session_id
                 and self.origin not in {Origin.CONTEXT_API, Origin.SESSION_API}):
             raise ValueError("skip-if-stale requires expected_session_id")
-        if self.expected_usage_turn_id and self.admission is not Admission.SKIP:
-            raise ValueError("usage fence requires skip-if-stale admission")
-        if self.origin is Origin.SCHEDULER and (
-            self.admission is not Admission.SKIP
-            or not self.expected_usage_turn_id or not self.job_id or not self.run_id
-            or self.author != AuthorReference.bot("system")
-            or self.follow_up is not None or self.continuity is not Continuity.CONFIGURED
-        ):
-            raise ValueError("scheduled /new requires System, configured continuity, and job/run/session/usage fences")
         if self.include_working_memory is not None and (
             not isinstance(self.include_working_memory, bool)
             or self.origin not in {Origin.CONTEXT_API, Origin.SESSION_API}

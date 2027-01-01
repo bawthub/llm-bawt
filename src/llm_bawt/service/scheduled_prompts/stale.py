@@ -4,8 +4,8 @@ A session keeps the system prompt pinned at its last boundary
 (:mod:`.system_prompt_pin`). When a later turn's fresh render differs, the
 session is running on superseded instructions. This module records that on
 ``sessions.session_metadata[STALE_KEY]`` so coordinators can see it
-(``agent_context_health``, ``bots_list_available``) and the idle-context job
-can refresh the session at a safe boundary.
+(``agent_context_health``, ``bots_list_available``) and the bot's next
+message can start a fresh session once its prompt cache is gone.
 
 The marker is content-free::
 

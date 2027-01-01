@@ -6,6 +6,7 @@ from llm_bawt.message_authorship import AuthorReference
 from llm_bawt.service.session_lifecycle.intent import (
     Admission, Continuity, NewSessionIntent, NewSessionResult, Origin, Outcome, Stage,
 )
+from llm_bawt.service.session_lifecycle.lifecycle import NewSessionLifecycle
 
 
 def _intent(**overrides):
@@ -20,9 +21,8 @@ def _intent(**overrides):
 
 def test_system_is_bot_author_but_not_conversation_owner():
     intent = _intent(
-        author=AuthorReference.bot("system"), origin=Origin.SCHEDULER,
+        author=AuthorReference.bot("system"), origin=Origin.SESSION_API,
         admission=Admission.SKIP, expected_session_id="s1",
-        expected_usage_turn_id="turn-1", job_id="job-1", run_id="run-1",
     )
     assert intent.bot_id == "byte" and intent.user_id == "operator"
     assert intent.author.to_dict()["entity_id"] == "system"
@@ -33,7 +33,6 @@ def test_system_is_bot_author_but_not_conversation_owner():
     {"bot_id": ""}, {"user_id": " "}, {"idempotency_key": ""},
     {"author": AuthorReference.unknown()},
     {"admission": Admission.SKIP},
-    {"expected_usage_turn_id": "t1"},
     {"follow_up": "  "},
 ])
 def test_invalid_or_unfenced_intents_fail(changes):
@@ -50,8 +49,6 @@ def test_standalone_and_follow_up_are_distinct(mode):
 def test_durable_json_enum_strings_do_not_bypass_guards():
     with pytest.raises(ValueError, match="expected_session_id"):
         _intent(admission="skip")
-    with pytest.raises(ValueError, match="usage fence"):
-        _intent(admission="wait", expected_usage_turn_id="t1")
     with pytest.raises(ValueError, match="'unknown' is not a valid"):
         _intent(continuity="unknown")
     decoded = _intent(continuity="retain", admission="skip", origin="bot_delivery",
@@ -70,3 +67,13 @@ def test_success_requires_actual_receipt_and_successor():
         NewSessionResult(outcome=Outcome.COMPLETED, stage=Stage.ROTATION,
                          new_session_id="successor")
     assert NewSessionResult(outcome=Outcome.SKIPPED, stage=Stage.ADMISSION).new_session_id is None
+
+
+def test_a_stored_reset_still_matches_after_a_field_is_retired():
+    """A keyed retry compares what the reset asks for, not the stored shape."""
+    stored = {**NewSessionLifecycle._encode(_intent()), "scheduler_parameters": {"idle_minutes_gt": 5}, "job_id": None}
+    assert NewSessionLifecycle._decode(stored) == _intent()
+    assert NewSessionLifecycle._same_intent(stored, _intent())
+    assert not NewSessionLifecycle._same_intent(stored, _intent(continuity=Continuity.CLEAN))
+    assert not NewSessionLifecycle._same_intent({**stored, "origin": "scheduler"}, _intent())
+    assert not NewSessionLifecycle._same_intent(None, _intent())

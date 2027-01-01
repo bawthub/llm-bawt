@@ -102,8 +102,6 @@ def _api(origin=Origin.CONTEXT_API, continuity=Continuity.CLEAN, **overrides):
 @pytest.mark.parametrize(("intent", "mode"), [
     (_intent(), "pinned"),  # typed /new
     (_intent(continuity=Continuity.CLEAN), "pinned"),  # typed clean /new is not a suppression
-    (_intent(origin=Origin.SCHEDULER, author=AuthorReference.bot("system"), admission=Admission.SKIP,
-             expected_session_id="s1", expected_usage_turn_id="t1", job_id="j1", run_id="r1"), "pinned"),
     (_intent(origin=Origin.BOT_DELIVERY, continuity=Continuity.RETAIN), "pinned"),
     (_intent(origin=Origin.BOT_DELIVERY, continuity=Continuity.CLEAN), "suppressed"),
     (_api(), "pinned"),  # API clean reset without the flag

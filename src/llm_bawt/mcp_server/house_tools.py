@@ -2,7 +2,7 @@
 
 A thin forwarder of the signed turn capability to ``/v1/houses/self``
 (``service/routes/houses.py``), which decides everything. There is no bot
-argument: the caller can only move or pin itself, and an occupied house is refused.
+argument: the caller can only move or pin itself, and a house in use is refused.
 """
 from __future__ import annotations
 
@@ -26,7 +26,8 @@ async def self_house(action: Literal["list", "move_in", "move_out", "pin", "unpi
                      house: str | None = None, pin: bool = False) -> str:
     """List houses, move yourself into a free one, pin or unpin it, or move out.
 
-    An occupied house is always refused. After a move_in your turn ends and a
+    A house in use or pinned is refused; an idle one is taken and restarts first,
+    so retry shortly. After a move_in your turn ends and a
     new one starts by itself in the house to carry on your work; move_out
     applies next turn; pinning changes nothing about the current turn.
 

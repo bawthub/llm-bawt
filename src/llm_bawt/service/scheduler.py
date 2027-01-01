@@ -40,13 +40,12 @@ class JobType(str, Enum):
     HARNESS_VERSION_CHECK = "harness_version_check"
     PLAYGROUND_EXPIRY = "playground_expiry"
     SEND_PROMPT = "send_prompt"
-    IDLE_CONTEXT_RESET = "idle_context_reset"
     THREAD_AUTO_ARCHIVE = "thread_auto_archive"
     GUIDANCE_RUN = "guidance_run"
 
 
 # Jobs earlier releases seeded, as their stored type names.
-RETIRED_JOB_TYPES = ("PROFILE_MAINTENANCE",)
+RETIRED_JOB_TYPES = ("PROFILE_MAINTENANCE", "IDLE_CONTEXT_RESET")
 
 MAX_CONCURRENT_JOBS = 2
 
@@ -382,21 +381,6 @@ class JobScheduler:
         # Create job run record
         def create_run():
             with Session(self.engine) as session:
-                if job.job_type == JobType.IDLE_CONTEXT_RESET:
-                    # Claim the occurrence and its ONE run atomically. A stale
-                    # due-list or another worker must not duplicate the sweep.
-                    db_job = session.exec(select(ScheduledJob).where(
-                        ScheduledJob.id == job.id,
-                    ).with_for_update()).first()
-                    now = datetime.now(timezone.utc)
-                    if (not db_job or not db_job.enabled
-                            or (db_job.next_run_at and db_job.next_run_at > now)):
-                        return None
-                    job.bot_id, job.config_json = db_job.bot_id, db_job.config_json
-                    job.interval_minutes = db_job.interval_minutes
-                    db_job.last_run_at = now
-                    db_job.next_run_at = now + timedelta(minutes=db_job.interval_minutes)
-                    session.add(db_job)
                 run = JobRun(
                     job_id=job.id,
                     bot_id=job.bot_id,
@@ -411,11 +395,8 @@ class JobScheduler:
                 session.refresh(run)
                 return run.id, run.result_json
 
-        claimed = await loop.run_in_executor(None, create_run)
-        if claimed is None:
-            return
+        run_id, result_json = await loop.run_in_executor(None, create_run)
         self._runs_changed()
-        run_id, result_json = claimed
         start_time = datetime.now(timezone.utc)
         status = JobStatus.RUNNING
         error_message: str | None = None
@@ -448,23 +429,6 @@ class JobScheduler:
                     job.bot_id,
                     skip_reason or "no new activity",
                 )
-            elif job.job_type == JobType.IDLE_CONTEXT_RESET:
-                from .jobs.idle_context_reset import IdleContextResetJob
-
-                snapshot = json.loads(result_json)
-                if snapshot.get("configuration_error"):
-                    raise ValueError(snapshot["configuration_error"])
-                parameters = JOB_SPECS[job.job_type].parameters.model_validate(snapshot["parameters"])
-                maintenance = IdleContextResetJob(
-                    self.engine, self.task_processor, parameters=parameters,
-                )
-                result = await maintenance.run(job_id=job.id, run_id=run_id, target_bot=job.bot_id)
-                result["interval_minutes"] = job.interval_minutes
-                result_json = json.dumps(result)
-                status = (JobStatus.FAILED if result["failed"] or result["ambiguous"]
-                          else JobStatus.SUCCESS if result["reset"] else JobStatus.SKIPPED)
-                if status == JobStatus.FAILED:
-                    error_message = "One or more reset operations failed or remain unconfirmed"
             else:
                 # Create and execute task based on job type
                 task = await loop.run_in_executor(
@@ -495,8 +459,7 @@ class JobScheduler:
             error_message = "interrupted: the app shut down before the run finished"
         except Exception as e:
             status = JobStatus.FAILED
-            if job.job_type != JobType.IDLE_CONTEXT_RESET:
-                result_json = None
+            result_json = None
             error_message = str(e)
             logger.exception(f"Job {job.id} failed")
 
@@ -517,7 +480,7 @@ class JobScheduler:
                 
                 # Update job's next_run_at; an interrupted job stays due.
                 db_job = session.get(ScheduledJob, job.id)
-                if db_job and not interrupted and job.job_type != JobType.IDLE_CONTEXT_RESET:
+                if db_job and not interrupted:
                     db_job.last_run_at = start_time
                     db_job.next_run_at = start_time + timedelta(minutes=db_job.interval_minutes)
                     session.add(db_job)

@@ -18,9 +18,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..agent_context import (
-    AgentContextStore,
     normalize_session_policy,
-    preventive_session_policy,
     validate_session_policy,
 )
 from ..bot_types import NATIVE_TURN, accepts_delivery, durable_agent_backend
@@ -41,7 +39,6 @@ from .steer_only import (
     is_interrupt,
 )
 from ..message_authorship import AuthorReference, normalize_author
-from ..model_catalog import bot_model_ref
 from ..request_identity import AdmissionUnavailable, IdentityConflict, InvalidIdentity
 from .turn_admission import SystemGateRefused
 
@@ -279,12 +276,6 @@ def _remote_author(request: Any, body: DeliveryCreate) -> tuple[str, AuthorRefer
 def _is_real_bot(bots: BotManager, bot_id: str | None) -> bool:
     slug = (bot_id or "").strip().lower()
     return slug not in ("", "unknown") and bots.get_bot(slug) is not None
-
-
-def _target_context_window(config: Any, target_bot: Any) -> int | None:
-    """Resolve context health from the bot's pinned catalog endpoint."""
-    model_ref = bot_model_ref(config, target_bot)
-    return config.get_model_context_window(model_ref) if model_ref else None
 
 
 def _gate_disposition(request: Any, body: DeliveryCreate, sender: str, target: str) -> str:
@@ -603,8 +594,7 @@ class DeliverySender:
                 author.entity_id if author.entity_type == "user" else body.owner_user_id,
                 caller.user_id if caller is not None else None,
             )
-            policy, automatic_reason = await self._session_policy(
-                body, bot, target, user_id=user_id, backend=backend, metadata=metadata)
+            policy = self._session_policy(body, bot, backend=backend, metadata=metadata)
         except ValueError as exc:
             raise DeliveryRefused(status_code=422, detail=str(exc)) from exc
         except RuntimeError as exc:
@@ -614,7 +604,7 @@ class DeliverySender:
         unknown, not_durable = admission_refusals(target)
         record, duplicate = await self._enqueue(
             dispatcher.store, body, payload, target=target, sender=sender, author=author, user_id=user_id, policy=policy,
-            metadata=metadata, reset_reason=body.reset_reason or automatic_reason, on_gate=on_gate,
+            metadata=metadata, reset_reason=body.reset_reason, on_gate=on_gate,
             sender_turn_id=caller.turn_id if caller else None,
             refusal=unknown if bot is None else (None if deliverable else not_durable),
         )
@@ -643,11 +633,10 @@ class DeliverySender:
             result["image_warning"] = image_note
         return status_code, result
 
-    async def _session_policy(self, body: DeliveryCreate, bot: Any, target: str, *, user_id: str,
-                              backend: str | None, metadata: dict[str, Any]) -> tuple[Any, str | None]:
-        """The session the send runs in, and why when the server chose a fresh one."""
-        from .session_choice import routes_to_card
-
+    @staticmethod
+    def _session_policy(body: DeliveryCreate, bot: Any, *, backend: str | None,
+                        metadata: dict[str, Any]) -> Any:
+        """The session the sender asked for; automatic resets are decided when the turn starts."""
         asked = (body.session_policy, body.reset_session_before_delivery, body.retain_history)
         policy = normalize_session_policy(
             body.session_policy,
@@ -659,58 +648,9 @@ class DeliverySender:
         # automatic fresh session would be due. Server-owned: always
         # overwritten, so caller metadata cannot claim or hide it.
         metadata["_session_policy_explicit"] = explicit
-        automatic_reason = None
-        # A pinned thread is not the active one, so active-thread health must
-        # not reset anything on its behalf; and an automatic reset would drop
-        # a caller's pinned trigger UUID. A steer_only send never starts a
-        # turn, so it never takes the reset turn either.
-        if (bot and policy.value == "continue" and not explicit
-                and body.session_id is None and body.user_message_id is None
-                and not body.steer_only
-                # TASK-3261: a send asking for another session (task or
-                # fresh) never takes the current session's health reset.
-                and not routes_to_card(body.task_id, body.message_kind, metadata)):
-            policy, automatic_reason = await self._preventive_policy(bot, target, user_id, backend, policy)
         if bot:
             validate_session_policy(backend, policy)
-        return policy, automatic_reason
-
-    async def _preventive_policy(self, bot: Any, target: str, user_id: str, backend: str | None,
-                                 policy: Any) -> tuple[Any, str | None]:
-        """Reset first when the target's context is nearly full (its own settings decide)."""
-        from ..runtime_settings import RuntimeSettingsResolver
-
-        def thresholds() -> tuple[int, int, str, Any]:
-            resolver = RuntimeSettingsResolver(
-                self.service.config, bot=bot
-            )
-            warning = max(1, min(99, int(resolver.resolve("agent_context_warning_percent"))))
-            critical = max(warning + 1, min(100, int(resolver.resolve("agent_context_critical_percent"))))
-            critical_policy = str(resolver.resolve("agent_context_critical_policy"))
-            # The window can fall back to a global settings read too.
-            window = _target_context_window(self.service.config, bot)
-            return warning, critical, critical_policy, window
-
-        # TASK-2819: the settings read hits the DB on a cache miss.
-        warning_percent, critical_percent, critical_policy, ceiling = (
-            await asyncio.to_thread(thresholds)
-        )
-        # A sync DB read; keep it off the serving loop (TASK-2672 soak).
-        health = await asyncio.to_thread(
-            AgentContextStore(self.service.config).health,
-            bot_id=target,
-            user_id=user_id,
-            backend=backend,
-            configured_ceiling=ceiling,
-            warning_ratio=warning_percent / 100,
-            critical_ratio=critical_percent / 100,
-        )
-        return preventive_session_policy(
-            requested=policy,
-            health_state=health["state"],
-            configured_critical_policy=critical_policy,
-            backend=backend,
-        )
+        return policy
 
     async def _payload(self, body: DeliveryCreate, bot: Any, target: str, user_id: str,
                        text: str) -> tuple[dict[str, Any], str | None]:

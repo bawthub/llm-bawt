@@ -62,8 +62,8 @@ def scope_flags(scope: str | None) -> tuple[bool, bool]:
 def effective_history_scope(config_resolver, override: str | None = None) -> str:
     """The scope a /new summary and seed use: an explicit override, else the bot's.
 
-    ``override`` is a server-owned per-operation choice (a scheduled reset's
-    continuity parameter); it never writes the bot's setting. Resolver errors
+    ``override`` is the scope this operation already resolved, so its summary, seed
+    and receipt agree; it never writes the bot's setting. Resolver errors
     propagate so each caller keeps its established fail-closed behavior.
     """
     if override is not None:

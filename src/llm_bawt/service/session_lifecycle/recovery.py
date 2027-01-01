@@ -15,13 +15,13 @@ from ..turn_terminal_reservations import interrupt_protocol_reservation
 
 logger = logging.getLogger(__name__)
 
-#: A delivered reset, typed, scheduled or by policy, that still owes its receipt.
+#: A delivered reset, typed or by policy, that still owes its receipt.
 #: A settled Stop is not a successful reset awaiting a receipt.
 _OWES_RECEIPT = """
     d.status='DELIVERED' AND d.metadata_json->'new_session_receipt' IS NULL
     AND NOT (d.metadata_json @> '{"stopped_after_start": true, "new_session_ambiguous": true}'::jsonb)
     AND ((d.session_policy='continue'
-          AND d.metadata_json->'new_session_intent'->>'origin' IN ('chat_command', 'scheduler'))
+          AND d.metadata_json->'new_session_intent'->>'origin'='chat_command')
          OR (d.delivery_mode='turn'
              AND d.session_policy IN ('reset_retain_history', 'reset_without_history')))
 """

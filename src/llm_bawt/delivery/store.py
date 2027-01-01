@@ -280,7 +280,7 @@ class InterBotDeliveryStore:
         with (nullcontext(connection) if connection is not None else self.engine.begin()) as conn:
             from ..utils.bot_lock import lock_target
 
-            # Enqueue and idle context rotation share the target lock. Otherwise
+            # Enqueue and session resets share the target lock. Otherwise
             # a queued delivery could appear between the reset's queue check
             # and its durable thread rotation.
             lock_target(conn, target)

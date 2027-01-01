@@ -198,15 +198,6 @@ def test_pinned_trigger_alone_to_a_chat_bot_does_not_burn_the_uuid(delivery_rout
     delivery_route.dispatcher.store.enqueue.assert_not_called()
 
 
-def test_pinned_trigger_skips_the_automatic_context_reset(delivery_route, monkeypatch):
-    """Active-thread health must not rotate a thread or drop the caller's U."""
-    health = Mock(side_effect=AssertionError("context health consulted"))
-    monkeypatch.setattr(send, "AgentContextStore", lambda config: SimpleNamespace(health=health))
-    _send(_body(user_message_id=U))
-    _send(_body(session_id=S))
-    assert delivery_route.dispatcher.store.enqueue.call_count == 2
-
-
 def test_dispatched_request_carries_the_thread_and_trigger_its_capability_signs(
         delivery_route, monkeypatch):
     """The stored payload is what the dispatcher validates and runs. The turn's

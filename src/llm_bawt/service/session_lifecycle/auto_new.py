@@ -11,13 +11,21 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
+
+from sqlalchemy import text
+
+from ..scheduled_prompts.stale import STALE_KEY, settled
 
 log = logging.getLogger(__name__)
 
 AUTO_NEW_BACKENDS = frozenset({"claude-code", "codex"})
 #: The chat outgrew its model and started over in the same thread (context_fit).
 MODEL_WINDOW = "model_window"
+#: An out-of-date prompt waits this long after its last change, so a burst of
+#: edits costs one reset.
+PROMPT_SETTLE_MINUTES = 10
 
 
 @dataclass(frozen=True)
@@ -28,8 +36,8 @@ class AutoNewDecision:
     compact_threshold: int
     usage_turn_id: str | None
     # TASK-3394: "compact" (the previous turn ended near the threshold),
-    # "idle_gap" (the session went quiet for conversation_gap_hours) or
-    # "cache_expired" (TASK-3918: a message came after the prompt cache expired).
+    # "idle_gap" (the session went quiet for conversation_gap_hours), or one of
+    # quiet_session_due's: "cache_expired", "prompt_stale", "house_idle".
     # MODEL_WINDOW keeps the thread: compact_threshold is then the model's window.
     reason: str = "compact"
     idle_seconds: float | None = None
@@ -116,8 +124,9 @@ def fresh_session_due(
     """The one automatic fresh-session decision for chat and agent bots.
 
     The idle gap applies to both bot types. The compact-threshold trigger is
-    agent-only: chat bots compact in place at turn end (TASK-3189). The expired
-    cache trigger is agent-only too. Who sent the message never matters;
+    agent-only: chat bots compact in place at turn end (TASK-3189). The quiet
+    session triggers are agent-only too. Nothing resets a bot between messages
+    (TASK-5143). Who sent the message never matters;
     ``auto_new_source_allowed`` names the turns that keep their session.
     """
     if is_agent and backend_name not in AUTO_NEW_BACKENDS:
@@ -134,36 +143,44 @@ def fresh_session_due(
     )
     if decision is not None:
         return decision
-    return cache_expired_due(
+    return quiet_session_due(
         service, llm_bawt, bot_id=bot_id, user_id=user_id,
         backend_name=backend_name, thread_binding=thread_binding,
     )
 
 
-def cache_expired_due(
+def quiet_session_due(
     service: Any, llm_bawt: Any, *, bot_id: str, user_id: str,
     backend_name: str, thread_binding: dict | None, now: float | None = None,
 ) -> AutoNewDecision | None:
-    """Start fresh once the session's own prompt cache has expired (TASK-3918).
+    """Start fresh when the session has gone quiet and there is a reason to (TASK-3918).
 
-    Only Claude Code records a cache expiry. An unknown expiry, an explicitly
-    opened thread or any read failure keeps the session. So does a session no
-    larger than ``agent_auto_new_cache_min_tokens``, or of unknown size: a fresh
-    one already carries most of that (TASK-3954). 0 skips the size check.
+    * ``cache_expired``: its prompt cache is gone and it is larger than
+      ``agent_auto_new_cache_min_tokens`` (0 means any size). A fresh session
+      already carries most of a smaller one (TASK-3954).
+    * ``prompt_stale``: its cache is gone and its system prompt has been out of
+      date for a while, at any size (TASK-1771).
+    * ``house_idle``: an unpinned house tenant that has been quiet leaves its
+      house with a fresh session, whatever its cache or size (TASK-2080).
+
+    A private or inactive bot only starts fresh on a cache lifetime its own
+    session recorded. An explicitly opened thread, an unknown size or any read
+    failure keeps the session.
     """
     import time
 
     binding = thread_binding or {}
     session_id = binding.get("thread_session_id")
-    resident = 0
-    if backend_name != "claude-code" or binding.get("explicit_thread") or not session_id:
+    if binding.get("explicit_thread") or not session_id:
         return None
     try:
+        from ...bot_tags import BotTags
         from ...runtime_setting_resolution import (
             resolve_bot_runtime_setting,
             resolve_global_runtime_setting,
         )
-        from .cache_expiry import session_cache_expiry
+        from ...utils.db import get_shared_engine
+        from .cache_expiry import UNRECORDED_SECONDS, session_cache_expiry
 
         if not _truthy(resolve_bot_runtime_setting(
                 service.config, bot_id, "agent_auto_new_cache_expired")):
@@ -173,31 +190,67 @@ def cache_expired_due(
         expiry = session_cache_expiry(
             service.config, bot_id=bot_id, user_id=user_id, session_id=session_id,
             # A provider prefix ("openai_chatgpt/...") goes through the proxy.
-            native_model=bool(model) and "/" not in model,
+            native_model=backend_name == "claude-code" and bool(model) and "/" not in model,
         )
         current = time.time() if now is None else now
-        if expiry is None or current < expiry.expires_at:
+        if expiry is None or current < expiry.last_used_at + UNRECORDED_SECONDS:
             return None
-        min_tokens = int(resolve_global_runtime_setting(
-            service.config, "agent_auto_new_cache_min_tokens"))
-        if min_tokens > 0:
+        expired = current >= expiry.expires_at
+
+        def decision(reason: str, resident: int = 0) -> AutoNewDecision:
+            return AutoNewDecision(
+                percent_used=0, trigger_percent=0, resident_tokens=resident, compact_threshold=0,
+                usage_turn_id=expiry.turn_id, reason=reason,
+                idle_seconds=current - expiry.last_used_at,
+            )
+
+        def over_the_minimum() -> tuple[bool, int]:
+            minimum = int(resolve_global_runtime_setting(
+                service.config, "agent_auto_new_cache_min_tokens"))
+            if minimum <= 0:
+                return True, 0
             health = _session_health(
                 service, bot_id=bot_id, user_id=user_id, backend_name=backend_name,
                 session_id=session_id,
                 threshold=int(bot_config.get("compact_threshold") or 0) or None,
             )
             resident = int((health or {}).get("resident_prompt_tokens") or 0)
-            if resident <= min_tokens:
-                return None
+            return resident > minimum, resident
+
+        if expired and expiry.recorded:
+            large, resident = over_the_minimum()
+            if large:
+                return decision("cache_expired", resident)
+        engine = get_shared_engine(service.config)
+        if engine is None or BotTags(engine).excluded_reason(bot_id):
+            return None
+        if expired and not expiry.recorded:
+            large, resident = over_the_minimum()
+            if large:
+                return decision("cache_expired", resident)
+        marker, house_idle = _prompt_marker_and_house(engine, bot_id, session_id)
+        if house_idle:
+            return decision("house_idle")
+        if expired and settled(
+                marker, now=datetime.fromtimestamp(current, timezone.utc),
+                settle_minutes=PROMPT_SETTLE_MINUTES):
+            return decision("prompt_stale")
     except Exception:
-        log.warning("prompt cache expiry check failed for bot=%s; keeping session",
+        log.warning("quiet session check failed for bot=%s; keeping session",
                     bot_id, exc_info=True)
-        return None
-    return AutoNewDecision(
-        percent_used=0, trigger_percent=0, resident_tokens=resident, compact_threshold=0,
-        usage_turn_id=expiry.turn_id, reason="cache_expired",
-        idle_seconds=current - expiry.last_used_at,
-    )
+    return None
+
+
+def _prompt_marker_and_house(engine: Any, bot_id: str, session_id: str) -> tuple[Any, bool]:
+    """The session's stale-prompt marker, and whether the bot has a house it didn't pin."""
+    with engine.connect() as conn:
+        row = conn.execute(text("""
+            SELECT s.session_metadata -> CAST(:key AS text) AS marker,
+                   COALESCE(b.house, '') <> '' AND NOT COALESCE(b.house_pinned, false) AS tenant
+            FROM sessions s JOIN bot_profiles b ON b.slug = s.bot_id
+            WHERE s.id = :session AND s.bot_id = :bot
+        """), {"key": STALE_KEY, "session": session_id, "bot": bot_id}).mappings().first()
+    return (row["marker"], bool(row["tenant"])) if row else (None, False)
 
 
 def _session_health(

@@ -39,7 +39,7 @@ class Bot:
     endpoint_id: int | None = None  # Canonical normalized model endpoint
     secondary_endpoint_id: int | None = None  # TASK-2836 quota fallback (Claude SDK)
     house: str | None = None  # TASK-2077 command slot; None = mansion
-    house_pinned: bool = False  # TASK-2080: keep the house through /new and the janitor
+    house_pinned: bool = False  # TASK-2080: keep the house through /new and idling
     uses_tools: bool = False  # Whether this bot can use tools (memory search, etc.)
     uses_search: bool = False  # Whether this bot can search the web
     uses_home_assistant: bool = False  # Whether this bot can control Home Assistant via MCP

@@ -5,10 +5,11 @@ store, the shared assignment lock and the races are in test_house_tenancy_pg.py.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import DateTime, bindparam, create_engine, text
 from sqlalchemy.pool import StaticPool
 
 from llm_bawt.houses import lease as house_lease, tenancy as house_tenancy
@@ -17,6 +18,7 @@ from llm_bawt.houses.tenancy import (
     HouseMoveRefused, HouseState, list_houses, move_in, move_out, read_house_state,
     set_pin,
 )
+from tests.bot_tag_fixtures import static_tags
 from tests.service_stub import ServiceStub
 
 
@@ -32,6 +34,8 @@ class Store:
                               "agent_backend TEXT, house TEXT, house_pinned BOOLEAN)"))
             conn.execute(text("CREATE TABLE computer_access (id INTEGER PRIMARY KEY, allowed BOOLEAN,"
                               " changed_by TEXT, changed_at TIMESTAMP)"))
+            conn.execute(text("CREATE TABLE turn_logs (bot_id TEXT, ended_at TIMESTAMP)"))
+            conn.execute(text("CREATE TABLE inter_bot_deliveries (target_bot_id TEXT, status TEXT)"))
             RESERVATIONS.create(conn)
             for slug, fields in bots.items():
                 conn.execute(text("INSERT INTO bot_profiles VALUES (:slug, :bot_type, :backend, "
@@ -56,6 +60,15 @@ class Store:
         with self.engine.begin() as conn:
             for k, v in fields.items():
                 conn.execute(text(f"UPDATE bot_profiles SET {k}=:v WHERE slug=:s"), {"v": v, "s": slug})
+
+    def worked(self, slug, minutes_ago, *, queued=False):
+        """Its last turn ended then; None means it is still running."""
+        ended = None if minutes_ago is None else datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
+        with self.engine.begin() as conn:
+            conn.execute(text("INSERT INTO turn_logs VALUES (:s, :e)").bindparams(
+                bindparam("e", type_=DateTime)), {"s": slug, "e": ended})
+            if queued:
+                conn.execute(text("INSERT INTO inter_bot_deliveries VALUES (:s, 'QUEUED')"), {"s": slug})
 
     def computer_access(self, allowed):
         with self.engine.begin() as conn:
@@ -104,6 +117,11 @@ def state(**overrides):
 
 
 LIVE = state()
+
+
+@pytest.fixture(autouse=True)
+def tags(monkeypatch):
+    monkeypatch.setattr("llm_bawt.bot_tags.BotTags", static_tags(private={"shy"}))
 
 
 def test_read_house_state_reads_leases_recycle_markers_and_running_turns():
@@ -259,6 +277,57 @@ def test_no_free_house_keeps_the_caller_where_it_is():
         move_in(store, "gamma", None, LIVE)
     assert refused.value.code == "no_free_house"
     assert store.writes == [] and store.house("gamma") is None
+
+
+def test_with_no_free_house_the_longest_idle_one_is_released_for_a_retry():
+    store = Store(alpha={"house": "h1"}, beta={"house": "h2"}, gamma={})
+    store.worked("alpha", 10)
+    store.worked("beta", 20)
+    with pytest.raises(HouseMoveRefused) as refused:
+        move_in(store, "gamma", None, LIVE)
+    assert refused.value.code == "recycling"
+    assert refused.value.extra == {"house": "h2", "recycle": ["h2"], "released": ["beta"]}
+    assert (store.house("alpha"), store.house("beta"), store.house("gamma")) == ("h1", None, None)
+    (write,) = store.writes
+    assert write["_location_reason"] == "idle_evict"
+    assert write["expected_fields"] == {"house": "h2", "house_pinned": False}
+
+
+def test_a_named_house_is_released_only_when_every_tenant_is_idle():
+    store = Store(alpha={"house": "h1"}, beta={"house": "h1"}, gamma={})
+    store.worked("alpha", 10)
+    store.worked("beta", 2)
+    with pytest.raises(HouseMoveRefused) as refused:
+        move_in(store, "gamma", "h1", LIVE)
+    assert refused.value.code == "occupied" and store.writes == []
+    with store.engine.begin() as conn:
+        conn.execute(text("DELETE FROM turn_logs WHERE bot_id='beta'"))
+    store.worked("beta", 6)
+    with pytest.raises(HouseMoveRefused) as released:
+        move_in(store, "gamma", "h1", LIVE)
+    assert released.value.extra["released"] == ["alpha", "beta"]
+    assert store.house("alpha") is None and store.house("beta") is None
+
+
+@pytest.mark.parametrize("tenant,minutes,queued", [
+    ({"pinned": True}, 60, False), ({}, 60, True), ({}, None, False), ({}, 4, False),
+])
+def test_a_pinned_waited_on_working_or_recent_tenant_keeps_its_house(tenant, minutes, queued):
+    store = Store(alpha={"house": "h1", **tenant}, beta={"house": "h2", "pinned": True}, gamma={})
+    store.worked("alpha", 90)
+    store.worked("alpha", minutes, queued=queued)
+    with pytest.raises(HouseMoveRefused) as refused:
+        move_in(store, "gamma", None, LIVE)
+    assert refused.value.code == "no_free_house" and store.writes == []
+
+
+def test_a_private_tenant_or_a_draining_house_is_never_released():
+    store = Store(shy={"house": "h1"}, beta={"house": "h2"}, gamma={})
+    store.worked("shy", 60)
+    store.worked("beta", 60)
+    with pytest.raises(HouseMoveRefused) as refused:
+        move_in(store, "gamma", None, state(busy_streams=frozenset({"agent:commands:house:h2"})))
+    assert refused.value.code == "no_free_house" and store.writes == []
 
 
 def test_already_housed_is_idempotent_or_keeps_its_house():
@@ -552,6 +621,15 @@ def test_route_recycles_the_stale_house_it_refused(api, monkeypatch):
     refused = api.call("POST", "/move-in", "alpha", json={"house": "h2"})
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "stale"
     assert api.calls == [("recycle", "h2")] and api.store.writes == []
+
+
+def test_route_restarts_an_idle_house_and_never_names_who_left(api):
+    api.store.worked("beta", 30)
+    refused = api.call("POST", "/move-in", "alpha", json={"house": "h1"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "recycling"
+    assert "beta" not in refused.text
+    assert api.calls == [("refresh", "beta"), ("recycle", "h1")]
+    assert api.store.house("beta") is None
 
 
 # --------------------------------------------- carrying on in the house (TASK-3935)
