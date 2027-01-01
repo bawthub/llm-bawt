@@ -592,6 +592,7 @@ class SendAttempt:
             usage_ledger=self._subagents,
             liveness=self._workers,
             private_session=self.req.private_session,
+            task_turn_capability=self.req.task_turn_capability,
         )
         # The watchdog observed this message before returning it, so
         # active_tools is current.

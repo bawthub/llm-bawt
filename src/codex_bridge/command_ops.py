@@ -21,7 +21,7 @@ from agent_bridge.bridge_prompts import refresh_bridge_prompts
 
 from .app_server_send import CodexAppServerMixin
 from .auth_broker import materialize_auth_from_broker
-from .event_ops import PLACE_KEY, PRIVATE_SESSION_KEY
+from .event_ops import COPY_CAPABILITY_KEY, PLACE_KEY, PRIVATE_SESSION_KEY
 from .process_ledger import ProcessLedger, bind_ledger
 from .transport import auth_path, validate_auth_json
 from .mcp_context import codex_mcp_environment
@@ -368,7 +368,10 @@ class CodexCommandMixin(CodexAppServerMixin, BridgeShell):
 
                     aborted = False
                     item_text: dict[str, str] = {}  # last seen text per agent_message item
-                    item_buffers: dict[str, Any] = {PRIVATE_SESSION_KEY: private_session, PLACE_KEY: command.place}
+                    item_buffers: dict[str, Any] = {
+                        PRIVATE_SESSION_KEY: private_session, PLACE_KEY: command.place,
+                        COPY_CAPABILITY_KEY: task_turn_capability,
+                    }
 
                     try:
                         app_server = await self._open_app_server(

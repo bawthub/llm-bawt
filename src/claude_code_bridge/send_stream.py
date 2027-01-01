@@ -785,6 +785,7 @@ class ClaudeStreamMixin:
         usage_ledger: SubagentUsage | None = None,
         liveness: WorkerLiveness | None = None,
         private_session: str | None = None,
+        task_turn_capability: str | None = None,
     ) -> int:
         """Handle a UserMessage's tool_result blocks (TOOL_END); return ``seq``."""
         # Mirror of the AssistantMessage path: a sub-agent's
@@ -826,6 +827,8 @@ class ClaudeStreamMixin:
                             # existing UI/history path should still get its image.
                             cached_artifacts = await self._persist_screenshot_artifacts(
                                 result_content, session_key, block.tool_use_id, private_session,
+                                **({"copy_capability": task_turn_capability}
+                                   if card_only and task_turn_capability else {}),
                             )
                             if tuid:
                                 screenshot_artifacts_by_tool_use_id[tuid] = cached_artifacts

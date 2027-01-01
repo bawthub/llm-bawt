@@ -152,7 +152,7 @@ def _find_orphan_assets(conn, referenced: frozenset[str], grace_days: int) -> li
         """
         SELECT a.id, a.sha256, a.size_bytes
         FROM media_assets a
-        WHERE a.storage_key IS NULL
+        WHERE (a.storage_key IS NULL OR a.storage_key LIKE :agent_copy)
           AND NOT (a.id = ANY(:referenced))
           AND NOT EXISTS (SELECT 1 FROM media_generations g
                           WHERE g.asset_id = a.id AND g.private_bot_id IS NULL)
@@ -163,7 +163,11 @@ def _find_orphan_assets(conn, referenced: frozenset[str], grace_days: int) -> li
         ORDER BY a.created_at ASC
         """
     )
-    rows = conn.execute(sql, {"referenced": sorted(referenced), "grace_days": grace_days}).mappings().all()
+    from llm_bawt.media.assets import AGENT_COPY_PREFIX
+
+    rows = conn.execute(sql, {
+        "referenced": sorted(referenced), "grace_days": grace_days, "agent_copy": AGENT_COPY_PREFIX + "%",
+    }).mappings().all()
     return [dict(r) for r in rows]
 
 
@@ -177,7 +181,10 @@ def _bound_statements(conn, *, deadline: float, clock: Callable[[], float]) -> N
 
 
 def _count_collectable(conn) -> int:
-    return int(conn.execute(text("SELECT count(*) FROM media_assets WHERE storage_key IS NULL")).scalar_one())
+    from llm_bawt.media.assets import AGENT_COPY_PREFIX
+
+    sql = text("SELECT count(*) FROM media_assets WHERE storage_key IS NULL OR storage_key LIKE :agent_copy")
+    return int(conn.execute(sql, {"agent_copy": AGENT_COPY_PREFIX + "%"}).scalar_one())
 
 
 def _resolve_media_store(config: Any):

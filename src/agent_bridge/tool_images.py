@@ -127,6 +127,7 @@ class ToolImageMixin:
     async def _persist_screenshot_artifacts(
         self, content: list, session_key: str, tool_use_id: str | None,
         private_session: str | None = None,
+        *, copy_capability: str | None = None,
     ) -> list[dict]:
         """Upload image blocks and return canonical upload-response envelopes.
 
@@ -147,7 +148,7 @@ class ToolImageMixin:
             data_b64, mime = img
             artifact = await self._upload_data_url(
                 f"data:{mime};base64,{data_b64}", user_id, tool_use_id, session_bot(session_key),
-                private_session,
+                private_session, **({"copy_capability": copy_capability} if copy_capability else {}),
             )
             if artifact:
                 artifacts.append(artifact)
@@ -156,6 +157,7 @@ class ToolImageMixin:
     async def _upload_data_url(
         self, data_url: str, user_id: str, tool_use_id: str | None, bot_id: str = "",
         private_session: str | None = None,
+        *, copy_capability: str | None = None,
     ) -> dict | None:
         """POST image bytes and return the canonical upload-response envelope."""
         import httpx
@@ -165,8 +167,10 @@ class ToolImageMixin:
                 resp = await client.post(
                     f"{self._app_api_url}/v1/uploads",
                     params={"source": "agent_attachment", **({"made_by": bot_id} if bot_id else {}),
-                            **({"session_id": private_session} if private_session else {})},
-                    headers={"X-Entity-Id": user_id},
+                            **({"session_id": private_session} if private_session else {}),
+                            **({"local_picture_copy": "true"} if copy_capability else {})},
+                    headers={"X-Entity-Id": user_id, **({"X-LLM-Bawt-Task-Turn-Context": copy_capability}
+                                                        if copy_capability else {})},
                     json={
                         "data_url": data_url,
                         "filename": f"image-{tool_use_id or 'shot'}.png",

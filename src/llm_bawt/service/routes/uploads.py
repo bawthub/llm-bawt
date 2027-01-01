@@ -41,8 +41,10 @@ Auth model
 
 - ``POST`` requires the ``X-Entity-Id`` header — the value is recorded as
   ``owner_user_id`` and used by ``DELETE`` to gate access.
-- ``DELETE`` requires ``X-Entity-Id`` to match the asset's owner; mismatch
-  returns ``403 Forbidden``.
+- ``DELETE`` keeps the existing owner and web-admin rules for non-bot
+  callers. A signed bot turn can delete only a local picture copy attributed
+  to that bot and user when it was saved. Older copies without verified
+  attribution remain subject to the existing owner rules.
 - ``GET`` of one asset has no owner check: whoever has its ID may open it. Like the rest of ``/v1/*`` it needs an API
   credential, or a signed playback link for that asset (docs/API_AUTH.md).
 
@@ -79,7 +81,7 @@ from ...media import (
     asset_to_upload_response_dict,
     get_media_store,
 )
-from ...media.store import is_mutable, is_private
+from ...media.store import is_agent_copy_by, is_mutable, is_private
 from ...task_turn_context import TASK_TURN_CONTEXT_HEADER, TaskTurnContextError, open_task_turn_context
 from ...media.asset_kinds import (
     IMAGE_KIND,
@@ -358,6 +360,7 @@ async def upload_asset(
         default=None,
         description="Conversation the upload belongs to; a private one's files are deleted when it ends",
     ),
+    local_picture_copy: bool = Query(default=False, description="Save a local picture opened by a signed bot turn"),
     x_entity_id: Optional[str] = Header(default=None, alias="X-Entity-Id"),
     turn_context: Optional[str] = Header(default=None, alias=TASK_TURN_CONTEXT_HEADER),
     file: Optional[UploadFile] = File(default=None),
@@ -380,7 +383,19 @@ async def upload_asset(
     entity_id = _require_entity_id(x_entity_id)
     from ...sessions.private_attachments import bot_is_private
 
-    maker = (made_by or "").strip().lower()
+    copy_creator = None
+    if local_picture_copy:
+        if source != "agent_attachment" or library:
+            raise HTTPException(status_code=400, detail="Expected an agent picture copy")
+        if not turn_context:
+            raise HTTPException(status_code=401, detail="Signed turn required")
+        try:
+            turn = open_task_turn_context(turn_context)
+        except TaskTurnContextError as e:
+            raise HTTPException(status_code=401, detail="Invalid signed turn") from e
+        entity_id = turn.user_id
+        copy_creator = turn.bot_id
+    maker = copy_creator or (made_by or "").strip().lower()
     private_bot_id = maker if maker and await asyncio.to_thread(bot_is_private, maker) else None
     if library and private_bot_id:
         # The library lists everything in it, so a private bot's picture can't go there.
@@ -470,6 +485,7 @@ async def upload_asset(
                 for_bot=target_bot or maker or None,
                 private_session=private_session,
                 model_copy=small,
+                **({"copy_creator": copy_creator} if copy_creator else {}),
             )
     except ValueError as e:
         # ``source`` not in ALLOWED_SOURCES surfaces here.
@@ -688,22 +704,27 @@ def delete_asset(
     asset_id: str,
     x_entity_id: Optional[str] = Header(default=None, alias="X-Entity-Id"),
     admin: Annotated[str | None, Depends(media_admin)] = None,
+    turn_context: Annotated[str | None, Header(alias=TASK_TURN_CONTEXT_HEADER)] = None,
 ) -> Response:
-    """Remove an owned file, or a listed bot file for a verified admin.
-
-    Returns ``204 No Content`` on success. Mismatched owner is ``403``;
-    unknown asset is ``404``.
-    """
-    entity_id = _require_entity_id(x_entity_id)
+    """Remove an owned file, a listed bot file for a verified admin, or a bot's own saved copy."""
+    turn = None
+    if turn_context is not None:
+        try:
+            turn = open_task_turn_context(turn_context)
+        except TaskTurnContextError as e:
+            raise HTTPException(status_code=401, detail="Invalid signed turn") from e
+    entity_id = turn.user_id if turn is not None else _require_entity_id(x_entity_id)
     store = _store()
 
     asset = store.stat(asset_id)
     if asset is None:
         raise HTTPException(status_code=404, detail=f"Asset {asset_id!r} not found")
 
-    # Ownerless files keep the existing cleanup rule. Only the authenticated
-    # web admin can cross an ownership boundary, and only for listed bot files.
-    if asset.owner_user_id not in (None, entity_id) and not (
+    if turn is not None:
+        if asset.owner_user_id != turn.user_id or not is_agent_copy_by(asset, turn.bot_id):
+            raise HTTPException(status_code=403, detail="Bots can only delete their own saved picture copies")
+    # Ownerless files keep the existing cleanup rule for non-bot callers.
+    elif asset.owner_user_id not in (None, entity_id) and not (
         admin == entity_id and is_listed(asset.model_dump())
         and bot_owner(store.db.engine, asset.owner_user_id)
     ):

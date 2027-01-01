@@ -105,7 +105,7 @@ from .asset_kinds import (  # noqa: F401  (constants re-exported for back-compat
     normalize_mime,
     shard_key,
 )
-from .assets import PRIVATE_PREFIX, MediaAsset, MediaAssetStore, new_asset_id
+from .assets import AGENT_COPY_PREFIX, PRIVATE_PREFIX, MediaAsset, MediaAssetStore, new_asset_id
 
 # NFS ESTALE helpers + the blob-backend abstraction are canonical in
 # ``object_store``. We re-export the helpers here for back-compat — older
@@ -182,7 +182,21 @@ LIBRARY_PREFIX = "library/"
 
 def is_mutable(storage_key: str | None) -> bool:
     """Whether the bytes behind this asset can be replaced in place."""
-    return bool(storage_key) and not storage_key.startswith((LIBRARY_PREFIX, PRIVATE_PREFIX))
+    return bool(storage_key) and not storage_key.startswith((LIBRARY_PREFIX, PRIVATE_PREFIX, AGENT_COPY_PREFIX))
+
+
+def _agent_copy_prefix(bot_id: str) -> str:
+    # A fixed path segment regardless of punctuation in the verified bot ID.
+    return AGENT_COPY_PREFIX + hashlib.sha256(bot_id.encode()).hexdigest() + "/"
+
+
+def is_agent_copy_by(asset: MediaAsset, bot_id: str) -> bool:
+    key = asset.storage_key or ""
+    if key.startswith(PRIVATE_PREFIX):
+        parts = key.split("/", 2)
+        key = parts[2] if len(parts) == 3 else ""
+    return (asset.source == "agent_attachment" and asset.kind == "image"
+            and key == _agent_copy_prefix(bot_id) + asset.id)
 
 
 def is_private(storage_key: str | None) -> bool:
@@ -269,6 +283,7 @@ class MediaStore:
         private_session: str | None = None,
         for_bot: str | None = None,
         model_copy: bytes | None = None,
+        copy_creator: str | None = None,
     ) -> MediaAsset:
         """Prepare, deduplicate, and persist an upload of any kind.
 
@@ -306,6 +321,19 @@ class MediaStore:
             )
         self._check_registry()
         strategy = self._resolve_kind(kind, original_mime)
+        if copy_creator is not None:
+            if source != "agent_attachment" or strategy.name != "image" or replace_key is not None:
+                raise ValueError("Only agent picture copies can have a copy creator")
+            if self.db is None:
+                raise MediaRegistryUnavailable()
+            prefix = _agent_copy_prefix(copy_creator)
+            if private_session:
+                prefix = f"{PRIVATE_PREFIX}{private_session}/{prefix}"
+            prepared = self._prepare(strategy, raw_bytes, original_mime, source, private_bot_id, model_copy)
+            return self._store_own_copy(
+                prepared, strategy, original_mime, prefix,
+                source=source, owner_user_id=owner_user_id, filename=filename, expires_at=expires_at,
+                private_bot_id=private_bot_id, for_bot=for_bot)
         if private_session:
             if replace_key is not None:
                 raise ValueError("A private session's file can't fill a named slot")

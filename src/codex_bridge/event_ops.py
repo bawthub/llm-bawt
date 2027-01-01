@@ -26,6 +26,7 @@ logger = logging.getLogger("codex_bridge.bridge")
 TURN_IMAGES_KEY = "__turn_images__"
 #: item_buffers key naming the turn's private session, when it has one.
 PRIVATE_SESSION_KEY = "__private_session__"
+COPY_CAPABILITY_KEY = "__copy_capability__"
 #: item_buffers key naming where the turn runs (``ChatSendCommand.place``). In the
 #: workspace its paths are not this container's, so nothing here opens them.
 PLACE_KEY = "__place__"
@@ -683,8 +684,11 @@ class CodexEventMixin(ToolImageMixin, BridgeEventMixin):
             raw = await asyncio.to_thread(Path(path).read_bytes)
             block = {"type": "image", "data": base64.b64encode(raw).decode("ascii"),
                      "mimeType": mimetypes.guess_type(path)[0]}
+            capability = item_buffers.get(COPY_CAPABILITY_KEY)
             refs = self._artifact_refs(await self._persist_screenshot_artifacts(
-                [block], session_key, item_id or None, item_buffers.get(PRIVATE_SESSION_KEY)))
+                [block], session_key, item_id or None, item_buffers.get(PRIVATE_SESSION_KEY),
+                **({"copy_capability": capability} if capability else {}),
+            ))
         except Exception:
             logger.warning("Viewed image persist failed (item_id=%s)", item_id, exc_info=True)
             return

@@ -53,6 +53,8 @@ ALLOWED_KINDS = ("image", "file")
 #: captioned or shared, and are deleted when the session ends
 #: (``sessions/private_media.py``).
 PRIVATE_PREFIX = "private/"
+#: Individually deletable copies of local pictures opened by verified bot turns.
+AGENT_COPY_PREFIX = "agent-copy/"
 
 # ---------------------------------------------------------------------------
 # ID generation
@@ -350,10 +352,12 @@ class MediaAssetStore:
     def private_copy(self, session_id: str, sha256: str) -> dict[str, Any] | None:
         """The asset holding these bytes for one private session, or None."""
         sql = text(f"SELECT * FROM {TABLE_NAME} WHERE sha256 = :sha AND storage_key LIKE :prefix "
-                   "ORDER BY id LIMIT 1")
+                   "AND storage_key NOT LIKE :agent_copy ORDER BY id LIMIT 1")
         with self.engine.connect() as conn:
-            row = conn.execute(
-                sql, {"sha": sha256, "prefix": f"{PRIVATE_PREFIX}{session_id}/%"}).mappings().first()
+            row = conn.execute(sql, {
+                "sha": sha256, "prefix": f"{PRIVATE_PREFIX}{session_id}/%",
+                "agent_copy": f"{PRIVATE_PREFIX}{session_id}/{AGENT_COPY_PREFIX}%",
+            }).mappings().first()
             return dict(row) if row else None
 
     @store_errors("list the files")

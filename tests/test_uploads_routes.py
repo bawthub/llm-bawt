@@ -49,7 +49,7 @@ class FakeMediaAssetStore:
         return dict(row) if row else None
 
     def insert(self, **kwargs: Any) -> dict[str, Any]:
-        existing = self.reuse(kwargs["sha256"], kwargs.get("owner_user_id"))
+        existing = None if kwargs.get("storage_key") else self.reuse(kwargs["sha256"], kwargs.get("owner_user_id"))
         if existing is not None:
             return existing
         from llm_bawt.media.assets import new_asset_id
@@ -61,14 +61,16 @@ class FakeMediaAssetStore:
             **kwargs,
         }
         self.rows[rid] = row
-        self.by_sha[row["sha256"]] = rid
+        if not row.get("storage_key"):
+            self.by_sha[row["sha256"]] = rid
         return dict(row)
 
     def delete(self, asset_id: str) -> bool:
         row = self.rows.pop(asset_id, None)
         if row is None:
             return False
-        self.by_sha.pop(row["sha256"], None)
+        if not row.get("storage_key"):
+            self.by_sha.pop(row["sha256"], None)
         return True
 
 
@@ -423,6 +425,47 @@ def test_get_etag_round_trip_returns_304(client: TestClient) -> None:
 # ---------------------------------------------------------------------------
 # DELETE /v1/uploads/{asset_id}
 # ---------------------------------------------------------------------------
+
+
+def test_signed_bot_can_delete_only_its_isolated_local_picture_copy(client, monkeypatch):
+    from uuid import uuid4
+
+    from llm_bawt.sessions import persistence
+    from llm_bawt.task_turn_context import TASK_TURN_CONTEXT_HEADER, mint_task_turn_context
+
+    monkeypatch.setattr(persistence, "is_private_session", lambda _: False)
+    monkeypatch.setattr("llm_bawt.sessions.private_attachments.bot_is_private", lambda _: False)
+
+    def signed(bot, user="user-1"):
+        return {TASK_TURN_CONTEXT_HEADER: mint_task_turn_context(
+            session_id=str(uuid4()), turn_id=f"turn-{uuid4().hex}",
+            trigger_message_id=str(uuid4()), bot_id=bot, user_id=user,
+        )}
+
+    owner = {"X-Entity-Id": "user-1"}
+    local = {"source": "agent_attachment", "local_picture_copy": "true", "made_by": "bot-b"}
+    files = {"file": ("x.png", _png_bytes(64, 64), "image/png")}
+
+    def put(headers, payload=files, **params):
+        response = client.post("/v1/uploads", params=params, headers=headers, files=payload)
+        assert response.status_code == 200, response.text
+        return response.json()["asset_id"]
+
+    user_upload = put(owner)
+    tool_output = put(owner, {"file": ("y.png", _png_bytes(64, 64, color=(20, 80, 140)), "image/png")},
+                      source="tool_generated")
+    bot_a = put(owner | signed("bot-a"), **local)
+    bot_b = put(owner | signed("bot-b"), **local)
+    assert len({user_upload, tool_output, bot_a, bot_b}) == 4
+    assert client.post("/v1/uploads", params=local, headers=owner, files=files).status_code == 401
+    for asset in (user_upload, tool_output, bot_b):
+        assert client.delete(f"/v1/uploads/{asset}", headers=owner | signed("bot-a")).status_code == 403
+    assert client.delete(f"/v1/uploads/{bot_a}", headers=signed("bot-b")).status_code == 403
+    assert client.delete(f"/v1/uploads/{bot_a}", headers=owner | signed("bot-a", "user-2")).status_code == 403
+    assert client.delete(f"/v1/uploads/{bot_a}", headers=signed("bot-a")).status_code == 204
+    assert client.get(f"/v1/uploads/{bot_a}").status_code == 404
+    for asset in (user_upload, tool_output, bot_b):
+        assert client.get(f"/v1/uploads/{asset}").status_code == 200
 
 
 def test_delete_happy_path_returns_204(client: TestClient) -> None:
