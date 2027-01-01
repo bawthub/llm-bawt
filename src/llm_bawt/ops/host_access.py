@@ -28,6 +28,9 @@ _PREFIXES = ("host keys scanned: ", "host login verified: ", "bot key present on
 _FAILED_LOGIN = re.compile(
     r"login check failed: (?:timeout|host_key_mismatch|key_refused|dns_failed|connection_refused|unreachable|ssh_failed)"
 )
+_OLD_KEY_WORKS = re.compile(r"\b(?:old_key_in_use|new_key_login_failed)\b")
+
+
 def _utcnow():
     return datetime.now(timezone.utc)
 
@@ -71,9 +74,12 @@ class OpsHostAccess(SQLModel, table=True):
 
 
 def login_key(row: OpsHostAccess) -> str | None:
-    """Fingerprint of the bot key that last worked on this host, if known. A
-    scan or a failed check says nothing new about it, so those carry it along."""
+    """Fingerprint of the bot key that last worked on this host, if known, or
+    "previous" when a check found only the old key works. Scans and other
+    failures say nothing new about it, so they carry it along."""
     result = json.loads(row.last_result_json) if row.last_result_json else {}
+    if _OLD_KEY_WORKS.search(result.get("error") or ""):
+        return "previous"
     worked = row.last_op in ("verify", "add") and "error" not in result
     return result.get("key_fingerprint" if worked else "login_key_fingerprint")
 

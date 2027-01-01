@@ -138,6 +138,25 @@ def test_the_key_that_last_worked_outlives_scans_and_failures(engine):
     assert key() == "new"
 
 
+@pytest.mark.parametrize("reason", ["old_key_in_use", "new_key_login_failed"])
+def test_a_scan_keeps_that_only_the_old_key_works(engine, reason):
+    """The installer's checks save no fingerprint, so the reason is all there is."""
+    from llm_bawt.ops import host_access_local as hl
+
+    row = _host(engine)
+    _trust(engine, row)
+    hl.record_check(engine, row["id"], ok=True)
+    target = ha.pin(engine, row["id"], FP, "verify")
+    ha.settle(engine, _job("failed", error=f"login check failed: {reason}"), {"spec": {"op": "verify"}, "host_key": target})
+    for _ in range(2):
+        _scan(engine, row)
+        assert ha.list_hosts(engine)[0]["login_key_fingerprint"] == "previous"
+    hl.record_check(engine, row["id"], ok=False, reason="connection_refused")
+    assert ha.list_hosts(engine)[0]["login_key_fingerprint"] == "previous"
+    hl.record_check(engine, row["id"], ok=True)
+    assert ha.list_hosts(engine)[0]["login_key_fingerprint"] is None
+
+
 def test_delete(engine):
     row = _host(engine)
     assert ha.delete_host(engine, row["id"]) and not ha.delete_host(engine, row["id"])
