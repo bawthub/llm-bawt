@@ -21,7 +21,9 @@ from llm_bawt.setting_definitions import SETTING_DEFINITIONS
 from llm_bawt.mcp_server.server import mcp
 from llm_bawt.mcp_server.tool_access import Access
 
-PRELOAD_TOKEN_CEILING = 5000  # TASK-4657/4660: web_browse and call_action; TASK-4946: approved_by; TASK-4931: task labels (4,972)
+# TASK-4657/4660: web_browse and call_action; TASK-4946: approved_by; TASK-4931: task labels;
+# TASK-5145: release component names, which bots guessed wrong about 20 times a day (5,052)
+PRELOAD_TOKEN_CEILING = 5100
 
 
 def _description(name):

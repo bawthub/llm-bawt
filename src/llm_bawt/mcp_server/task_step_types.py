@@ -104,11 +104,20 @@ _STEP_INPUT_FIELDS: tuple[str, ...] = tuple(TaskStepInput.__annotations__)
 
 
 class CheckLinkInput(TypedDict):
-    """One "Where to look" entry (TASK-1422): a page to open to check the change."""
+    """A page to open to check the change. path starts with "/", no host; 1-4 steps, max 240 chars each."""
 
+    # TASK-1422 "Where to look". BawtHub's src/lib/taskCheckLinks.ts enforces the limits.
     label: str
     path: str
     steps: list[str]
+
+
+# TASK-5145: mirrors RELEASE_COMPONENTS in BawtHub's frontend/server/lib/releases.ts,
+# which validates them. A test in each repo pins the names.
+ReleaseComponent = Literal[
+    "app", "agent-bridge", "ops-worker", "embed", "frontend",
+    "voice-backend", "pocket-tts", "cpu-stt", "moshi-server", "docconv", "installer",
+]
 
 
 class SpecArtifactInput(TypedDict):

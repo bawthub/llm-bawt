@@ -33,6 +33,16 @@ def _fakes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
     return calls
 
 
+def test_the_schema_lists_the_component_names() -> None:
+    """TASK-5145: bots guessed them. BawtHub's releases.test.ts pins the same names."""
+    tools = {tool.name: tool for tool in asyncio.run(task_tools.mcp.list_tools())}
+    schema = tools["tasks_update"].input_schema["properties"]["release_components"]
+    assert sorted(schema["items"]["enum"]) == [
+        "agent-bridge", "app", "cpu-stt", "docconv", "embed", "frontend", "installer",
+        "moshi-server", "ops-worker", "pocket-tts", "voice-backend",
+    ], "also change RELEASE_COMPONENTS in BawtHub's frontend/server/lib/releases.ts and its test"
+
+
 def test_next_resolves_the_soonest_planned_release(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _fakes(monkeypatch)
     result = asyncio.run(task_tools.update_task("task-9", release="next", release_components=["frontend"]))
