@@ -260,14 +260,15 @@ def _webp(image: Image.Image, quality: int, method: int = WEBP_METHOD) -> bytes:
     return buf.getvalue()
 
 
-def _tall_within_limit(image: Image.Image) -> Image.Image:
-    """``image``, or a smaller copy of it that takes at most ``TALL_MAX_BYTES``."""
+def _tall_within_limit(image: Image.Image, encoded: bytes) -> tuple[bytes, Image.Image]:
+    """``image`` and its stored bytes, shrunk until those take at most ``TALL_MAX_BYTES``."""
     fitted, scale = image, 1.0
-    while scale > 0.25 and len(_webp(fitted, ORIGINAL_WEBP_QUALITY, FULL_SIZE_WEBP_METHOD)) > TALL_MAX_BYTES:
+    while scale > 0.25 and len(encoded) > TALL_MAX_BYTES:
         scale *= 0.75
         fitted = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
                               Image.Resampling.LANCZOS)
-    return fitted
+        encoded = _webp(fitted, FULL_SIZE_WEBP_QUALITY, FULL_SIZE_WEBP_METHOD)
+    return encoded, fitted
 
 
 def _normalize_to_original(raw_bytes: bytes, *, full_size: bool = False) -> tuple[bytes, Image.Image, int, int]:
@@ -425,10 +426,8 @@ class ImageAssetKind(AssetKind):
         tall = not self.full_size and self._keeps_size(raw)
         original_bytes, normalized, width, height = _normalize_to_original(raw, full_size=self.full_size or tall)
         if tall and len(raw) > TALL_MAX_BYTES:
-            fitted = _tall_within_limit(normalized)
-            if fitted is not normalized:
-                normalized, (width, height) = fitted, fitted.size
-                original_bytes = _webp(fitted, FULL_SIZE_WEBP_QUALITY, FULL_SIZE_WEBP_METHOD)
+            original_bytes, normalized = _tall_within_limit(normalized, original_bytes)
+            width, height = normalized.size
         sha256_hex = hashlib.sha256(original_bytes).hexdigest()
         # Variants derive from the same normalized buffer (NOT re-decoding
         # the WebP we just produced — that would stack lossy compression).

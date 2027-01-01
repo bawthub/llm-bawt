@@ -101,8 +101,61 @@ def test_a_colour_profile_keeps_its_colours_and_loses_its_text():
     assert plain_profile(b"") == plain_profile(SECRET * 20) == b""
 
 
+IDENTITY = struct.pack(">9i", *(65536 if i % 4 == 0 else 0 for i in range(9)))
+
+
+def table_16(grid):
+    """An ``mft2`` lookup table with ``grid`` points a side."""
+    ramp = struct.pack(">HH", 0, 65535) * 3
+    points = random.Random(3).randbytes(2 * 3 * grid ** 3)
+    return b"mft2" + bytes(4) + bytes([3, 3, grid, 0]) + IDENTITY + struct.pack(">HH", 2, 2) + ramp + points + ramp
+
+
+def table_8():
+    ramp = bytes(range(256)) * 3
+    return b"mft1" + bytes(4) + bytes([3, 3, 5, 0]) + IDENTITY + ramp + random.Random(4).randbytes(3 * 5 ** 3) + ramp
+
+
+def staged_table(kind=b"mAB ", gap=b""):
+    """A table in stages, with ``gap`` hidden between them."""
+    curve = b"para" + bytes(4) + struct.pack(">HHi", 0, 0, 90_000)
+    parts = [curve * 3 + gap, IDENTITY + bytes(12) + gap, curve * 3 + gap,
+             bytes([5, 5, 5]) + gap[:13].ljust(13, b"\x00") + bytes([2, 0, 0, 0]) + random.Random(5).randbytes(2 * 3 * 5 ** 3)
+             + b"\x00\x00" + gap, curve * 3]
+    offsets = [32 + sum(map(len, parts[:i])) for i in range(5)]
+    return kind + bytes(4) + bytes([3, 3, 0, 0]) + struct.pack(">5I", *offsets) + b"".join(parts)
+
+
+HIDDEN = SECRET + b"\x00" * (-len(SECRET) % 4)
+
+
+@pytest.mark.parametrize("clean, stuffed", [
+    (table_16(5), table_16(5) + HIDDEN),
+    (table_8(), table_8() + HIDDEN),
+    (staged_table(), staged_table(gap=HIDDEN) + HIDDEN),
+], ids=["16-bit", "8-bit", "staged"])
+def test_a_lookup_table_keeps_its_colours_and_nothing_beside_them(clean, stuffed):
+    base = icc_with(SRGB, {b"A2B0": stuffed})
+    # A table is only read when the profile connects through Lab, as printers' do.
+    profile = base[:20] + b"Lab " + base[24:]
+    plain = plain_profile(profile)
+    assert HIDDEN[:12] in profile and HIDDEN[:12] not in plain and SECRET[:12] not in plain
+    image = pixels((60, 60))
+    without_table = plain.replace(b"A2B0", b"A2B9")
+    assert through(plain, image) == through(profile, image) != through(without_table, image)
+    assert plain_profile(plain) == plain
+    assert clean[32:80] in plain
+
+
+@pytest.mark.parametrize("kind", [b"mft1", b"mft2", b"mAB ", b"mBA "])
+def test_a_lookup_table_that_is_not_one_is_left_out(kind):
+    for body in (SECRET * 20, b"\x03\x03\xff\x00" + SECRET * 20):
+        plain = plain_profile(icc_with(SRGB, {b"A2B0": kind + bytes(4) + body}))
+        assert plain and b"A2B0" not in plain and SECRET[:12] not in plain
+
+
 def test_a_profile_too_big_for_one_jpeg_segment_survives():
-    lut = b"mft2\x00\x00\x00\x00" + random.Random(3).randbytes(150_000)
+    lut = table_16(29)
     raw = saved(pixels((60, 60)), "JPEG", icc_profile=icc_with(SRGB, {b"A2B0": lut}))
     assert lut in opened(full_picture(raw)).info["icc_profile"]
 
@@ -311,8 +364,9 @@ def test_a_heavy_tall_picture_is_shrunk_for_models_and_kept_whole(client, monkey
     raw = saved(pixels((600, 3000)), "PNG")
     whole = send(client, raw)
     assert (whole["width"], whole["height"]) == (600, 3000)  # tall: its text needs its own size
-    limit = len(asset_kinds._webp(opened(raw), 85, 4)) - 1
-    assert len(raw) > limit
+    # What counts is the size it is stored at, not that of a lighter encoding.
+    limit = len(asset_kinds._webp(opened(raw), 92, 4)) - 1
+    assert len(raw) > limit > len(asset_kinds._webp(opened(raw), 86, 4))
     monkeypatch.setattr(asset_kinds, "TALL_MAX_BYTES", limit)
     asset = send(client, raw)
     assert (asset["width"], asset["height"]) == (450, 2250)

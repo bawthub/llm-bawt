@@ -8,6 +8,7 @@ with fixed ones.
 
 from __future__ import annotations
 
+import math
 import struct
 
 _HEADER = 128
@@ -18,7 +19,6 @@ _COLOUR_TAGS = frozenset({
     b"rXYZ", b"gXYZ", b"bXYZ", b"rTRC", b"gTRC", b"bTRC", b"kTRC", b"wtpt", b"bkpt", b"chad", b"cicp",
     b"A2B0", b"A2B1", b"A2B2", b"B2A0", b"B2A1", b"B2A2", b"gamt",
 })
-_LOOKUP_TABLES = (b"mft1", b"mft2", b"mAB ", b"mBA ")
 _PARA_VALUES = (1, 3, 4, 5, 7)
 
 
@@ -36,13 +36,64 @@ def _numbers(data: bytes) -> bytes | None:
         length = 8 + 9 * 4
     elif kind == b"cicp":
         length = 12
-    elif kind in _LOOKUP_TABLES:
-        length = len(data)
+    elif kind in (b"mft1", b"mft2"):
+        inputs, outputs, grid = data[8:11]
+        if kind == b"mft1":
+            length = 48 + 256 * inputs + grid ** inputs * outputs + 256 * outputs
+        else:
+            entries_in, entries_out = struct.unpack_from(">HH", data, 48)
+            length = 52 + 2 * (entries_in * inputs + grid ** inputs * outputs + entries_out * outputs)
+        data = data[:11] + b"\x00" + data[12:]
+    elif kind in (b"mAB ", b"mBA "):
+        return _stages(data)
     else:
         return None
     if len(data) < length:
         return None
     return kind + b"\x00" * 4 + data[8:length]
+
+
+def _stages(data: bytes) -> bytes | None:
+    """A lookup table made of stages (``mAB``, ``mBA``), put together again from each stage's numbers."""
+    inputs, outputs = data[8:10]
+    b_at, matrix_at, m_at, grid_at, a_at = struct.unpack_from(">5I", data, 12)
+    b_curves, a_curves = (outputs, inputs) if data[:4] == b"mAB " else (inputs, outputs)
+
+    def curves(at: int, count: int) -> bytes | None:
+        out = b""
+        for _ in range(count):
+            curve = _numbers(data[at:]) if data[at:at + 4] in (b"curv", b"para") else None
+            if curve is None:
+                return None
+            curve += b"\x00" * (-len(curve) % 4)
+            out += curve
+            at += len(curve)
+        return out
+
+    def grid(at: int) -> bytes | None:
+        width = data[at + 16]
+        size = math.prod(data[at:at + inputs]) * outputs * width
+        table = data[at + 20:at + 20 + size]
+        if not 1 <= inputs <= 16 or width not in (1, 2) or len(table) < size:
+            return None
+        return data[at:at + inputs] + b"\x00" * (16 - inputs) + bytes([width, 0, 0, 0]) + table
+
+    def matrix(at: int) -> bytes | None:
+        return data[at:at + 48] if len(data) >= at + 48 else None
+
+    body, offsets = b"", []
+    for at, stage in ((b_at, lambda at: curves(at, b_curves)), (matrix_at, matrix),
+                      (m_at, lambda at: curves(at, b_curves)), (grid_at, grid),
+                      (a_at, lambda at: curves(at, a_curves))):
+        if not at:  # this table has no such stage
+            offsets.append(0)
+            continue
+        part = stage(at)
+        if part is None:
+            return None
+        offsets.append(32 + len(body))
+        body += part + b"\x00" * (-len(part) % 4)
+    return data[:4] + b"\x00" * 4 + bytes([inputs, outputs, 0, 0]) + struct.pack(">5I", *offsets) + body
 
 
 def _fixed_texts(version: int) -> dict[bytes, bytes]:
