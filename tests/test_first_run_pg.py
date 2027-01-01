@@ -249,6 +249,8 @@ QUOTED_STEP = ("Help me get your reports on my phone. The Phone app page says my
     (f"{QUOTED_STEP}. Can you run it for me?", False),
     (f"The Phone app page says to run this first: {PAGE_COMMAND}", False),
     (f"What does {PAGE_COMMAND} do?", False),
+    (QUOTED_STEP.replace("configure", "CONFIGURE"), False),
+    (QUOTED_STEP.replace(" --managed", "\n--managed"), False),
     ("Help me get BawtHub on my phone. The Phone app page says to run this first: sudo reboot", False),
     ("Help me get BawtHub on my phone. The Phone app page says my phone can't open this BawtHub yet", False),
 ])

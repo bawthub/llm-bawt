@@ -42,13 +42,13 @@ _PHONE = re.compile(r"\b(?:(?:smart|cell)?phones?|iphones?|android|mobile)\b", r
 _PHONE_PAGE = re.compile(r"/settings/phone-app|\bphone app page\b", re.IGNORECASE)
 #: The Phone app page's own first step, passed on by someone who hasn't run it yet: its exact command, and nothing
 #: about how it went.
-_PAGE_COMMAND = r"[`'\"]?(?:bash\s+)?~/bawthub/deploy/install\.sh\s+configure\s+--managed-https[`'\"]?"
+_PAGE_COMMAND = r"[`'\"]?(?-i:bash ~/bawthub/deploy/install\.sh configure --managed-https)[`'\"]?"
 _ON_COMPUTER = r"\s+on\s+(?:the\s+bawthub\s+computer|(?:the|my)\s+computer\s+(?:that\s+runs|running)\s+bawthub)"
 _PAGE_STEP = (
     r"(?:the\s+)?phone\s+app\s+page\s+(?:says|said|tells\s+me|told\s+me|wants\s+me|asks\s+me)\s+(?:that\s+)?"
     r"(?:(?:my|the|this)\s+phone\s+(?:can['’]?t|cannot|can\s+not)\s+open\s+(?:this\s+)?bawthub(?:\s+yet)?[\s,.;]+(?:and\s+)?)?"
     r"(?:i\s+(?:have|need)\s+)?(?:to\s+)?(?:first\s+)?run\s+"
-    rf"(?:this(?:\s+command)?(?:{_ON_COMPUTER})?(?:\s+first)?\s*:?\s*{_PAGE_COMMAND}"
+    rf"(?:this(?:\s+command)?(?:{_ON_COMPUTER})?(?:\s+first)?(?:\s*:)?\s*{_PAGE_COMMAND}"
     rf"|{_PAGE_COMMAND}(?:{_ON_COMPUTER})?(?:\s+first)?)[\s.!]*")
 #: A whole message that only asks to have BawtHub, or the bot's reports, on a phone, with or without that step.
 #: Anything else added to it, such as what went wrong, needs the bot, so this must match all of it.
