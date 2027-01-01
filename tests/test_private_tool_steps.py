@@ -140,14 +140,11 @@ def test_an_approved_action_updates_the_held_card(chat):
     assert "all done" in found.tool_calls[0]["result"]
 
 
-def test_an_open_chats_turn_is_never_forgotten_for_newer_ones(chat, monkeypatch):
-    monkeypatch.setattr(sp, "_TURN_SINKS_SIZE", 3)
+def test_an_ended_chats_turn_is_never_forgotten_for_newer_ones(chat):
     chat.tools.start(event("a", 1.0))
-    for n in range(10):  # each leaves that user's chat before it
-        sp.bind_turn_for_session(f"newer-{n}", f"priv-newer-{n}", "bot", "someone-else")
-    assert len(sp._turn_sinks) == 3
+    sp.PRIVATE_HISTORY.end("priv-1")
+    for n in range(5_000):
+        sp.bind_turn(f"newer-{n}", sp.EphemeralSink("priv-2"))
     chat.tools.end(event("a", 2.0, result=LONG))
-    [found] = listed()
-    assert found.tool_calls[0]["status"] == "completed"
     with Session(chat.durable) as session:
         assert session.exec(select(ToolCallRecord)).all() == []

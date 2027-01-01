@@ -20,7 +20,6 @@ import copy
 from dataclasses import dataclass, field
 import threading
 import time
-from itertools import islice
 from typing import Any, Callable
 
 import logging
@@ -556,26 +555,19 @@ def bind_turn_for_session(turn_id: str | None, session_id: str | None,
 
 # Writers keyed only by turn id (tool events, turn-log updates) resolve the
 # sink the turn bound when its session was resolved. Unbound turns are durable.
-# Only private turns are held, and not released at finalize: a late tool event
-# after the turn ends must still find its private sink. Past the limit the
-# oldest turns of ended chats go; one of an open chat never does, or its next
-# step would be written as an ordinary turn's.
-_turn_sinks: "OrderedDict[str, SessionPersistence]" = OrderedDict()
+# Only private turns are held, and all of them until the app restarts: a late
+# tool event, even after its chat ended, must still find its private sink or it
+# would be written as an ordinary turn's. An entry is a few hundred bytes.
+_turn_sinks: dict[str, SessionPersistence] = {}
 _turn_sinks_lock = threading.Lock()
-_TURN_SINKS_SIZE = 4096
 
 
 def bind_turn(turn_id: str | None, sink: SessionPersistence) -> None:
-    """Remember a non-durable turn's sink for the turn's lifetime."""
+    """Remember a non-durable turn's sink."""
     if not turn_id or sink is DURABLE:
         return
     with _turn_sinks_lock:
         _turn_sinks[turn_id] = sink
-        over = len(_turn_sinks) - _TURN_SINKS_SIZE
-        if over > 0:
-            ended = (tid for tid, kept in _turn_sinks.items() if not kept.accepts(tid))
-            for tid in list(islice(ended, over)):
-                del _turn_sinks[tid]
 
 
 def release_turn(turn_id: str | None) -> None:
