@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -97,9 +98,13 @@ def _no_remote() -> tuple[set[str], int]:
     return {CARD_ONLY}, 1
 
 
+def _no_pages(key: str) -> bytes:
+    raise AssertionError(f"no page is stored here: {key}")
+
+
 def test_sweep_finds_every_holder(engine):
     with engine.connect() as conn, conn.begin():
-        ids, columns = collect_local_references(conn, deadline=float("inf"))
+        ids, columns = collect_local_references(conn, read_blob=_no_pages, deadline=float("inf"))
     assert {ATTACHED, TOOL_CARD, INLINE_A, INLINE_B, ARRAY_REF, EXPIRED_REF} <= ids
     assert ORPHAN not in ids
     # media_assets is never a reference source.
@@ -146,3 +151,26 @@ def test_empty_remote_masked_by_local_refs_deletes_nothing(wired):
     result = run_media_gc(object(), media_store=store, fetch_remote=lambda: (set(), 4), max_candidates=10)
     assert store.deleted == []
     assert "BawtHub referenced set is empty" in result["aborted_reason"]
+
+
+@pytest.mark.parametrize("reads", [True, False])
+def test_a_picture_only_a_stored_page_shows_is_kept(wired, reads):
+    """And when a page can't be read, nothing is deleted."""
+    def get(key: str) -> bytes:
+        if not reads:
+            raise OSError("storage is down")
+        return {"playground/page": f"<img src='/api/chat/uploads/{ORPHAN}'>".encode()}[key]
+
+    store = _Store()
+    store.backend = SimpleNamespace(get=get)
+    with wired.begin() as conn:
+        for table in ("playground_artifacts", "playground_versions"):
+            conn.execute(text(f"CREATE TABLE {table} (kind text, blob_key text)"))
+        conn.execute(text("INSERT INTO playground_artifacts VALUES ('html', 'playground/page'), ('video', 'playground/film')"))
+    try:
+        result = run_media_gc(object(), media_store=store, fetch_remote=_no_remote, max_candidates=10)
+    finally:
+        with wired.begin() as conn:
+            conn.execute(text("DROP TABLE playground_artifacts, playground_versions"))
+    assert store.deleted == []
+    assert ("playground/page" in result.get("aborted_reason", "")) is not reads

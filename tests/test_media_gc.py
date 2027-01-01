@@ -132,7 +132,7 @@ def patched_orphan_finder(monkeypatch: pytest.MonkeyPatch):
         state["referenced_seen"] = set(referenced)
         return [r for r in state["orphans"] if r["id"] not in referenced]
 
-    def fake_collect(conn, *, deadline, clock=None):
+    def fake_collect(conn, *, read_blob, deadline, clock=None):
         return set(state["local_ids"]), 1
 
     def fake_fetch():

@@ -481,6 +481,41 @@ def test_a_file_somebody_else_just_uploaded_again_stays(store, files, monkeypatc
     assert files.stat(theirs).owner_user_id == "deleted-user"
 
 
+@pytest.mark.parametrize("table, kind, stays", [
+    ("playground_artifacts", "html", True), ("playground_versions", "markdown", True), ("playground_artifacts", "image", False)])
+def test_a_file_shown_by_a_page_in_somebody_elses_playground_stays(store, files, table, kind, stays):
+    """A page sent as a file keeps its text in the blob store, not in a column."""
+    from llm_bawt.person_erasure import erase_person
+
+    asset = send(files, ALEX).id
+    files.backend.put("playground/page", f'<img src="/api/chat/uploads/{asset}">'.encode(), "text/html")
+    row = {"playground_artifacts": {"id": "p-page", "user_id": SAM, "sender_bot_id": "nova"},
+           "playground_versions": {"artifact_id": "p-sam", "revision": 1}}[table]
+    with store.begin() as conn:
+        add(conn, table, **row, kind=kind, blob_key="playground/page")
+    erase_person(store, ALEX, media=files, studio=Studio())
+    assert (files.stat(asset) is not None) is stays
+
+
+def test_no_file_goes_while_a_page_cannot_be_read(store, files, monkeypatch):
+    from llm_bawt.person_erasure import ErasureIncomplete, erase_person
+
+    asset = send(files, ALEX).id
+    with store.begin() as conn:
+        conn.execute(text("UPDATE playground_artifacts SET kind = 'html' WHERE id = 'p-sam'"))
+
+    def down(key):
+        raise OSError("storage is down")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(files.backend, "get", down)
+        with pytest.raises(ErasureIncomplete):
+            erase_person(store, ALEX, media=files, studio=Studio())
+    assert files.stat(asset) is not None
+    erase_person(store, ALEX, media=files, studio=Studio())  # the page's own file is missing: it shows nothing
+    assert files.stat(asset) is None
+
+
 def test_a_file_only_they_sent_goes_however_often_they_sent_it(store, files):
     from llm_bawt.person_erasure import erase_person
 

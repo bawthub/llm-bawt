@@ -12,7 +12,8 @@ Reachability (TASK-2224)
 An asset is *referenced* when its id (``ma_`` + 26 ULID characters) appears
 anywhere in a text, JSON or array column of either database:
 
-* llm-bawt's own database, swept here, and
+* llm-bawt's own database, swept here with the Playground pages it stores as
+  files, and
 * BawtHub's database (task cards, steps, reviews, ...), which llm-bawt cannot
   read directly; BawtHub runs the same sweep and serves the result at
   ``GET /internal/media/referenced-assets`` (internal API).
@@ -67,6 +68,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from functools import cache
 from typing import Any, Callable
 
 from sqlalchemy import text
@@ -237,6 +239,8 @@ def run_media_gc(
         raise RuntimeError("media_gc requires a Postgres engine; config has no DB credentials")
 
     deadline = clock() + sweep_budget_s
+    # Resolved on first use: a server with no stored page or orphan never opens the store.
+    store = cache(lambda: media_store if media_store is not None else _resolve_media_store(config))
 
     # TASK-1115: drop saved-reply audio whose message is gone, so its asset
     # loses its last reference before the sweep below reads references.
@@ -247,7 +251,8 @@ def run_media_gc(
 
     try:
         with engine.connect() as conn, conn.begin():
-            local_ids, local_columns = collect_local_references(conn, deadline=deadline, clock=clock)
+            local_ids, local_columns = collect_local_references(
+                conn, read_blob=lambda key: store().backend.get(key), deadline=deadline, clock=clock)
         remote_ids, remote_columns = (fetch_remote or fetch_bawthub_references)()
         if clock() > deadline:
             raise ReferenceScanIncomplete("sweep budget exceeded")
@@ -311,8 +316,6 @@ def run_media_gc(
             result["freed_bytes"] = sum(int(r.get("size_bytes") or 0) for r in orphans)
         return result
 
-    store = media_store if media_store is not None else _resolve_media_store(config)
-
     # Lazy import keeps the scheduler's import graph free of the object store.
     from llm_bawt.media.object_store import BlobBackendUnavailable
 
@@ -330,7 +333,7 @@ def run_media_gc(
         asset_id = row["id"]
         size = int(row.get("size_bytes") or 0)
         try:
-            store.delete(asset_id)
+            store().delete(asset_id)
             deleted_count += 1
             freed_bytes += size
             consecutive_unavailable = 0

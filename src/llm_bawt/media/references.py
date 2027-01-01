@@ -1,6 +1,7 @@
-"""Which stored files this database names anywhere (``service/jobs/media_gc.py`` says why)."""
+"""Which stored files this database, or a Playground page, names anywhere (``service/jobs/media_gc.py`` says why)."""
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 
@@ -9,6 +10,7 @@ from sqlalchemy import text
 from ..utils.error_text import safe_error_text
 
 ASSET_ID_PATTERN = r"ma_[0-9A-Z]{26}"
+_ASSET_ID_BYTES = re.compile(ASSET_ID_PATTERN.encode())
 
 #: An upload this recent may be waiting for its message, so nothing names it yet.
 DEFAULT_GRACE_DAYS = 7
@@ -39,6 +41,14 @@ _FIND_TEXT_COLUMNS_SQL = text(
 )
 
 
+# A page sent as a file keeps its text in the blob store, where no column sweep
+# sees the uploads it shows. Earlier versions can still be opened.
+_PAGE_BLOBS_SQL = " UNION ".join(
+    f"SELECT blob_key FROM {table} WHERE blob_key IS NOT NULL AND kind IN ('html', 'markdown', 'text')"
+    for table in ("playground_artifacts", "playground_versions")
+)
+
+
 class ReferenceScanIncomplete(RuntimeError):
     """A reference source could not be read in full; nothing may be deleted."""
 
@@ -65,11 +75,13 @@ def _column_ids_sql(table: str, column: str) -> str:
 def collect_local_references(
     conn,
     *,
+    read_blob: Callable[[str], bytes],
     deadline: float,
     clock: Callable[[], float] = time.monotonic,
     skip: frozenset[str] = frozenset(),
 ) -> tuple[set[str], int]:
-    """Sweep every text-bearing column of this database, but the tables in ``skip``, for asset ids.
+    """Sweep every text-bearing column of this database, but the tables in ``skip``, and every
+    stored Playground page (``read_blob`` is the media blob backend's ``get``) for asset ids.
 
     Runs inside one read-only transaction with a per-statement timeout. Any
     failure raises :class:`ReferenceScanIncomplete`.
@@ -92,4 +104,27 @@ def collect_local_references(
         except Exception as e:
             raise ReferenceScanIncomplete(f"{table}.{column}: {safe_error_text(e)}") from e
         ids.update(row[0] for row in rows if row[0])
+    if ("playground_artifacts", "blob_key") in columns:
+        ids |= _page_references(conn, read_blob, deadline, clock)
     return ids, len(columns)
+
+
+def _page_references(conn, read_blob: Callable[[str], bytes], deadline: float, clock: Callable[[], float]) -> set[str]:
+    from .object_store import BlobNotFound
+
+    try:
+        keys = conn.exec_driver_sql(_PAGE_BLOBS_SQL).scalars().all()
+    except Exception as e:
+        raise ReferenceScanIncomplete(f"playground pages: {safe_error_text(e)}") from e
+    ids: set[str] = set()
+    for key in keys:
+        if clock() > deadline:
+            raise ReferenceScanIncomplete(f"sweep budget exceeded before {key}")
+        try:
+            page = read_blob(key)
+        except BlobNotFound:
+            continue  # the page itself is gone, so it shows nothing
+        except Exception as e:
+            raise ReferenceScanIncomplete(f"{key}: {safe_error_text(e)}") from e
+        ids.update(found.decode() for found in _ASSET_ID_BYTES.findall(page))
+    return ids

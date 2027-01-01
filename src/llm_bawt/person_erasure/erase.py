@@ -152,9 +152,9 @@ def _erase_rows(engine, user: str, redis) -> dict[str, int]:
     return changed
 
 
-def _files_to_delete(engine, user: str, keep: frozenset[str]) -> list[str]:
+def _files_to_delete(engine, user: str, media, keep: frozenset[str]) -> list[str]:
     """Identical uploads are one file, owned by whoever sent it first. One that anything left
-    here or a task (``keep``) names stays, no longer as this person's. So does one somebody else
+    here, a page in somebody's Playground or a task (``keep``) names stays, no longer as this person's. So does one somebody else
     uploaded lately, for a message they may not have sent yet. It gets ``GONE`` and not "no
     owner", which would let everyone see it. A file already left that way goes too once nothing
     names it: the nightly cleanup deletes nothing on a server with no chats or tasks left."""
@@ -166,7 +166,8 @@ def _files_to_delete(engine, user: str, keep: frozenset[str]) -> list[str]:
         if not conn.execute(text("SELECT 1 FROM media_assets WHERE owner_user_id IN (:user, :gone) LIMIT 1"), who).first():
             return []
     with engine.connect() as conn:
-        shown, _ = collect_local_references(conn, deadline=time.monotonic() + SCAN_SECONDS, skip=_RAW_LOGS)
+        shown, _ = collect_local_references(
+            conn, read_blob=lambda key: media.backend.get(key), deadline=time.monotonic() + SCAN_SECONDS, skip=_RAW_LOGS)
     stays = ("(id = ANY(:shown) OR id IN (SELECT asset_id FROM media_generations WHERE asset_id IS NOT NULL) "
              f"OR {SHARED_LATELY})")
     rules = {**who, "shown": sorted(keep | shown), "days": DEFAULT_GRACE_DAYS}
@@ -195,7 +196,7 @@ def _erase_files(engine, user: str, media, studio, keep: frozenset[str]) -> int:
                 studio.delete(path)
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM media_generations WHERE id = :id"), {"id": row.id})
-    assets = _files_to_delete(engine, user, keep)
+    assets = _files_to_delete(engine, user, media, keep)
     for asset in assets:  # one somebody else uploaded since the scan stays theirs until the next pass
         media.delete_unless_shared(asset, days=DEFAULT_GRACE_DAYS)
     return results + len(made) + len(assets)
