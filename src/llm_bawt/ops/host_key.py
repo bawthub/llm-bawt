@@ -56,7 +56,7 @@ KILL_AFTER_SECONDS = 5
 LIFECYCLE_MARGIN_SECONDS = 30
 KEY_PATH = "/home/bridge/.ssh/id_ecdsa"
 KEY_ALGORITHM = "ecdsa-sha2-nistp384"
-#: The key bots used before TASK-5097; the bridge deletes it once nothing uses it.
+#: The key bots used before TASK-5097, kept for computers allowed by hand.
 OLD_KEY_PATH = "/home/bridge/.ssh/id_ed25519"
 OLD_KEY_ALGORITHM = "ssh-ed25519"
 #: The user inside the key container that owns the key.

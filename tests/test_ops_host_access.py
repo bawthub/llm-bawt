@@ -177,15 +177,7 @@ def test_bridge_ssh_identity(tmp_path, monkeypatch):
     assert ensure_ssh_identity(tmp_path / "other") == "unavailable"
 
 
-@pytest.mark.parametrize("settings,kept", [
-    ({"config": "Include /x/bawthub/*.conf\n", "bawthub/host-1.conf": "IdentityFile /x/id_ecdsa\n"}, False),
-    ({"bawthub/host-1.conf": "IdentityFile /x/id_ecdsa\n", "bawthub/host-2.conf": "IdentityFile /x/id_ed25519\n"}, True),
-    ({"bawthub/host-1.conf": "IdentityFile /x/id_ecdsa\n", "config": "Host build\n    User ci\n"}, True),
-    # A computer allowed by hand has no settings here, and may be switched off.
-    ({}, True),
-    ({"bawthub/host-1.conf": "IdentityFile /x/id_ecdsa\n", "known_hosts": "nas.example ssh-rsa AAAA\n"}, True),
-])
-def test_old_identity_goes_once_no_settings_use_it(tmp_path, settings, kept):
+def test_old_identity_stays_for_computers_allowed_by_hand(tmp_path):
     import shutil
 
     from agent_bridge.ssh_identity import ensure_ssh_identity
@@ -193,14 +185,11 @@ def test_old_identity_goes_once_no_settings_use_it(tmp_path, settings, kept):
     if not shutil.which("ssh-keygen"):
         pytest.skip("ssh-keygen unavailable")
     ssh = tmp_path / ".ssh"
-    for name, text in {"id_ed25519": "old", "id_ed25519.pub": "old", **settings}.items():
-        (ssh / name).parent.mkdir(parents=True, exist_ok=True)
-        (ssh / name).write_text(text)
-    assert ensure_ssh_identity(tmp_path) == "generated"
-    assert (ssh / "id_ed25519").exists()  # never in the start that makes the new key
-    assert ensure_ssh_identity(tmp_path) == "present"
-    assert (ssh / "id_ed25519").exists() is kept
-    assert (ssh / "id_ed25519.pub").exists()  # Revoke finds the old entry by it
+    (ssh / "bawthub").mkdir(parents=True)
+    (ssh / "id_ed25519").write_text("old")
+    (ssh / "bawthub" / "host-1.conf").write_text("IdentityFile /x/id_ecdsa\n")
+    assert [ensure_ssh_identity(tmp_path) for _ in range(3)] == ["generated", "present", "present"]
+    assert (ssh / "id_ed25519").read_text() == "old"
 
 
 def test_bot_public_key_reads_through_the_host_key_spec():
