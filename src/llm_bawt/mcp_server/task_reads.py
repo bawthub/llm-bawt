@@ -92,7 +92,7 @@ def _steps(task: dict, size: int) -> dict:
 
 def _summary(task: dict, reviews: Any, project: Any, size: int) -> dict:
     fields = ("id", "shortId", "status", "priority", "planned", "agentBotId",
-              "modelId", "createdAt", "updatedAt")
+              "modelId", "createdAt", "createdBy", "updatedAt")
     out = _row(task, "/task", 128, fields)
     out.update(_row(task, "/task", size, ("title", "blockedReason", "outcome")))
     if task.get("labels"):

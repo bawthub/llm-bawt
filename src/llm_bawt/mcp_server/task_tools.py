@@ -18,6 +18,7 @@ from .inter_bot_sender import set_identity_note, settle_bot_id
 from .registry import mcp
 from .tool_access import Access
 from .task_association import associate_current_task
+from .task_creation_credit import credit_human_request
 from .task_reads import ReadBudget, ReadCursor, ReadOffset, ReadPath, ReadVersion, read_task
 from .task_board_state import (
     _ARCHIVE,
@@ -1328,7 +1329,7 @@ async def create_task(
         return {"error": "image_captions name images; attach them with image_urls"}
 
     try:
-        created = await _api_post("/tasks", json=body, headers=_headers(bot_id))
+        created = await _api_post("/tasks", json=body, headers=await credit_human_request(_headers(bot_id)))
         if assigned:
             set_identity_note(f"bot_id is you ({bot_id}); assigned to {other} instead. "
                               "Use agent_bot_id for the assignee.")
