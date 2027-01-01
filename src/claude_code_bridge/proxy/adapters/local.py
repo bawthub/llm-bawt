@@ -24,10 +24,15 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import ClassVar
+from uuid import uuid4
 
 import httpx
 
+from .. import sse_frames as sse
+from ..repeat_call_fuse import local_tool_loop_stalled
 from ..request_context import ProxyRequestContext
 from ..translate import inline_system_messages
 from .anthropic_passthrough import AnthropicPassthroughAdapter
@@ -57,6 +62,27 @@ class LocalAdapter(AnthropicPassthroughAdapter):
     def __init__(self) -> None:
         super().__init__()
         self._image_support: dict[tuple[str, str], tuple[bool, float]] = {}
+
+    async def call(
+        self,
+        anthropic_body: dict,
+        upstream_model: str,
+        context: ProxyRequestContext | None = None,
+    ) -> AsyncIterator[bytes]:
+        if local_tool_loop_stalled(anthropic_body.get("messages")):
+            # End the SDK turn as an ordinary text reply. No extra model
+            # request, replay of the completed tool, or transient API error.
+            logger.info("Local: ended a turn with consecutive identical tool rounds")
+            yield sse.message_start(f"msg_{uuid4().hex}", anthropic_body.get("model", upstream_model))
+            yield sse.text_start(0)
+            yield sse.text_delta(0, "I got stuck repeating a tool and couldn’t finish your request.")
+            yield sse.block_stop(0)
+            yield sse.message_delta("end_turn", {"output_tokens": 0})
+            yield sse.message_stop()
+            return
+        async with aclosing(super().call(anthropic_body, upstream_model, context)) as stream:
+            async for frame in stream:
+                yield frame
 
     def _apply_request_policy(
         self, body: dict, upstream_model: str, context: ProxyRequestContext | None,

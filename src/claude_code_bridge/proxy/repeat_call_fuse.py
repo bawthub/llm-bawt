@@ -66,3 +66,45 @@ def repeat_call_note(messages: list[dict] | None) -> str | None:
     if count < REPEAT_LIMIT:
         return None
     return bridge_prompt("bridge.repeated_call", tool=latest[0], count=count)
+
+
+def _completed_round(call: Any, reply: Any) -> tuple | None:
+    """Match a complete tool batch to its results before ignoring request IDs."""
+    if not isinstance(call, dict) or call.get("role") != "assistant":
+        return None
+    if not isinstance(reply, dict) or reply.get("role") != "user":
+        return None
+    calls, results = call.get("content"), reply.get("content")
+    if not isinstance(calls, list) or not isinstance(results, list):
+        return None
+    tools = [b for b in calls if isinstance(b, dict) and b.get("type") == "tool_use"]
+    outputs = [b for b in results if isinstance(b, dict) and b.get("type") == "tool_result"]
+    if not tools or len(tools) != len(outputs):
+        return None
+    ids = [b.get("id") for b in tools]
+    result_ids = [b.get("tool_use_id") for b in outputs]
+    if not all(isinstance(i, str) and i for i in ids + result_ids):
+        return None
+    if len(set(ids)) != len(ids) or ids != result_ids:
+        return None
+    return (
+        [(b.get("name"), json.dumps(b.get("input"), sort_keys=True)) for b in tools],
+        [{k: v for k, v in b.items() if k != "tool_use_id"}
+         if isinstance(b, dict) and b.get("type") == "tool_result" else b for b in results],
+    )
+
+
+def local_tool_loop_stalled(messages: Any) -> bool:
+    """Only stop identical, completed trailing rounds, not calls making progress.
+
+    The local hard stop is stricter than the advisory cloud note above: numeric
+    arguments, changed results, and user text beside results all count as progress.
+    A separate user message breaks the suffix outright.
+    """
+    if not isinstance(messages, list) or len(messages) < 2 * REPEAT_LIMIT:
+        return False
+    latest = _completed_round(messages[-2], messages[-1])
+    return latest is not None and all(
+        _completed_round(messages[-2 * i], messages[-2 * i + 1]) == latest
+        for i in range(2, REPEAT_LIMIT + 1)
+    )
