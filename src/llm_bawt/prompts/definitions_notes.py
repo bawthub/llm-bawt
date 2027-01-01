@@ -39,6 +39,9 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         "Added to the first main message after a side chat ends. {side_chats} is one chat.side_chat_block for each."),
     "chat.side_chat_summary": ("Side Chat Summary", "chat", ("count", "summary"),
         "Opens chat.side_chat_block when the side chat is too long to carry whole."),
+    "chat.reply_ending_added": ("Text Added to a Reply", "chat", ("ending",),
+        "Tells an agent what BawtHub put at the end of its last reply, which its own transcript lacks. {ending} is "
+        "that text, such as how to change the model after the first hello of a very small one."),
     "chat.task_work_recap": ("Task Work Recap", "chat", ("cards",),
         "Tells a bot's chat which cards it worked on in their own sessions."),
     "chat.conversation_gap_marker": ("Conversation Gap Marker", "chat", ("gap",),

@@ -153,11 +153,19 @@ def on_small_model(env, monkeypatch):
         conn.execute(text("DELETE FROM models WHERE id = :m"), {"m": model})
 
 
+def ending(env):
+    """What BawtHub will put at the end of the hello itself."""
+    with env.engine.connect() as conn:
+        return conn.execute(text("SELECT metadata_json ->> 'reply_ending' FROM inter_bot_deliveries"
+                                 " WHERE target_bot_id = :b"), {"b": BOT}).scalar_one()
+
+
 def test_a_very_small_model_promises_no_job_and_says_where_to_change_it(env, on_small_model):
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     (hello,) = asked(env)
-    assert first_run.TOO_SMALL in hello and "/settings/models" in first_run.TOO_SMALL
-    assert "show" not in hello.replace(first_run.TOO_SMALL, "")
+    assert ending(env) == first_run.TOO_SMALL and "/settings/models" in first_run.TOO_SMALL
+    assert "{" not in hello and "word for word" not in hello and "online model" not in hello
+    assert "show" not in hello
     env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     said = first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
     assert "Don't offer one" in said and "playground_send" not in said and "word for word" not in said
@@ -181,7 +189,7 @@ def test_a_local_model_that_is_big_enough_or_of_unknown_size_keeps_the_offer(env
     window(env, 65536)
     env.settings.set_value("global", "*", first_run.FACTS_KEY, CARD)
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
-    assert first_run.TOO_SMALL not in asked(env)[0]
+    assert ending(env) is None and first_run.TOO_SMALL not in asked(env)[0]
     assert first_run.OFFERS["faster"] in first_run.week_prompt(env.config, bot_id=BOT, user_id=USER)
 
 

@@ -1545,10 +1545,10 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
         key="setup.first_hello_small",
         title="Setup: First Hello on a Very Small Model",
         category="setup",
-        required_vars=("then", "ending"),
+        required_vars=("then",),
         metadata={"notes": (
             "In place of setup.first_hello for a bot on a very small local model. It offers no tour (TASK-4916). "
-            "then is what follows the hello, ending the paragraph that says how to change the model."
+            "then is what follows the hello. BawtHub itself ends the reply with how to change the model."
         )},
     ),
     "media.prompt_expansion.video": PromptDefinition(

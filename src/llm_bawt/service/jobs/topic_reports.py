@@ -244,8 +244,8 @@ def _calls_tools(service, bot) -> bool:
     return bool(bot.uses_tools) and service.config.get_tool_format(model_alias=ref) != "none"
 
 
-def _request(engine, service, watch, report, *, stories: dict[str, Any] | None) -> str:
-    """The request the bot gets, and the person sees, in its chat."""
+def _request(engine, service, watch, report, *, stories: dict[str, Any] | None) -> tuple[str, dict[str, str]]:
+    """The request the bot gets, and the person sees, in its chat; and what else to send with it."""
     from ...prompts.text import prompt_text
     from .. import first_run
 
@@ -255,8 +255,10 @@ def _request(engine, service, watch, report, *, stories: dict[str, Any] | None) 
     hello = first_run.owes_hello(service.config, watch["bot_id"], watch["user_id"])
     with engine.begin() as conn:
         weekly = not hello and store.offer_weekly(conn, watch)
+    more: dict[str, str] = {}
     if hello:
-        facts.append(first_run.hello(service.config, watch["bot_id"], watch["user_id"], report=True))
+        ask, more = first_run.hello(service.config, watch["bot_id"], watch["user_id"], report=True)
+        facts.append(ask)
     elif weekly:
         facts.append("They haven't opened the last three reports. Offer, in one sentence at the end, to send"
                      " these once a week instead.")
@@ -270,16 +272,16 @@ def _request(engine, service, watch, report, *, stories: dict[str, Any] | None) 
     return prompt_text(REQUEST_KEY, watch["bot_id"], {
         "topic": topic.label, "cadence": watch["cadence"].capitalize(), "date": f"{local:%A}, {local:%B} {local.day}",
         "span": "the last week" if watch["cadence"] == "weekly" else "the last 24 hours",
-        "max_items": str(MAX_ITEMS), "stories": how, "facts": "\n".join(f"- {fact}" for fact in facts)})
+        "max_items": str(MAX_ITEMS), "stories": how, "facts": "\n".join(f"- {fact}" for fact in facts)}), more
 
 
 def _ask(engine, service, bot, watch, report, *, stories: dict[str, Any] | None = None) -> None:
-    request = _request(engine, service, watch, report, stories=stories)
+    request, more = _request(engine, service, watch, report, stories=stories)
     with engine.begin() as conn:
         sent = send_system_notice(
             service.dispatcher.store, bot.slug, request,
             key=f"topic-report:{report['id']}:{report['attempt']}", kind=KIND, user=watch["user_id"],
-            metadata={"topic_report": {"report_id": report["id"]},
+            metadata={"topic_report": {"report_id": report["id"]}, **more,
                       **({} if durable_agent_backend(bot) else {NATIVE_TURN: True})},
             connection=conn)
         store.set_asked(conn, report["id"], sent[0].id)

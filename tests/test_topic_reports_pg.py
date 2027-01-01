@@ -472,6 +472,19 @@ def test_the_first_report_of_a_new_install_comes_with_a_hello_until_one_was_sent
     assert "short hello" not in env.ask()["message"]
 
 
+@pytest.mark.parametrize("small", [True, False])
+def test_the_hello_with_the_first_report_ends_with_how_to_change_a_very_small_model(env, monkeypatch, small):
+    monkeypatch.setattr(first_run, "in_first_week", lambda *args: True)
+    monkeypatch.setattr(first_run, "get_runtime_settings_store", lambda config: None)
+    monkeypatch.setattr(first_run, "_own_model", lambda config, bot: (True, small, False))
+    request = env.ask()
+    assert "Then give the report." in request["message"] and first_run.TOO_SMALL not in request["message"]
+    assert request["metadata_json"].get("reply_ending") == (first_run.TOO_SMALL if small else None)
+    env.end(env.turn(request), link(env.titles[0]))
+    env.due()
+    assert "reply_ending" not in env.ask()["metadata_json"], "only the hello has it"
+
+
 # ---- what a report cost --------------------------------------------------------
 
 

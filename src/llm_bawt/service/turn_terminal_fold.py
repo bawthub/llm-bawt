@@ -114,13 +114,14 @@ def reply_finished(events) -> bool:
     return done or (responded and not stopped_mid_reply(events))
 
 
-def fold_retained_run(replay: RetainedRun) -> ReplayContent:
+def fold_retained_run(replay: RetainedRun, ending: str | None = None) -> ReplayContent:
     """Rebuild from the aggregate, without model, tool, DB or UI calls.
 
     Retention proof cannot detect a producer's failed XADD. Exactly one full
     ASSISTANT_DONE is the text/usage/attachments authority, not the delta sum.
     ERROR-only, absent or ambiguous aggregates use the durable-partial error
     path instead. Tool completeness still requires durable-record reconciliation.
+    ``ending`` is the paragraph BawtHub puts at the end of this reply.
     """
     if replay.disposition is not ReplayDisposition.COMPLETE or replay.terminal is None:
         raise IncompleteReplay("content fold requires proven complete retained replay")
@@ -171,6 +172,8 @@ def fold_retained_run(replay: RetainedRun) -> ReplayContent:
                 if isinstance(ref, dict) and ref.get("asset_id"):
                     attachments[str(ref["asset_id"])] = deepcopy(ref)
     text = _live_text(replay.events, aggregate.text)
+    if ending and not cancelled and error_text is None:
+        text += cut_off_ending(text, ending)
     if is_length_stop((aggregate.raw or {}).get("finish_reason")):
         text += cut_off_ending(text)  # as the live stream ends it
     return ReplayContent(

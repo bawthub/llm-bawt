@@ -13,6 +13,7 @@ from redis.exceptions import RedisError
 
 from agent_bridge.run_contract import RunContractError, RunTerminal, run_terminal_key
 from agent_bridge.terminal_replay import read_retained_run
+from ..delivery.reply_ending import ending_of_turn
 from .recovery.run_probe import BridgeRunProbe
 from .turn_execution import TurnExecution, turn_executions
 from .turn_terminal_evidence import load_recovery_evidence, recovery_candidate
@@ -145,7 +146,8 @@ async def recover_terminal_turn(protocol, turn_id, subscriber, *, rows_for_bot=N
                 if incomplete is None:
                     run_events = observation.replay.events
                     try:
-                        content = fold_retained_run(observation.replay)
+                        content = fold_retained_run(
+                            observation.replay, await asyncio.to_thread(ending_of_turn, protocol.engine, turn_id))
                     except IncompleteReplay:
                         incomplete = "recovery_aggregate_unavailable"
         follower.check()

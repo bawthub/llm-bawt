@@ -300,7 +300,7 @@ def test_a_first_hello_or_report_does_not_carry_the_card_list(monkeypatch):
     sent = {}
     monkeypatch.setattr("llm_bawt.bots.BotManager.get_bot", lambda self, slug: SimpleNamespace(slug=slug))
     monkeypatch.setattr("llm_bawt.bot_types.durable_agent_backend", lambda bot: True)
-    monkeypatch.setattr(first_run, "hello", lambda *a, **k: "hi")
+    monkeypatch.setattr(first_run, "hello", lambda *a, **k: ("hi", {}))
     monkeypatch.setattr("llm_bawt.delivery.notice.send_system_notice", lambda *a, **k: sent.update(k))
     monkeypatch.setattr("llm_bawt.delivery.notice.announcer", lambda dispatcher: None)
     first_run.say_hello(SimpleNamespace(config=None, dispatcher=SimpleNamespace(store=None)), "b", "u")

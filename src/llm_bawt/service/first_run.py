@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from agent_bridge.context_limits import short_on_room
 
+from ..delivery.reply_ending import METADATA_KEY as REPLY_ENDING
 from ..integrations.home_audio import voice_on
 from ..models.message import Message
 from ..prompts.text import prompt_text
@@ -147,7 +148,7 @@ OFFERS = {
     "graphics": f"Want me to look for a free AI model that runs on your graphics card? {_COST}",
     "faster": "Want me to look for a faster free model for this computer? I won't install anything without asking.",
 }
-#: Ends the hello of a bot whose model can't be relied on to do a job.
+#: Ends the hello of a bot whose model can't be relied on to do a job, or to repeat this. BawtHub adds it.
 TOO_SMALL = (
     "An online model may reply faster than my small local model, but your messages go to the provider and you may have"
     " to pay. To switch, open [Settings › Models](/settings/models) and press “Add model” next to “Chat models”. Choose a"
@@ -241,12 +242,15 @@ def runs_small(config, access_key: str, model: str) -> bool:
     return small
 
 
-def hello(config, bot_id: str, user_id: str, *, report: bool) -> str:
-    """What to ask of the coordinator for its first message; ``report`` when it comes with one."""
+def hello(config, bot_id: str, user_id: str, *, report: bool) -> tuple[str, dict[str, str]]:
+    """What to ask of the coordinator for its first message, and the metadata to ask it with.
+
+    ``report`` when the message comes with one.
+    """
     then = {"then": "Then give the report. " if report else ""}
     if _own_model(config, bot_id)[1]:
-        return prompt_text(HELLO_SMALL_KEY, bot_id, {**then, "ending": TOO_SMALL}, config=config)
-    return prompt_text(HELLO_PROMPT_KEY, bot_id, then, config=config)
+        return prompt_text(HELLO_SMALL_KEY, bot_id, then, config=config), {REPLY_ENDING: TOO_SMALL}
+    return prompt_text(HELLO_PROMPT_KEY, bot_id, then, config=config), {}
 
 
 def owes_hello(config, bot_id: str, user_id: str) -> bool:
@@ -271,16 +275,17 @@ def say_hello(service, bot_id: str, user_id: str, *, companion: bool = False) ->
     bot = BotManager(service.config).get_bot(bot_id)
     if bot is None:
         return
+    more = {}
     if companion:
         # A chat bot's notices carry no profile, so the name goes with the request.
         name = get_profile_manager(service.config).get_user_name_summary(user_id)
         ask = "\n\n".join(filter(None, (prompt_text(COMPANION_HELLO_KEY, bot_id, config=service.config), name)))
     else:
-        ask = hello(service.config, bot_id, user_id, report=False)
+        ask, more = hello(service.config, bot_id, user_id, report=False)
     send_system_notice(
         service.dispatcher.store, bot_id, f"[First hello]\n{ask}",
         key=f"first-hello:{user_id}", kind="FIRST_HELLO", user=user_id,
-        metadata={"first_hello": True, **({} if durable_agent_backend(bot) else {NATIVE_TURN: True})},
+        metadata={"first_hello": True, **more, **({} if durable_agent_backend(bot) else {NATIVE_TURN: True})},
         announce=announcer(service.dispatcher))
 
 

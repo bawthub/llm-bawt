@@ -15,6 +15,7 @@ from ..avatar.moves import played_in_turn
 from ..calls.handover import with_handover_note
 from ..core.base import uses_tool_loop
 from ..delivery.reply_channel import append_request_reply_channel_note
+from ..delivery.reply_ending import ending_of, tell_what_was_added, with_reply_ending
 from agent_bridge.stage_clock import StageClock
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
@@ -256,6 +257,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 from .session_lifecycle.side_chat_carry import apply_ended_sides
 
                 messages = apply_ended_sides(ctx, llm_bawt, messages)
+                messages = tell_what_was_added(ctx, messages)
                 prep.mark("notices")
                 # TASK-2432: the bot's open cards, on every eligible turn.
                 from .first_run import ready_reply
@@ -443,6 +445,9 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                         on_empty=progress.note_empty_reply,
                         turn_id=turn_log_id,
                     )
+            if ending := ending_of(svc, request):
+                stream_iter = with_reply_ending(
+                    stream_iter, ending, lambda: progress.cancelled or cancel_event.is_set())
             stream_iter = with_cut_off_note(stream_iter)
 
             # Wrap stream to publish tool events directly to Redis

@@ -7,6 +7,7 @@ import pytest
 from agent_bridge.events import AgentEvent, AgentEventKind as Kind
 from agent_bridge.run_contract import RunTerminal, TeardownReport
 from agent_bridge.terminal_replay import ReplayDisposition, RetainedRun
+from llm_bawt.memory.cut_off_text import CUT_OFF_NOTE
 from llm_bawt.service.turn_terminal_fold import IncompleteReplay, fold_retained_run, stopped_mid_reply
 
 
@@ -72,6 +73,18 @@ def test_text_after_a_tool_keeps_the_live_paragraph_break():
         event(Kind.ASSISTANT_DONE, text="Looking. Still.Done."),
     ))
     assert result.response_text == "Looking. Still.\n\nDone."
+
+
+@pytest.mark.parametrize("raw, more, whole", [
+    (None, [], "Hello\n\nENDING"),
+    ({"finish_reason": "length"}, [], f"Hello\n\nENDING\n\n{CUT_OFF_NOTE}"),
+    ({"end_reason": "aborted"}, [], "Hello"),
+    (None, [FAILED], "Hello"),
+])
+def test_a_rebuilt_reply_gets_the_same_ending_as_a_live_one(raw, more, whole):
+    """TASK-5155."""
+    proof = replay(event(Kind.ASSISTANT_DONE, text="Hello", raw=raw), *more)
+    assert fold_retained_run(proof, "ENDING").response_text == whole
 
 
 @pytest.mark.parametrize("events", [

@@ -48,7 +48,7 @@ _SOLO_METADATA = (
     "ordinary_chat", "prompt_schedule", "message_route", "new_session_intent",
     "new_session_seed", "control", "send_now", "approval_request_id",
     "approval_continuation_id", "ops_resume", "original_delivery_id",
-    "failed_delivery_id", "passes_call",
+    "failed_delivery_id", "passes_call", "reply_ending",
 )
 # Payload keys that mark a row as needing its own turn.
 _SOLO_PAYLOAD = (
