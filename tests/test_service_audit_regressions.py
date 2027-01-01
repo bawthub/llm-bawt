@@ -17,7 +17,8 @@ from tests.test_inter_bot_steer_generation import (
     BASE_ID, TARGET, _Bridge, _dispatcher, _steer_until_settled,
 )
 from tests.test_maintenance_fallback import PRIMARY_PROVIDER, Rig, _spend, _StatusError
-from tests.test_reset_continuity import counting_llm, resolver, service_with
+from tests.service_stub import ServiceStub
+from tests.test_reset_continuity import counting_llm, resolver
 
 
 def test_catalog_reload_retires_all_pools_without_closing_borrowed_clients():
@@ -163,7 +164,7 @@ def test_accepted_unpersisted_steer_stops_at_budget_without_new_generation(monke
 @pytest.mark.parametrize("summarized,expected", [(False, "inline+summaries"), (True, "summaries")])
 def test_retained_reset_carries_timeout_fallback_into_seed(monkeypatch, summarized, expected):
     llm, reads = counting_llm("summaries")
-    service = service_with({})
+    service = ServiceStub()
     service._maybe_summarize_on_new = Mock(return_value=summarized)
     seed = Mock(return_value={"messages": []})
     monkeypatch.setattr("llm_bawt.service.history_seed.build_context_seed", seed)
