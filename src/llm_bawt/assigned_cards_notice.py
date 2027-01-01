@@ -418,10 +418,16 @@ def user_queue_line(engine, bot_id: str, user_id: str | None = None, own_reply: 
 
 
 def apply_assigned_cards(ctx: Any, messages: list, decision: Any, *, own_reply: Callable | None = None) -> list:
-    """``messages`` with the block on the last user message of an eligible turn."""
-    from .user_time_zone import user_time_zone
-    from .working_memory.turn import append_to_last_user, is_maintenance_command, takes_cards
+    """``messages`` with the block on the last user message of an eligible turn.
 
+    A scheduled run gets no cards but keeps the clock: without it the bot goes by
+    the server's UTC date, which is already tomorrow on a US evening (TASK-4980).
+    """
+    from .user_time_zone import user_time_zone
+    from .working_memory.turn import append_to_last_user, is_maintenance_command, scheduler_turn, takes_cards
+
+    if decision is not None and scheduler_turn(ctx.svc, ctx.request) and not is_maintenance_command(ctx.user_prompt):
+        return append_to_last_user(messages, now_line(tz_name=user_time_zone(ctx.svc.config, ctx.user_id)))
     block = assigned_cards_notice(
         ctx.svc._turn_log_store.engine,
         bot_id=ctx.bot_id,

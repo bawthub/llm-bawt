@@ -327,6 +327,24 @@ def test_a_first_hello_or_report_does_not_carry_the_card_list(monkeypatch):
     assert not listed(record=None)
 
 
+@pytest.mark.parametrize(("prompt", "decision", "clock"), [
+    ("send me tomorrow's calendar", object(), True), ("/new", object(), False), ("x", None, False),
+])
+def test_a_scheduled_run_gets_the_users_clock_without_the_cards(monkeypatch, prompt, decision, clock):
+    """TASK-4980: an evening summary in New York took the server's UTC date and read the wrong day."""
+    from llm_bawt import assigned_cards_notice as cards
+    from llm_bawt import user_time_zone
+
+    monkeypatch.setattr(user_time_zone, "user_time_zone", lambda *a: "Asia/Tokyo")
+    monkeypatch.setattr(cards, "board_rows", lambda **k: pytest.fail("a scheduled run reads no cards"))
+    ctx = _ctx(prompt=prompt)
+    ctx.svc = _service(record=SimpleNamespace(sender_bot_id="scheduler:abc", message_kind=None))
+    ctx.svc._turn_log_store, ctx.svc.config = SimpleNamespace(engine="ENGINE"), None
+    ctx.request = SimpleNamespace(inter_bot_delivery_id="d1")
+    content = cards.apply_assigned_cards(ctx, [Message(role="user", content="x")], decision)[-1].content
+    assert content.startswith("x\n\n[Now: ") and " JST (" in content if clock else content == "x"
+
+
 def _ctx(*, agent=True, pins=True, session="s1", prompt="hi", reset=None, bot="b"):
     backend = SimpleNamespace(pins_system_prompt=pins)
     return SimpleNamespace(
