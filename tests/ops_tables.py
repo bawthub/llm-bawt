@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from sqlmodel import SQLModel
-
 from llm_bawt import system_events
 from llm_bawt.ops.bell import OpsBellOutbox
 from llm_bawt.ops.catalog_proposals import OpsCatalogProposal
