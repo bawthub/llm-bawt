@@ -8,7 +8,9 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
+from agent_bridge.abort_contract import ABORT_CAUSE_KEY, HOST_SHUTDOWN
 from llm_bawt.delivery.notice import send_system_notice
+from llm_bawt.delivery.retry import fail_claim_with_restart_retry
 from llm_bawt.delivery.store import InterBotDeliveryStore
 from llm_bawt.memory.history import HistoryManager
 from llm_bawt.memory.postgresql import PostgreSQLShortTermManager
@@ -27,8 +29,9 @@ def chat(private_app_pg):  # noqa: F811
     bot = "hello_" + uuid.uuid4().hex[:12]
     backend = PostgreSQLShortTermManager(private_app_pg, bot_id=bot)
     session = backend.get_or_create_active_session(bot_id=bot, user_id=USER)
+    store = InterBotDeliveryStore(private_app_pg)
     sent, _ = send_system_notice(
-        InterBotDeliveryStore(private_app_pg), bot, ASK, key=f"first-hello:{USER}", kind="FIRST_HELLO",
+        store, bot, ASK, key=f"first-hello:{USER}", kind="FIRST_HELLO",
         user=USER, metadata={"first_hello": True})
     table, engine = backend._messages_table_name, backend._backend.engine
 
@@ -56,8 +59,8 @@ def chat(private_app_pg):  # noqa: F811
         rows = payload.seed_messages if delivery == "seed" else payload.inline_history
         return [(m.role, m.content) for m in rows]
 
-    return SimpleNamespace(backend=backend, engine=engine, table=table, session=session, sent=sent, ids=ids,
-                           add=add, context=context)
+    return SimpleNamespace(bot=bot, store=store, backend=backend, engine=engine, table=table, session=session,
+                           sent=sent, ids=ids, add=add, context=context)
 
 
 REAL = [("assistant", HELLO), ("user", QUESTION), ("assistant", ANSWER)]
@@ -73,10 +76,7 @@ def test_a_later_chat_carries_the_hello_but_not_the_request_for_it(chat, load, d
 
 
 def test_new_opens_a_summary_back_into_its_messages_without_the_request(chat):
-    with chat.engine.begin() as conn:
-        conn.execute(text(f"UPDATE {chat.table} SET summarized = TRUE WHERE id = ANY(:ids)"), {"ids": chat.ids})
-    chat.add("summary", "They met.", 1003.0, meta={
-        "message_ids": chat.ids, "session_start": 1000.0, "session_end": 1003.0})
+    _summarize(chat, chat.ids)
     assert chat.context() == REAL
 
 
@@ -97,9 +97,72 @@ def test_a_person_typing_the_same_words_is_kept(chat):
     assert chat.context() == [*REAL, ("user", ASK)]
 
 
-def test_a_row_that_also_holds_other_waiting_messages_is_kept(chat):
+def _shut_down(chat, claim):
+    """The bot's host shuts down mid-turn; returns the retry of its message."""
     with chat.engine.begin() as conn:
-        conn.execute(text("""UPDATE inter_bot_deliveries SET metadata_json = metadata_json
-            || jsonb_build_object('batch_member_ids', jsonb_build_array('another')) WHERE id = :id"""),
-            {"id": chat.sent.id})
-    assert chat.context() == [("user", ASK), *REAL]
+        conn.execute(text("UPDATE turn_logs SET status='aborted', ended_at=now(), request_json=:audit WHERE id=:id"), {
+            "audit": json.dumps({ABORT_CAUSE_KEY: {"cause": HOST_SHUTDOWN}}), "id": claim.turn_id})
+    failed, retry = fail_claim_with_restart_retry(chat.store, claim, claim.claim_token, "host shutdown")
+    assert failed.status == "FAILED" and retry.message_kind == "FIRST_HELLO"
+    return retry
+
+
+def _claim(chat):
+    claim = chat.store.claim_next(chat.bot, claim_owner="test-worker", steer_capable=False)
+    assert claim is not None and claim.id == chat.sent.id
+    return claim
+
+
+def _save(chat, id, content):
+    """Save what a turn was sent as its message."""
+    with chat.engine.begin() as conn:
+        conn.execute(text(f"DELETE FROM {chat.table} WHERE id = :id"), {"id": id})
+    chat.add("user", content, 1000.0, id=id)
+
+
+def _summarize(chat, ids):
+    with chat.engine.begin() as conn:
+        conn.execute(text(f"UPDATE {chat.table} SET summarized = TRUE WHERE id = ANY(:ids)"), {"ids": ids})
+    chat.add("summary", "They met.", 1003.0, meta={
+        "message_ids": ids, "session_start": 1000.0, "session_end": 1003.0})
+
+
+@pytest.mark.parametrize("route", ["seed", "inline", "summary"])
+@pytest.mark.parametrize("saved", ["batch", "interrupted batch", "retry"])
+def test_a_request_combined_with_another_waiting_message_is_kept(chat, saved, route):
+    """A restart retry carries the whole batch, and neither row is marked as one any more."""
+    with chat.engine.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO bot_profiles (slug, name, description, system_prompt, requires_memory, voice_optimized,
+                uses_tools, uses_search, uses_home_assistant, bot_type, harness, created_at, updated_at)
+            VALUES (:bot, :bot, '', '', false, false, false, false, false, 'agent', 'claude-code', now(), now())
+        """), {"bot": chat.bot})
+    waiting = "The printer is out of paper."
+    send_system_notice(chat.store, chat.bot, waiting, key="printer", kind="NOTICE", user=USER)
+    claim = _claim(chat)
+    combined = chat.store.get(claim.id).metadata["batch_prompt"]
+    assert ASK in combined and waiting in combined
+    ids = list(chat.ids)
+    if saved != "batch":
+        retry = _shut_down(chat, claim)
+        assert "batch_member_ids" not in chat.store.get(claim.id).metadata
+    if saved == "retry":
+        assert "batch_member_ids" not in retry.metadata and retry.metadata["batch_carried_ids"]
+        combined = retry.payload["messages"][-1]["content"]
+        assert waiting in combined
+        ids[0] = retry.user_message_id
+    _save(chat, ids[0], combined)
+    if route == "summary":
+        _summarize(chat, list(dict.fromkeys([*chat.ids, *ids])))
+    carried = chat.context("inline" if route == "inline" else "seed")
+    assert ("user", combined) in carried
+    assert [row for row in carried if row[1] not in (ASK, combined)] == REAL
+
+
+@pytest.mark.parametrize("route", ["seed", "summary"])
+def test_a_retried_request_on_its_own_is_left_out_too(chat, route):
+    retry = _shut_down(chat, _claim(chat))
+    _save(chat, retry.user_message_id, retry.payload["messages"][-1]["content"])
+    if route == "summary":
+        _summarize(chat, [*chat.ids, retry.user_message_id])
+    assert chat.context() == REAL
