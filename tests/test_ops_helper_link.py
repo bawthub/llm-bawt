@@ -3,6 +3,8 @@ import json
 import socket
 import threading
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 from sqlalchemy import create_engine
@@ -20,8 +22,15 @@ def engine(tmp_path):
 
 
 @pytest.fixture
-def link(engine, tmp_path):
-    link = helper_link.HelperLink(lambda: engine, ("127.0.0.1", 0), root=tmp_path)
+def socket_root():
+    # Pytest's per-test and xdist directories can exceed the AF_UNIX path limit.
+    with TemporaryDirectory(prefix="hl-", dir="/tmp") as root:
+        yield Path(root)
+
+
+@pytest.fixture
+def link(engine, socket_root):
+    link = helper_link.HelperLink(lambda: engine, ("127.0.0.1", 0), root=socket_root)
     link.start()
     yield link
     link.close()
@@ -78,11 +87,11 @@ def paired(link, dial):
 
 
 @pytest.fixture
-def socket_path(link, dial, paired, tmp_path):
+def socket_path(link, dial, paired, socket_root):
     """The linked PC's socket here, and its link."""
     ws = dial("link", paired["key"])
     assert _recv(ws) == {"linked": True}
-    return tmp_path / test_host.HELPERS_DIR / "studio-pc" / "docker.sock", ws
+    return socket_root / test_host.HELPERS_DIR / "studio-pc" / "docker.sock", ws
 
 
 def _connect(path):
@@ -213,49 +222,49 @@ def test_a_pc_that_comes_back_keeps_its_runs_and_one_that_stays_away_does_not(
     assert client.recv(100) == b""
 
 
-def test_a_removed_pc_is_cut_off(link, engine, dial, paired, socket_path, tmp_path):
+def test_a_removed_pc_is_cut_off(link, engine, dial, paired, socket_path, socket_root):
     path, ws = socket_path
-    watcher = helper_pcs.HelperWatch(engine, root=tmp_path, link=link, connect=lambda path: None)
+    watcher = helper_pcs.HelperWatch(engine, root=socket_root, link=link, connect=lambda path: None)
     watcher.look = lambda row: {}
     watcher.tick()
     assert path.exists()
-    helper_pcs.delete_helper(engine, paired["row"]["id"], root=tmp_path)
+    helper_pcs.delete_helper(engine, paired["row"]["id"], root=socket_root)
     watcher.tick()
     _until(lambda: not path.exists())
     with pytest.raises(InvalidStatus):
         dial("link", paired["key"])
 
 
-def test_a_pc_removed_while_its_link_is_down_loses_its_streams(link, engine, dial, paired, socket_path, tmp_path):
+def test_a_pc_removed_while_its_link_is_down_loses_its_streams(link, engine, dial, paired, socket_path, socket_root):
     path, ws = socket_path
     client = _connect(path)
     stream = dial(f"stream?id={_recv(ws)['open']}", paired["key"])
     ws.close()
     _until(lambda: not path.exists())
-    watcher = helper_pcs.HelperWatch(engine, root=tmp_path, link=link, connect=lambda path: None)
+    watcher = helper_pcs.HelperWatch(engine, root=socket_root, link=link, connect=lambda path: None)
     watcher.look = lambda row: {}
     watcher.tick()
     stream.send(b"still here")
     assert client.recv(100) == b"still here"
-    helper_pcs.delete_helper(engine, paired["row"]["id"], root=tmp_path)
+    helper_pcs.delete_helper(engine, paired["row"]["id"], root=socket_root)
     watcher.tick()
     assert client.recv(100) == b""
 
 
-def test_only_when_idle_waits_until_nobody_uses_the_pc(link, engine, paired, socket_path, tmp_path, monkeypatch):
+def test_only_when_idle_waits_until_nobody_uses_the_pc(link, engine, paired, socket_path, socket_root, monkeypatch):
     monkeypatch.setattr(test_host, "_get", lambda api, path: None)
-    watcher = helper_pcs.HelperWatch(engine, root=tmp_path, link=link)
+    watcher = helper_pcs.HelperWatch(engine, root=socket_root, link=link)
     spec, suite = {"suites": {"gate": [{"name": "a"}]}}, "gate"
     monkeypatch.setattr(test_host.test_run, "focused", lambda jobs: True)
-    helper_pcs.update_helper(engine, paired["row"]["id"], {"enabled": True, "only_when_idle": True}, root=tmp_path)
+    helper_pcs.update_helper(engine, paired["row"]["id"], {"enabled": True, "only_when_idle": True}, root=socket_root)
 
     def takes_work(idle):
         socket_path[1].send(json.dumps({"idle": idle}))
         _until(lambda: link.idle("studio-pc") == idle)
         watcher.tick()
-        return test_host.allowed(test_host.helpers(tmp_path)[0], spec, suite)
+        return test_host.allowed(test_host.helpers(socket_root)[0], spec, suite)
     assert [takes_work(idle) for idle in (None, 30, 900, 5)] == [False, False, True, False]
-    helper_pcs.update_helper(engine, paired["row"]["id"], {"only_when_idle": False}, root=tmp_path)
+    helper_pcs.update_helper(engine, paired["row"]["id"], {"only_when_idle": False}, root=socket_root)
     assert takes_work(5)
 
 
