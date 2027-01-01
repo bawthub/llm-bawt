@@ -28,6 +28,40 @@ def _drift():
     return module
 
 
+def test_ops_build_recreate_needs_real_drift(tmp_path, monkeypatch):
+    drift = _drift()
+    service = {"build": {"context": "/src"}, "image": "sample-worker", "container_name": "worker",
+               "environment": {"MODE": "one"}, "networks": {"default": None}}
+    model = {"name": "sample", "services": {"worker": service}, "networks": {"default": {"name": "sample_default"}}}
+    row = {"service": "worker", "name": "worker", "image": "sha256:abc", "hash": "stamp", "files": "base,extra"}
+    labels = {"llm-bawt.ops.deployed-by": "job"}
+    container = {"Image": row["image"], "Config": {"Labels": labels, "Env": ["MODE=one"]}, "HostConfig": {},
+                 "NetworkSettings": {"Networks": {"sample_default": {}}}}
+
+    def run(argv, **_):
+        if "--hash" in argv:
+            return "worker stamp"
+        if "inspect" in argv:
+            return json.dumps([container if "container" in argv else {"Config": {}}])
+        if "up" in argv:
+            assert "--dry-run" in argv
+            return "Container worker Recreate"
+        return json.dumps(model)
+
+    monkeypatch.setattr(drift, "_run", run)
+    monkeypatch.setattr(drift, "_running", lambda _: [row])
+    monkeypatch.setattr(drift, "_image_id", lambda _: "sha256:abc")
+    assert not drift.check(str(tmp_path))
+    service["environment"]["MODE"] = "two"
+    assert "/config/" in drift.check(str(tmp_path))[0][0]
+    service["environment"]["MODE"] = "one"
+    row["hash"] = "older"
+    assert "/config/" in drift.check(str(tmp_path))[0][0]
+    row["hash"] = "stamp"
+    monkeypatch.setattr(drift, "_image_id", lambda _: "sha256:def")
+    assert "sha256:abc" in drift.check(str(tmp_path))[0][0]
+
+
 def _git(repo, *args):
     return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
                           check=True, capture_output=True, text=True).stdout.strip()

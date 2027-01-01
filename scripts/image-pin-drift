@@ -63,7 +63,7 @@ def _running(project: str) -> list[dict]:
 
 
 def _render(base: list[str], project_dir: str, files: str, running: list[str]) -> tuple[dict, set]:
-    """(services, containers `up` would recreate) rendered with exactly the
+    """(project model, containers `up` would recreate) rendered with exactly the
     Compose files the container was created from (its config_files label), so
     extra files such as house or overlay files are covered too (TASK-3283).
 
@@ -72,14 +72,46 @@ def _render(base: list[str], project_dir: str, files: str, running: list[str]) -
     hash `up` stamps on the container, so it flagged freshly recreated
     containers."""
     argv = base + [arg for f in files.split(",") if f for arg in ("-f", f)]
-    services = json.loads(_run(argv + ["config", "--format", "json"], cwd=project_dir))["services"]
-    wanted = [s for s in running if s in services]
+    model = json.loads(_run(argv + ["config", "--format", "json"], cwd=project_dir))
+    wanted = [s for s in running if s in model["services"]]
     recreate = set()
     if wanted:
         out = _run(argv + ["up", "--dry-run", "--no-deps", "--no-build", "--no-start", *wanted], cwd=project_dir,
                    stderr=True)  # Compose prints its progress on stderr
         recreate = {m.group(1) for m in re.finditer(r"Container (\S+)\s+Recreate\b", out)}
-    return services, recreate
+    return model, recreate
+
+
+def _matches_ops_build(model: dict, row: dict, base: list[str], project_dir: str) -> bool:
+    """Ops stamps `config --hash`, which can differ from `up` for the same build.
+
+    Require both the stamp and a live comparison: the stamp alone can miss
+    resolved environment changes or a disconnected network. Never log values.
+    """
+    service = row["service"]
+    if not row["hash"] or not model["services"][service].get("build"):
+        return False
+    container = json.loads(_run(["docker", "container", "inspect", row["name"]]))[0]
+    labels = container["Config"]["Labels"] or {}
+    if not labels.get("llm-bawt.ops.deployed-by") or container["Image"] != row["image"]:
+        return False
+    files = [arg for f in row["files"].split(",") if f for arg in ("-f", f)]
+    stamp = _run(base + files + ["config", "--hash", service], cwd=project_dir).split()
+    if stamp != [service, row["hash"]]:
+        return False
+    # Use the same standalone, stdlib-only comparison as the deployment worker.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/llm_bawt/ops"))
+    try:
+        import compose_config as ops
+    finally:
+        sys.path.pop(0)
+    spec = {"compose_project": model["name"], "compose_service": service, "container_name": row["name"]}
+    image = json.loads(_run(["docker", "image", "inspect", row["image"]]))[0]
+    try:
+        desired = ops.translate(model, spec, row["image"], ops.BUILT_PROFILE)
+        return not ops.drift(ops.normalized(desired, image), ops.normalized(ops.running(container), image))
+    except ops.ComposeError:
+        return False  # Unsupported builds keep Compose's original verdict.
 
 
 def check(project_dir: str) -> list[tuple[str, str]]:
@@ -92,16 +124,16 @@ def check(project_dir: str) -> list[tuple[str, str]]:
                for files in {r["files"] for r in rows}}
     drift = []
     for row in rows:
-        services, recreate = renders[row["files"]]
+        model, recreate = renders[row["files"]]
         service, name, have = row["service"], row["name"], row["image"]
-        spec = services.get(service)
+        spec = model["services"].get(service)
         if spec is None:
             drift.append((f"{project}.{service}/{name}/orphan", f"{project}.{service} ({name}): running but"
                                                                f" no longer in its Compose files"))
             continue
         declared = spec.get("image") or f"{project}-{service}"
         want = _image_id(declared)
-        if name in recreate and have == want:
+        if name in recreate and have == want and not _matches_ops_build(model, row, base, project_dir):
             # Config changed (command, env, mounts...) without a recreate:
             # the next unrelated `up` silently applies it. (An image change
             # also makes `up` recreate; that is reported below instead.)
