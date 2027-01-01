@@ -666,6 +666,9 @@ def describe_wait(info: dict) -> str:
             f" headroom, {memory}")
 
 
+LEDGER_FILE = "test-run-admission.json"
+
+
 class AdmissionLedger:
     """The one reservation ledger every test-run worker on this host shares.
 
@@ -703,7 +706,7 @@ class AdmissionLedger:
         import os
 
         self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = self.dir / "test-run-admission.json"
+        path = self.dir / LEDGER_FILE
         with AdmissionLedger._thread_lock, open(self.dir / "test-run-admission.lock", "a+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:

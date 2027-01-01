@@ -7,11 +7,12 @@ from sqlmodel import SQLModel
 from llm_bawt import system_events
 from llm_bawt.ops.bell import OpsBellOutbox
 from llm_bawt.ops.catalog_proposals import OpsCatalogProposal
+from llm_bawt.ops.helper_pcs import OpsHelperPc
 from llm_bawt.ops.host_access import OpsHostAccess
 from llm_bawt.ops.models import OpsJob, OpsOperation, OpsOperationRevision
 
 MODELS = (OpsOperation, OpsJob, OpsOperationRevision, OpsBellOutbox,
-          OpsHostAccess, OpsCatalogProposal)
+          OpsHostAccess, OpsHelperPc, OpsCatalogProposal)
 
 
 def create_ops_tables(engine):

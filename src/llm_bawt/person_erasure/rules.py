@@ -145,6 +145,7 @@ KEPT = (
     _by("ops_operation_revisions", "actor", where=_SNAPSHOT, snapshot_json=_HISTORY),
     _by("ops_catalog_proposals", "decided_by"),
     _by("ops_host_access", "created_by", label=":gone || ' ' || id"),
+    _by("ops_helper_pcs", "created_by", name=":gone || ' ' || id"),
     _by("bot_profile_changes", "changed_by", change_note="NULL", changes="'{}'"),
     _by("bot_profile_tags", "assigned_by"),
     _by("bot_renames", "requested_by"),

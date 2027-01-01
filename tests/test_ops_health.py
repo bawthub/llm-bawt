@@ -346,7 +346,7 @@ def test_http_survives_blocked_reconciler_and_collectors_and_shutdown_is_bounded
         finishes(server.close, what="close with stalled collectors")
         assert runtime.stop.is_set()  # FastAPI lifespan, not the test, stops workers
         assert not server.thread.is_alive()
-        assert len(runtime.workers) == 6  # DB, catalog, Docker, Docker events, reconciler, watchdog
+        assert len(runtime.workers) == 7  # DB, catalog, Docker, Docker events, reconciler, helper PCs, watchdog
     finally:
         release.set()
         server.close()
@@ -622,14 +622,14 @@ def test_fastapi_lifespan_owns_one_fixed_runtime_and_control_listener():
     runtime.control.start.assert_not_called()
     with TestClient(app) as client:
         assert entered.wait(HANG_GUARD_S)
-        assert len(runtime.workers) == 6  # DB, catalog, Docker, Docker events, reconciler, watchdog
+        assert len(runtime.workers) == 7  # DB, catalog, Docker, Docker events, reconciler, helper PCs, watchdog
         assert not runtime.stop.is_set()
         runtime.control.start.assert_called_once()
         for _ in range(3):
             response = client.get("/health/live")
             assert response.status_code == 200
             assert response.headers["cache-control"] == "no-store"
-        assert len(runtime.workers) == 6  # HTTP requests never spawn producers
+        assert len(runtime.workers) == 7  # HTTP requests never spawn producers
     assert runtime.stop.is_set()
     assert all(not worker.is_alive() for worker in runtime.workers)
     runtime.control.close.assert_called_once()

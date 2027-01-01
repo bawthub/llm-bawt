@@ -34,7 +34,7 @@ TABLES = set("""
     home_audio_jobs home_audio_lane house_retirements inter_bot_deliveries job_runs key_add_requests
     llm_response_records mcp_server_grants mcp_servers media_assets media_generations media_models memory_ownership_activations messages
     message_route_eligibility message_routes recall_evidence_ledgers remote_installs remote_outbox
-    model_endpoints models new_session_event_outbox notify_log ops_bell_outbox ops_catalog_proposals ops_host_access ops_jobs ops_operation_revisions
+    model_endpoints models new_session_event_outbox notify_log ops_bell_outbox ops_catalog_proposals ops_helper_pcs ops_host_access ops_jobs ops_operation_revisions
     ops_operations ops_release_events ops_release_runs ops_resume_notices playground_artifacts
     playground_retired_blobs playground_saves playground_versions prompt_occurrences prompt_schedules
     prompt_template_versions prompt_templates quiesce_run_sightings response_audio runtime_settings scheduled_jobs

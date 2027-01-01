@@ -23,6 +23,8 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 OPS_JOB_LABEL = "llm-bawt.ops.job"
+#: Beside the job receipts: what keeps two jobs off one target.
+LOCKS_DIR = ".target-locks"
 TERMINAL_STATES = ("succeeded", "failed", "timed_out", "lost")
 
 
@@ -208,7 +210,7 @@ class JobContainer:
                     atomic_json(status_path, {**previous, "state": "lost", "finished_at": utcnow(),
                                               "error": "worker interrupted after execution began; side effect unknown"})
                     return 1
-            return self._run_once(request, expected_hash, request_path.parent.parent / ".target-locks", status_path)
+            return self._run_once(request, expected_hash, request_path.parent.parent / LOCKS_DIR, status_path)
 
     def _run_once(self, request: dict, request_hash: str, lock_root: Path, status_path: Path) -> int:
         job_id, snapshot = request["job_id"], request["snapshot"]

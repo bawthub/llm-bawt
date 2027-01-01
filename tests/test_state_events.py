@@ -256,3 +256,25 @@ def test_unreadable_or_oversized_live_rows_go_out_as_a_reload_hint(monkeypatch):
 def test_catalog_proposals_topic_is_watched_and_closed():
     assert "ops_catalog_proposals" in state_events.TOPICS
     assert "ops_catalog_proposals" in state_events._FINGERPRINTS
+
+
+def test_a_helper_pc_change_also_publishes_the_rows(monkeypatch):
+    """TASK-4948: the page patches its list from the event; null says reload."""
+    sub = _Subscriber()
+    watcher = _watcher([{"helper_pcs": (1,)}, {"helper_pcs": (2,)}], sub)
+    monkeypatch.setattr(state_events, "_read_helper_pcs", lambda service: [{"id": 1}])
+
+    async def main():
+        watcher._last = watcher._read()
+        assert await watcher.check() == {"helper_pcs"}
+
+    asyncio.run(main())
+    assert [event["_type"] for event in sub.events] == ["state_changed", "helper_pcs"]
+    assert sub.events[1]["helpers"] == [{"id": 1}] and isinstance(sub.events[1]["as_of"], int)
+
+    def boom(service):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(state_events, "_read_helper_pcs", boom)
+    assert asyncio.run(state_events.publish_helper_pcs(ServiceStub(_redis_subscriber=sub)))
+    assert sub.events[2]["helpers"] is None

@@ -179,7 +179,9 @@ none of the code that restarts or recreates this installation's containers, and 
 suite that already passed at that commit on the same toolchain image is not run
 again.
 
-It can use helper PCs: other computers whose Docker takes test runs. The folder
+It can use helper PCs: other computers whose Docker takes test runs. The list is the
+table `ops_helper_pcs` (`/v1/ops/helper-pcs`); the ops service checks each PC every few
+seconds and keeps the settings file in step with the table, so never edit the file. The folder
 `.helper-pcs` beside the job receipts holds `helpers.json` (for each PC its `slug`,
 `name`, `enabled`, `suites` with `focused` and/or `full`, and an optional `memory_mb`
 limit for all tests there) and `<slug>/docker.sock`, that PC's Docker. A helper needs

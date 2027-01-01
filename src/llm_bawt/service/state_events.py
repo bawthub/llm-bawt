@@ -72,6 +72,9 @@ VOICE_CLONING = "voice_cloning"
 #: TASK-2532: BawtHub's release check found a new result (and possibly stored
 #: a bell entry). Marked over HTTP by the BawtHub server, the only writer.
 RELEASE_UPDATES = "release_updates"
+#: TASK-4948: a helper PC was added, changed or removed, or the ops service saw
+#: it come, go, or start or finish a run. The rows follow in ``helper_pcs``.
+HELPER_PCS = "helper_pcs"
 #: TASK-4919: bug reports arrived, were sorted or reviewed. Topic only: they are an admin's to read.
 BUG_REPORTS = "bug_reports"
 
@@ -80,7 +83,7 @@ TOPICS = frozenset({OPS_JOBS, GPU, QUEUE_HOLD, APPROVAL_POLICIES, MEDIA, SCHEDUL
                     MAINTENANCE_JOBS, DELIVERIES, NOTIFICATIONS, FREEZE, OPS_CATALOG,
                     OPS_CATALOG_PROPOSALS, PLAYGROUND,
                     UTILITY_USAGE, NEXTCLOUD_TALK, GUIDANCE, PROFILE_SUMMARY,
-                    VOICE_CLONING, RELEASE_UPDATES, BUG_REPORTS})
+                    VOICE_CLONING, RELEASE_UPDATES, BUG_REPORTS, HELPER_PCS})
 
 #: Bursts of commits inside this window produce one fingerprint pass.
 MIN_INTERVAL_SECONDS = 1.0
@@ -120,6 +123,7 @@ _FINGERPRINTS: dict[str, str] = {
         "SELECT count(*), md5(coalesce(string_agg(id || ':' || status, ',' ORDER BY id), ''))"
         " FROM ops_catalog_proposals"
     ),
+    HELPER_PCS: "SELECT count(*), max(id), max(updated_at) FROM ops_helper_pcs",
     PLAYGROUND: (
         "SELECT count(*), md5(coalesce(string_agg(id || ':' || coalesce(opened_at::text, '')"
         "  || ':' || coalesce(archived_at::text, '') || ':' || coalesce(trashed_at::text, '')"
@@ -200,6 +204,36 @@ async def publish_live_jobs(service: Any) -> bool:
         return await subscriber.publish_global_config_event(live_jobs_event(jobs, as_of)) is not None
     except Exception:  # noqa: BLE001 - clients reconcile on resync
         log.warning("ops_jobs_live publish failed", exc_info=True)
+        return False
+
+
+HELPER_PCS_EVENT_TYPE = "helper_pcs"
+
+
+def _read_helper_pcs(service: Any) -> list[dict]:
+    from ..ops.helper_pcs import list_helpers
+    from .dependencies import get_ops_store
+
+    return list_helpers(get_ops_store(service.config).engine)
+
+
+async def publish_helper_pcs(service: Any) -> bool:
+    """Publish ``{"_type": "helper_pcs", "as_of": ms, "helpers": [...] | null}``,
+    the rows ``GET /v1/ops/helper-pcs`` returns; null means reload. Never raises."""
+    subscriber = service._redis_subscriber
+    if subscriber is None:
+        return False
+    as_of = int(time.time() * 1000)
+    try:
+        helpers = await asyncio.to_thread(_read_helper_pcs, service)
+    except Exception:  # noqa: BLE001 - clients reload on null
+        log.warning("helper PCs read failed; sending a reload hint", exc_info=True)
+        helpers = None
+    try:
+        return await subscriber.publish_global_config_event(
+            {"_type": HELPER_PCS_EVENT_TYPE, "as_of": as_of, "helpers": helpers}) is not None
+    except Exception:  # noqa: BLE001 - clients reconcile on resync
+        log.warning("helper_pcs publish failed", exc_info=True)
         return False
 
 
@@ -326,6 +360,8 @@ class StateWatcher:
             return changed
         if changed & LIVE_JOB_TOPICS:
             await publish_live_jobs(self.service)
+        if HELPER_PCS in changed:
+            await publish_helper_pcs(self.service)
         if SCHEDULES in changed:
             await asyncio.to_thread(coming_up.publish_all, self.engine)
         return changed

@@ -512,6 +512,44 @@ def delete_host_access(host_id: int):
     return {"deleted": host_id}
 
 
+# ---------------------------------------------------------------------------
+# Helper PCs (TASK-4948): other computers that take test runs. Adding one is pairing.
+# ---------------------------------------------------------------------------
+
+class HelperPcPatch(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    name: str | None = Field(default=None, max_length=64)
+    enabled: bool | None = None
+    suites: list[Literal["focused", "full"]] | None = None
+    memory_limit_mb: int | None = None
+
+
+@router.get("/v1/ops/helper-pcs", tags=["Ops"])
+def list_helper_pcs():
+    from ...ops import helper_pcs
+    as_of = int(time.time() * 1000)
+    return {"as_of": as_of, "helpers": helper_pcs.list_helpers(_store().engine)}
+
+
+@router.patch("/v1/ops/helper-pcs/{helper_id}", tags=["Ops"], dependencies=_SERVICE)
+def update_helper_pc(helper_id: int, body: HelperPcPatch):
+    from ...ops import helper_pcs
+    try:
+        return helper_pcs.update_helper(_store().engine, helper_id, body.model_dump(exclude_unset=True))
+    except KeyError as exc:
+        raise HTTPException(404, "helper PC not found") from exc
+    except helper_pcs.HelperPcError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/v1/ops/helper-pcs/{helper_id}", tags=["Ops"], dependencies=_SERVICE)
+def delete_helper_pc(helper_id: int):
+    from ...ops import helper_pcs
+    if not helper_pcs.delete_helper(_store().engine, helper_id):
+        raise HTTPException(404, "helper PC not found")
+    return {"deleted": helper_id}
+
+
 class HostKeyConfirm(BaseModel):
     model_config = {"extra": "forbid", "strict": True}
     fingerprints: list[str] = Field(..., min_length=1, max_length=8)

@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from threading import Event, Thread
 import time
 
+from . import helper_pcs
 from .health_collector import OpsHealthCollector
 from .health_state import HealthSample, OpsHealthState
 
@@ -183,6 +184,8 @@ class OpsHealthRuntime:
                 interval=self.collector.docker_interval, wake=self.docker_wake)),
             ("ops-health-docker-events", lambda: self.collector.watch_docker(self.stop, self.docker_wake)),
             ("ops-reconciler", self._reconcile),
+            # Timer: a PC that went to sleep sends nothing.
+            ("ops-helper-pcs", lambda: helper_pcs.watch(database_engine, self.stop)),
         ) + ((("ops-watchdog", self._watchdog),) if self.wedge_seconds > 0 else ()):
             worker = Thread(name=name, target=target, daemon=True)
             worker.start()
