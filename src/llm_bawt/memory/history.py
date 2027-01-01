@@ -374,12 +374,19 @@ class HistoryManager:
 
         Carried into a later turn, one reads as the person asking for the hello
         again, and a small model gives it instead of its answer.
+
+        A message that was combined with other waiting ones is never named: it
+        holds their words too. Its text shows that; the delivery's batch marks
+        change when a restart retries it.
         """
+        from ..delivery.batch import MEMBER_LINE
+
         reader = getattr(self._db_backend, "first_hello_requests", None)
         if not callable(reader):
             return set()
         try:
-            return reader([m.db_id for m in messages if m.role == "user" and m.db_id])
+            return reader([m.db_id for m in messages if m.role == "user" and m.db_id
+                           and not MEMBER_LINE.search(m.content or "")])
         except Exception as e:  # noqa: BLE001 - the conversation matters more
             logger.warning("First hello requests could not be read for bot=%s: %s", self.bot_id, e)
             return set()

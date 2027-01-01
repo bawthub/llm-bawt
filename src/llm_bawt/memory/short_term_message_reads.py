@@ -46,8 +46,8 @@ class ShortTermMessageReadsMixin:
     def first_hello_requests(self, ids: list[str]) -> set[str]:
         """Which of these messages are BawtHub's own request for a first hello (TASK-5043).
 
-        The delivery that sent a message says so, never its text. One that was
-        combined with other waiting messages holds theirs too, so it isn't named.
+        The delivery that sent a message says so, never its text. The caller leaves
+        out a message that was combined with others: it holds their words too.
         """
         if not ids:
             return set()
@@ -55,7 +55,6 @@ class ShortTermMessageReadsMixin:
             return set(conn.execute(text("""
                 SELECT user_message_id FROM inter_bot_deliveries
                 WHERE user_message_id = ANY(:ids) AND message_kind = 'FIRST_HELLO'
-                  AND metadata_json->'batch_member_ids' IS NULL
             """), {"ids": ids}).scalars())
 
     def latest_conversation_rows(self, *, user_id: str, limit: int = 2) -> list:
