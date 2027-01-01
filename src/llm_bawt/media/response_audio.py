@@ -297,9 +297,9 @@ class ResponseAudioStore:
                 {"b": row["bot_id"], "o": row["owner_user_id"], "t": row["turn_id"],
                  "c": row["created_at"]},
             ).scalars().all()
-        self._delete_audio_assets([a for a in dropped if a])
+        self.delete_unused([a for a in dropped if a])
 
-    def _delete_audio_assets(self, asset_ids: list[str]) -> None:
+    def delete_unused(self, asset_ids: list[str]) -> None:
         """Delete saved-reply assets nothing else holds; best effort.
 
         Only ``tts_response`` assets no remaining row points at are removed

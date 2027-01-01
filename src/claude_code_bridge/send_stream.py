@@ -474,8 +474,8 @@ class ClaudeStreamMixin:
             ledger.register_task(msg.tool_use_id, msg.task_id, msg.description or "")
             seq += 1
             logger.info(
-                "Sub-agent started: task_id=%s desc=%s tool_use_id=%s",
-                msg.task_id, msg.description, msg.tool_use_id,
+                "Sub-agent started: task_id=%s tool_use_id=%s",
+                msg.task_id, msg.tool_use_id,
             )
             self._publish_event(
                 request_id, session_key, seq,

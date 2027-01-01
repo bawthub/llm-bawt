@@ -159,7 +159,8 @@ async def upload_audio(
     except ResponseAudioConflict as e:
         raise HTTPException(status_code=409, detail=str(e))
     if row is None:
-        # Reply deleted mid-save: the asset stays unreferenced for the GC.
+        # Reply deleted mid-save, maybe with its person's account: nothing will name this file.
+        await run_in_threadpool(_audio_store().delete_unused, [asset.id])
         raise HTTPException(status_code=410, detail="Reply no longer exists")
     await run_in_threadpool(_publish, row)
     return {"reservation": public_view(row)}

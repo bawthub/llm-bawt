@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from ...default_user import default_user_id
 from ...memory.storage import get_storage
+from ...sessions.agent_keys import KEYS_BEFORE
 from ...sessions.first_message import fetch_first_messages
 from ...sessions.session_events import publish_session_updated
 from ...working_memory.session_state import mode_from_flag
@@ -721,6 +722,10 @@ async def put_agent_session_key(
     meta = row.get("session_metadata") or {}
     key_name = agent_key_name(backend)
     keys = dict(meta.get("agent_session_keys") or {})
+    # A replaced one still has a transcript, to go with its person's account.
+    before = [key for key in meta.get(KEYS_BEFORE) or [] if key != session_key]
+    if (replaced := keys.get(key_name)) and replaced != session_key and replaced not in before:
+        before.append(replaced)
     keys[key_name] = session_key
     models = dict(meta.get("agent_session_key_models") or {})
     if body.model:
@@ -737,6 +742,7 @@ async def put_agent_session_key(
         "agent_session_keys": keys,
         "agent_session_key_models": models,
         "agent_session_key_places": places,
+        **({KEYS_BEFORE: before} if before else {}),
     }
     ok = await storage.sessions.update_session_metadata(session_id, patch, bot_id=effective_bot)
     if not ok:

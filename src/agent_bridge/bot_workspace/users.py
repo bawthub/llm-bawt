@@ -63,6 +63,16 @@ def name_of(key: str) -> str:
     return key.partition(":")[0]
 
 
+def person_of(key: str) -> str:
+    return pair_of(key).partition(":")[2]
+
+
+def has_home(key: str) -> bool:
+    """Whether a key on record has a home here. A chat's private sessions share a user,
+    and each has a home of its own that goes when it ends."""
+    return _PRIVATE_MARK not in key
+
+
 def private_key(session_key: str, digest: str) -> str:
     """The key of a private session in the chat of ``session_key``."""
     return f"{session_key}{_PRIVATE_MARK}{digest}"
@@ -127,6 +137,13 @@ class WorkspaceUsers:
         """One bot's keys and their users."""
         return {key: uid for key, uid in self._uids.items() if name_of(key) == name}
 
+    def of_person(self, person: str) -> dict[str, int]:
+        """One person's keys with every bot, and their users."""
+        return {key: uid for key, uid in self._uids.items() if person_of(key) == person}
+
+    def keys(self) -> list[str]:
+        return list(self._uids)
+
     def drop(self, keys: Iterable[str]) -> None:
         """Forget these keys. Call it once their files are gone."""
         for key in keys:
@@ -166,5 +183,5 @@ def name_user(user: WorkspaceUser, session_key: str, home: Path, etc: Path = Pat
     return name
 
 
-__all__ = ["FIRST_ID", "PRIVATE", "SENT", "WorkspaceUser", "WorkspaceUsers", "home_of", "name_of", "name_user",
-           "pair_of", "private_digest", "private_key", "project_of", "workspace_key"]
+__all__ = ["FIRST_ID", "PRIVATE", "SENT", "WorkspaceUser", "WorkspaceUsers", "has_home", "home_of", "name_of",
+           "name_user", "pair_of", "person_of", "private_digest", "private_key", "project_of", "workspace_key"]

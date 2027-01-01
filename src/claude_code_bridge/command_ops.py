@@ -8,7 +8,7 @@ from pathlib import Path
 
 from agent_bridge.abort_contract import ABORT_TEARDOWN_BOUND_S, STOP_SWEEP_BOUND_S, AbortState
 from agent_bridge.bot_workspace import gone
-from agent_bridge.deleted_chats import claude_files
+from agent_bridge.deleted_chats import claude_files, claude_home_files
 from agent_bridge.bridge_shell import BridgeShell
 from agent_bridge.steer_contract import (
     ATTACHMENTS_FIELD,
@@ -56,7 +56,7 @@ class ClaudeCommandMixin(BridgeShell):
         self._forget_task = asyncio.create_task(self._forget_deleted_bots(self._redis))
 
     def _chat_files(self):
-        return chain(claude_files(Path.home() / ".claude" / "projects"), claude_files(workspace_copies()))
+        return chain(claude_home_files(Path.home() / ".claude"), claude_files(workspace_copies()))
 
     def _delete_chats(self, ids: frozenset[str]) -> None:
         super()._delete_chats(ids)

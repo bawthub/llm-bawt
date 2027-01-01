@@ -725,6 +725,13 @@ class TestAgentKeyEndpointLiveDB:
             == "sid-unmodeled"
         )
 
+    def test_a_replaced_key_is_remembered_once(self, live_thread):
+        for key in ("before-1", "before-1", "before-2", "before-3", "before-2"):
+            self._put(live_thread, key=key)
+        meta = live_thread.manager.get_session(live_thread.thread_id)["session_metadata"]
+        assert meta["agent_session_keys"]["claude_code"] == "before-2"
+        assert [key for key in meta["agent_session_keys_before"] if key.startswith("before")] == ["before-1", "before-3"]
+
     def test_a_new_key_does_not_keep_the_old_keys_place(self, live_thread):
         self._put(live_thread, key="sid-ws", place="workspace")
         meta = live_thread.manager.get_session(live_thread.thread_id)["session_metadata"]

@@ -27,6 +27,7 @@ from .ping import PING_METHOD, answer_ping
 from .private_home import end_from_command, reset_all, sweep_forever
 from .publisher import COMMANDS_STREAM, READ_TIMEOUT_S
 from .run_status import RUN_STATUS_METHOD, answer_run_status, queue_run_state
+from .turn_files import sweep_all
 from .user_scope import session_bot
 
 logger = logging.getLogger(__name__)
@@ -151,7 +152,8 @@ class BridgeShell:
         if self.PRIVATE_HOME is not None:
             # TASK-3002: no private session's harness home survives a restart.
             reset_all(self.PRIVATE_HOME)
-            self._private_sweep_task = asyncio.create_task(sweep_forever(self.PRIVATE_HOME))
+            self._private_sweep_task = asyncio.create_task(
+                sweep_forever(self.PRIVATE_HOME, also=sweep_all))
         logger.info("%s bridge started (backend=%s)", self.HARNESS, self._backend_name)
 
     async def run_forever(self) -> None:

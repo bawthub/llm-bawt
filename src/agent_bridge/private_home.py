@@ -28,7 +28,7 @@ import threading
 import time
 from contextlib import suppress
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 from .bot_workspace.users import SENT
 
@@ -224,11 +224,12 @@ def _sweep_idle_now(kind: str) -> None:
         _sweep_idle(kind, time.time())
 
 
-async def sweep_forever(kind: str, interval: float = SWEEP_SECONDS) -> None:
-    """Idle private homes end on time, even if no further turn arrives."""
+async def sweep_forever(kind: str, interval: float = SWEEP_SECONDS, *, also: Callable[[], None]) -> None:
+    """Idle private homes end on time, even if no further turn arrives. ``also`` runs each time too."""
     while True:
         await asyncio.sleep(interval)
         await asyncio.to_thread(_sweep_idle_now, kind)
+        await asyncio.to_thread(also)
 
 
 def reset_all(kind: str) -> None:

@@ -62,7 +62,7 @@ def _get_tool_blob_backend() -> "BlobBackend | None":
     return _TOOL_BLOB_BACKEND
 
 
-def _lock_blob_key(conn, key: str, *, shared: bool) -> None:
+def lock_blob_key(conn, key: str, *, shared: bool, family: str = "tool-blob") -> None:
     """Hold one stored result's key until this transaction ends.
 
     Results are shared by content, so any bot's turn may adopt a file another
@@ -74,8 +74,8 @@ def _lock_blob_key(conn, key: str, *, shared: bool) -> None:
         return
     suffix = "_shared" if shared else ""
     conn.execute(
-        sa_text(f"SELECT pg_advisory_xact_lock{suffix}(hashtextextended('tool-blob:' || :key, 0))"),
-        {"key": key},
+        sa_text(f"SELECT pg_advisory_xact_lock{suffix}(hashtextextended(:family || ':' || :key, 0))"),
+        {"family": family, "key": key},
     )
 
 
@@ -94,7 +94,7 @@ def delete_blob_if_unused(engine, backend, key: str, *, expire_days: int | None 
         # A wedged store retries for longer than the session default allows;
         # losing the connection then would drop the lock with the delete running.
         conn.execute(sa_text("SET LOCAL idle_in_transaction_session_timeout = '5min'"))
-        _lock_blob_key(conn, key, shared=False)
+        lock_blob_key(conn, key, shared=False)
         if conn.execute(sa_text(needed + " LIMIT 1"), params).first():
             return None
         backend.delete(key)  # idempotent
@@ -122,7 +122,7 @@ def delete_stored_results(engine, user: str) -> int:
     for key in keys:
         with engine.begin() as conn:
             conn.execute(sa_text("SET LOCAL idle_in_transaction_session_timeout = '5min'"))  # as above
-            _lock_blob_key(conn, key, shared=False)
+            lock_blob_key(conn, key, shared=False)
             conn.execute(sa_text("DELETE FROM tool_call_records WHERE user_id = :user AND result_blob_key = :key"),
                          {"user": user, "key": key})
             if not conn.execute(sa_text("SELECT 1 FROM tool_call_records WHERE result_blob_key = :key LIMIT 1"),
@@ -528,7 +528,7 @@ class ToolCallStore:
                 blobs = _get_tool_blob_backend() if overflow else None
                 if blobs is not None:
                     try:
-                        _lock_blob_key(session.connection(), payload.sha256, shared=True)
+                        lock_blob_key(session.connection(), payload.sha256, shared=True)
                     except DBAPIError:
                         # A stuck delete holds the key: keep the result in Postgres.
                         session.rollback()

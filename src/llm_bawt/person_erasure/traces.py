@@ -21,6 +21,8 @@ from agent_bridge.publisher import RUN_STREAM_PREFIX, SYSTEM_EVENTS_PREFIX, UNIF
 from agent_bridge.user_scope import session_user
 from agent_bridge.versions import mansion_versions_key
 
+from ..sessions.agent_keys import KEYS_BEFORE
+
 _PARKED = "agent:chats:erasing:"
 #: How long the bridges get to say the transcripts are gone.
 WAIT_SECONDS = 30.0
@@ -40,9 +42,11 @@ def find(conn, user: str) -> list[str]:
                 CASE WHEN jsonb_typeof(m->'agent_session_keys') = 'object' THEN m->'agent_session_keys'
                      ELSE '{}'::jsonb END) e
             -- A released one no longer says whose it is.
-            UNION SELECT '', m->'agent_session_released'->>'key' FROM mine)
+            UNION SELECT '', m->'agent_session_released'->>'key' FROM mine
+            UNION SELECT '', before FROM mine, LATERAL jsonb_array_elements_text(
+                CASE WHEN jsonb_typeof(m->CAST(:before AS text)) = 'array' THEN m->CAST(:before AS text) ELSE '[]'::jsonb END) before)
         SELECT harness, id FROM ids WHERE id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-        """), {"user": user}).all()
+        """), {"user": user, "before": KEYS_BEFORE}).all()
     # No run stream is kept longer than seven days.
     runs = conn.execute(text("SELECT agent_request_id FROM turn_logs WHERE user_id = :user "
                              "AND agent_request_id IS NOT NULL AND created_at >= now() - interval '8 days'"),

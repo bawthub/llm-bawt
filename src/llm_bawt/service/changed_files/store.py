@@ -17,7 +17,9 @@ import binascii
 import hashlib
 import json
 import logging
-from collections.abc import Collection
+import re
+import time
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from functools import lru_cache
 from datetime import datetime, timedelta, timezone
@@ -39,6 +41,7 @@ from sqlalchemy import (
 )
 from sqlmodel import Field, SQLModel, Session, select
 from agent_bridge.changed_files import MAX_BYTES_PER_SIDE, MAX_FILES_PER_TURN
+from ...sessions.tool_call_store import lock_blob_key
 from ...utils.bot_partition import sanitize_table_name
 
 if TYPE_CHECKING:
@@ -82,6 +85,55 @@ def reset_diff_blob_backend() -> None:
     global _DIFF_BLOB_BACKEND, _DIFF_BLOB_RESOLVED
     _DIFF_BLOB_BACKEND = None
     _DIFF_BLOB_RESOLVED = False
+
+
+#: Contents are shared by sha256: a writer holds its lock until it commits (``lock_blob_key``).
+_LOCKS = "turn-diff"
+_UNUSED_BATCH = 50
+_UNUSED_PAUSE_SECONDS = 2.0
+_CONTENT_KEY = re.compile(r"[0-9a-f]{64}")
+
+
+def delete_unused_contents(
+    engine, *, dry_run: bool = False, pause: Callable[[float], None] = time.sleep,
+) -> int:
+    """Delete every stored file content no changed-file row names; how many there were.
+
+    Nothing else deletes one. Rows go with their chat, bot or person, and a row
+    edited again in its turn drops the version before. Contents under a day old wait.
+    """
+    day_ago = datetime.now(timezone.utc) - timedelta(days=1)
+    backend = _get_diff_blob_backend()
+    named = ("SELECT before_sha256 FROM turn_changed_files WHERE before_sha256 {which} "
+             "UNION SELECT after_sha256 FROM turn_changed_files WHERE after_sha256 {which}")
+    found = {key for key, written in (backend.stored() if backend is not None else ())
+             if written < day_ago and _CONTENT_KEY.fullmatch(key)}
+    with engine.connect() as conn:
+        found.update(conn.execute(sa_text("SELECT sha256 FROM turn_diff_payloads WHERE created_at < :day_ago"),
+                                  {"day_ago": day_ago}).scalars())
+        unused = sorted(found.difference(conn.execute(sa_text(named.format(which="IS NOT NULL"))).scalars()))
+    if dry_run:
+        return len(unused)
+    deleted = 0
+    for start in range(0, len(unused), _UNUSED_BATCH):
+        if start:
+            pause(_UNUSED_PAUSE_SECONDS)  # a backlog must not saturate the disks (TASK-2815)
+        batch = unused[start:start + _UNUSED_BATCH]
+        with engine.begin() as conn:
+            conn.execute(sa_text("SET LOCAL idle_in_transaction_session_timeout = '5min'"))
+            # One a turn is saving right now is skipped: waiting could deadlock with its other side.
+            batch = list(conn.execute(sa_text(
+                "SELECT key FROM unnest(CAST(:keys AS text[])) key "
+                "WHERE pg_try_advisory_xact_lock(hashtextextended(:family || ':' || key, 0))"),
+                {"keys": batch, "family": _LOCKS}).scalars())
+            used = set(conn.execute(sa_text(named.format(which="= ANY(:keys)")), {"keys": batch}).scalars())
+            batch = [key for key in batch if key not in used]
+            for key in batch:
+                if backend is not None:
+                    backend.delete(key)
+            conn.execute(sa_text("DELETE FROM turn_diff_payloads WHERE sha256 = ANY(:keys)"), {"keys": batch})
+        deleted += len(batch)
+    return deleted
 
 
 # ---------------------------------------------------------------------------
@@ -480,6 +532,7 @@ class ChangedFilesStore:
             truncated = True
         sha = hashlib.sha256(data).hexdigest()
         total = len(data)
+        lock_blob_key(session.connection(), sha, shared=True, family=_LOCKS)
         backend = _get_diff_blob_backend()
         if backend is not None:
             try:

@@ -91,6 +91,21 @@ def s3(s3_cfg: S3Config):
         yield backend
 
 
+@pytest.mark.parametrize("store", ["fs", "s3"])
+def test_everything_stored_is_listed_with_its_age(request, store) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    backend = request.getfixturevalue(store)
+    assert list(backend.stored()) == []
+    for key in ("one", "ab/two"):
+        backend.put(key, b"x", "text/plain")
+    if store == "s3":  # another family in the same bucket
+        backend.client.put_object(Bucket="llmbawt-media", Key="other/three", Body=b"x")
+    listed = dict(backend.stored())
+    assert listed.keys() == {"one", "ab/two"}
+    assert all(abs(datetime.now(timezone.utc) - at) < timedelta(minutes=5) for at in listed.values())
+
+
 # ---------------------------------------------------------------------------
 # FS backend
 # ---------------------------------------------------------------------------

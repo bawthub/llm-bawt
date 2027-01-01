@@ -19,6 +19,7 @@ import sys
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -50,9 +51,11 @@ from .users import (
     STATE,
     WorkspaceUser,
     WorkspaceUsers,
+    has_home,
     home_of,
     name_of,
     name_user,
+    person_of,
     private_digest,
     project_of,
 )
@@ -213,10 +216,17 @@ class Places:
 
     def forget_bot(self, keys: Iterable[str]) -> None:
         """Delete the project folders and homes of one bot's keys. Call it with none of them running."""
-        for key in keys:
-            for folder in (project_of(key, self.projects).parent, home_of(key, self.state)):
-                if folder.exists():
-                    shutil.rmtree(folder)
+        keys = [key for key in keys if has_home(key)]
+        for folder in {project_of(key, self.projects).parent for key in keys}:
+            if folder.exists():
+                shutil.rmtree(folder)
+        self.forget_homes(keys)
+
+    def forget_homes(self, keys: Iterable[str]) -> None:
+        """Delete these keys' homes. Call it with none of them running."""
+        for home in (home_of(key, self.state) for key in keys if has_home(key)):
+            if home.exists():
+                shutil.rmtree(home)
 
     @staticmethod
     def own(path: Path, uid: int, gid: int, mode: int) -> Path:
@@ -433,28 +443,46 @@ class Supervisor:
                     except Exception:
                         log.exception("a deleted bot's files are still here")  # the next list tries again
             try:
-                await asyncio.to_thread(self._forget_chats)
+                await self._forget_chats()
             except Exception:
                 log.exception("a deleted chat's transcript is still here")  # the next list tries again
 
-    def _forget_chats(self) -> None:
-        """Delete the transcripts of chats whose person deleted their account (TASK-4766)."""
+    async def _forget_chats(self) -> None:
+        """Delete the homes of whoever deleted their account (TASK-4766).
+
+        The list names chats. A home with one of them is that person's, and so are all their
+        others. The bots' project folders stay, as the work they made does.
+        """
         ids = deleted_bots.read(self._gone.with_name(deleted_chats.FILE)) if self._gone else frozenset()
         if ids != self._forgotten_chats:
-            for projects in (self._places.state / "homes").glob("*/.claude/projects"):
-                deleted_chats.delete(deleted_chats.claude_files(projects), ids)
+            for person in await asyncio.to_thread(self._people_of, ids):
+                await self._forget_users(self._users.of_person(person), self._places.forget_homes)
+                log.info("a deleted person's files deleted")
             self._forgotten_chats = ids
+
+    def _people_of(self, chats: frozenset[str]) -> set[str]:
+        """Whose homes have a transcript of one of these chats."""
+        def has_one(home: Path) -> bool:
+            files = chain(deleted_chats.claude_files(home / ".claude" / "projects"),
+                          deleted_chats.codex_files(home / ".codex"))
+            return any(chat in chats for chat, _ in files)
+        return {person_of(key) for key in self._users.keys()
+                if has_home(key) and has_one(home_of(key, self._places.state))}
 
     def _deleted(self) -> frozenset[str]:
         return deleted_bots.read(self._gone) if self._gone else frozenset()
 
     async def _forget_bot(self, users: Mapping[str, int]) -> None:
         """Delete all a deleted bot left, whatever it is doing. No program of it starts any more."""
+        await self._forget_users(users, self._places.forget_bot)
+
+    async def _forget_users(self, users: Mapping[str, int], delete: Callable[[Iterable[str]], None]) -> None:
+        """Stop these users, ``delete`` what their keys own and give up their numbers."""
         async with AsyncExitStack() as held:
             for uid in users.values():
                 await held.enter_async_context(self._stopped(uid))
                 await asyncio.to_thread(self._places.sweep, uid)
-            await asyncio.to_thread(self._places.forget_bot, users)
+            await asyncio.to_thread(delete, users)
             self._users.drop(users)
 
     @asynccontextmanager

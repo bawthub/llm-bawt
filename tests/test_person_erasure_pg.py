@@ -84,7 +84,8 @@ def seed(engine):
         for who in (ALEX, SAM):
             add(conn, "sessions", id=f"s-{who}", bot_id="nova", user_id=who, status="active", session_metadata=json.dumps(
                 {"agent_session_keys": {"claude_code": chat_id(who, 1), "codex": chat_id(who, 2)},
-                 "agent_session_released": {"key": chat_id(who, 3)}}))
+                 "agent_session_released": {"key": chat_id(who, 3)},
+                 "agent_session_keys_before": [chat_id(who, 4)]}))
             add(conn, "messages", bot_id="nova", id=f"m-{who}", role="assistant", content=SECRET, timestamp=1,
                 session_id=f"s-{who}")
             add(conn, "messages", bot_id="nova", id=f"u-{who}", role="user", content=SECRET, timestamp=1,
@@ -313,7 +314,7 @@ def test_a_stored_tool_result_is_found_again_until_its_file_is_gone(store, monke
 
 def deleted_by_bridges(redis, *harnesses):
     for harness in harnesses:
-        redis.sadd(f"agent:chats:deleted:{harness}", *(chat_id(ALEX, n) for n in (1, 2, 3)))
+        redis.sadd(f"agent:chats:deleted:{harness}", *(chat_id(ALEX, n) for n in (1, 2, 3, 4)))
 
 
 def live_redis(answered=("claude-code", "codex")):
@@ -335,7 +336,7 @@ def test_bridges_are_told_which_transcripts_to_delete_and_live_streams_go(store)
     seed(store)
     redis = live_redis()
     erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
-    assert redis.smembers("agent:chats:gone") == {chat_id(ALEX, n) for n in (1, 2, 3)}
+    assert redis.smembers("agent:chats:gone") == {chat_id(ALEX, n) for n in (1, 2, 3, 4)}
     assert [fields["action"] for _, fields in redis.xrange(commands_stream(""))] == ["chats.gone"]
     assert not [key for key in redis.keys() if ALEX in key]
     assert redis.exists("events:nova:sam")
@@ -387,7 +388,7 @@ def test_transcripts_are_still_found_when_the_first_try_stops_after_the_rows_are
         erase_person(store, ALEX, studio=Studio(), media=Media(store, fail=True), redis=redis)
     assert not redis.exists("agent:chats:gone")
     erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
-    assert redis.scard("agent:chats:gone") == 3
+    assert redis.scard("agent:chats:gone") == 4
 
 
 def test_nothing_is_deleted_when_redis_cannot_take_the_list(store, monkeypatch):

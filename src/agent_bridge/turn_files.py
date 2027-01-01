@@ -8,8 +8,8 @@ writes all of them under ``ROOT/<turn>/`` before the turn starts and tells the
 agent each file's local path, type and size, so it reads what it chooses with
 its own file reader.
 
-Cleanup: a turn directory is removed by the first later turn that starts after
-it is an hour old (every save sweeps the root). A private turn's files are saved
+Cleanup: a turn directory is removed once it is an hour old, by the bridge's own
+sweep or the next turn to start (every save sweeps the root). A private turn's files are saved
 in its private home instead (``private_home.files_root``) and go with it.
 """
 
@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 from .bridge_prompts import bridge_prompt
-from .private_home import sent_root
+from .private_home import SENT, sent_root
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +71,12 @@ def sweep(root: Path = ROOT, *, now: float | None = None) -> None:
                 shutil.rmtree(entry, ignore_errors=True)
         except OSError:
             continue
+
+
+def sweep_all() -> None:
+    """The same wherever turns' files are saved."""
+    sweep(ROOT)
+    sweep(SENT)
 
 
 def turn_dir(turn: str, root: Path | None = None) -> Path:

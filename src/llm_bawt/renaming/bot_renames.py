@@ -35,6 +35,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from ..bot_identities import RESERVED_JOB_BOT_IDS
 from ..entity_presentation import stable_entity_color
 from ..message_authorship import normalize_entity_id
+from ..sessions.agent_keys import KEYS_BEFORE
 from ..utils.bot_partition import (
     BotSlugRefused,
     lock_bot_storage,
@@ -280,10 +281,13 @@ def _start_sessions_fresh(conn, new_slug: str) -> None:
         UPDATE sessions
         SET session_metadata = (session_metadata - 'agent_session_keys' - 'agent_session_key_models'
                                 - 'agent_session_key_places')
-            || jsonb_build_object('agent_session_released', jsonb_build_object('at', CURRENT_TIMESTAMP))
+            || jsonb_build_object('agent_session_released', jsonb_build_object('at', CURRENT_TIMESTAMP),
+                                  CAST(:before AS text), COALESCE(session_metadata->CAST(:before AS text), '[]'::jsonb)
+                                      || COALESCE((SELECT jsonb_agg(value) FROM jsonb_each(
+                                             session_metadata->'agent_session_keys')), '[]'::jsonb))
         WHERE bot_id = :new_slug AND status = 'active'
           AND session_metadata ? 'agent_session_keys' AND session_metadata->>'side_of' IS NULL
-    """), {"new_slug": new_slug})
+    """), {"new_slug": new_slug, "before": KEYS_BEFORE})
 
 
 def move(engine, rename: Rename, last_step: Callable[[], None] = lambda: None) -> dict[str, int]:

@@ -19,6 +19,8 @@ What it prunes past ``retention_days``:
   table; the record keeps its preview).
 * **Captured provider requests.** Bodies in ``turn_egress_requests`` older than
   the cutoff are cleared; each row keeps its size and hash.
+* **Contents of edited files** that no changed-file row names, whatever the
+  retention: their chat, bot or person was deleted, or the file was edited again.
 
 The ``tool_call_records`` rows THEMSELVES are never deleted — they are the tool
 timeline / audit. Only the heavy result body is reclaimed.
@@ -31,7 +33,8 @@ Blob deletes are idempotent (missing keys are not an error).
 Result payload
 --------------
 ``{"retention_days", "dry_run", "blob_candidates", "blobs_deleted",
-   "records_cleared", "legacy_rows_pruned", "request_bodies_expired", "errors"}``
+   "records_cleared", "legacy_rows_pruned", "request_bodies_expired",
+   "edit_contents_deleted", "errors"}``
 """
 
 from __future__ import annotations
@@ -103,6 +106,7 @@ def run_tool_result_gc(
     """
     from llm_bawt.utils.db import get_shared_engine
 
+    from ..changed_files.store import delete_unused_contents
     from ..egress_capture_store import EgressCaptureStore
     from ...sessions.tool_call_store import _get_tool_blob_backend, delete_blob_if_unused
 
@@ -122,12 +126,18 @@ def run_tool_result_gc(
         "records_cleared": 0,
         "legacy_rows_pruned": 0,
         "request_bodies_expired": 0,
+        "edit_contents_deleted": 0,
         "errors": [],
     }
 
     captures = EgressCaptureStore(engine)
     result["request_bodies_expired"] = captures.expire_bodies(
         retention_days=retention_days, dry_run=dry_run, pause=pause)
+    try:
+        result["edit_contents_deleted"] = delete_unused_contents(engine, dry_run=dry_run, pause=pause)
+    except Exception as exc:  # the next run finds the rest
+        logger.warning("tool_result_gc: edited files' contents not cleaned up: %s", exc)
+        result["errors"].append({"key": "turn_diffs", "error": safe_error_text(exc)})
 
     with engine.begin() as conn:
         expired = _distinct_keys(conn, older_than=True, retention_days=retention_days)
@@ -211,12 +221,13 @@ def run_tool_result_gc(
 
     logger.info(
         "tool_result_gc: deleted %d blob(s), cleared %d record(s), pruned %d legacy row(s), "
-        "expired %d captured request(s) "
+        "expired %d captured request(s), deleted %d unused edit content(s) "
         "(retention=%dd, errors=%d)",
         result["blobs_deleted"],
         result["records_cleared"],
         result["legacy_rows_pruned"],
         result["request_bodies_expired"],
+        result["edit_contents_deleted"],
         retention_days,
         len(result["errors"]),
     )

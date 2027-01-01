@@ -11,9 +11,13 @@ person's name could, once somebody new takes it.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import shutil
+import sqlite3
 from collections.abc import Iterable
+from contextlib import closing
+from itertools import chain
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -29,6 +33,8 @@ RETRY_SECONDS = 30.0
 #: How often a bridge asks whether the workspace has deleted its own copies.
 ASK_SECONDS = 2.0
 _ID_LENGTH = 36
+#: How long to wait for a Codex that is writing to one of its databases.
+_SQLITE_WAIT_SECONDS = 30
 
 
 def deleted_key(harness: str) -> str:
@@ -46,6 +52,11 @@ def claude_files(projects: Path) -> Iterable[tuple[str, Path]]:
     return ((path.name[:_ID_LENGTH], path) for path in projects.glob("*/*"))
 
 
+def claude_home_files(home: Path) -> Iterable[tuple[str, Path]]:
+    """The same for a whole ``.claude``: edited files, notes and logs are in folders beside ``projects``."""
+    return chain(claude_files(home / "projects"), claude_files(home))
+
+
 def codex_files(home: Path) -> Iterable[tuple[str, Path]]:
     return ((path.stem[-_ID_LENGTH:], path) for path in home.rglob("rollout-*.jsonl"))
 
@@ -61,5 +72,31 @@ def delete(files: Iterable[tuple[str, Path]], ids: frozenset[str]) -> int:
     return len(found)
 
 
-__all__ = ["ACTION", "ASK_SECONDS", "FILE", "HARNESSES", "KEY", "RETRY_SECONDS", "claude_files", "codex_files", "delete",
-           "deleted_key", "digest"]
+def delete_codex_rows(home: Path, ids: frozenset[str]) -> int:
+    """Delete these chats from Codex's own databases, which repeat what was said; how many rows.
+
+    Its tables change between versions, so this goes by any text column that holds a chat's id.
+    """
+    deleted = 0
+    for path in home.glob("*.sqlite"):
+        with closing(sqlite3.connect(path, timeout=_SQLITE_WAIT_SECONDS)) as db:
+            db.execute("PRAGMA foreign_keys = ON")
+            db.execute("PRAGMA secure_delete = ON")
+            with db:
+                db.execute("BEGIN")
+                db.execute("PRAGMA defer_foreign_keys = ON")  # tables come in no order
+                before = db.total_changes
+                for table, column in db.execute(
+                        "SELECT t.name, c.name FROM sqlite_master t, pragma_table_info(t.name) c "
+                        "WHERE t.type = 'table' AND t.name NOT LIKE 'sqlite_%' AND upper(c.type) = 'TEXT'").fetchall():
+                    db.execute(f'DELETE FROM "{table}" WHERE "{column}" IN (SELECT value FROM json_each(?))',
+                               (json.dumps(sorted(ids)),))
+                count = db.total_changes - before
+            if count:
+                db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                deleted += count
+    return deleted
+
+
+__all__ = ["ACTION", "ASK_SECONDS", "FILE", "HARNESSES", "KEY", "RETRY_SECONDS", "claude_files", "claude_home_files",
+           "codex_files", "delete", "delete_codex_rows", "deleted_key", "digest"]

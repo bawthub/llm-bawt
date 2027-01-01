@@ -121,7 +121,8 @@ def test_an_open_conversation_goes_on_in_a_session_that_knows_the_new_id(rig, fr
     _move(rig)
     after = dict(_rows(rig, "SELECT user_id, session_metadata FROM sessions WHERE bot_id=:b", b=fresh))
     assert after["open"].pop("agent_session_released"), "its own messages are loaded into the new session"
-    assert after["open"] == {"title": "Plans"}
+    # The transcript it leaves behind is still to go with its person's account.
+    assert after["open"] == {"title": "Plans", "agent_session_keys_before": ["sdk-1"]}
     assert {name: after[name] for name in ("old", "side", "unused")} == {
         name: before[name][1] for name in ("old", "side", "unused")}
 

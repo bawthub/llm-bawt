@@ -420,6 +420,16 @@ def test_attached_files_go_where_only_the_turn_finds_them(tmp_path, monkeypatch)
     assert len(names) == 2 and all(len(name) == 32 for name in names)
 
 
+def test_attached_files_go_without_another_turn(tmp_path, monkeypatch):
+    for name in ("ROOT", "SENT"):
+        monkeypatch.setattr(turn_files, name, tmp_path / name)
+        for turn in ("old", "new"):
+            (tmp_path / name / turn).mkdir(parents=True)
+        os.utime(tmp_path / name / "old", (1, 1))
+    turn_files.sweep_all()
+    assert sorted(str(path.relative_to(tmp_path)) for path in tmp_path.glob("*/*")) == ["ROOT/new", "SENT/new"]
+
+
 def test_a_wrong_secret_is_not_the_workspace(running, monkeypatch):
     join, relay, _ = running
     monkeypatch.setattr(hub_module, "WAIT_SECONDS", 0.3)

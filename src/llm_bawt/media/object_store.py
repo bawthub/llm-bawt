@@ -42,6 +42,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Literal, NamedTuple, Optional, Protocol
 
@@ -325,6 +326,12 @@ class BlobBackend(Protocol):
         :raises BlobBackendUnavailable: backend unreachable.
         """
 
+    def stored(self) -> Iterator[tuple[str, datetime]]:
+        """Every key here with when it was written.
+
+        :raises BlobBackendUnavailable: backend unreachable.
+        """
+
 
 # ---------------------------------------------------------------------------
 # FS backend
@@ -468,6 +475,16 @@ class FsBlobBackend:
         if found is None:
             raise BlobBackendUnavailable(f"FS HEAD {key!r} failed: stale file handle")
         return found
+
+    def stored(self) -> Iterator[tuple[str, datetime]]:
+        with _fs_errors("LIST", str(self.root)):
+            for path in self.root.rglob("*"):
+                try:
+                    if path.is_file():
+                        written = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+                        yield path.relative_to(self.root).as_posix(), written
+                except FileNotFoundError:
+                    continue  # deleted since it was listed
 
 
 # ---------------------------------------------------------------------------
@@ -767,6 +784,17 @@ class S3BlobBackend:
             raise BlobBackendUnavailable(f"S3 HEAD {key!r} failed: {e}") from e
         except BotoCoreError as e:
             raise BlobBackendUnavailable(f"S3 HEAD {key!r} transport error: {e}") from e
+
+    def stored(self) -> Iterator[tuple[str, datetime]]:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            client, cfg = self._connection()
+            for page in client.get_paginator("list_objects_v2").paginate(Bucket=cfg.bucket, Prefix=self.key_prefix):
+                for item in page.get("Contents", ()):
+                    yield item["Key"].removeprefix(self.key_prefix), item["LastModified"]
+        except (BotoCoreError, ClientError) as e:
+            raise BlobBackendUnavailable(f"S3 LIST {self.key_prefix!r} failed: {e}") from e
 
 
 # ---------------------------------------------------------------------------
