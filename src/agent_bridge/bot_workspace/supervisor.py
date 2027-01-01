@@ -479,7 +479,7 @@ class Supervisor:
             running = dict(self._running)
             work = await asyncio.to_thread(
                 lambda: {key: {"first": first, "processes": work_of(uid)} for key, (uid, first) in running.items()})
-            await send_line(writer, {"work": work})
+            await send_line(writer, {"work": work, "forgotten_chats": deleted_chats.digest(self._forgotten_chats)})
 
     async def _job(self, job: str) -> None:
         try:

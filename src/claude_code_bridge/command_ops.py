@@ -63,6 +63,9 @@ class ClaudeCommandMixin(BridgeShell):
         if self.workspace is not None:
             self.workspace.forget_chats(ids)
 
+    def _chats_deleted(self, ids: frozenset[str]) -> bool:
+        return self.workspace is None or self.workspace.forgot_chats(ids)
+
     async def _handle_gone(self, fields: dict, msg_id: str, async_redis) -> None:
         await self._ack(async_redis, msg_id)  # a restart looks again by itself
         await self._forget_deleted_bots(async_redis)

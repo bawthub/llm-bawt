@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Iterable
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,10 @@ class BridgeShell:
     _stopping: asyncio.Future | None = None
     _house_slot: HouseSlot | None = None
 
+    @cached_property
+    def _forgetting_chats(self) -> asyncio.Lock:
+        return asyncio.Lock()
+
     # ----- What a bridge adds ---------------------------------------------
 
     def _command_handlers(self) -> dict[str, CommandHandler]:
@@ -98,16 +103,32 @@ class BridgeShell:
         if count := deleted_chats.delete(self._chat_files(), ids):
             logger.info("deleted %d transcript files of deleted chats", count)
 
+    def _chats_deleted(self, ids: frozenset[str]) -> bool:
+        """Whether whoever else keeps copies for this bridge has deleted them too."""
+        return True
+
     async def _forget_chats(self, async_redis: Any) -> None:
-        """Delete the transcripts of the chats the app says were deleted (TASK-4766)."""
-        while True:
-            try:
-                if ids := frozenset(await async_redis.smembers(deleted_chats.KEY)):
-                    await asyncio.to_thread(self._delete_chats, ids)
-                return
-            except Exception:
-                logger.exception("A deleted chat's transcript is still here")
-                await asyncio.sleep(deleted_chats.RETRY_SECONDS)
+        """Delete the transcripts of the chats the app says were deleted, and say so (TASK-4766)."""
+        if self._house_slot is not None and self._house_slot.is_house:
+            return  # the mansion's bridge has the same files
+        done: frozenset[str] = frozenset()
+        async with self._forgetting_chats:  # one at a time, so an earlier list is never saved last
+            while True:
+                try:
+                    # Read again every time: more may have been deleted while this waited.
+                    ids = frozenset(await async_redis.smembers(deleted_chats.KEY))
+                    if ids != done:
+                        await asyncio.to_thread(self._delete_chats, ids)
+                        done = ids
+                    if not ids:
+                        return
+                    if self._chats_deleted(ids):
+                        await async_redis.sadd(deleted_chats.deleted_key(self.HARNESS), *ids)
+                        return
+                    await asyncio.sleep(deleted_chats.ASK_SECONDS)
+                except Exception:
+                    logger.exception("A deleted chat's transcript is still here")
+                    await asyncio.sleep(deleted_chats.RETRY_SECONDS)
 
     # ----- Lifecycle ------------------------------------------------------
 

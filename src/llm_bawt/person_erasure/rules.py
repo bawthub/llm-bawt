@@ -31,6 +31,8 @@ TYPED_COLUMNS = {
 _SESSIONS = "SELECT id FROM sessions WHERE user_id = :user"
 _TURNS = "SELECT id FROM turn_logs WHERE user_id = :user"
 _CALLS = f"SELECT id FROM tool_call_records WHERE user_id = :user OR turn_id IN ({_TURNS})"
+# Deleted with its stored result, after the commit (``erase.py``).
+_NOT_STORED = "result_blob_key IS NULL"
 _PROVENANCE = "SELECT id FROM agent_content_turns WHERE user_id = :user"
 
 
@@ -58,8 +60,12 @@ LINKED = (
     Linked("scheduled_jobs", "id = ANY(:jobs)", ()),
     # What a bot said on their speakers; the person is inside the request.
     Linked("home_audio_jobs", "CAST(payload AS jsonb)->>'user_id' = :user", ()),
+    # What their bots learned they prefer.
+    *(Linked(table, "key = 'guidance.preferences.' || :user", ())
+      for table in ("prompt_templates", "prompt_template_versions")),
+    Linked("tool_call_records", f"(user_id = :user OR turn_id IN ({_TURNS})) AND {_NOT_STORED}", ("turn_logs",)),
     *(Linked(table, f"turn_id IN ({_TURNS})", ("turn_logs",))
-      for table in ("tool_call_records", "llm_response_records", "worker_lifecycle_records", "turn_changed_files")),
+      for table in ("llm_response_records", "worker_lifecycle_records", "turn_changed_files")),
 )
 # Other rows are found through these, so they go after everything else.
 LAST = ("sessions", "turn_logs")
@@ -69,8 +75,11 @@ _ME = ":gone"
 
 def _names(column: str) -> str:
     """Whether an audit column names the person. They hold more than the bare id:
-    ``user:alex``, ``freeze:alex``, ``alex:outside:<why>``. ``bot:alex`` is a bot."""
-    return f"(:user = ANY(regexp_split_to_array({column}, '[: ]')) AND {column} NOT LIKE 'bot:%')"
+    ``user:alex``, ``alex:outside:<why>``, ``<bot>:alex-request``, ``<bot> (Alex agreed)``.
+    ``bot:alex`` is a bot, and ``alex-b`` and ``alex@example.com`` are other people."""
+    user = r"regexp_replace(CAST(:user AS text), '([^A-Za-z0-9_])', '\\\1', 'g')"
+    return (f"({column} ~* ('(?<![a-z0-9_@.-])' || {user} || '(-request)?(?![a-z0-9_@-]|[.][a-z0-9])') "
+            f"AND {column} NOT LIKE 'bot:%')")
 
 
 def _any(*columns: str) -> str:
@@ -106,6 +115,9 @@ class Kept:
 _SETTING = "'\"{key}\": ' || to_json(CAST({who} AS text))::text"
 _IN_SETTING = {k: _SETTING.format(key=k, who=":user") for k in ("owner", "user_id")}
 _SNAPSHOT = "position(to_json(CAST(:user AS text))::text IN snapshot_json) > 0"
+# Their own change goes blank; somebody else's only loses their name. What is in use today is
+# a setting of the server, in a table of its own, and stays.
+_HISTORY = f"CASE WHEN {_names('actor')} THEN '{{}}' ELSE {_quoted('snapshot_json')} END"
 
 KEPT = (
     Kept("tool_approval_requests", f"user_id = :user OR {_any('resolved_by')}", {
@@ -128,17 +140,17 @@ KEPT = (
          {"actor_id": _ME, "summary": "'Changed by someone whose account is deleted'", "payload": "'{}'",
           "event_key": ":gone || ':' || id"}, ("actor_id",)),
     _by("tool_approval_policies", "created_by", "updated_by"),
-    _by("tool_approval_policy_revisions", "actor", where=_SNAPSHOT, snapshot_json=_quoted("snapshot_json")),
+    _by("tool_approval_policy_revisions", "actor", where=_SNAPSHOT, snapshot_json=_HISTORY),
     _by("ops_operations", "created_by", "updated_by"),
-    _by("ops_operation_revisions", "actor", where=_SNAPSHOT, snapshot_json=_quoted("snapshot_json")),
+    _by("ops_operation_revisions", "actor", where=_SNAPSHOT, snapshot_json=_HISTORY),
     _by("ops_catalog_proposals", "decided_by"),
-    _by("ops_host_access", "created_by"),
-    _by("bot_profile_changes", "changed_by", change_note="NULL"),
+    _by("ops_host_access", "created_by", label=":gone || ' ' || id"),
+    _by("bot_profile_changes", "changed_by", change_note="NULL", changes="'{}'"),
     _by("bot_profile_tags", "assigned_by"),
     _by("bot_renames", "requested_by"),
     _by("computer_access", "changed_by"),
     _by("prompt_templates", "updated_by"),
-    _by("prompt_template_versions", "created_by", change_note="NULL"),
+    _by("prompt_template_versions", "created_by", change_note="NULL", body="''"),
     # Whoever this names is told when the server needs signing in again; nobody named means everyone is.
     Kept("mcp_servers", _any("updated_by"), {"updated_by": "NULL"}, ("updated_by",)),
     _by("mcp_server_grants", "updated_by"),

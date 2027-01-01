@@ -105,6 +105,32 @@ def delete_blob_if_unused(engine, backend, key: str, *, expire_days: int | None 
             "WHERE result_blob_key = :key"), params).rowcount
 
 
+def delete_stored_results(engine, user: str) -> int:
+    """Delete a person's tool calls that have a stored result, each with its file.
+
+    The record goes in the transaction that deletes the file, so a failure
+    leaves both for the next try. A file another record needs stays. Raises if
+    a file can't be deleted.
+    """
+    with engine.connect() as conn:
+        keys = list(conn.execute(sa_text("SELECT DISTINCT result_blob_key FROM tool_call_records "
+                                         "WHERE user_id = :user AND result_blob_key IS NOT NULL ORDER BY 1"),
+                                 {"user": user}).scalars())
+    backend = _get_tool_blob_backend() if keys else None
+    if keys and backend is None:
+        raise RuntimeError("the tool results' store isn't available")
+    for key in keys:
+        with engine.begin() as conn:
+            conn.execute(sa_text("SET LOCAL idle_in_transaction_session_timeout = '5min'"))  # as above
+            _lock_blob_key(conn, key, shared=False)
+            conn.execute(sa_text("DELETE FROM tool_call_records WHERE user_id = :user AND result_blob_key = :key"),
+                         {"user": user, "key": key})
+            if not conn.execute(sa_text("SELECT 1 FROM tool_call_records WHERE result_blob_key = :key LIMIT 1"),
+                                {"key": key}).first():
+                backend.delete(key)
+    return len(keys)
+
+
 def delete_unreferenced_blobs(engine, keys: Iterable[str]) -> int:
     """Delete stored tool results that no record points at any more.
 

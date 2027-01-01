@@ -49,6 +49,8 @@ class WorkspaceHub:
         self.address: str | None = None
         #: What each running program is doing, by session key: the workspace's latest word.
         self.work: dict[str, dict[str, Any]] = {}
+        #: Which deleted chats it has no files of any more (``deleted_chats.digest``).
+        self.forgotten_chats: str | None = None
 
     @property
     def connected(self) -> bool:
@@ -101,12 +103,14 @@ class WorkspaceHub:
         telling = asyncio.create_task(self._tell_private(writer))
         while said := await receive_line(reader):
             self.work = said.get("work") or {}
+            self.forgotten_chats = said.get("forgotten_chats")
         telling.cancel()
         writer.close()
         if self._workspace is writer:
             self._workspace = None
             self._connected.clear()
             self.work = {}
+            self.forgotten_chats = None
             log.warning("workspace disconnected")
 
     @staticmethod

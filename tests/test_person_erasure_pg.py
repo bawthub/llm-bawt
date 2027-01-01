@@ -176,21 +176,68 @@ def test_kept_records_lose_the_name_and_everything_typed(store):
 
 @pytest.mark.parametrize(("stored", "left"), [
     ("alex", "deleted-user"), ("user:alex", "deleted-user"), ("alex:outside:fix", "deleted-user"),
-    ("alex (asked in chat)", "deleted-user"), ("bot:alex", "bot:alex"), ("alexa", "alexa"), ("al", "al"),
-    ("sam-alex", "sam-alex"), (None, None),
+    ("alex (asked in chat)", "deleted-user"), ("nova:alex-request", "deleted-user"),
+    ("nova:cutover (Alex authorized it)", "deleted-user"), ("nova, for alex.", "deleted-user"),
+    ("bot:alex", "bot:alex"), ("alexa", "alexa"), ("al", "al"), ("sam-alex", "sam-alex"), ("alex-b", "alex-b"),
+    ("alex@example.com", "alex@example.com"), ("alex.b", "alex.b"), (None, None),
 ])
 def test_an_audit_name_goes_in_every_form_it_is_stored(store, stored, left):
     from llm_bawt.person_erasure import erase_person
 
     with store.begin() as conn:
-        add(conn, "ops_operation_revisions", actor=stored or "", snapshot_json='{"updated_by": "alex", "x": "alexa"}')
+        add(conn, "ops_operation_revisions", operation_slug="theirs", actor=stored or "", snapshot_json='{"updated_by": "alex", "x": "alexa"}')
         add(conn, "skill_assignments", updated_by=stored, scope_type="bot", scope_id="nova", skill_ref="x", mode="injected")
     erase_person(store, ALEX, studio=Studio(), media=Media(store))
     with store.connect() as conn:
         assert conn.execute(text("SELECT updated_by FROM skill_assignments WHERE updated_by IS NOT DISTINCT FROM :l"),
                             {"l": left}).first() == (left,)
-        assert conn.execute(text("SELECT actor, snapshot_json FROM ops_operation_revisions WHERE snapshot_json LIKE "
-                                 "'%alexa%'")).one() == (left or "", '{"updated_by": "deleted-user", "x": "alexa"}')
+        # Somebody else's change only loses the name; their own goes blank.
+        kept = "{}" if left == "deleted-user" else '{"updated_by": "deleted-user", "x": "alexa"}'
+        assert conn.execute(text("SELECT actor, snapshot_json FROM ops_operation_revisions WHERE operation_slug = 'theirs'"
+                                 )).one() == (left or "", kept)
+
+
+def test_an_id_with_punctuation_is_matched_as_written(store):
+    from llm_bawt.person_erasure import erase_person
+
+    with store.begin() as conn:
+        for number, name in enumerate(("user:a.b+c", "user:aXb+c")):
+            add(conn, "skill_assignments", updated_by=name, scope_type="bot", scope_id=f"n{number}", skill_ref="x",
+                mode="injected")
+    erase_person(store, "a.b+c", studio=Studio(), media=Media(store))
+    assert {"deleted-user", "user:aXb+c"} <= set(ids(store, "skill_assignments", "updated_by"))
+
+
+def test_what_they_typed_goes_from_the_history_but_not_what_is_in_use(store):
+    from llm_bawt.person_erasure import erase_person
+
+    with store.begin() as conn:
+        for who in (ALEX, SAM):
+            add(conn, "prompt_templates", key=f"k.{who}", body=f"in use, {who}'s", updated_by=who)
+            add(conn, "prompt_template_versions", key=f"k.{who}", body=SECRET, created_by=who, change_note=SECRET)
+            add(conn, "bot_profile_changes", changed_by=who, changes=json.dumps({"system_prompt": SECRET}),
+                change_note=SECRET)
+            add(conn, "ops_host_access", label=f"{who}'s laptop", created_by=who, host=f"host-{KEY[who]}")
+            # What a bot learned about them, kept like a prompt and written by the bot.
+            for table in ("prompt_templates", "prompt_template_versions"):
+                add(conn, table, key=f"guidance.preferences.{who}", body=SECRET)
+    erase_person(store, ALEX, studio=Studio(), media=Media(store))
+    with store.connect() as conn:
+        def rows(sql):
+            return conn.execute(text(sql)).all()
+
+        assert rows("SELECT body, updated_by FROM prompt_templates WHERE key = 'k.alex'") == [
+            ("in use, alex's", "deleted-user")]
+        assert rows("SELECT body, change_note FROM prompt_template_versions WHERE key LIKE 'k.%' ORDER BY key") == [
+            ("", None), (SECRET, SECRET)]
+        assert rows("SELECT changes::text, change_note FROM bot_profile_changes WHERE changed_by = 'deleted-user'") == [
+            ("{}", None)]
+        assert rows("SELECT count(*) FROM bot_profile_changes WHERE changes::text LIKE '%typed%'") == [(1,)]
+        assert [label.split()[0] for (label,) in rows("SELECT label FROM ops_host_access ORDER BY host")] == [
+            "deleted-user", "sam's"]
+        for table in ("prompt_templates", "prompt_template_versions"):
+            assert rows(f"SELECT DISTINCT key FROM {table} WHERE key LIKE 'guidance.preferences.%'") == [
+                ("guidance.preferences.sam",)]
 
 
 @pytest.mark.parametrize("busy", ["turn", "job"])
@@ -230,8 +277,50 @@ def test_an_open_approval_is_cancelled_so_it_can_never_run(store):
             ("ar-1", "cancelled"), ("ar-2", "pending")]
 
 
-def live_redis():
+class Results:
+    """The stored tool results."""
+
+    def __init__(self, fail=False):
+        self.fail, self.deleted = fail, []
+
+    def delete(self, key):
+        if self.fail:
+            raise OSError("storage is down")
+        self.deleted.append(key)
+
+
+def test_a_stored_tool_result_is_found_again_until_its_file_is_gone(store, monkeypatch):
+    from llm_bawt.person_erasure import ErasureIncomplete, erase_person
+    from llm_bawt.person_erasure.erase import remaining
+    from llm_bawt.sessions import tool_call_store
+
+    seed(store)
+    with store.begin() as conn:
+        for turn, key in (("t-alex", "only-alex"), ("t-alex", "both"), ("t-sam", "both")):
+            add(conn, "tool_call_records", turn_id=turn, tool_name="x", result_blob_key=key)  # no user_id
+    for backend in (Results(fail=True), None):
+        monkeypatch.setattr(tool_call_store, "_get_tool_blob_backend", lambda backend=backend: backend)
+        with pytest.raises(ErasureIncomplete):
+            erase_person(store, ALEX, studio=Studio(), media=Media(store))
+        assert remaining(store, ALEX)["tool_call_records"] >= 1
+    results = Results()
+    monkeypatch.setattr(tool_call_store, "_get_tool_blob_backend", lambda: results)
+    erase_person(store, ALEX, studio=Studio(), media=Media(store))
+    assert results.deleted == ["only-alex"]  # Sam's call needs the other
+    assert remaining(store, ALEX) == {}
+    assert set(ids(store, "tool_call_records", "turn_id")) == {"t-sam"}
+
+
+def deleted_by_bridges(redis, *harnesses):
+    for harness in harnesses:
+        redis.sadd(f"agent:chats:deleted:{harness}", *(chat_id(ALEX, n) for n in (1, 2, 3)))
+
+
+def live_redis(answered=("claude-code", "codex")):
     redis = fakeredis.FakeRedis(decode_responses=True)
+    for harness in ("claude-code", "codex", "local"):
+        redis.set(f"agent:mansion:versions:{harness}", "{}")
+    deleted_by_bridges(redis, *answered)
     for who in (ALEX, SAM):
         for stream in (f"events:nova:{who}", f"events:system:{who}"):
             redis.xadd(stream, {"payload": SECRET})
@@ -247,10 +336,46 @@ def test_bridges_are_told_which_transcripts_to_delete_and_live_streams_go(store)
     redis = live_redis()
     erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
     assert redis.smembers("agent:chats:gone") == {chat_id(ALEX, n) for n in (1, 2, 3)}
-    for stream in (commands_stream(""), commands_stream("elm")):
-        assert [fields["action"] for _, fields in redis.xrange(stream)] == ["chats.gone"], stream
+    assert [fields["action"] for _, fields in redis.xrange(commands_stream(""))] == ["chats.gone"]
     assert not [key for key in redis.keys() if ALEX in key]
     assert redis.exists("events:nova:sam")
+
+
+@pytest.mark.parametrize(("off", "named"), [("claude-code", "Claude Code"), ("codex", "Codex")])
+def test_it_is_not_finished_until_the_bridge_says_the_transcripts_are_gone(store, monkeypatch, off, named):
+    from llm_bawt.person_erasure import ErasureIncomplete, erase_person, traces
+
+    monkeypatch.setattr(traces, "WAIT_SECONDS", 0)
+    seed(store)
+    redis = live_redis({"claude-code", "codex"} - {off})
+    for _ in range(2):  # the second try finds no rows, only the parked ids
+        with pytest.raises(ErasureIncomplete, match=f"The {named} bridge"):
+            erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
+    deleted_by_bridges(redis, off)
+    erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
+    assert not [key for key in redis.keys() if ALEX in key]
+
+
+def test_their_words_go_from_the_streams_to_and_from_the_bridges(store):
+    from agent_bridge.houses import commands_stream
+    from llm_bawt.person_erasure import erase_person
+
+    seed(store)
+    redis = live_redis()
+    with store.begin() as conn:
+        for who in (ALEX, SAM):
+            conn.execute(text("UPDATE turn_logs SET agent_request_id = :r, created_at = now() WHERE user_id = :u"),
+                         {"r": f"run-{KEY[who]}", "u": who})
+            redis.xadd(f"agent:run:run-{KEY[who]}", {"payload": SECRET})
+            for stream in (commands_stream(""), commands_stream("elm")):
+                redis.xadd(stream, {"action": "send", "session_key": f"nova:{who}", "message": f"{SECRET} {who}"})
+                redis.xadd(stream, {"action": "send", "session_key": "nova", "user_id": who, "message": who})
+                redis.xadd(stream, {"action": "rpc", "params": json.dumps({"sessionKey": f"nova:{who}", "text": who})})
+    erase_person(store, ALEX, studio=Studio(), media=Media(store), redis=redis)
+    assert not redis.exists("agent:run:run-1") and redis.exists("agent:run:run-2")
+    for stream in (commands_stream(""), commands_stream("elm")):
+        left = [fields for _, fields in redis.xrange(stream) if fields["action"] != "chats.gone"]
+        assert len(left) == 3 and ALEX not in json.dumps(left), stream
 
 
 def test_transcripts_are_still_found_when_the_first_try_stops_after_the_rows_are_gone(store):
@@ -285,13 +410,16 @@ def test_a_file_somebody_else_or_a_task_shows_stays_without_the_name(store):
     from llm_bawt.person_erasure import erase_person
 
     seed(store)
-    shown = {n: f"ma_{n:026d}" for n in range(1, 5)}
+    shown = {n: f"ma_{n:026d}" for n in range(1, 7)}
     with store.begin() as conn:
         for asset in shown.values():
             add(conn, "media_assets", id=asset, sha256=asset, owner_user_id=ALEX, source="chat_upload")
         for who, asset in ((SAM, shown[1]), (ALEX, shown[3])):
             conn.execute(text("UPDATE messages SET attachments = CAST(:a AS jsonb) WHERE id = :i"),
                          {"a": json.dumps([{"asset_id": asset}]), "i": f"m-{who}"})
+        # Anything else that is left counts too, but not a log nobody is shown.
+        add(conn, "runtime_settings", scope_type="user", scope_id=SAM, key="wall", value_json=f'"/v1/media/{shown[5]}"')
+        conn.execute(text("UPDATE turn_egress_requests SET model = :a WHERE turn_id = 't-sam'"), {"a": shown[6]})
         # Sam's Studio entry goes with its asset, so the asset has to stay.
         add(conn, "media_generations", id="g-sam", owner_user_id=SAM, asset_id=shown[2], status="completed")
         add(conn, "media_generations", id="g-old", owner_user_id=SAM, file_path="both.mp4", status="completed")
@@ -299,12 +427,12 @@ def test_a_file_somebody_else_or_a_task_shows_stays_without_the_name(store):
             thumbnail_path="only-alex.jpg", status="completed")
     media, studio = Media(store), Studio()
     erase_person(store, ALEX, keep=frozenset({shown[4]}), media=media, studio=studio)
-    assert sorted(media.deleted) == sorted(["a-alex", shown[3]])
+    assert sorted(media.deleted) == sorted(["a-alex", shown[3], shown[6]])
     assert studio.deleted == ["only-alex.jpg"]
     assert ids(store, "media_generations") == ["g-old", "g-sam"]
     with store.connect() as conn:
         assert conn.execute(text("SELECT id, owner_user_id FROM media_assets WHERE id LIKE 'ma_0%' ORDER BY id")).all() == [
-            (shown[n], "deleted-user") for n in (1, 2, 4)]
+            (shown[n], "deleted-user") for n in (1, 2, 4, 5)]
 
 
 def test_what_a_bot_said_on_their_speakers_goes(store):

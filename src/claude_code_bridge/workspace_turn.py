@@ -147,6 +147,10 @@ class Workspace:
         if self._gone is not None:
             deleted_bots.keep(ids, self._gone.with_name(deleted_chats.FILE))
 
+    def forgot_chats(self, ids: frozenset[str]) -> bool:
+        """Whether the workspace says it has."""
+        return self._gone is None or self._hub.forgotten_chats == deleted_chats.digest(ids)
+
     async def start(self) -> None:
         if self._gone:  # take no copies of theirs before the next list comes
             await asyncio.to_thread(forget_bots, deleted_bots.read(self._gone))

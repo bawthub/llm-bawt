@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from llm_bawt.media.assets import MediaAssetStore
-from llm_bawt.service.jobs import media_gc
+from llm_bawt.media import references
 from llm_bawt.service.jobs.media_gc import collect_local_references, run_media_gc
 from tests.private_postgres import private_url
 
@@ -121,7 +121,7 @@ def test_remote_reference_protects(wired):
 
 def test_late_column_failure_deletes_nothing(wired, monkeypatch):
     """Earlier columns succeed, the last one errors: nothing is deleted."""
-    real = media_gc._column_ids_sql
+    real = references._column_ids_sql
     seen: list[Any] = []
 
     def failing_last(table: str, column: str) -> str:
@@ -130,7 +130,7 @@ def test_late_column_failure_deletes_nothing(wired, monkeypatch):
             return "SELECT no_such_column FROM tool_call_records"
         return real(table, column)
 
-    monkeypatch.setattr(media_gc, "_column_ids_sql", failing_last)
+    monkeypatch.setattr(references, "_column_ids_sql", failing_last)
     store = _Store()
     result = run_media_gc(object(), media_store=store, fetch_remote=_no_remote, max_candidates=10)
 

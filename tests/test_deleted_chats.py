@@ -11,6 +11,7 @@ from agent_bridge import deleted_chats
 from agent_bridge.bot_workspace import gone, supervisor
 from agent_bridge.bridge_shell import BridgeShell
 from claude_code_bridge.command_ops import ClaudeCommandMixin
+from claude_code_bridge.workspace_turn import Workspace
 from codex_bridge.command_ops import CodexCommandMixin
 
 GONE = "00000001-0000-4000-8000-000000000001"
@@ -44,11 +45,22 @@ def test_claude_deletes_its_own_and_its_workspace_copies(home):
         write(home / root, *claude_chat(GONE), *claude_chat(KEPT), f"{GONE}.owner", "notes.md")
     kept_for_workspace = []
     bridge = ClaudeCommandMixin.__new__(ClaudeCommandMixin)
-    bridge.workspace = SimpleNamespace(forget_chats=kept_for_workspace.append)
+    bridge.workspace = SimpleNamespace(forget_chats=kept_for_workspace.append, forgot_chats=lambda ids: False)
     bridge._delete_chats(frozenset({GONE}))
     assert not [name for name in left(home) if GONE in name]
     assert len(left(home)) == 6
     assert kept_for_workspace == [frozenset({GONE})]
+    assert not bridge._chats_deleted(frozenset({GONE}))  # not before the workspace says so
+
+
+def test_the_workspace_has_deleted_them_when_it_names_the_same_chats():
+    link = Workspace.__new__(Workspace)
+    link._gone, link._hub = "the list's file", SimpleNamespace(forgotten_chats=None)
+    assert not link.forgot_chats(frozenset({GONE}))  # not connected
+    link._hub.forgotten_chats = deleted_chats.digest({KEPT})
+    assert not link.forgot_chats(frozenset({GONE, KEPT}))
+    link._hub.forgotten_chats = deleted_chats.digest([KEPT, GONE])
+    assert link.forgot_chats(frozenset({GONE, KEPT}))
 
 
 def test_codex_deletes_its_rollouts(home):
@@ -70,17 +82,27 @@ def test_the_workspace_deletes_its_own_when_it_is_back(tmp_path):
     assert len(left(state)) == 2 and not [name for name in left(state) if GONE in name]
 
 
-def test_every_bridge_acts_on_the_command_whatever_its_harness():
+@pytest.mark.parametrize("is_house", [False, True])
+def test_a_bridge_deletes_them_and_says_so_once_everyone_has(monkeypatch, is_house):
+    monkeypatch.setattr(deleted_chats, "ASK_SECONDS", 0)
+
     async def run():
-        redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+        server = fakeredis.FakeServer()
+        redis = fakeredis.FakeAsyncRedis(server=server, decode_responses=True)
+        said = fakeredis.FakeRedis(server=server)
         await redis.sadd(deleted_chats.KEY, GONE)
-        deleted, acked = [], []
+        deleted, acked, workspace = [], [], [False, True]
 
         class Bridge(BridgeShell):
-            _backend_name = "any"
+            HARNESS = _backend_name = "any"
+            _house_slot = SimpleNamespace(is_house=is_house)
 
             def _delete_chats(self, ids):
                 deleted.append(ids)
+
+            def _chats_deleted(self, ids):
+                assert not said.exists(deleted_chats.deleted_key("any"))
+                return workspace.pop(0)
 
             async def _ack(self, _redis, msg_id):
                 acked.append(msg_id)
@@ -88,6 +110,8 @@ def test_every_bridge_acts_on_the_command_whatever_its_harness():
         bridge = Bridge()
         await bridge._dispatch_command({"action": deleted_chats.ACTION}, "1-0", redis)
         await bridge._forget_chats_task
-        assert deleted == [frozenset({GONE})] and acked == ["1-0"]
+        assert acked == ["1-0"]
+        assert deleted == ([] if is_house else [frozenset({GONE})])  # a house has the mansion's files
+        assert await redis.smembers(deleted_chats.deleted_key("any")) == (set() if is_house else {GONE})
 
     asyncio.run(run())
