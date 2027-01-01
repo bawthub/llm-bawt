@@ -27,7 +27,6 @@ from agent_bridge.maintenance import is_compact_command
 from agent_bridge.private_home import claude_env
 from agent_bridge.stage_clock import StageClock
 from agent_bridge.tool_policy import effective_disallowed_tools
-import llm_bawt.claude_accounts as claude_accounts
 
 from . import workspace_sessions
 from ._bridge_helpers import AgentSpawnIndex

@@ -41,7 +41,7 @@ shell interpreter. No dependency installation is performed by the hook.
 | `make test-rules` | `make lint`, and tests that read the whole repo (`RULE_CHECKS` in `tests/suite_manifest.py`; add new ones there). Every focused ops run also runs them and shows a failure as a warning | Private PostgreSQL |
 | `make test-snapshot PATCHES="…"` | `test-all` (or `test-target` with `NODES`) on exactly BASE + patches in a throwaway worktree | Test host only; see below |
 | `make test-stress [STRESS_BASE=origin/master] [REPEAT=10] [FILES="…"]` | Optional diagnostic: test files added or modified since `STRESS_BASE` forked, `REPEAT` times under CI's conditions | Linux, 2+ CPUs; see below |
-| `make gate REV=<sha> AUTHOR=<bot>` / `make gate-receipt REV=<sha>` | The llm-bawt SHIP gate (`test-all` on exactly `REV`) / its newest receipt | Test host only; see below |
+| `make gate REV=<sha> AUTHOR=<bot>` / `make gate-receipt REV=<sha>` | The llm-bawt SHIP gate (`lint`, then `test-all`, on exactly `REV`) / its newest receipt | Test host only; see below |
 | `make test-sweep` | One round of every offline test under CI's conditions | Docker + loopback |
 | `make test-service` / `make test-paid` | **Refuse** until a disposable service/DB and credential scope are provisioned and verified | Never run against live :8642 |
 
@@ -75,8 +75,9 @@ It is a diagnostic for chasing a suspected flake, not a push requirement:
 repeated rounds only find a timing dependence by chance, and they cost minutes.
 
 **SHIP gate.** An llm-bawt SHIP needs a PASSED `make gate REV=<tip> AUTHOR=<bot>`
-receipt for the exact commit being pushed. It runs `make test-all` on exactly
-`REV` in a throwaway worktree. `make gate-receipt REV=<tip>` prints the newest
+receipt for the exact commit being pushed. It runs `make lint`, then
+`make test-all`, on exactly `REV` in a throwaway worktree; a lint error fails it
+before any test runs. `make gate-receipt REV=<tip>` prints the newest
 such receipt and exits 0 only if it passed (1 failed, 2 none). A `PATCHES`
 trial never counts, because it tested other bytes.
 
@@ -116,7 +117,7 @@ inside a container.
 | `PATCHES="/abs/one.patch /abs/two.patch"` | Apply these patch files in order with `git apply --index` (no fuzz; any reject fails the run). |
 | `BASE=<commit>` | Default `HEAD`. |
 | `AUTHOR=<bot>` | Recorded in the receipt. |
-| `NODES="tests/…"` / `SUITE=offline\|target\|gate\|sweep` | `NODES` alone selects `test-target`; the default is `test-all`. `gate` is `test-all` recorded as a SHIP receipt; `sweep` is `test-sweep`. |
+| `NODES="tests/…"` / `SUITE=offline\|target\|gate\|sweep` | `NODES` alone selects `test-target`; the default is `test-all`. `gate` is `lint`, then `test-all`, recorded as a SHIP receipt; `sweep` is `test-sweep`. |
 | `LOCK_WAIT=<s>` | How long to wait for another suite to finish (default 1800). The runner lock is never bypassed. |
 
 **Receipt.** Every run writes `runs/<run_id>/receipt.json` (status, exit, base,

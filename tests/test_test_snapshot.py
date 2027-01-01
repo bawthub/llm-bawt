@@ -362,9 +362,9 @@ def test_a_patch_that_changes_the_runner_is_flagged(repo, root, tmp_path):
 # -- SHIP gate receipt (TASK-1457) -------------------------------------------
 
 
-def test_the_gate_suite_is_the_full_offline_suite_without_a_stress_step():
+def test_the_gate_suite_is_lint_then_the_full_offline_suite_without_a_stress_step():
     # Repeated rounds only find timing flakes by chance; the SHIP gate is test-all at REV.
-    assert snap.suite_command("gate", []) == ["make", "--no-print-directory", "test-all"]
+    assert snap.suite_command("gate", []) == ["make", "--no-print-directory", "lint", "test-all"]
     assert snap.suite_command("sweep", []) == ["make", "--no-print-directory", "test-sweep"]
 
 

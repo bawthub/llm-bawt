@@ -371,7 +371,7 @@ test-timing-report: ## Report-only (TASK-1457): unit tests that depend on timing
 test-sweep: ## One round of every offline test as CI runs it (2 pinned CPUs)
 	$(TEST_RUNNER) stress --all --repeat 1
 
-gate: ## SHIP gate: test-all at exactly a commit, in a throwaway worktree: make gate REV=<sha> AUTHOR=<bot>
+gate: ## SHIP gate: lint, then test-all, at exactly a commit, in a throwaway worktree: make gate REV=<sha> AUTHOR=<bot>
 	python3 scripts/test_snapshot.py --base '$(if $(REV),$(REV),HEAD)' --suite gate --author '$(AUTHOR)' \
 		$(if $(LOCK_WAIT),--lock-wait '$(LOCK_WAIT)') $(foreach p,$(PATCHES),--patch '$(p)')
 

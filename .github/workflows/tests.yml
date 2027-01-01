@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  # TASK-2075: `make gate` runs `make test-all` at exactly a commit. The
+  # TASK-2075: `make gate` runs `make lint test-all` at exactly a commit. The
   # integrator pushes a SHA whose unpatched gate run PASSED together with a
   # `bawthub-gate PASSED <gate id> [gate|focused]` note on refs/notes/bawthub-gate, in one
   # atomic push (agent-skills `gate-push`). A master push with that note skips
@@ -31,7 +31,8 @@ jobs:
           SHA: ${{ github.sha }}
         run: bash scripts/gate_note.sh "$SHA" >> "$GITHUB_OUTPUT"
 
-  # Runs even when a gate note covers the push: the note says tests ran, not lint.
+  # Runs even when a gate note covers the push: `make gate` lints, but in a
+  # focused run a lint failure is only a warning.
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10

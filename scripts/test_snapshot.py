@@ -42,8 +42,8 @@ RUN_RETENTION_S = 14 * 24 * 3600
 RUNNER_FILES = ("Makefile", "pyproject.toml", "uv.lock", "scripts/test_suite.py",
                 "scripts/test_snapshot.py", "scripts/general_use_contract.py",
                 "general-use-baseline.json", "tests/conftest.py")
-# gate = test-all at exactly REV, recorded as the SHIP receipt (TASK-1457). The
-# repeated stress step is an optional diagnostic (make test-stress), not part of it.
+# gate = lint, then test-all, at exactly REV, recorded as the SHIP receipt (TASK-1457).
+# The repeated stress step is an optional diagnostic (make test-stress), not part of it.
 SUITE_TARGETS = {"offline": "test-all", "target": "test-target", "gate": "test-all",
                  "sweep": "test-sweep"}
 LOCK_WAIT_ENV = "LLM_BAWT_TEST_LOCK_WAIT_SECONDS"
@@ -282,6 +282,8 @@ def pin_patches(sources: list[Path], run_dir: Path) -> list[PatchRecord]:
 
 def suite_command(suite: str, nodes: list[str]) -> list[str]:
     command = ["make", "--no-print-directory", SUITE_TARGETS[suite]]
+    if suite == "gate":
+        command.insert(-1, "lint")  # first: an error stops make before the long suite
     if suite == "target":
         command.append("NODES=" + " ".join(nodes))
     return command
