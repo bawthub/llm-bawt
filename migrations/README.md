@@ -102,7 +102,6 @@ Older turns keep NULL, which reports unpack from the full record.
 `0079_bug_report_drafts` adds `bug_report_drafts`: reports a bot here wrote, waiting for its user to send or refuse, and what became of the sent ones.
 `0080_media_asset_shared` adds `media_assets.shared_by`: everyone besides the owner who uploaded the same bytes, and when they last did.
 `0081_helper_pcs` adds `ops_helper_pcs`: other computers that take test runs, what each may run, and what the ops service last saw of them.
-
 `0082_drop_idle_context_reset` deletes the idle context reset job with its runs and the three `agent_context_*` settings. Where that job was on, it turns on "Start fresh when the prompt cache expires".
 Nothing creates or alters a shared table at runtime, with two exceptions. The app creates each bot's message
 partitions when that bot first writes. And `skills/store.py` swaps the mode check on a `skill_assignments` table

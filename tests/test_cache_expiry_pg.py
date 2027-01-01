@@ -8,6 +8,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import text
 
+from llm_bawt.service.session_lifecycle.auto_new import _prompt_marker_and_house
 from llm_bawt.service.session_lifecycle.cache_expiry import session_cache_expiry
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
@@ -48,3 +49,21 @@ def test_reads_only_this_threads_finished_turns(rig):
     assert found.last_used_at == pytest.approx(used.timestamp(), abs=0.01)
     assert read(other).ttl_seconds == 300
     assert read(str(uuid.uuid4())) is None
+
+
+@pytest.mark.parametrize("house,pinned,minutes,leaves", [
+    ("h1", False, 6, True), ("h1", False, 4, False), ("h1", True, 6, False), (None, False, 6, False),
+])
+def test_a_house_is_idle_only_when_no_thread_worked_lately(rig, house, pinned, minutes, leaves):
+    with rig.engine.begin() as conn:
+        conn.execute(text("UPDATE bot_profiles SET house=:h, house_pinned=:p WHERE slug=:b"),
+                     {"h": house, "p": pinned, "b": rig.bot})
+        conn.execute(text("UPDATE turn_logs SET ended_at=:t WHERE bot_id=:b"),
+                     {"t": rig.now - timedelta(hours=1), "b": rig.bot})
+        conn.execute(text("""
+            INSERT INTO turn_logs (id, created_at, ended_at, path, stream, bot_id, user_id,
+                status, user_prompt, response_text)
+            VALUES ('elsewhere', :ended, :ended, '/test', false, :bot, :owner, 'ok', '', '')
+        """), {"ended": rig.now - timedelta(minutes=minutes), "bot": rig.bot, "owner": rig.user})
+    quiet_since = (rig.now - timedelta(minutes=5)).timestamp()
+    assert _prompt_marker_and_house(rig.engine, rig.bot, rig.session_id, quiet_since=quiet_since) == (None, leaves)

@@ -162,6 +162,29 @@ def test_the_idle_reset_job_goes_and_its_choice_carries_over(existing, enabled, 
         [("agent_auto_new_cache_expired", ends)] if ends else [])
 
 
+@pytest.mark.parametrize("chosen", [None, "true"])
+def test_a_bot_the_sweep_left_alone_stays_left_alone(existing, chosen):
+    with existing.begin() as conn:
+        run = conn.exec_driver_sql
+        run("DELETE FROM scheduled_jobs")
+        run("DELETE FROM runtime_settings WHERE key LIKE 'agent_auto_new%%'")
+        run("INSERT INTO bot_profiles (slug, name, description, system_prompt, requires_memory, voice_optimized,"
+            " uses_tools, uses_search, uses_home_assistant, created_at, updated_at)"
+            " SELECT slug, slug, '', '', false, false, false, false, false, now(), now()"
+            " FROM unnest(ARRAY['helper', 'sample']) slug")
+        for job, config in (("sweep", '{"protected_bot_ids": ["Helper", "gone", 7]}'), ("broken", "not json")):
+            run("INSERT INTO scheduled_jobs (id, job_type, bot_id, enabled, interval_minutes, config_json)"
+                " VALUES (%s, 'IDLE_CONTEXT_RESET', '*', true, 5, %s)", (job, config))
+        if chosen:
+            run("INSERT INTO runtime_settings (scope_type, scope_id, key, value_json, updated_at)"
+                " VALUES ('global', '*', 'agent_auto_new_cache_expired', %s, now())", (chosen,))
+    assert alembic_state.upgrade_on_startup(existing) == HEAD
+    kept = [] if chosen else [("bot", "helper", "false")]
+    assert _rows(existing, "SELECT scope_type, scope_id, value_json FROM runtime_settings"
+                           " WHERE key = 'agent_auto_new_cache_expired' ORDER BY scope_type") == [
+        *kept, ("global", "*", "true")]
+
+
 def test_the_dreams_job_of_an_earlier_build_goes_with_its_runs(existing):
     with existing.begin() as conn:
         conn.exec_driver_sql("ALTER TYPE jobtype ADD VALUE IF NOT EXISTS 'DREAMS'")

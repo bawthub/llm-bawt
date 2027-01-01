@@ -193,7 +193,7 @@ def quiet_session_due(
             native_model=backend_name == "claude-code" and bool(model) and "/" not in model,
         )
         current = time.time() if now is None else now
-        if expiry is None or current < expiry.last_used_at + UNRECORDED_SECONDS:
+        if expiry is None:
             return None
         expired = current >= expiry.expires_at
 
@@ -221,6 +221,8 @@ def quiet_session_due(
             large, resident = over_the_minimum()
             if large:
                 return decision("cache_expired", resident)
+        if current < expiry.finished_at + UNRECORDED_SECONDS:
+            return None  # the bot only just finished
         engine = get_shared_engine(service.config)
         if engine is None or BotTags(engine).excluded_reason(bot_id):
             return None
@@ -228,7 +230,8 @@ def quiet_session_due(
             large, resident = over_the_minimum()
             if large:
                 return decision("cache_expired", resident)
-        marker, house_idle = _prompt_marker_and_house(engine, bot_id, session_id)
+        marker, house_idle = _prompt_marker_and_house(
+            engine, bot_id, session_id, quiet_since=current - UNRECORDED_SECONDS)
         if house_idle:
             return decision("house_idle")
         if expired and settled(
@@ -241,15 +244,25 @@ def quiet_session_due(
     return None
 
 
-def _prompt_marker_and_house(engine: Any, bot_id: str, session_id: str) -> tuple[Any, bool]:
-    """The session's stale-prompt marker, and whether the bot has a house it didn't pin."""
+def _prompt_marker_and_house(
+    engine: Any, bot_id: str, session_id: str, *, quiet_since: float,
+) -> tuple[Any, bool]:
+    """The session's stale-prompt marker, and whether the bot has sat idle in a house it didn't pin.
+
+    Work in any of its threads keeps the house.
+    """
     with engine.connect() as conn:
         row = conn.execute(text("""
             SELECT s.session_metadata -> CAST(:key AS text) AS marker,
-                   COALESCE(b.house, '') <> '' AND NOT COALESCE(b.house_pinned, false) AS tenant
+                   COALESCE(b.house, '') <> '' AND NOT COALESCE(b.house_pinned, false)
+                   AND NOT EXISTS (SELECT 1 FROM turn_logs t
+                                   WHERE t.bot_id = b.slug AND t.ended_at > :quiet_since) AS tenant
             FROM sessions s JOIN bot_profiles b ON b.slug = s.bot_id
             WHERE s.id = :session AND s.bot_id = :bot
-        """), {"key": STALE_KEY, "session": session_id, "bot": bot_id}).mappings().first()
+        """), {
+            "key": STALE_KEY, "session": session_id, "bot": bot_id,
+            "quiet_since": datetime.fromtimestamp(quiet_since, timezone.utc),
+        }).mappings().first()
     return (row["marker"], bool(row["tenant"])) if row else (None, False)
 
 

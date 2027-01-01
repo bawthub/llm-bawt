@@ -119,7 +119,7 @@ def rows(monkeypatch):
 
     monkeypatch.setattr("llm_bawt.runtime_settings.RuntimeSettingsStore", Store)
     monkeypatch.setattr(expiry_module, "session_cache_expiry",
-                        lambda *_a, **_kw: CacheExpiry(LAST_USE, 300, "t1"))
+                        lambda *_a, **_kw: CacheExpiry(LAST_USE, LAST_USE, 300, "t1"))
     session_size(monkeypatch, 250_000)
     monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda _config: object())
     monkeypatch.setattr("llm_bawt.bot_tags.BotTags", static_tags())
@@ -128,12 +128,12 @@ def rows(monkeypatch):
 
 
 def prompt_and_house(monkeypatch, marker=None, house=False):
-    monkeypatch.setattr(auto_new, "_prompt_marker_and_house", lambda *_a: (marker, house))
+    monkeypatch.setattr(auto_new, "_prompt_marker_and_house", lambda *_a, **_kw: (marker, house))
 
 
-def lifetime(monkeypatch, seconds, *, recorded=True):
+def lifetime(monkeypatch, seconds, *, recorded=True, finished=LAST_USE):
     monkeypatch.setattr(expiry_module, "session_cache_expiry",
-                        lambda *_a, **_kw: CacheExpiry(LAST_USE, seconds, "t1", recorded))
+                        lambda *_a, **_kw: CacheExpiry(LAST_USE, finished, seconds, "t1", recorded))
 
 
 def stale_prompt(changed_at):
@@ -233,6 +233,16 @@ def test_a_quiet_house_tenant_leaves_whatever_its_cache_or_size(rows, monkeypatc
     prompt_and_house(monkeypatch, house=True)
     assert due(LAST_USE + 299) is None
     assert due(LAST_USE + 300).reason == "house_idle"
+
+
+def test_five_quiet_minutes_count_from_the_end_of_the_turn(rows, monkeypatch):
+    rows[("global", "*")] = {KEY: True}
+    lifetime(monkeypatch, UNRECORDED_SECONDS, recorded=False, finished=LAST_USE + 1_000)
+    prompt_and_house(monkeypatch, stale_prompt(LAST_USE), house=True)
+    assert due(LAST_USE + 1_299) is None
+    session_size(monkeypatch, 5_000)
+    assert due(LAST_USE + 1_299) is None
+    assert due(LAST_USE + 1_300).reason == "house_idle"
 
 
 @pytest.mark.parametrize("excluded", ["private", "inactive"])

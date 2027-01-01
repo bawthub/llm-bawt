@@ -36,6 +36,8 @@ _RECENT_TURNS = text("""
 @dataclass(frozen=True)
 class CacheExpiry:
     last_used_at: float
+    #: When the newest turn ended; it can work on for minutes after its last request.
+    finished_at: float
     ttl_seconds: int
     turn_id: str
     #: False when the lifetime is assumed, not recorded by the session.
@@ -77,7 +79,8 @@ def cache_expiry(
     seconds = TTL_SECONDS[ttl] if ttl else UNRECORDED_SECONDS
     if _hour_prefix_until(turns) > last_used:
         seconds = TTL_SECONDS["1h"]
-    return CacheExpiry(last_used, seconds, str(newest["id"]), recorded=ttl is not None)
+    return CacheExpiry(last_used, newest["ended_at"].timestamp(), seconds, str(newest["id"]),
+                       recorded=ttl is not None)
 
 
 def _record_ttl(record: Mapping[str, Any]) -> str | None:
