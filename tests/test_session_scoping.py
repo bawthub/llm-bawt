@@ -19,7 +19,6 @@ fresh on every turn (a cached instance must never leak a prior turn's
 thread override into a continuous request).
 """
 
-import re
 import uuid
 from pathlib import Path
 
@@ -281,23 +280,22 @@ class TestDispatchSetsOverrideFresh:
 
     A cached LLMBawt instance survives across turns; if it ever stops
     assigning the override, a scoped turn would leak its thread into the
-    next continuous turn. Source-level guard, mirroring the TASK-284
-    detection-parity pattern.
+    next continuous turn (TASK-251).
     """
 
-    ASSIGN = re.compile(r"llm_bawt\._session_id_override\s*=")
-    SITES = [
-        "llm_bawt/service/turn_stream_worker.py",
-    ]
+    def test_override_assigned_every_turn(self):
+        from types import SimpleNamespace
 
-    @pytest.mark.parametrize("rel", SITES)
-    def test_override_assigned_every_turn(self, rel):
-        text = (SRC / rel).read_text(encoding="utf-8")
-        assert self.ASSIGN.search(text), (
-            f"{rel}: _session_id_override is no longer assigned per-turn — "
-            "a cached instance will leak a scoped thread into continuous "
-            "requests (TASK-251)"
-        )
+        from llm_bawt.service.reply_stream.chat_reply_stream import apply_request
+        from tests.support.turn_context import stream_request
+
+        cached = SimpleNamespace(
+            bot=SimpleNamespace(tts_mode=False), client=SimpleNamespace(model_definition={"type": "openai"}))
+        for session_id in ("thread-1", None):
+            apply_request(cached, stream_request(session_id=session_id))
+            assert cached._session_id_override == session_id
+        worker = (SRC / "llm_bawt/service/turn_stream_worker.py").read_text(encoding="utf-8")
+        assert "apply_request(llm_bawt, request)" in worker
 
     def test_override_defaults_to_none_on_instance(self):
         text = (SRC / "llm_bawt/core/initialization.py").read_text(encoding="utf-8")
