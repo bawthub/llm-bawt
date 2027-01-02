@@ -54,8 +54,9 @@ logger = logging.getLogger(__name__)
 #: ``payload["retention_days"]`` (scheduler reads it from ``config_json``).
 DEFAULT_RETENTION_DAYS = 14
 
-#: Blob deletes between pauses.
-BLOB_DELETE_BATCH = 50
+#: Blob deletes between pauses. Each can take a quarter second of disk, and a
+#: burst of 50 made every turn's save wait behind it (TASK-5203).
+BLOB_DELETE_BATCH = 5
 
 #: Pause between blob batches. An unpaced 80k-blob backlog saturated the disks
 #: Postgres and Grafana share and caused statement/lock timeouts (TASK-2815);
@@ -84,7 +85,7 @@ def run_tool_result_gc(
     retention_days: int = DEFAULT_RETENTION_DAYS,
     dry_run: bool = False,
     blob_backend=None,
-    pause: Callable[[float], None] = time.sleep,
+    pause: Callable[[float], bool | None] = time.sleep,
 ) -> dict[str, Any]:
     """Execute one tool-result GC sweep. Returns the counts payload.
 
@@ -102,7 +103,8 @@ def run_tool_result_gc(
         ``None`` (no object store) skips blob deletion but still prunes legacy
         Postgres rows.
     pause:
-        Sleep between blob batches (injectable for tests).
+        Rests between batches; returning True leaves the rest for the next
+        run. The nightly job passes :class:`~.pacing.SweepPace`.
     """
     from llm_bawt.utils.db import get_shared_engine
 
@@ -171,8 +173,8 @@ def run_tool_result_gc(
     # night and left the same backlog to redo (TASK-2789).
     if backend is not None:
         for start in range(0, len(to_delete), BLOB_DELETE_BATCH):
-            if start:
-                pause(BLOB_BATCH_PAUSE_SECONDS)
+            if start and pause(BLOB_BATCH_PAUSE_SECONDS):
+                break
             for key in to_delete[start : start + BLOB_DELETE_BATCH]:
                 try:
                     # Rechecks the keep-set: a new turn may have adopted the

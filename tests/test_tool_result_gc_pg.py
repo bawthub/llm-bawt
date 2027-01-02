@@ -121,6 +121,20 @@ def test_blob_deletes_pause_between_batches(gc_db):
     assert pauses == [gc.BLOB_BATCH_PAUSE_SECONDS] * 2
 
 
+def test_a_sweep_told_to_stop_leaves_the_rest_for_the_next_run(gc_db):
+    from llm_bawt.service.jobs import tool_result_gc as gc
+
+    count = gc.BLOB_DELETE_BATCH + 2
+    for i in range(count):
+        add_record(gc_db, blob=f"key-{i:04d}", payload=False)
+    deleted = []
+    backend = SimpleNamespace(delete=deleted.append)
+    run_tool_result_gc(None, blob_backend=backend, pause=lambda seconds: True)
+    assert len(deleted) == gc.BLOB_DELETE_BATCH
+    run_tool_result_gc(None, blob_backend=backend)
+    assert len(set(deleted)) == len(deleted) == count
+
+
 def test_dry_run_preserves_legacy_payload_and_availability(gc_db):
     old = add_record(gc_db)
     result = run_tool_result_gc(None, dry_run=True)

@@ -13,6 +13,8 @@ import logging
 import threading
 import time
 
+from .live import live_calls
+
 log = logging.getLogger(__name__)
 
 VRCHAT = "vrchat"
@@ -26,18 +28,9 @@ _ask_again_at = 0.0
 
 
 def _read_calls() -> frozenset[tuple[str, str, str]]:
-    import httpx
-    from agent_bridge.shared_tls import shared_tls
-
-    from llm_bawt.bawthub_auth import service_auth
-    from llm_bawt.service_urls import web_url
-
-    response = httpx.get(web_url() + "/api/v1/internal/voice/sessions", headers={"X-Agent-Cron": "game-call"},
-                         verify=shared_tls(), timeout=TIMEOUT_SECONDS, auth=service_auth())
-    response.raise_for_status()
     return frozenset(
         (call["game"], (call.get("user_id") or "").lower(), (call.get("bot_id") or "").lower())
-        for call in response.json()["sessions"] if call.get("game"))
+        for call in live_calls("game-call", timeout=TIMEOUT_SECONDS) if call.get("game"))
 
 
 def on_call_in(game: str, user_id: str | None, bot_id: str | None) -> bool:

@@ -157,11 +157,12 @@ class EgressCaptureStore:
         return items
 
     def expire_bodies(self, *, retention_days: int, dry_run: bool = False,
-                      pause: Callable[[float], None] = time.sleep) -> int:
+                      pause: Callable[[float], bool | None] = time.sleep) -> int:
         """Clear bodies older than ``retention_days``; the size and hash rows stay.
 
         Small committed batches, because one body can be megabytes and a first
-        run on an old install has years of them.
+        run on an old install has years of them. ``pause`` runs between them;
+        when it returns True the rest waits for the next run.
         """
         old = "body_json IS NOT NULL AND captured_at < :cutoff"
         cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
@@ -180,9 +181,8 @@ class EgressCaptureStore:
                 ).bindparams(cutoff=cutoff, batch=EXPIRE_BATCH)).rowcount or 0
                 session.commit()
             total += cleared
-            if cleared < EXPIRE_BATCH:
+            if cleared < EXPIRE_BATCH or pause(EXPIRE_PAUSE_SECONDS):
                 return total
-            pause(EXPIRE_PAUSE_SECONDS)
 
 
 def _parse_time(value: Any) -> datetime:

@@ -114,7 +114,8 @@ def test_no_cut_until_the_log_is_final(chat):
 
 
 def test_undo_route_tells_open_chats(monkeypatch):
-    service = MagicMock(config=None)
+    cached = MagicMock()
+    service = MagicMock(config=None, _llm_bawt_cache={("m", "b", "sample-user"): cached})
     published = []
     monkeypatch.setattr(history_pages, "get_service", lambda: service)
     monkeypatch.setattr(history_pages, "require_known_bot", lambda *a: None)
@@ -123,7 +124,7 @@ def test_undo_route_tells_open_chats(monkeypatch):
     monkeypatch.setattr(history_pages, "keep_full_reply",
                         lambda engine, bot, mid, user: {"content": FULL, "user_id": user} if mid == "m1" else None)
     assert history_pages.keep_full("m1", "b", "sample-user") == {"ok": True, "content": FULL}
-    service.invalidate_bot_instances.assert_called_once_with("b")
+    cached.invalidate_history_cache.assert_called_once_with()
     assert published == [("b", "sample-user", "m1", FULL, None)]
     with pytest.raises(history_pages.HTTPException) as missing:
         history_pages.keep_full("m2", "b", "sample-user")

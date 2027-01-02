@@ -186,11 +186,15 @@ class BackgroundTasksMixin:
         Delegates to :func:`llm_bawt.service.jobs.tool_result_gc.run_tool_result_gc`
         (synchronous Postgres + object-store deletes, on the job pool).
         """
+        from .jobs.pacing import SweepPace
         from .jobs.tool_result_gc import run_tool_result_gc
 
         retention_days = int(task.payload.get("retention_days", 14))
         dry_run = bool(task.payload.get("dry_run", False))
-        return run_tool_result_gc(self.config, retention_days=retention_days, dry_run=dry_run)
+        pace = SweepPace()
+        if not dry_run:
+            pace(0)  # not even the first batch during a call
+        return run_tool_result_gc(self.config, retention_days=retention_days, dry_run=dry_run, pause=pace)
 
     def _process_thread_auto_archive(self, task: Task) -> dict:
         """Archive active threads idle past the configured age (TASK-261)."""

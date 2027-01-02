@@ -27,12 +27,18 @@ def registry(monkeypatch):
 
 async def _cut(bot_id, message_id, stored, default="chatty"):
     service = MagicMock(config=None, _default_bot=default)
+    service._llm_bawt_cache = {("m", bot, "sample-user"): MagicMock() for bot in REGISTRY}
     client = service.get_memory_client.return_value
     client.truncate_message_to_heard.return_value = stored
     body = history_pages.HeardCutRequest(char_offset=12, bot_id=bot_id, user_id="sample-user")
     with patch.object(history_pages, "get_service", return_value=service), \
          patch.object(history_pages, "read_body", return_value=body):
         return await history_pages.cut_to_heard(message_id, SimpleNamespace()), service, client
+
+
+def _reloading(service):
+    return [bot for (_, bot, _), cached in service._llm_bawt_cache.items()
+            if cached.invalidate_history_cache.called]
 
 
 @pytest.mark.asyncio
@@ -42,7 +48,7 @@ async def test_agent_reply_is_never_cut(bot_id, default):
     result, service, client = await _cut(bot_id, "agent-1", "unused", default)
     assert result == {"ok": True, "applied": False, "content": None}
     client.truncate_message_to_heard.assert_not_called()
-    service.invalidate_bot_instances.assert_not_called()
+    assert _reloading(service) == []
     # Still generating: its final write stores the whole reply.
     assert apply_pending_cut("agent-1", FULL) == FULL
 
@@ -52,7 +58,9 @@ async def test_chat_bot_reply_is_cut():
     result, service, client = await _cut("chatty", "chat-1", "cut text")
     assert result == {"ok": True, "applied": True, "content": "cut text"}
     client.truncate_message_to_heard.assert_called_once_with("chat-1", 12, user_id="sample-user")
-    service.invalidate_bot_instances.assert_called_once_with("chatty")
+    # Its history is read again, but the bot is not rebuilt: the next reply is starting now.
+    assert _reloading(service) == ["chatty"]
+    service.invalidate_bot_instances.assert_not_called()
     PENDING_CUTS.take("chat-1")
 
 

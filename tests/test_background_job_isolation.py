@@ -15,7 +15,7 @@ import asyncio
 import inspect
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import pytest
 
@@ -210,4 +210,4 @@ def test_real_handler_completes_on_a_single_worker_pool():
         finally:
             service._bg_executor.shutdown(wait=True)
     assert result.status is TaskStatus.COMPLETED and result.result == {"deleted": 2}
-    gc.assert_called_once_with(service.config, retention_days=3, dry_run=True)
+    gc.assert_called_once_with(service.config, retention_days=3, dry_run=True, pause=ANY)

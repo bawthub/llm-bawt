@@ -19,6 +19,7 @@ from ..schemas import HistoryClearResponse, HistoryDream, HistoryMessage, Histor
 from .bot_visibility import current_view
 from .service_auth import read_body, require_mutation_service_token, web_user
 from ..history_scheduler import hydrate_scheduler_for_page
+from ..history_summarizer import invalidate_bot_history
 from .history_approval_notice import hydrate_approver_notices_for_page
 from .history_resumption import hydrate_resumptions_for_page
 
@@ -904,7 +905,8 @@ async def cut_to_heard(message_id: str, request: Request):
     except Exception as e:
         raise internal_error(e, f"Failed to cut message {message_id}") from e
     if stored is not None:
-        service.invalidate_bot_instances(effective_bot_id)
+        # Only its words changed: rebuilding the bot would slow the reply being started now.
+        invalidate_bot_history(service, effective_bot_id)
 
         def tell_open_chats() -> None:
             segments = segments_for_page(service, effective_bot_id, [
@@ -938,7 +940,7 @@ def keep_full(
         raise internal_error(e, f"Failed to restore message {message_id}") from e
     if kept is None:
         raise HTTPException(status_code=404, detail="No interrupted reply to restore")
-    service.invalidate_bot_instances(bot_id)
+    invalidate_bot_history(service, bot_id)
     publish_reply_heard(bot_id, kept["user_id"], message_id, kept["content"], None)
     return {"ok": True, "content": kept["content"]}
 

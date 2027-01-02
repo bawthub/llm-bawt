@@ -89,18 +89,19 @@ def reset_diff_blob_backend() -> None:
 
 #: Contents are shared by sha256: a writer holds its lock until it commits (``lock_blob_key``).
 _LOCKS = "turn-diff"
-_UNUSED_BATCH = 50
+_UNUSED_BATCH = 5  # one delete can take a quarter second of the disk every turn saves to
 _UNUSED_PAUSE_SECONDS = 2.0
 _CONTENT_KEY = re.compile(r"[0-9a-f]{64}")
 
 
 def delete_unused_contents(
-    engine, *, dry_run: bool = False, pause: Callable[[float], None] = time.sleep,
+    engine, *, dry_run: bool = False, pause: Callable[[float], bool | None] = time.sleep,
 ) -> int:
     """Delete every stored file content no changed-file row names; how many there were.
 
     Nothing else deletes one. Rows go with their chat, bot or person, and a row
     edited again in its turn drops the version before. Contents under a day old wait.
+    ``pause`` runs between batches; when it returns True the rest waits for the next run.
     """
     day_ago = datetime.now(timezone.utc) - timedelta(days=1)
     backend = _get_diff_blob_backend()
@@ -116,8 +117,9 @@ def delete_unused_contents(
         return len(unused)
     deleted = 0
     for start in range(0, len(unused), _UNUSED_BATCH):
-        if start:
-            pause(_UNUSED_PAUSE_SECONDS)  # a backlog must not saturate the disks (TASK-2815)
+        # A backlog must not saturate the disks (TASK-2815).
+        if start and pause(_UNUSED_PAUSE_SECONDS):
+            break
         batch = unused[start:start + _UNUSED_BATCH]
         with engine.begin() as conn:
             conn.execute(sa_text("SET LOCAL idle_in_transaction_session_timeout = '5min'"))
