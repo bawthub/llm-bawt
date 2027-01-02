@@ -19,9 +19,9 @@ from ..delivery.user_batch import with_others
 from agent_bridge.stage_clock import StageClock
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
-from .chat_reply_stream import apply_request, chat_reply_stream
+from .reply_stream.chat_reply_stream import apply_request, chat_reply_stream
 from .chat_turn_files import chat_file_note
-from .head_start import head_starts
+from .calls.head_start import head_starts
 from .turn_attachments import agent_attachments
 from .chat_stream_worker import consume_stream_chunks, put_queue_item_threadsafe
 from .http_errors import client_error_text

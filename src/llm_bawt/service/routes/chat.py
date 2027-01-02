@@ -964,7 +964,7 @@ async def chat_head_start(request: ChatCompletionRequest) -> dict[str, bool]:
     that gets none, such as an agent.
     """
     from ..dependencies import get_effective_bot_id
-    from ..head_start import head_starts
+    from ..calls.head_start import head_starts
 
     request.drop_server_fields()
     service = get_service()

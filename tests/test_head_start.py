@@ -11,8 +11,8 @@ import pytest
 from llm_bawt.clients import direct_usage
 from llm_bawt.clients.usage_hook import last_finish_reason, report_usage
 from llm_bawt.models.message import Message
-from llm_bawt.service import head_start
-from llm_bawt.service.head_start import HeadStarts
+from llm_bawt.service.calls import head_start
+from llm_bawt.service.calls.head_start import HeadStarts
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 
 KEY = ("chatty", "owner")

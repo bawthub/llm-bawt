@@ -1,18 +1,18 @@
 """How a turn's request is applied to its bot, and how a chat bot's reply is asked for.
 
 Shared by the turn itself (``turn_stream_worker``) and by a head start on it
-(``head_start``), so both send the model the very same thing.
+(``calls.head_start``), so both send the model the very same thing.
 """
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from ..core.base import mcp_tool_kwargs, uses_tool_loop
-from .logging import get_service_logger
+from ...core.base import mcp_tool_kwargs, uses_tool_loop
+from ..logging import get_service_logger
 
 if TYPE_CHECKING:
-    from .schemas import ChatCompletionRequest
-    from .turn_stream_context import TurnStreamContext
+    from ..schemas import ChatCompletionRequest
+    from ..turn_stream_context import TurnStreamContext
 
 log = get_service_logger(__name__)
 
@@ -67,7 +67,7 @@ def chat_reply_stream(ctx: TurnStreamContext, messages: list, *, ask=ask_model):
         # A tool-less chat reply that is reasoning only (no text) gets the tool
         # path's one silent retry and is recorded as an empty reply with its
         # reason, not a bare "timeout" (TASK-3471).
-        from .native_tool_stream import retry_empty_reply
+        from ..native_tool_stream import retry_empty_reply
 
         # Adapter stop sequences apply even without tools
         stops = adapter.get_stop_sequences() if adapter else []
@@ -83,13 +83,13 @@ def chat_reply_stream(ctx: TurnStreamContext, messages: list, *, ask=ask_model):
         and hasattr(llm_bawt.client, "stream_with_tools")
     ):
         # Native streaming with tools - streams content AND handles tool calls
-        from .native_tool_stream import NativeToolStream
+        from ..native_tool_stream import NativeToolStream
 
         return NativeToolStream(ctx, ask=ask).stream(messages, gen_kwargs)
 
     # Fall back to text-based streaming for non-native models (GGUF, etc.)
-    from ..tools import stream_with_tools
-    from ..tools.tool_round import tool_round_limit
+    from ...tools import stream_with_tools
+    from ...tools.tool_round import tool_round_limit
 
     log.debug(f"Using stream_with_tools for tool format: {llm_bawt.tool_format}")
     if not adapter:

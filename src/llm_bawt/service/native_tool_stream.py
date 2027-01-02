@@ -129,7 +129,7 @@ class NativeToolStream:
 
     def __init__(self, ctx: TurnStreamContext, ask=lambda call, *args, **kwargs: call(*args, **kwargs)):
         self.ctx = ctx
-        # Makes each request to the model (see chat_reply_stream).
+        # Makes each request to the model (see reply_stream.chat_reply_stream).
         self.ask = ask
 
     def stream(self, messages, gen_kwargs):

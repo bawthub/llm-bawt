@@ -19,15 +19,15 @@ import uuid
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable, Iterator, NoReturn
 
-from ..bot_types import is_chat_bot
-from .chat_message_text import message_content_text
-from .chat_reply_stream import apply_request, ask_model, chat_reply_stream
-from .logging import get_service_logger
-from .turn_stream_context import TurnProgress
+from ...bot_types import is_chat_bot
+from ..chat_message_text import message_content_text
+from ..logging import get_service_logger
+from ..reply_stream.chat_reply_stream import apply_request, ask_model, chat_reply_stream
+from ..turn_stream_context import TurnProgress
 
 if TYPE_CHECKING:
-    from .background_service import BackgroundService
-    from .schemas import ChatCompletionRequest
+    from ..background_service import BackgroundService
+    from ..schemas import ChatCompletionRequest
 
 log = get_service_logger(__name__)
 
@@ -81,7 +81,7 @@ class HeadStart:
             self._changed.notify_all()
 
     def ask(self, call: Callable, messages: list, **kwargs: Any) -> NoReturn:
-        from ..clients.usage_hook import last_finish_reason
+        from ...clients.usage_hook import last_finish_reason
 
         with self._changed:
             self._key = request_key(call, messages, kwargs)
@@ -134,7 +134,7 @@ class HeadStart:
 
     def answer(self, client: Any, ask_again: Callable[[], Iterator]) -> Iterator:
         """The model's answer, from its start and then as it comes."""
-        from ..clients.usage_hook import last_finish_reason, report_usage
+        from ...clients.usage_hook import last_finish_reason, report_usage
 
         taken_at = time.monotonic()
         log.info("Head start used: the model was asked %.2fs ago, and answered %s",
@@ -178,7 +178,7 @@ class HeadStarts:
 
         Chat bots only: an agent's session would keep what it was asked.
         """
-        from ..bots import BotManager
+        from ...bots import BotManager
 
         if not is_chat_bot(BotManager(service.config).get_bot(bot_id)):
             return False
@@ -221,7 +221,7 @@ class HeadStarts:
 
     def _run(self, head: HeadStart, service: BackgroundService, request: ChatCompletionRequest,
              bot_id: str, user_id: str, text: str) -> None:
-        from ..clients.direct_usage import usage_counted_by
+        from ...clients.direct_usage import usage_counted_by
 
         unpaid: list[Any] = []
         llm_bawt = None
@@ -247,8 +247,8 @@ class HeadStarts:
     @staticmethod
     def _practice(head: HeadStart, llm_bawt: Any, request: ChatCompletionRequest, bot_id: str, text: str) -> None:
         """Build the turn's prompt as ``TurnStreamWorker`` does, and ask."""
-        from ..core.base import warm_mcp_catalog
-        from ..task_turn_context import mint_mcp_turn_identity
+        from ...core.base import warm_mcp_catalog
+        from ...task_turn_context import mint_mcp_turn_identity
 
         turn_id = f"turn-{uuid.uuid4().hex}"
         message_id = request.user_message_id or str(uuid.uuid4())
@@ -258,7 +258,7 @@ class HeadStarts:
         warm_mcp_catalog(llm_bawt, capability)
         messages = llm_bawt.prepare_messages_for_query(text, practice=True)
         if request.voice_input and request.own_narrator:
-            from ..calls.live_voice import with_narrator_checkpoint
+            from ...calls.live_voice import with_narrator_checkpoint
 
             messages = with_narrator_checkpoint(messages, request, bot_id=bot_id)
         ctx = SimpleNamespace(
@@ -273,7 +273,7 @@ class HeadStarts:
         """An answer that was finished and dropped was still paid for.
 
         One stopped halfway was too, but no provider says how much."""
-        from .usage.background_spend import BackgroundSpendRecorder
+        from ..usage.background_spend import BackgroundSpendRecorder
 
         try:
             record = BackgroundSpendRecorder(model_definition)
