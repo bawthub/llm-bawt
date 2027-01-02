@@ -90,6 +90,7 @@ def test_the_callers_own_avatar_is_asked(tool):
     (None, "ui_navigate path=/avatar"),
     (HIDDEN, "in the background"),
     ({"played": False, "reason": "unknown", "animations": []}, "no move by that name"),
+    ({"played": False, "reason": "stopped"}, "was to stop"),
     ({"played": False, "reason": "something new"}, "could not play"),
 ])
 def test_it_never_claims_a_move_nobody_saw(tool, answer, words):

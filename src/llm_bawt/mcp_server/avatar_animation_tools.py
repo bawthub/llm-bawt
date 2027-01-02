@@ -22,6 +22,7 @@ _NOT_PLAYED = {
     "unknown": "Your avatar has no move by that name, so nothing played. Pick one of animations.",
     "hidden": "Your avatar's window is in the background, so nothing played.",
     "busy": "The user is posing or adjusting your avatar, so nothing played.",
+    "stopped": "The user's last word was to stop, so nothing played. Stay put until they ask for another move.",
     "failed": "Your avatar could not play that move.",
 }
 
