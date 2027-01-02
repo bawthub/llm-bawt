@@ -228,6 +228,24 @@ async def asked_in(caller, live: bool) -> tuple[UserRequest | None, str | None]:
 #: About the call itself, so they need one.
 _ON_CALL_ONLY = frozenset({"hang_up", "stop_playback"})
 
+_BOX_HANGS_UP = {
+    "done": "The speaker box ends the call by itself once you stop speaking. End with one short goodbye, unless you "
+            "have already said it. If the user says something else first, the call stays on.",
+}
+
+
+async def _box_hangs_up(caller, user_wrote: bool) -> bool:
+    """Whether a speaker box, which has no app window, took the request to end its call (TASK-5215)."""
+    from llm_bawt.utils.config import Config
+    from llm_bawt.utils.db import get_shared_engine
+
+    trigger = current_turn_trigger_message_id(caller.bot_id, caller.user_id)
+    said = await asyncio.to_thread(
+        turn_messages, get_shared_engine(Config()), caller.bot_id, trigger) if trigger else []
+    answer = await _voice_server("POST", "calls/hang-up", seconds=SWITCH_SECONDS, body={
+        "user": caller.user_id, "bot": caller.bot_id, "message_ids": said, "user_wrote": user_wrote})
+    return bool(answer["asked"])
+
 
 @mcp.tool(
     access=Access.NOT_HISTORY,
@@ -259,6 +277,8 @@ async def call_action(
         return {"error": "No live call between you and the user was found, so nothing was done."}
     try:
         asked, message_id = await asked_in(caller, live)
+        if action == "hang_up" and await _box_hangs_up(caller, asked is not None):
+            return dict(_BOX_HANGS_UP)
         if action in _ON_CALL_ONLY:
             message_id = None
         elif not live and not message_id:

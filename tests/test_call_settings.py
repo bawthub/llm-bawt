@@ -158,7 +158,19 @@ NOBODY = None, None
 
 @pytest.fixture
 def act(tool, monkeypatch):
-    tool.asked = SPOKEN
+    tool.asked, tool.box, tool.box_asked = SPOKEN, False, []
+
+    async def voice_server(method, path, *, seconds, body=None):
+        assert (method, path) == ("POST", "calls/hang-up")
+        tool.box_asked.append(body)
+        if isinstance(tool.box, Exception):
+            raise tool.box
+        return {"asked": tool.box}
+
+    monkeypatch.setattr(call_tools, "_voice_server", voice_server)
+    monkeypatch.setattr(call_tools, "current_turn_trigger_message_id", lambda bot, user: "m1")
+    monkeypatch.setattr(call_tools, "turn_messages", lambda engine, bot, trigger: [trigger, "m2"])
+    monkeypatch.setattr("llm_bawt.utils.db.get_shared_engine", lambda config: None)
     monkeypatch.setattr(call_tools, "_asked", lambda bot, user: tool.asked if (bot, user) == ("ada", USER) else (None, None))
     tool.act = lambda *args, **kw: asyncio.run(call_tools.call_action(*args, **kw))
     return tool
@@ -172,6 +184,22 @@ def test_an_action_goes_to_the_calls_window_with_who_asked(act, asked, wrote):
     assert {k: event[k] for k in ("_type", "bot_id", "user_id", "action", "text", "user_wrote", "message_id")} == {
         "_type": "call_action", "bot_id": "ada", "user_id": USER, "action": "hang_up", "text": None, "user_wrote": wrote,
         "message_id": None}
+
+
+@pytest.mark.parametrize("asked,wrote", [(SPOKEN, True), (NOBODY, False)])
+def test_a_speaker_box_ends_its_own_call_and_no_window_is_asked(act, asked, wrote):
+    act.box, act.asked = True, asked
+    answer = act.act("hang_up")
+    assert "goodbye" in answer["done"]
+    assert act.box_asked == [{"user": USER, "bot": "ada", "message_ids": ["m1", "m2"], "user_wrote": wrote}]
+    assert act.sent == []
+    assert act.act("stop_playback") == ANSWER and len(act.box_asked) == 1
+
+
+def test_an_unreachable_box_is_never_reported_as_hung_up(act):
+    act.box = RuntimeError("down")
+    assert "Don't say it was done" in act.act("hang_up")["error"]
+    assert act.sent == []
 
 
 def test_no_action_without_a_call_its_words_or_a_signed_caller(act):
