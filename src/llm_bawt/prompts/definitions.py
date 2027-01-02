@@ -601,6 +601,11 @@ DEFAULT_PROMPT_DEFINITIONS: dict[str, PromptDefinition] = {
             ),
         },
     ),
+    "agents.computer_locked_answer_notice": PromptDefinition(
+        key="agents.computer_locked_answer_notice",
+        title="Local Chat Computer Access Off Notice",
+        category="agent_execution",
+    ),
     "agents.computer_unlocked_notice": PromptDefinition(
         key="agents.computer_unlocked_notice",
         title="Agent Computer Access Back On Notice",

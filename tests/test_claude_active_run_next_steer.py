@@ -247,6 +247,21 @@ async def test_next_steer_refused_without_lifecycle_support():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("priority", ["now", "next"])
+async def test_workspace_steer_on_answer_only_run_requires_fresh_transport(priority):
+    client = AsyncMock()
+    run = ClaudeActiveRun(client=client, request_id="req-1", local_answer_only=True)
+
+    with pytest.raises(RuntimeError, match="steer_unsupported_transport"):
+        await run.steer("Actually, Read docs/notes instead.", priority=priority,
+                        origin="user", user_authored=True)
+
+    assert not run.steering_attempted
+    client.interrupt.assert_not_awaited()
+    client.query.assert_not_awaited()
+
+
+@pytest.mark.anyio
 async def test_next_steer_after_completion_is_no_active_run():
     client = _FakeClient()
     run = _run(client)

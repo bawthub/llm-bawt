@@ -80,9 +80,11 @@ from agent_bridge.steer_contract import (
     STEER_ITEMS_SLOT,
     STEER_RUN_FINISHING,
     STEER_UNFRAMED,
+    STEER_UNSUPPORTED_TRANSPORT,
     render_interrupt,
     render_together,
 )
+from agent_bridge.workspace_input import names_workspace_input
 
 from .mcp_reconnect import McpReconnectMonitor
 from .run_teardown import RunTeardown
@@ -345,6 +347,7 @@ class ClaudeActiveRun:
     _withheld_started_commands: dict[str, HeldCommand] = field(default_factory=dict)
     lifecycle_supported: bool = False
     maintenance: bool = False
+    local_answer_only: bool = False
     # Once steering may have reached the CLI, replaying the original prompt
     # loses user input even if no model text/tool block ever arrived.
     steering_attempted: bool = False
@@ -399,6 +402,10 @@ class ClaudeActiveRun:
             raise ValueError("Steering message must not be empty")
         if priority not in STEER_PRIORITIES:
             raise ValueError(f"Unknown steer priority: {priority!r}")
+        if self.local_answer_only and (images or names_workspace_input(text)):
+            # The current SDK transport holds an immutable no-tools pass.
+            # Refuse before interrupt/write so ordinary admission can run it.
+            raise RuntimeError(STEER_UNSUPPORTED_TRANSPORT)
         if origin == "system":
             framed = framed_message if (framed_message or "").strip() else text
             item = interrupt_item if (interrupt_item or "").strip() else text

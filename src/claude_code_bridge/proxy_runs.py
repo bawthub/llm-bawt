@@ -70,11 +70,13 @@ class ProxyRuns:
         self._passes = passes
         logger.info("Bridge proxy base_url set: %s", base_url)
 
-    def turn_pass(self, options: ClaudeAgentOptions) -> AbstractContextManager[ClaudeAgentOptions]:
+    def turn_pass(
+        self, options: ClaudeAgentOptions, *, local_answer_only: bool = False,
+    ) -> AbstractContextManager[ClaudeAgentOptions]:
         """``options`` whose model calls the proxy takes until the block ends."""
         if self._passes is None or self.base_url is None:
             return nullcontext(options)
-        return self._passes.turn(options, self.base_url)
+        return self._passes.turn(options, self.base_url, local_answer_only=local_answer_only)
 
     def forget(self, request_id: str) -> None:
         """Drop everything kept for a turn that ended."""

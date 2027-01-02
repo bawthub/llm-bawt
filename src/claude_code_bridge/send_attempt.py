@@ -175,7 +175,12 @@ class SendAttempt:
                 raise WorkspaceUnavailable
             await workspace.ready()
         with ExitStack() as access:
-            options = access.enter_context(self.bridge.proxy.turn_pass(self.options))
+            req = self.req
+            self._local_answer_only = (req.local_answer_only and req.computer_locked and not req.attachments
+                                       and self.turn.route.model.startswith("local/"))
+            options = access.enter_context(self.bridge.proxy.turn_pass(
+                self.options, local_answer_only=self._local_answer_only,
+            ))
             if workspace:
                 options = access.enter_context(workspace.turn(options, workspace_key, copy))
             self.options, self._access = options, access.pop_all()
@@ -375,6 +380,7 @@ class SendAttempt:
             client=client,
             request_id=turn.request_id,
             maintenance=self._maintenance,
+            local_answer_only=self._local_answer_only,
             teardown=self.teardown,
             background_tasks=background_tasks_enabled(),
             # TASK-1300: every origin, with the proof the app needs to
