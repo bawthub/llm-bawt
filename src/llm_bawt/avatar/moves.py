@@ -59,12 +59,22 @@ async def ask(client, event: dict) -> dict | None:
     await client.delete(request)
     got.extend(json.loads(item) for item in await client.lrange(answers, 0, -1))
     await client.delete(answers)
-    return _settled(got) or (got[0] if got else None)
+    lists = [answer for answer in got if "played" not in answer]
+    return _settled(got) or (_all_moves(lists) if lists else got[0] if got else None)
 
 
 def _settled(got: list[dict]) -> dict | None:
-    """An answer no other window can better: the move played, or here is the list."""
-    return next((a for a in got if a.get("played") is True or "played" not in a), None)
+    """An answer no other window can better: the move played."""
+    return next((a for a in got if a.get("played") is True), None)
+
+
+def _all_moves(lists: list[dict]) -> dict:
+    """What any window's avatar can do: a body in a game also walks, which the one on a page can't."""
+    moves: dict[str, dict] = {}
+    for answer in lists:
+        for move in answer.get("animations") or []:
+            moves.setdefault(move["name"], move)
+    return {**lists[0], "animations": list(moves.values())}
 
 
 def played_in_turn(tool_calls: list[dict] | None) -> bool:

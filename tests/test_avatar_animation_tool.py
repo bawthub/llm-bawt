@@ -50,6 +50,13 @@ def test_no_window_is_no_answer_and_one_that_could_not_says_so(monkeypatch):
     assert _ask(monkeypatch, HIDDEN)[0] == HIDDEN
 
 
+def test_the_list_has_the_moves_of_every_window(monkeypatch):
+    page = {"animations": [{"name": "Wave"}, {"name": "Salute"}]}
+    game = {"animations": [{"name": "Wave"}, {"name": "Walk Forward"}]}
+    names = [move["name"] for move in _ask(monkeypatch, HIDDEN, page, game)[0]["animations"]]
+    assert names == ["Wave", "Salute", "Walk Forward"]
+
+
 @pytest.fixture
 def tool(monkeypatch):
     state = SimpleNamespace(sent=[], answer=PLAYED, caller=SimpleNamespace(bot_id="ada", user_id=USER))
