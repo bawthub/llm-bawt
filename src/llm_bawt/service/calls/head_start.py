@@ -95,7 +95,7 @@ class HeadStart:
             self._key = request_key(call, messages, kwargs)
         self._asked_at = time.monotonic()
         try:
-            if not self.stopped.is_set():
+            if not self.stopped.is_set() and not self._too_late():
                 stream = call(messages, **kwargs)
                 try:
                     for item in stream:
@@ -145,7 +145,9 @@ class HeadStart:
         """Whether this is the answer to ``key``; if so it is the caller's now."""
         with self._changed:
             # One known to have failed is asked for again while nothing is shown.
-            if self._key != key or self.stopped.is_set() or self._error is not None:
+            # One too old may be stuck on a silent model, which a new request isn't.
+            if (self._key != key or self.stopped.is_set() or self._error is not None
+                    or time.monotonic() >= self._keep_until):
                 return False
             self._taken = True
         self._settled.set()

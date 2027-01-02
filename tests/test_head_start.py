@@ -215,6 +215,17 @@ def test_stop_ends_a_turn_whose_model_is_silent(rig):
     client.gate.set()
 
 
+def test_a_turn_never_waits_for_one_that_is_too_old(rig):
+    client = Client(["late"], ["fresh"])
+    client.gate.clear()
+    rig.start(client)
+    until(lambda: client.asked)
+    rig.heads._heads[KEY]._keep_until = 0.0  # its model is still silent
+    reply = rig.turn()
+    client.gate.set()
+    assert list(reply) == ["fresh"]
+
+
 def test_a_long_answer_nobody_takes_is_cut_short(rig, monkeypatch):
     monkeypatch.setattr(head_start, "KEEP_SECONDS", 0.0)
     client = Client(["word"] * 50)
