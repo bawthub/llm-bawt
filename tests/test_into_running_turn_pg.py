@@ -21,8 +21,8 @@ pytest_plugins = ["tests.session_lifecycle_pg_fixtures"]
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("private_app_pg")]
 
 
-def _auto(chat, message):  # noqa: F811
-    return _from_bot(chat, message, prefer_steer=True, **{AUTO_KEY: True})
+def _auto(chat, message, sender=None):  # noqa: F811
+    return _from_bot(chat, message, sender=sender, prefer_steer=True, **{AUTO_KEY: True})
 
 
 def _notice(chat, message, kind="TASK_REVIEW"):  # noqa: F811
@@ -125,3 +125,128 @@ def test_if_the_reply_ends_first_the_call_holds_them_again(chat, on_call):  # no
     assert _claim(chat) is None and _queued(chat, held)
     again = _spoken(chat, "another")
     assert _claim(chat).id == again and chat.deliveries.get(held).batch_head_id == again
+
+
+def test_old_mark_does_not_steer_into_replacement(chat):  # noqa: F811
+    follower = _auto(chat, 'another card')
+    assert _claim(chat) is None
+    assert chat.deliveries.payload(follower)[AUTO_KEY] == 'held'
+    lead = _from_bot(chat, 'selected')
+    _send_now(chat, lead)
+    assert _claim(chat).id == lead
+    assert chat.deliveries.payload(follower)[SENT_INTO_TURN_KEY] == chat.turn_id
+    _end_turn(chat)
+    next_turn = f'turn-{uuid.uuid4().hex}'
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET status='DELIVERED' WHERE id=:id"), {'id': lead})
+        conn.execute(sa_text("""
+            INSERT INTO turn_logs (id, created_at, path, stream, bot_id, user_id, status, user_prompt,
+                response_text, trigger_message_id, agent_backend, agent_steer_caps, agent_session_key, agent_request_id)
+            SELECT :new, now(), path, stream, bot_id, user_id, 'streaming', 'unrelated', '', trigger_message_id,
+              agent_backend, agent_steer_caps, agent_session_key, 'req-replacement'
+            FROM turn_logs WHERE id=:old
+        """), {'new': next_turn, 'old': chat.turn_id})
+    claim = _claim(chat)
+    assert claim is None, (claim.id, claim.target_turn_id, next_turn)
+
+
+def test_excluded_row_does_not_hide_others_after_send_past_call(chat, on_call):  # noqa: F811
+    exception = _from_bot(chat, 'needs its own conversation', session_id=str(uuid.uuid4()))
+    plain = _from_bot(chat, 'earlier plain message')
+    lead = _from_bot(chat, 'selected')
+    _end_turn(chat)
+    _send_now(chat, lead)
+    assert _claim(chat).id == lead
+    assert chat.deliveries.get(exception).status == 'QUEUED'
+    assert chat.deliveries.get(plain).batch_head_id == lead
+
+
+def test_refused_lead_does_not_release_call_hold(chat, on_call):  # noqa: F811
+    follower = _auto(chat, 'the user did not send this on')
+    lead = _from_bot(chat, 'selected')
+    assert _claim(chat) is None
+    _send_now(chat, lead)
+    assert _claim(chat).id == lead
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("""
+            UPDATE inter_bot_deliveries SET status='QUEUED', delivery_mode='steer_rejected', claim_token=NULL
+            WHERE id=:id
+        """), {'id': lead})
+    claim = _claim(chat)
+    assert claim is None, (claim.id, follower)
+
+
+def test_user_words_do_not_pass_older_words_waiting_to_retry(chat):  # noqa: F811
+    older = _typed(chat, 'First, do not change anything')
+    later = _typed(chat, 'After that, check the file')
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET available_at=now()+interval '60 seconds' WHERE id=:id"), {'id': older})
+    lead = _from_bot(chat, 'selected')
+    _send_now(chat, lead)
+    claim = _claim(chat)
+    assert claim is not None
+    assert claim.id == lead, (claim.id, later, older)
+
+
+def test_send_now_turn_end_between_reads_is_a_clean_conflict(chat, monkeypatch):  # noqa: F811
+    from llm_bawt.delivery import turn_admission
+    from llm_bawt.delivery.gate_steer_escalation import SendNowRefused
+
+    lead = _from_bot(chat, 'selected')
+    classify = turn_admission.classify_target
+
+    def ends_after_first_read(conn, bot, **kwargs):
+        state = classify(conn, bot, **kwargs)
+        if state.executing is not None:
+            _end_turn(chat)  # terminal write does not take the target advisory lock
+        return state
+
+    monkeypatch.setattr(turn_admission, 'classify_target', ends_after_first_read)
+    try:
+        _send_now(chat, lead)
+    except SendNowRefused as conflict:
+        assert conflict.status_code == 409
+    assert chat.deliveries.get(lead).status == 'QUEUED'
+
+
+def _refuse(chat, row):  # noqa: F811
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET status='QUEUED', delivery_mode='steer_rejected',"
+                             " claim_token=NULL WHERE id=:id"), {"id": row})
+
+
+def test_one_the_run_refuses_gets_back_what_its_sender_asked_for(chat):  # noqa: F811
+    follower = _auto(chat, "another card")
+    assert _claim(chat) is None
+    before = chat.deliveries.payload(follower)
+    lead = _from_bot(chat, "now", prefer_steer=True)
+    assert _claim(chat).id == lead
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET transport_accepted_at=now(), claim_token=NULL"
+                             " WHERE id=:id"), {"id": lead})
+    assert _claim(chat).id == follower
+    _refuse(chat, follower)
+    assert _claim(chat) is None
+    assert chat.deliveries.payload(follower) == before
+
+
+def test_a_senders_later_message_stays_behind_one_waiting_to_retry(chat):  # noqa: F811
+    older, later = (_auto(chat, text, sender="helper") for text in ("first", "second"))
+    other = _notice(chat, "a notice")
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET available_at=now()+interval '60 seconds'"
+                             " WHERE id=:id"), {"id": older})
+    lead = _typed(chat, "look at this")
+    _send_now(chat, lead)
+    assert _steered(chat) == [lead, other]
+    assert _queued(chat, older, later)
+
+
+def test_the_callers_turn_takes_bots_behind_one_that_cannot_join(chat, on_call):  # noqa: F811
+    exception = _from_bot(chat, "its own conversation", session_id=str(uuid.uuid4()))
+    plain = _from_bot(chat, "plain")
+    _end_turn(chat)
+    said = _spoken(chat, "hello", session_id=chat.session_id)
+    assert _claim(chat).id == said
+    assert _queued(chat, exception)
+    assert chat.deliveries.get(plain).batch_head_id == said

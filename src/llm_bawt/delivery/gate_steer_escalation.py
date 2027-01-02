@@ -30,7 +30,7 @@ from typing import Any, Mapping
 from fastapi import HTTPException
 from sqlalchemy import text as sa_text
 
-from .into_running_turn import SENT_INTO_TURN_KEY, mark, refusal
+from .into_running_turn import SENT_INTO_TURN_KEY, mark, turn_for
 
 KIND_USER_SEND_NOW = "user_send_now"
 KIND_QUIESCE_ESCALATE = "quiesce_escalate"
@@ -268,14 +268,12 @@ def _pass_call(conn, row: Mapping[str, Any], bot: str, *, user: str) -> dict[str
 
 def _steer_into_running_turn(conn, row: Mapping[str, Any], bot: str, *, user: str, own: bool) -> dict[str, Any]:
     """Send a turn-end wait row into the running turn (TASK-3718, TASK-4824), or say why it can't go."""
-    from .turn_admission import classify_target
-
-    # A spoken row already asks to join by itself.
-    reason = ("steer_not_possible" if _json(row["payload_json"]).get("voice_input")
-              else refusal(conn, row, bot, user=user, own=own))
-    if reason is not None:
+    if _json(row["payload_json"]).get("voice_input"):  # it already asks to join by itself
+        raise SendNowRefused(409, "steer_not_possible")
+    turn_id, reason = turn_for(conn, row, bot, user=user, own=own)
+    if turn_id is None:
         raise SendNowRefused(409, reason)
-    mark(conn, row, classify_target(conn, bot, exclude_turn_id=row["turn_id"]).executing["id"], own=own)
+    mark(conn, row, turn_id, own=own)
     return {"ok": True, "delivery_id": row["id"], "bot_id": bot, "gate_ids": [], "steer": True}
 
 

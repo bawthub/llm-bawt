@@ -146,7 +146,8 @@ def take_followers(conn, head: dict[str, Any], *, user_id: str, config) -> list[
     Caller holds the target admission lock and has decided ``head`` starts an
     idle turn. Stops at the first row that is not ready, not plain, or would
     exceed the row or character cap; the head itself is always admitted. One
-    the user sent past their live call takes the rows it overtook as well.
+    the user sent past their live call takes the rows it overtook as well, and
+    leaves out only those that can't join: the call would hold the rest.
     """
     from ..service.approval_fanout import claim_fence
     from . import user_batch
@@ -166,27 +167,27 @@ def take_followers(conn, head: dict[str, Any], *, user_id: str, config) -> list[
     head_text = last_text(_as_dict(head.get("payload_json")))
     if head_text is None or not plain(head, user_id=user_id, config=config, connection=conn):
         return []
+    past_call = bool(_as_dict(head.get("metadata_json")).get(PASSES_CALL_KEY))
     rows = conn.execute(sa_text("""
         SELECT * FROM inter_bot_deliveries
         WHERE target_bot_id=:target AND lane='normal' AND id <> :head
           AND (ordinal > :ordinal OR :everything)
           AND status IN ('QUEUED','STEERING','DISPATCHING')
         ORDER BY ordinal
-        LIMIT :limit
         FOR UPDATE
     """), {"target": head["target_bot_id"], "ordinal": head["ordinal"],
-           "head": head["id"], "everything": bool(_as_dict(head.get("metadata_json")).get(PASSES_CALL_KEY)),
-           "limit": MAX_ROWS - 1}).mappings().all()
+           "head": head["id"], "everything": past_call}).mappings().all()
     taken: list[dict[str, Any]] = []
     total = len(head_text)
     for row in rows:
+        if len(taken) + 1 >= MAX_ROWS:
+            break
         if (row["status"] != "QUEUED" or row.get("delivery_mode") is not None
                 or row.get("next_retry_at") is not None or carries_files(row)
-                or not plain(row, user_id=user_id, config=config, connection=conn)):
-            break
-        if row["available_at"] > datetime.now(timezone.utc):
-            break
-        if claim_fence(conn, row) is not None:
+                or not plain(row, user_id=user_id, config=config, connection=conn)
+                or row["available_at"] > datetime.now(timezone.utc) or claim_fence(conn, row) is not None):
+            if past_call:
+                continue
             break
         total += len(last_text(_as_dict(row["payload_json"])) or "")
         if total > MAX_CHARS:

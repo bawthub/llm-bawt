@@ -165,7 +165,9 @@ class _Claim:
     def run(self) -> DeliveryRecord | None:
         from .preclaim import WAITING_FOR_TURN_END, load_steer_jumper, mark_waiting
         from .gate_steer_escalation import send_now_exemption
+        from .into_running_turn import restore
 
+        restore(self.conn, self.target)
         head, exempt_owner = self.first_row()
         held = None  # TASK-1758: at most one steer row passes a held head
         while head:

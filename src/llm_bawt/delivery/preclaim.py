@@ -204,7 +204,8 @@ def load_sent_into_turn(conn, target: str, config):
     """The next row to go into the turn still running, locked; else None.
 
     One the user's Send now put there, or one going along with another message
-    (TASK-5186, :mod:`.into_running_turn`), the user's own words first.
+    (TASK-5186, :mod:`.into_running_turn`), the user's own words first. A bot's
+    goes along only once another message was accepted into that turn.
 
     TASK-4895: so does the user's Interrupt now, into whichever turn is running.
     TASK-4824: the user chose this message, so it passes whatever is queued
@@ -214,18 +215,27 @@ def load_sent_into_turn(conn, target: str, config):
     """
     if conn.dialect.name != "postgresql":
         return None
+    from .into_running_turn import ALREADY_IN, BEFORE_KEY, GOES_AFTER_KEY, SENT_INTO_TURN_KEY, mark
     from .live_call_hold import held
 
+    after = f"d.payload_json->>'{GOES_AFTER_KEY}'"
     users_only = ("AND (d.author_entity_type='user' OR d.metadata_json->'passes_call' IS NOT NULL"
                   " OR t.id = d.payload_json->>'sent_into_turn')" if held(target) else "")
     candidate = conn.execute(text(f"""
         SELECT d.* FROM inter_bot_deliveries d
         JOIN turn_logs t ON t.bot_id = d.target_bot_id AND t.ended_at IS NULL
-          AND (t.id = d.payload_json->>'sent_into_turn'
+          AND ((t.id = d.payload_json->>'sent_into_turn' AND (
+                    {after} IS NULL OR {after} = '{ALREADY_IN}'
+                    OR (d.author_entity_type='user' AND NOT {_behind_own_retry('d')})
+                    OR (d.author_entity_type IS DISTINCT FROM 'user' AND EXISTS (
+                        SELECT 1 FROM inter_bot_deliveries w
+                        WHERE w.target_bot_id=d.target_bot_id AND w.target_turn_id=t.id AND w.id <> d.id
+                          AND w.delivery_mode='steer' AND w.transport_accepted_at >= CAST({after} AS timestamptz)))))
                OR (d.payload_json->>'interrupt' = 'true' AND t.lane = 'main' AND t.id <> d.turn_id))
         WHERE d.target_bot_id=:target AND d.lane='normal' AND d.status='QUEUED'
           AND d.available_at <= CURRENT_TIMESTAMP {users_only}
-          AND COALESCE(d.payload_json->>'prefer_steer', 'true') <> 'false'
+          AND (COALESCE(d.payload_json->>'prefer_steer', 'true') <> 'false'
+               OR (t.id = d.payload_json->>'sent_into_turn' AND {after} IS NOT NULL))
           AND NOT (d.delivery_mode IS NOT DISTINCT FROM 'steer_rejected' AND d.target_turn_id = t.id)
           AND {_NOTHING_IN_FLIGHT}
           AND NOT EXISTS (
@@ -235,7 +245,11 @@ def load_sent_into_turn(conn, target: str, config):
           )
         ORDER BY (d.author_entity_type='user') DESC, d.ordinal ASC LIMIT 1
     """), {"target": target}).mappings().first()
-    return _lock_queued(conn, candidate, config)
+    head = _lock_queued(conn, candidate, config)
+    if head and GOES_AFTER_KEY in head["payload_json"] and BEFORE_KEY not in head["payload_json"]:
+        return mark(conn, head, head["payload_json"][SENT_INTO_TURN_KEY],
+                    own=head.get("author_entity_type") == "user")
+    return head
 
 
 def load_claim_head(conn, target: str, config):

@@ -83,9 +83,11 @@ def take_followers(conn, head: Mapping[str, Any], *, user_id: str, config, fence
 
     Each group keeps its order and stops at its first row that can't join. No
     bot message from after the user's first such row joins: it stays behind
-    that one, as it was sent. ``fence(conn, row)`` names what else holds a row back.
+    that one, as it was sent. On a live call the bots' later ones pass one that
+    can't join, since the call would hold them. ``fence(conn, row)`` names what else holds a row back.
     """
     from . import batch
+    from .live_call_hold import held
 
     if not shares_turn(conn, head):
         return []
@@ -125,6 +127,7 @@ def take_followers(conn, head: Mapping[str, Any], *, user_id: str, config, fence
         taken.append(dict(row))
     if session != active:
         return taken  # bots' messages are never for a conversation the user reopened
+    on_call = held(head["target_bot_id"])
     for row in rows:
         if is_user_chat(row):
             continue
@@ -134,7 +137,11 @@ def take_followers(conn, head: Mapping[str, Any], *, user_id: str, config, fence
                 or row["available_at"] > now
                 or not batch.plain(dict(row), user_id=user_id, config=config, connection=conn)
                 or batch.carries_files(row) or fence(conn, row) is not None
-                or held_back(conn, row) or not fits(row)):
+                or held_back(conn, row)):
+            if on_call:
+                continue
+            break
+        if not fits(row):
             break
         taken.append(dict(row))
     return taken

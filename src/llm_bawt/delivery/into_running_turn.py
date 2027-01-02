@@ -5,10 +5,12 @@ a running turn, everything else waiting for the bot goes with it (TASK-5186),
 whoever sent it and whatever card it is about. A live call decides when bots'
 messages may go in by themselves, not which of them stay behind once one does.
 
-A marked row keeps its own claim, steer RPC and settlement: the next claims take
-the marked rows one after another (``preclaim.load_sent_into_turn``) and the
-bridge hands what the model hasn't read yet over as one message. The mark names
-the run, so once that ends the row is an ordinary queued one again.
+Each row keeps its own claim, steer RPC and settlement: the next claims take
+them one after another (``preclaim.load_sent_into_turn``) and the bridge hands
+what the model hasn't read yet over as one message. A row going along is only
+tagged at first, and may go once another message was accepted into that turn
+after it. :func:`mark` then sends it in and keeps what its sender asked for;
+:func:`restore` puts that back when the turn ends or refuses the row.
 """
 from __future__ import annotations
 
@@ -26,18 +28,23 @@ from .auto import AUTO_KEY, requested_auto
 log = logging.getLogger(__name__)
 
 SENT_INTO_TURN_KEY = "sent_into_turn"  # payload: the running turn this row goes into
+#: Payload of a row going along: only what was accepted into the turn after this lets it go.
+GOES_AFTER_KEY = "sent_into_after"
+ALREADY_IN = "-infinity"  # the message it follows is in the turn
+BEFORE_KEY = "before_sent_into_turn"  # payload: what the mark replaced
+_MARKED = ("prefer_steer", "user_text_steer", "after_turn", AUTO_KEY)
 
 
 def _json(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else json.loads(value or "{}")
 
 
-def refusal(conn, row: Mapping[str, Any], bot: str, *, user: str, own: bool, turn_id: str | None = None) -> str | None:
-    """Why the running turn can't take this row, or None when it can.
+def turn_for(conn, row: Mapping[str, Any], bot: str, *, user: str, own: bool) -> tuple[str | None, str | None]:
+    """The running turn that can take this row, or None and why there is none.
 
-    Exactly what the claim could not steer: a reset, a pinned steer retry, a
-    scheduled prompt, media the run can't take, a private message. ``turn_id``
-    also requires that this is the turn running.
+    What it refuses is exactly what the claim could not steer: a reset, a
+    pinned steer retry, a scheduled prompt, media the run can't take, a
+    private message.
     """
     from agent_bridge.maintenance import is_new_command
 
@@ -57,40 +64,75 @@ def refusal(conn, row: Mapping[str, Any], bot: str, *, user: str, own: bool, tur
             or row.get("transport_accepted_at") is not None
             or (active is not None and refused_by == active["id"])
             or PROMPT_KEY in payload or is_new_command(row.get("message") or "")):
-        return "steer_not_possible"
+        return None, "steer_not_possible"
     ids = payload_steer_attachment_ids(payload)
     if ids is None or (ids and not own):  # a bot delivery's steer carries no media
-        return "steer_images_unsupported"
-    if active is None or (turn_id is not None and active["id"] != turn_id):
-        return "not_held"  # no run to join; it starts on its own
+        return None, "steer_images_unsupported"
+    if active is None:
+        return None, "not_held"  # no run to join; it starts on its own
     # The running run's own pinned caps decide now, so what the claim would
     # leave waiting is refused here instead of acknowledged (TASK-3718 review).
     caps = run_steer_caps(backend=active.get("agent_backend"), caps=active.get("agent_steer_caps"))
     if NEXT not in caps:
-        return "steer_unsupported_transport"
+        return None, "steer_unsupported_transport"
     if ids and IMAGES not in caps:
-        return "steer_images_unsupported"
+        return None, "steer_images_unsupported"
     if any(str(open_turn.get("user_id") or "") != user for open_turn in state.rows) or (
             own and not voice_steer_target_ready(conn, active, bot_id=bot, user_id=user,
                                                  session_id=payload.get("session_id"))):
-        return "steer_not_possible"
-    return None
+        return None, "steer_not_possible"
+    return active["id"], None
 
 
-def mark(conn, row: Mapping[str, Any], turn_id: str, *, own: bool) -> None:
-    """Send a row :func:`refusal` allows into ``turn_id`` at its next step.
+def mark(conn, row: Mapping[str, Any], turn_id: str, *, own: bool) -> Mapping[str, Any]:
+    """Send a row :func:`turn_for` allows into ``turn_id`` at its next step; return it.
 
     The user's own typed words go like a queued typed send, anyone else's like
     an explicit steer.
     """
-    typed = own and not _json(row["payload_json"]).get("voice_input")
-    values = {"prefer_steer": True, SENT_INTO_TURN_KEY: turn_id, **({"user_text_steer": True} if typed else {})}
-    conn.execute(sa_text("""
+    payload = _json(row["payload_json"])
+    typed = own and not payload.get("voice_input")
+    before = payload.get(BEFORE_KEY) or {key: payload[key] for key in _MARKED if key in payload}
+    values = {"prefer_steer": True, SENT_INTO_TURN_KEY: turn_id, BEFORE_KEY: before,
+              **({"user_text_steer": True} if typed else {})}
+    return conn.execute(sa_text("""
         UPDATE inter_bot_deliveries SET
             payload_json = (payload_json - 'after_turn' - CAST(:auto AS text)) || CAST(:mark AS jsonb),
             available_at=LEAST(available_at, now()), next_retry_at=NULL, updated_at=now()
+        WHERE id=:id RETURNING *
+    """), {"id": row["id"], "auto": AUTO_KEY, "mark": json.dumps(values)}).mappings().one()
+
+
+def _tag(conn, row: Mapping[str, Any], turn_id: str, *, already_in: bool) -> None:
+    """Let the row go into ``turn_id`` after the next message that does, or after one already in it."""
+    conn.execute(sa_text("""
+        UPDATE inter_bot_deliveries SET updated_at=now(), payload_json = payload_json || jsonb_build_object(
+            CAST(:turn_key AS text), CAST(:turn AS text),
+            CAST(:after_key AS text), COALESCE(CAST(:after AS text), CAST(now() AS text)))
         WHERE id=:id
-    """), {"id": row["id"], "auto": AUTO_KEY, "mark": json.dumps(values)})
+    """), {"id": row["id"], "turn_key": SENT_INTO_TURN_KEY, "turn": turn_id, "after_key": GOES_AFTER_KEY,
+           "after": ALREADY_IN if already_in else None})
+
+
+def restore(conn, bot: str) -> None:
+    """Give rows that never got into their turn back what their sender asked for.
+
+    Without it a message held for another card would steer whichever turn
+    happens to run next. A steer the bridge may have kept stays as it is.
+    """
+    if conn.dialect.name != "postgresql":
+        return
+    conn.execute(sa_text("""
+        UPDATE inter_bot_deliveries d SET updated_at=now(),
+            payload_json = (d.payload_json - CAST(:keys AS text[])) || (d.payload_json->CAST(:before AS text))
+        WHERE d.target_bot_id=:bot AND d.lane='normal' AND d.status='QUEUED'
+          AND d.payload_json->CAST(:before AS text) IS NOT NULL
+          AND d.transport_accepted_at IS NULL AND d.delivery_mode IS DISTINCT FROM 'steer'
+          AND ((d.delivery_mode='steer_rejected' AND d.target_turn_id = d.payload_json->>'sent_into_turn')
+               OR NOT EXISTS (SELECT 1 FROM turn_logs t
+                              WHERE t.id = d.payload_json->>'sent_into_turn' AND t.ended_at IS NULL))
+    """), {"bot": bot, "before": BEFORE_KEY,
+           "keys": [*_MARKED, SENT_INTO_TURN_KEY, GOES_AFTER_KEY, BEFORE_KEY]})
 
 
 def asked_to_wait(row: Mapping[str, Any]) -> bool:
@@ -126,7 +168,8 @@ def take_along(conn, bot: str, *, turn_id: str, user_id: str, config, lead: Mapp
     What stays queued: a message asked to wait for the turn to end, one for
     another conversation, one that needs a turn or a model of its own, one a
     Stop or another hold keeps back, one waiting out a failed attempt, and
-    anything the run can't take.
+    anything the run can't take. Its sender's later messages stay behind it,
+    unless it only asked to wait or is for another conversation.
     """
     from ..service.approval_fanout import claim_fence
     from . import batch, user_batch
@@ -139,11 +182,12 @@ def take_along(conn, bot: str, *, turn_id: str, user_id: str, config, lead: Mapp
     session, active = destination[1], user_batch.active_session(conn, bot, user_id)
     now = datetime.now(timezone.utc)
 
+    def elsewhere(row: Mapping[str, Any]) -> bool:
+        return (_json(row["payload_json"]).get("session_id") or active) != session
+
     def goes(row: Mapping[str, Any], own: bool) -> bool:
         payload, meta = _json(row["payload_json"]), _json(row.get("metadata_json"))
-        if payload.get(SENT_INTO_TURN_KEY) == turn_id or row["available_at"] > now or asked_to_wait(row):
-            return False
-        if (payload.get("session_id") or active) != session or meta.get("message_route"):
+        if row["available_at"] > now or asked_to_wait(row) or elsewhere(row) or meta.get("message_route"):
             return False
         if own:
             if not user_batch.shares_turn(conn, row):
@@ -155,18 +199,26 @@ def take_along(conn, bot: str, *, turn_id: str, user_id: str, config, lead: Mapp
               or not _for_user(conn, payload, user_id, config) or claim_fence(conn, row) is not None):
             return False
         return (not user_batch.held_back(conn, row, own=own)
-                and refusal(conn, row, bot, user=user_id, own=own, turn_id=turn_id) is None)
+                and turn_for(conn, row, bot, user=user_id, own=own)[0] == turn_id)
 
     def is_own(row: Mapping[str, Any]) -> bool:
         return user_batch.is_user_chat(row) and (row["author_entity_id"] or "").lower() == user_id.lower()
 
-    users_wait, taken = False, []
+    users_wait, taken, behind = False, [], set()
     for row in user_batch.waiting(conn, bot, lead["id"] if lead else ""):
-        own = is_own(row)
-        if goes(row, own):
-            mark(conn, row, turn_id, own=own)
+        own, payload = is_own(row), _json(row["payload_json"])
+        sender = (row.get("author_entity_type"), row.get("author_entity_id"), row.get("sender_bot_id"))
+        if payload.get(SENT_INTO_TURN_KEY) == turn_id:
+            if lead is None and GOES_AFTER_KEY in payload:
+                _tag(conn, row, turn_id, already_in=True)
+        elif sender in behind:
+            continue
+        elif goes(row, own):
+            _tag(conn, row, turn_id, already_in=lead is None)
             taken.append(row["id"])
             users_wait = users_wait or own
+        elif not (asked_to_wait(row) or elsewhere(row) or row.get("sender_bot_id") == SYSTEM_BOT_ID):
+            behind.add(sender)
     if taken:
         log.info("waiting messages go into the running turn together: bot=%s turn=%s with=%s deliveries=%s",
                  bot, turn_id, lead["id"] if lead else "composer", taken)
@@ -209,7 +261,8 @@ def follow_composer(service, *, bot_id: str, user_id: str, turn_id: str) -> None
 
 
 def goes_into_open_turn(conn, row: Mapping[str, Any]) -> bool:
-    """Whether the row was sent into a turn that is still running."""
-    turn_id = _json(row["payload_json"]).get(SENT_INTO_TURN_KEY)
-    return bool(turn_id) and conn.execute(sa_text(
+    """Whether the row was sent into a turn that is still running, not just tagged to go along."""
+    payload = _json(row["payload_json"])
+    turn_id = payload.get(SENT_INTO_TURN_KEY)
+    return bool(turn_id) and BEFORE_KEY in payload and conn.execute(sa_text(
         "SELECT 1 FROM turn_logs WHERE id=:id AND ended_at IS NULL"), {"id": turn_id}).first() is not None
