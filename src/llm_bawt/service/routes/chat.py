@@ -961,7 +961,7 @@ async def chat_head_start(request: ChatCompletionRequest) -> dict[str, bool]:
     Takes the same body as ``/v1/chat/completions``. Nothing is saved or shown.
     If that request then comes and would ask the model the same thing, its reply
     begins at once; otherwise this is forgotten. ``started`` is false for a bot
-    that gets none, such as an agent. With no messages it forgets the last one.
+    that gets none, such as an agent.
     """
     from ..dependencies import get_effective_bot_id
     from ..head_start import head_starts
@@ -975,9 +975,6 @@ async def chat_head_start(request: ChatCompletionRequest) -> dict[str, bool]:
         from .sessions import _owned_session_or_404
 
         await _owned_session_or_404(request.session_id.strip(), bot_id, user_id)
-    if not request.messages:
-        head_starts.drop(bot_id, user_id)
-        return {"started": False}
     return {"started": await asyncio.to_thread(
         head_starts.begin, service, request, bot_id=bot_id, user_id=user_id)}
 

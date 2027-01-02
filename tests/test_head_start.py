@@ -76,7 +76,8 @@ def rig(monkeypatch):
 
     out.start, out.turn = start, turn
     yield out
-    out.heads.drop(*KEY)
+    if left := out.heads._heads.get(KEY):
+        left.drop()
 
 
 def until(check):

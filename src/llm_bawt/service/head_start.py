@@ -190,16 +190,16 @@ class HeadStarts:
         if not text:
             return False
         head = HeadStart()
-        self._put((bot_id, user_id), head)
+        with self._lock:
+            replaced = self._heads.get((bot_id, user_id))
+            self._heads[(bot_id, user_id)] = head
+        if replaced is not None:
+            replaced.drop()
         threading.Thread(
             target=self._run, args=(head, service, request, bot_id, user_id, text),
             name="head-start", daemon=True,
         ).start()
         return True
-
-    def drop(self, bot_id: str, user_id: str) -> None:
-        """The caller went on talking, or hung up."""
-        self._put((bot_id, user_id), None)
 
     def asker(self, bot_id: str, user_id: str) -> Callable:
         """For one turn's requests to the model: the first may have a head start."""
@@ -218,14 +218,6 @@ class HeadStarts:
             return ask_model(call, messages, **kwargs)
 
         return ask
-
-    def _put(self, key: tuple[str, str], head: HeadStart | None) -> None:
-        with self._lock:
-            old = self._heads.pop(key, None)
-            if head is not None:
-                self._heads[key] = head
-        if old is not None:
-            old.drop()
 
     def _run(self, head: HeadStart, service: BackgroundService, request: ChatCompletionRequest,
              bot_id: str, user_id: str, text: str) -> None:
