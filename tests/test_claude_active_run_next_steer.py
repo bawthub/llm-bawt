@@ -593,7 +593,7 @@ async def test_escalation_barrier_timeout_fences_swept_commands_uncertain():
 
 @pytest.mark.anyio
 async def test_escalation_survivors_release_swept_commands_as_proven_cancelled():
-    """The only path that releases: barrier done, in C, not started, no write."""
+    """Barrier done, in C, not started, no write: nobody has them."""
     events: list[dict] = []
     client, run, yielded, task = await _escalation_rig(events=events)
     client._query.receipt = {"still_queued": [CMD], "cancelled": [BOT, CMD2]}
@@ -605,7 +605,8 @@ async def test_escalation_survivors_release_swept_commands_as_proven_cancelled()
     assert client.replacements == []
     client.disconnect.assert_awaited_once()
     assert _states(events) == [(BOT, "cancelled"), (CMD2, "cancelled")]
-    assert {e["proof"] for e in events} == {"sweep_receipt"}
+    # Both run again: the bot's from its delivery, the user's as their next turn.
+    assert [e["proof"] for e in events] == ["sweep_receipt", "stop_sweep"]
     [bot] = [e for e in events if e["origin"] == "bot"]
     assert bot["steer_rpc_id"] == "steer_delivery_d1_g0"
     # The CLI's own cancelled frames are not published a second time.

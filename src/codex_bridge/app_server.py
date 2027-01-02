@@ -426,9 +426,6 @@ class PendingSteer:
     # still-unread message it was added to.
     joinable: bool = False
     joined_to: str | None = None
-    # TASK-5186: it carries the frame that unread messages after it share.
-    framed: bool = False
-    spoken: bool = False
     accepted: bool = False
     started: bool = False
     resolved: asyncio.Event = field(default_factory=asyncio.Event)
@@ -491,14 +488,8 @@ class CodexAppServerRun:
 
     async def steer(self, text: str, *, message_id: str | None, origin: str,
                     steer_rpc_id: str | None, images: list[dict] | None = None,
-                    join: str = "", item: str = "", spoken: bool = False) -> str:
+                    join: str = "") -> str:
         """Add ``text`` to the running turn (``turn/steer``).
-
-        ``item`` is the message without its frame. The turn reads everything
-        sent since its last step in one go, and a sent message can't be taken
-        back, so one added to unread messages goes as its item, under the frame
-        the first of them carries (TASK-5186). ``spoken`` says the user said it
-        on a call: it brings its own frame unless an unread one already did.
 
         ``join`` (``JOIN_FIELD``) lets it be added to the user's message the turn
         hasn't read yet (TASK-4901).
@@ -513,12 +504,6 @@ class CodexAppServerRun:
         """
         if self.stopping or self.turn_done.is_set() or self.turn_id is None:
             raise RuntimeError(STEER_RUN_FINISHING)
-        framed = bool(item)
-        if item and message_id and any(
-            one.framed and one.accepted and not one.started and (one.spoken or not spoken)
-            for uuid, one in self.pending_steers.items() if uuid != message_id
-        ):
-            text, framed = item, False
         # Same input a normal send builds, local-image files included (TASK-774).
         from .event_ops import CodexEventMixin
 
@@ -537,8 +522,7 @@ class CodexAppServerRun:
             params["clientUserMessageId"] = message_id
             head = self._join_head(message_id) if join else None
             pending = self.pending_steers[message_id] = PendingSteer(
-                origin, steer_rpc_id, joinable=bool(join), joined_to=head if join in (JOIN_ANY, head) else None,
-                framed=framed, spoken=spoken)
+                origin, steer_rpc_id, joinable=bool(join), joined_to=head if join in (JOIN_ANY, head) else None)
         try:
             await self.client.request("turn/steer", params, timeout=CONTROL_RPC_TIMEOUT_S)
         except BaseException as exc:

@@ -310,6 +310,8 @@ class ClaudeActiveRun:
     _user_commands: set[str] = field(default_factory=set)
     # Every ``next`` command, in send order (dict insertion order).
     _held: dict[str, HeldCommand] = field(default_factory=dict)
+    # Those whose sender was told they wait here, so the bridge answers for them.
+    _admitted: set[str] = field(default_factory=set)
     # Permanent started evidence for the current send of each uuid.
     _started_ever: set[str] = field(default_factory=set)
     # Swept commands carried by an accepted replacement query.
@@ -468,10 +470,12 @@ class ClaudeActiveRun:
                     command_uuid,
                     origin,
                 )
+                self._admitted.add(command_uuid)
                 return admission
             final = self._commands.get(command_uuid)
             if final in _REJECTED:
                 raise RuntimeError(f"steer_{final}")
+            self._admitted.add(command_uuid)
             return admission
 
     def _join_head(self, waiting: tuple[str, ...]) -> str | None:
@@ -601,7 +605,7 @@ class ClaudeActiveRun:
         try:
             self._refuse_new_command()
         except RuntimeError:
-            self._release_unrun(list(waiting), rerun=True)
+            self._release_unrun(list(waiting))
             raise
         head = self._join_head(waiting) if join else None
         self._commands[command_uuid] = "sent"
@@ -615,6 +619,7 @@ class ClaudeActiveRun:
             joinable=bool(join), joined_to=head if join in (JOIN_ANY, head) else None,
         )
         self._started_ever.discard(command_uuid)
+        self._admitted.discard(command_uuid)
         self._replayed.discard(command_uuid)
         self._settled.pop(command_uuid, None)
         if self._held[command_uuid].users_own:
@@ -673,7 +678,7 @@ class ClaudeActiveRun:
                 try:
                     self._refuse_new_command()
                 except RuntimeError:
-                    self._release_unrun(list(rest), rerun=True)
+                    self._release_unrun(list(rest))
                     return "cancelled"
                 try:
                     await self._write_carrier(rest, str(uuid_mod.uuid4()))
@@ -875,6 +880,14 @@ class ClaudeActiveRun:
                 self.request_id, foreign,
             )
         await self._await_frames(self._frames_taken + (buffered_frames(handle) or 0))
+        # A take-back that got no receipt may have removed its messages before
+        # the interrupt did. Its frame came first, so it is recorded by now: they
+        # never ran, and go the way of the swept ones (TASK-5186).
+        progress.swept_ids |= {
+            uuid for uuid in eligible
+            if self._carrier_of.get(uuid) in self._stuck and self._commands[uuid] == "cancelled"
+        }
+        progress.swept = [uuid for uuid in eligible if uuid in progress.swept_ids]
         progress.barrier_done = True
 
     async def sweep_for_stop(self) -> list[str]:
@@ -973,26 +986,26 @@ class ClaudeActiveRun:
             "stop sweep settled" if stop else "escalation failed", self.request_id, exc, state, self._describe(targets), proof,
         )
         if state == "cancelled":
-            self._release_unrun(targets, rerun=stop)
+            self._release_unrun(targets)
             return targets
         for uuid in targets:
             self._settled[uuid] = state
             self._publish(uuid, state, proof=proof)
         return []
 
-    def _release_unrun(self, targets: list[str], *, rerun: bool) -> None:
+    def _release_unrun(self, targets: list[str]) -> None:
         """Publish messages proven never to have started, so the app can run them again.
 
-        A delivery's row goes back to the queue. ``rerun`` also hands back what
-        the user typed, for the next turn; joined ones run again as the message
-        they became (TASK-4901).
+        A delivery's row goes back to the queue, and what the user typed is
+        handed back for the next turn; joined ones run again as the message they
+        became (TASK-4901).
         """
         typed = {uuid for uuid in targets if self._held[uuid].origin == "user"}
         for uuid in targets:
             self._settled[uuid] = "cancelled"
             held = self._held[uuid]
             published, extra = PROOF_SWEEP_RECEIPT, {}
-            if rerun and uuid in typed and held.joined_to not in typed:
+            if uuid in typed and held.joined_to not in typed:
                 published, extra = PROOF_STOP_SWEEP, {"joined_to": None}
                 added = [u for u in targets if u in typed and self._held[u].joined_to == uuid]
                 if added:
@@ -1003,7 +1016,7 @@ class ClaudeActiveRun:
         """Publish the frames held during the escalation, in arrival order."""
         if self._sweep is window:
             self._sweep = None
-        self._release_lost([uuid for uuid, state in window.buffered if state == "cancelled"])
+        self._release_lost([uuid for uuid, state in window.buffered if state in _REJECTED])
         for uuid, state in window.buffered:
             self._publish_frame(uuid, state)
 
@@ -1148,20 +1161,22 @@ class ClaudeActiveRun:
             # are about to be written again. One the user cancelled is not.
             early.extend((uuid, state) for uuid in members if uuid not in self._cancellations)
             members = [uuid for uuid in members if uuid in self._cancellations]
-        if state == "cancelled" and self._sweep is None:
+        if state in _REJECTED and self._sweep is None:
             self._release_lost(members)
         for uuid in members:
             self._note_member(uuid, state)
 
     def _release_lost(self, uuids: list[str]) -> None:
-        """A take-back without a receipt did work after all, so nobody has these
-        messages: the app runs them again."""
+        """Nobody has these messages, so the app runs them again: a take-back
+        without a receipt worked after all, or the CLI refused the command they
+        were written again in. One never admitted fails its own send instead."""
         lost = [
             uuid for uuid in uuids
-            if self._carrier_of.get(uuid) in self._stuck and uuid not in self._cancellations
+            if uuid in self._admitted and uuid not in self._cancellations
+            and (self._carrier_of[uuid] in self._stuck or self._carrier_of[uuid] != uuid)
             and uuid not in self._started_ever and uuid not in self._settled and uuid not in self._replayed
         ]
-        self._release_unrun(lost, rerun=True)
+        self._release_unrun(lost)
 
     def _note_member(self, command_uuid: str, state: str) -> None:
         previous = self._commands[command_uuid]

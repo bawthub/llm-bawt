@@ -24,7 +24,8 @@ class _Cli:
 
     def __init__(self, client: _FakeClient) -> None:
         self.client, self.cancels = client, []
-        self.mode = "ok"  # "silent": never answers a take-back; "late": did it anyway
+        self.mode = "ok"  # "read": it has the message; "silent": a take-back gets no answer
+        self.run = None
         client._query._send_control_request = self._control
 
     def unread(self) -> list[str]:
@@ -37,12 +38,18 @@ class _Cli:
         if self.mode == "read":
             return {"cancelled": False}
         if self.mode == "silent":
-            await asyncio.Event().wait()
+            raise TimeoutError("no receipt")
         self.cancels.append(uuid)
         # The CLI writes the frame before the receipt.
         await self.client._query.frames.put(_lifecycle(uuid, "cancelled"))
-        await asyncio.sleep(0.01)
+        await _read(self.client)
         return {"cancelled": True}
+
+
+async def _read(client) -> None:
+    """Until the run has taken every frame the CLI wrote."""
+    run = client.cli.run
+    await run._await_frames(run._frames_taken + client._query.frames.qsize())
 
 
 async def _rig(events: list):
@@ -50,9 +57,9 @@ async def _rig(events: list):
     client.cli = _Cli(client)
     await client._query.frames.put(_INIT)
     run = _run(client, events)
-    run._steer_timeout_s = 0.3
+    client.cli.run = run
     client.yielded, task = await _start(run)
-    await asyncio.sleep(0.01)
+    await _read(client)
     return client, run, task
 
 
@@ -139,7 +146,7 @@ async def test_no_answer_to_a_take_back_never_loses_or_doubles_a_message(worked)
     assert _sent(client) == ["NEXT[one]", "NEXT[ITEM[two]\n\nITEM[three]]"]
     events.clear()
     await client._query.frames.put(_lifecycle(CMD, "cancelled" if worked else "started"))
-    await asyncio.sleep(0.01)
+    await _read(client)
     if worked:  # nobody has it, so the app runs it again
         [back] = events
         assert (back["state"], back["proof"]) == ("cancelled", "stop_sweep")
@@ -169,6 +176,71 @@ async def test_interrupt_replays_an_unanswered_take_back_once():
     assert await run.escalate(CMD, interrupt_frame=FRAME) == "escalated"
     assert client.replacements == ["INTERRUPT[ITEM[one]\n\nITEM[two]]END"]
     assert _states(events) == [(CMD, "started"), (CMD2, "started")]
+    await _finish(client, task)
+
+
+@pytest.mark.anyio
+async def test_interrupt_takes_along_what_a_late_take_back_removed_first():
+    events: list[dict] = []
+    client, run, task = await _rig(events)
+    await _say(run, "one", CMD)
+    client.cli.mode = "silent"
+    await _say(run, "two", CMD2)
+
+    async def sweep(request, timeout=60):
+        # The take-back had worked: its frame is ahead of the sweep's, and the
+        # sweep finds only the other one.
+        for uuid in (CMD, CMD2):
+            await client._query.frames.put(_lifecycle(uuid, "cancelled"))
+        return {"cancelled": [CMD2], "still_queued": []}
+
+    client._query._send_control_request = sweep
+    events.clear()
+    assert await run.escalate(CMD, interrupt_frame=FRAME) == "escalated"
+    assert client.replacements == ["INTERRUPT[ITEM[one]\n\nITEM[two]]END"]
+    assert _states(events) == [(CMD, "started"), (CMD2, "started")]
+    await _finish(client, task)
+
+
+def _refuse(client) -> None:
+    async def query(prompt):
+        async for frame in prompt:
+            await client._query.frames.put(_lifecycle(frame["uuid"], "refused"))
+
+    client.query = query
+
+
+@pytest.mark.anyio
+async def test_a_refused_new_message_hands_back_the_ones_it_was_put_together_with():
+    events: list[dict] = []
+    client, run, task = await _rig(events)
+    await _say(run, "one", CMD)
+    await _say(run, "from a bot", BOT, origin="bot")
+    _refuse(client)
+    events.clear()
+    with pytest.raises(RuntimeError, match="steer_refused"):
+        await _say(run, "two", CMD2)
+    await _read(client)
+    assert [(e["message_id"], e["state"], e["proof"]) for e in events] == [
+        (CMD, "cancelled", "stop_sweep"), (BOT, "cancelled", "sweep_receipt"),
+        (CMD2, "refused", "cli_terminal"),  # its own send failed, and says so
+    ]
+    assert json.loads(events[0]["readmit"])["content"] == "one"
+    await _finish(client, task)
+
+
+@pytest.mark.anyio
+async def test_a_refused_rewrite_after_a_cancel_hands_the_others_back():
+    events: list[dict] = []
+    client, run, task = await _rig(events)
+    await _say(run, "from a bot", BOT, origin="bot")
+    await _say(run, "one", CMD)
+    _refuse(client)
+    events.clear()
+    assert await run.cancel_queued(CMD) == "cancelled"
+    await _read(client)
+    assert [(e["message_id"], e["state"], e["proof"]) for e in events] == [
+        (CMD, "cancelled", "cli_terminal"), (BOT, "cancelled", "sweep_receipt")]
     await _finish(client, task)
 
 
@@ -206,10 +278,10 @@ async def test_cancel_lets_an_answer_that_waited_for_the_message_end_the_turn():
     await _say(run, "one", CMD)
     await _say(run, "two", CMD2)
     await client._query.frames.put(_result("answer"))
-    await asyncio.sleep(0.01)
+    await _read(client)
     assert _results(client.yielded) == []
     await run.cancel_queued(CMD)
-    await asyncio.sleep(0.01)
+    await _read(client)
     assert _results(client.yielded) == ["answer"]
     await _finish(client, task)
 
@@ -345,30 +417,3 @@ async def test_codex_joins_only_a_message_its_turn_has_not_read():
     assert await say("m4", "another") is None  # its window drew it by itself
     run.pending_steers["m4"].started = True
     assert await say("m5", "m4") is None
-
-
-@pytest.mark.anyio
-async def test_codex_reads_unread_messages_under_one_frame():
-    texts: list[str] = []
-
-    async def request(self, method, params, **kwargs):
-        texts.append(params["input"][0]["text"])
-        return {}
-
-    run = _bare_run(request=request)
-    run.set_turn("turn-1")
-
-    async def say(uuid, text, **kw):
-        kind = "SPOKEN" if kw.get("spoken") else "NEXT"
-        await run.steer(f"{kind}[{text}]", message_id=uuid, origin="user", steer_rpc_id=None,
-                        item=f"ITEM[{text}]", **kw)
-
-    await say("m1", "one")
-    await say("m2", "two")
-    await say("m3", "three", spoken=True)  # asks for a quick answer, which the first frame didn't
-    await say("m4", "four", spoken=True)
-    assert texts == ["NEXT[one]", "ITEM[two]", "SPOKEN[three]", "ITEM[four]"]
-    for uuid in ("m1", "m3"):
-        run.pending_steers[uuid].started = True
-    await say("m5", "five")  # the unread ones have no frame of their own
-    assert texts[-1] == "NEXT[five]"
