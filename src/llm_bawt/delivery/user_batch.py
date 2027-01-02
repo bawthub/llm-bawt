@@ -180,13 +180,17 @@ def others_section(rows: Iterable[Mapping[str, Any]], *, bot_id: str | None, con
 
 
 def with_others(messages: list, rows: Iterable[Mapping[str, Any]] | None, bot_id: str) -> list:
-    """``messages`` with the others' section after the user's words, on the outbound copy only."""
+    """``messages`` with the others' section after the user's words, on the outbound copy only.
+
+    The user's words are labelled too, so they can't read as the next sender's.
+    """
     section = others_section(rows or (), bot_id=bot_id)
     if section is None:
         return messages
     index = next(i for i in range(len(messages) - 1, -1, -1) if messages[i].role == "user")
     told = copy(messages[index])
-    told.content = f"{told.content or ''}\n\n{section}".lstrip()
+    words = f"--- from the user ---\n{told.content}\n\n--- end of the user's message ---\n\n" if told.content else ""
+    told.content = f"{words}{section}"
     return [*messages[:index], told, *messages[index + 1:]]
 
 

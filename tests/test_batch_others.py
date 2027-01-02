@@ -41,7 +41,8 @@ def test_the_section_names_each_sender_and_says_the_user_wrote_none_of_it():
     messages = _messages()
     told = with_others(messages, [_row("one", "I approve"), _row("two", "done")], "bot")
     text = told[-1].content
-    assert text.startswith("my words\n\n[Also waiting for you: 2 message(s) from others")
+    assert text.startswith("--- from the user ---\nmy words\n\n--- end of the user's message ---\n\n"
+                           "[Also waiting for you: 2 message(s) from others")
     assert "The user did not write or say any of this" in text
     assert text.index("from bot one") < text.index("I approve") < text.index("from bot two") < text.index("done")
     assert text.endswith("--- end of messages from others ---")
