@@ -68,7 +68,8 @@ class XSearchClient(SearchClient):
             raise SearchError(self.PROVIDER, str(error), rejected=error.code == "unauthorized") from None
         return [SearchResult(title=" ".join(post["text"].split())[:80], url=post["url"], snippet=post["text"],
                              author=_author(post), popularity=post["likes"],
-                             source=self.PROVIDER, published=read_date(post["created_at"]))
+                             source=self.PROVIDER, published=read_date(post["created_at"]),
+                             note="has pictures or video; web_fetch the url to get them" if post["media"] else None)
                 for post in posts]
 
 

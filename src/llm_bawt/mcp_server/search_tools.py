@@ -159,8 +159,8 @@ def _counts(config, query: str, window: str | None, filters) -> dict:
     name="web_fetch",
     access=Access.NOT_HISTORY,
     description=(
-        "Read a public web page as text and links, or a YouTube video's transcript. No scripts run, no home-network addresses; "
-        "crawl4ai, if present, does both."
+        "Read a public web page as text and links, a YouTube video's transcript, or an X post with its pictures' addresses "
+        "(always use this for X posts). No scripts run, no home-network addresses; crawl4ai, if present, does both."
     ),
     annotations=ToolAnnotations(readOnlyHint=True),
 )

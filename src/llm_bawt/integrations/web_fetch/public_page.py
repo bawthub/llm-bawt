@@ -20,6 +20,7 @@ import httpx
 from ...search.recency import read_date
 from ...search.youtube_client import is_youtube_available, read_video, video_id
 from ...utils.public_http import Deadline, PrivateDestination, PublicIPv4Backend, final_response, public_transport
+from ..x_api import XApiError, post_id, read_post
 from .client import DEFAULT_MAX_CONTENT_CHARS, WebFetchError, _bound_output
 
 MAX_PAGE_BYTES = 5 * 1024 * 1024
@@ -100,13 +101,20 @@ def read_public_page(url: str) -> str:
 
 
 def open_public_page(url: str) -> PublicPage:
-    """The page at ``url`` in its parts, or a YouTube video's transcript.
+    """The page at ``url`` in its parts, a YouTube video's transcript, or an X post from X's paid API.
 
     Raises :class:`WebFetchError`, whose message is for the bot.
     """
     url = (url or "").strip()
     if (video := video_id(url)) and is_youtube_available():
         return read_video(video)
+    if post := post_id(url):  # X refuses to show the page itself to a reader
+        from ...utils.config import config
+
+        try:
+            return read_post(config, post)
+        except XApiError as exc:
+            raise WebFetchError(str(exc)) from None
     if not url.lower().startswith(("http://", "https://")):
         raise WebFetchError(f"Invalid URL: {url}")
     deadline = Deadline(TOTAL_SECONDS)

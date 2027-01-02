@@ -525,6 +525,7 @@ class ToolExecutor:
     def _execute_web_fetch(self, tool_call: ToolCall) -> str:
         """Execute web fetch tool - retrieve web page content."""
         from ..integrations.web_fetch.public_page import read_public_page
+        from ..integrations.x_api import post_id
         from ..search.youtube_client import video_id
 
         # Crawl4AI's browser reaches the home network, so a locked turn gets the
@@ -533,8 +534,8 @@ class ToolExecutor:
         if not held and not self.web_fetch_client:
             self._ensure_web_fetch_client()
         url = tool_call.arguments.get("url", "")
-        # A video is its transcript, which the browser would never see.
-        plain = held or not self.web_fetch_client or bool(video_id(str(url)))
+        # A video is its transcript, which the browser would never see, and X shows a browser no posts.
+        plain = held or not self.web_fetch_client or bool(video_id(str(url)) or post_id(str(url)))
         fetch = read_public_page if plain else self.web_fetch_client.fetch
 
         if not url:

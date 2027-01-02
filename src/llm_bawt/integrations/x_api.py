@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import html
+import re
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
+if TYPE_CHECKING:
+    from .web_fetch.public_page import PublicPage
+
 API_BASE = "https://api.x.com/2"
+_POST_URL = re.compile(r"https?://(?:(?:www|m|mobile)\.)?(?:x|twitter)\.com/(?:i/web|\w+)/status(?:es)?/(\d{1,19})(?=[/?#]|$)",
+                       re.IGNORECASE)
 
 
 class XApiError(Exception):
@@ -54,19 +61,25 @@ SORT_ORDERS = ("recency", "relevancy")
 GRANULARITIES = ("hour", "day")
 
 
-def _prepare(config, query: str, since: datetime | None) -> tuple[str, dict[str, Any]]:
-    """Shared validation for every paid X read; rejects before resolving or spending."""
+def _token(config) -> str:
+    """The connected key, for every paid X read; refuses while X is turned off."""
     from ..providers.api_key import resolve_api_key
     from ..search.settings import search_settings
 
-    query = (query or "").strip()
-    if not query or len(query) > 512:
-        raise XApiError("invalid_request", "X search query must contain 1–512 characters.")
     if not search_settings(config).on("x"):
         raise XApiError("turned_off", "X is turned off in the web search settings.")
     token = resolve_api_key(config, "x")
     if not token:
         raise XApiError("not_connected", "Connect X (Twitter) in BawtHub provider accounts using an app-only bearer token.")
+    return token
+
+
+def _prepare(config, query: str, since: datetime | None) -> tuple[str, dict[str, Any]]:
+    """Shared validation for every paid X search; rejects before resolving or spending."""
+    query = (query or "").strip()
+    if not query or len(query) > 512:
+        raise XApiError("invalid_request", "X search query must contain 1–512 characters.")
+    token = _token(config)
     params: dict[str, Any] = {"query": query}
     if since:
         params["start_time"] = since.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -91,7 +104,9 @@ def recent_search(
     """One paid page of posts; credential resolved fresh for disconnect/rotation.
 
     Engagement metrics are post fields (no extra resource). Author expansion is
-    opt-in because X bills returned user objects separately.
+    opt-in because X bills returned user objects separately. So it does media,
+    at the price of a post each: a search only counts them (``media``), which is
+    free, and ``read_post`` gets their addresses.
     """
     if isinstance(max_results, bool) or not isinstance(max_results, int) or not 10 <= max_results <= 100:
         raise XApiError("invalid_request", "max_results must be an integer from 10 to 100 (X's minimum page size is 10).")
@@ -100,7 +115,7 @@ def recent_search(
     params.update({
         "max_results": max_results,
         "sort_order": sort_order,
-        "tweet.fields": "created_at,author_id,public_metrics",
+        "tweet.fields": "created_at,author_id,public_metrics,attachments",
     })
     if include_authors:
         params["expansions"] = "author_id"
@@ -135,6 +150,7 @@ def recent_search(
             "reposts": metrics.get("retweet_count"),
             "replies": metrics.get("reply_count"),
             "quotes": metrics.get("quote_count"),
+            "media": len((post.get("attachments") or {}).get("media_keys") or []),
         }
         author = users.get(str(post.get("author_id")))
         if author:
@@ -143,6 +159,83 @@ def recent_search(
                 item["url"] = f"https://x.com/{author['username']}/status/{post['id']}"
         results.append(item)
     return results
+
+
+def post_id(url: str) -> str | None:
+    """The post an x.com or twitter.com address shows, or None for any other address."""
+    found = _POST_URL.match((url or "").strip())
+    return found[1] if found else None
+
+
+def read_post(config, post: str) -> PublicPage:
+    """One post of any age as a page: all its text, its counts, and its pictures' addresses.
+
+    Its author and each picture are billed besides the post, about two cents together.
+    """
+    from ..search.settings import note_outcome
+    from .web_fetch.public_page import PublicPage
+
+    token = _token(config)
+    try:
+        data = request_x(token, f"tweets/{post}", {
+            "tweet.fields": "created_at,public_metrics,note_tweet,entities,referenced_tweets",
+            "expansions": "author_id,attachments.media_keys",
+            "user.fields": "username,name",
+            "media.fields": "type,url,preview_image_url,alt_text",
+        })
+    except XApiError as error:
+        note_outcome(config, "x", str(error), rejected=error.code == "unauthorized")
+        raise
+    note_outcome(config, "x", None)
+    said = data.get("data")
+    if not isinstance(said, dict) or not isinstance(said.get("text"), str):
+        # X answers 200 and says in ``errors`` why there is no post.
+        problems = " ".join(str(error.get("type")) for error in data.get("errors") or [] if isinstance(error, dict))
+        if "not-authorized" in problems:
+            raise XApiError("private", "That X post is private: only followers its author approved can see it.")
+        if "not-found" in problems:
+            raise XApiError("not_found", "X has no post at that address. It was probably deleted, or the link is wrong.")
+        raise XApiError("invalid_response", "X didn't return that post and didn't say why.")
+    included = data.get("includes") or {}
+    author = next(iter(included.get("users") or []), {})
+    handle = author.get("username")
+    counts = said.get("public_metrics") or {}
+    shown = [f"{counts[name]:,} {label}" for name, label in
+             (("like_count", "likes"), ("retweet_count", "reposts"), ("reply_count", "replies"),
+              ("quote_count", "quotes"), ("impression_count", "views")) if counts.get(name)]
+    parts = [_full_text(said), *([", ".join(shown)] if shown else []),
+             *(f"{_RELATION[other['type']]}: https://x.com/i/status/{other['id']}"
+               for other in said.get("referenced_tweets") or [] if other.get("type") in _RELATION)]
+    if media := _media_lines(included.get("media") or []):
+        parts.append("\n".join([*media, "To see one, web_browse open its address, then look; scroll shows the rest."]))
+    return PublicPage(f"https://x.com/{handle or 'i'}/status/{post}", "\n\n".join(parts),
+                      f"{' '.join(str(author.get('name')).split())} (@{handle}) on X" if handle else "Post on X",
+                      said.get("created_at") or "")
+
+
+_RELATION = {"quoted": "Quotes this post", "replied_to": "Replies to this post", "retweeted": "Reposts this post"}
+
+
+def _full_text(post: dict[str, Any]) -> str:
+    """All of a long post, with each t.co link as the address it stands for and none for its own media."""
+    whole = post.get("note_tweet") or post
+    text = whole.get("text") or post["text"]
+    links = [link for part in (whole, post) for link in (part.get("entities") or {}).get("urls") or []]
+    for link in links:
+        if link.get("url"):
+            text = text.replace(link["url"], "" if link.get("media_key") else link.get("expanded_url") or link["url"])
+    return html.unescape(text).strip()
+
+
+def _media_lines(media: list[dict[str, Any]]) -> list[str]:
+    lines = []
+    for item in media:
+        picture = item.get("type") == "photo"
+        if address := item.get("url") if picture else item.get("preview_image_url"):
+            described = " ".join((item.get("alt_text") or "").split())
+            lines.append(f"{'Picture' if picture else 'Still from its video'}: {address}"
+                         + (f" (described as: {described})" if described else ""))
+    return lines
 
 
 def recent_counts(
