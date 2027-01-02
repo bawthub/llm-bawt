@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 from sqlmodel import Session, select
 
+from ..bot_identities import SYSTEM_BOT_ID
 from .settle import CANCELLED, DELIVERED, FAILED, QUEUED, settle
 from ..statuses import TURN_SUCCEEDED
 
@@ -200,6 +201,17 @@ _NOTHING_IN_FLIGHT = f"""NOT EXISTS (
           )"""
 
 
+# An older message of the same sender waits for its retry, or turn ``t`` refused
+# it: one going along stays behind it (TASK-5186). BawtHub's notices are unrelated.
+_BEHIND_ITS_SENDER = f"""EXISTS (
+    SELECT 1 FROM inter_bot_deliveries e
+    WHERE e.target_bot_id=d.target_bot_id AND e.lane='normal' AND e.status='QUEUED' AND e.ordinal < d.ordinal
+      AND e.sender_bot_id IS NOT DISTINCT FROM d.sender_bot_id AND e.sender_bot_id <> '{SYSTEM_BOT_ID}'
+      AND e.author_entity_type IS NOT DISTINCT FROM d.author_entity_type
+      AND e.author_entity_id IS NOT DISTINCT FROM d.author_entity_id
+      AND (e.available_at > CURRENT_TIMESTAMP OR (e.delivery_mode='steer_rejected' AND e.target_turn_id=t.id)))"""
+
+
 def load_sent_into_turn(conn, target: str, config):
     """The next row to go into the turn still running, locked; else None.
 
@@ -225,12 +237,12 @@ def load_sent_into_turn(conn, target: str, config):
         SELECT d.* FROM inter_bot_deliveries d
         JOIN turn_logs t ON t.bot_id = d.target_bot_id AND t.ended_at IS NULL
           AND ((t.id = d.payload_json->>'sent_into_turn' AND (
-                    {after} IS NULL OR {after} = '{ALREADY_IN}'
-                    OR (d.author_entity_type='user' AND NOT {_behind_own_retry('d')})
-                    OR (d.author_entity_type IS DISTINCT FROM 'user' AND EXISTS (
-                        SELECT 1 FROM inter_bot_deliveries w
-                        WHERE w.target_bot_id=d.target_bot_id AND w.target_turn_id=t.id AND w.id <> d.id
-                          AND w.delivery_mode='steer' AND w.transport_accepted_at >= CAST({after} AS timestamptz)))))
+                    {after} IS NULL OR (NOT {_BEHIND_ITS_SENDER} AND (
+                        {after} = '{ALREADY_IN}' OR d.author_entity_type='user' OR EXISTS (
+                            SELECT 1 FROM inter_bot_deliveries w
+                            WHERE w.target_bot_id=d.target_bot_id AND w.target_turn_id=t.id AND w.id <> d.id
+                              AND w.delivery_mode='steer'
+                              AND w.transport_accepted_at >= CAST({after} AS timestamptz))))))
                OR (d.payload_json->>'interrupt' = 'true' AND t.lane = 'main' AND t.id <> d.turn_id))
         WHERE d.target_bot_id=:target AND d.lane='normal' AND d.status='QUEUED'
           AND d.available_at <= CURRENT_TIMESTAMP {users_only}

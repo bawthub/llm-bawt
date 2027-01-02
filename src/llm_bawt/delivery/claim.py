@@ -70,7 +70,7 @@ def note_claim_error(store, target: str, delivery_id: str, exc: Exception) -> No
 #: What a decision can ask for instead of ending the claim.
 _PASS_HEAD = object()     # this head waits for the turn to end; try one later steer row
 _BACK_TO_HEAD = object()  # that later row turned out to wait too; try another behind the head
-_USER_FIRST = object()    # the user's own words go into that turn too, before this row
+_FROM_THE_TOP = object()  # choose again: the user's words go first, or the turn a row was sent into ended
 
 
 def claim_next(
@@ -182,7 +182,7 @@ class _Claim:
                 head, exempt_owner = load_steer_jumper(self.conn, head, self.store.config), None
             elif step is _BACK_TO_HEAD:
                 (head, exempt_owner), held = held, None
-            elif step is _USER_FIRST:
+            elif step is _FROM_THE_TOP:
                 (head, exempt_owner), held = self.first_row(), None
             else:
                 return step
@@ -267,7 +267,7 @@ class _Claim:
 
     def decide(self, head, forced: frozenset, *, jumped: bool):
         """Settle, hold, steer or start one row that may run."""
-        from .into_running_turn import take_along
+        from .into_running_turn import BEFORE_KEY, SENT_INTO_TURN_KEY, restore, take_along
 
         conn = self.conn
         message = self.read(head, forced)
@@ -277,6 +277,9 @@ class _Claim:
             settle_unprotected(self.store, conn, head)
             return None
         target = self.look_at_target(head)
+        sent_into = message.payload.get(SENT_INTO_TURN_KEY) if BEFORE_KEY in message.payload else None
+        if sent_into and (target.active is None or target.active["id"] != sent_into) and restore(conn, self.target):
+            return _FROM_THE_TOP  # it ended during this claim: a live call holds the row again
         if self.auto_row_waits(message, target):
             converted = hold_for_next_turn(conn, head)
             if converted is None:
@@ -332,7 +335,7 @@ class _Claim:
             # TASK-5186: everything else waiting goes into that turn with it.
             if take_along(conn, self.target, turn_id=target.active["id"], user_id=user_id,
                           config=self.store.config, lead=head):
-                return _USER_FIRST
+                return _FROM_THE_TOP
             return self.steer(head, target.active["id"],
                               interrupts=NOW in target.caps if interrupt else None)
         if interrupt and not can_steer:

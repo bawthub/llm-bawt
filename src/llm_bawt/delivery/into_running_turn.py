@@ -114,15 +114,15 @@ def _tag(conn, row: Mapping[str, Any], turn_id: str, *, already_in: bool) -> Non
            "after": ALREADY_IN if already_in else None})
 
 
-def restore(conn, bot: str) -> None:
-    """Give rows that never got into their turn back what their sender asked for.
+def restore(conn, bot: str) -> bool:
+    """Give rows that never got into their turn back what their sender asked for; True if any were.
 
     Without it a message held for another card would steer whichever turn
     happens to run next. A steer the bridge may have kept stays as it is.
     """
     if conn.dialect.name != "postgresql":
-        return
-    conn.execute(sa_text("""
+        return False
+    return conn.execute(sa_text("""
         UPDATE inter_bot_deliveries d SET updated_at=now(),
             payload_json = (d.payload_json - CAST(:keys AS text[])) || (d.payload_json->CAST(:before AS text))
         WHERE d.target_bot_id=:bot AND d.lane='normal' AND d.status='QUEUED'
@@ -132,7 +132,7 @@ def restore(conn, bot: str) -> None:
                OR NOT EXISTS (SELECT 1 FROM turn_logs t
                               WHERE t.id = d.payload_json->>'sent_into_turn' AND t.ended_at IS NULL))
     """), {"bot": bot, "before": BEFORE_KEY,
-           "keys": [*_MARKED, SENT_INTO_TURN_KEY, GOES_AFTER_KEY, BEFORE_KEY]})
+           "keys": [*_MARKED, SENT_INTO_TURN_KEY, GOES_AFTER_KEY, BEFORE_KEY]}).rowcount > 0
 
 
 def asked_to_wait(row: Mapping[str, Any]) -> bool:

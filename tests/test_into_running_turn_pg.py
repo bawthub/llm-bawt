@@ -8,8 +8,9 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text as sa_text
 
+from llm_bawt.delivery import claim as claim_module
 from llm_bawt.delivery.auto import AUTO_KEY
-from llm_bawt.delivery.into_running_turn import SENT_INTO_TURN_KEY, follow_composer
+from llm_bawt.delivery.into_running_turn import BEFORE_KEY, GOES_AFTER_KEY, SENT_INTO_TURN_KEY, follow_composer
 from llm_bawt.delivery.notice import send_system_notice
 from llm_bawt.delivery.turn_gates import GateScope
 from llm_bawt.delivery.user_stop_hold import hold_owner
@@ -40,6 +41,15 @@ def _steered(chat):  # noqa: F811
             conn.execute(sa_text("UPDATE inter_bot_deliveries SET transport_accepted_at=now(), claim_token=NULL"
                                  " WHERE id=:id"), {"id": claimed.id})
     return went
+
+
+def _composer(chat):  # noqa: F811
+    """The user's typed message went into the running turn; the bots woken."""
+    woken = []
+    service = SimpleNamespace(_turn_log_store=SimpleNamespace(engine=chat.engine), config=chat.deliveries.config,
+                              dispatcher=SimpleNamespace(wake=woken.append))
+    follow_composer(service, bot_id=chat.bot, user_id=chat.user, turn_id=chat.turn_id)
+    return woken
 
 
 def _queued(chat, *ids):  # noqa: F811
@@ -84,11 +94,7 @@ def test_the_users_waiting_words_go_before_the_message_that_was_sent_on(chat):  
 
 def test_the_users_typed_message_brings_the_rest_from_the_composer(chat, on_call):  # noqa: F811
     held = [_auto(chat, "a bot's"), _notice(chat, "a notice")]
-    woken = []
-    service = SimpleNamespace(_turn_log_store=SimpleNamespace(engine=chat.engine), config=chat.deliveries.config,
-                              dispatcher=SimpleNamespace(wake=woken.append))
-    follow_composer(service, bot_id=chat.bot, user_id=chat.user, turn_id=chat.turn_id)
-    assert woken == [chat.bot] and _steered(chat) == held
+    assert _composer(chat) == [chat.bot] and _steered(chat) == held
 
 
 def test_what_asked_to_wait_or_is_for_elsewhere_stays(chat):  # noqa: F811
@@ -250,3 +256,55 @@ def test_the_callers_turn_takes_bots_behind_one_that_cannot_join(chat, on_call):
     assert _claim(chat).id == said
     assert _queued(chat, exception)
     assert chat.deliveries.get(plain).batch_head_id == said
+
+
+def _accept(chat, row_id):  # noqa: F811
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text('UPDATE inter_bot_deliveries SET transport_accepted_at=now(), claim_token=NULL WHERE id=:id'), {'id': row_id})
+
+
+def test_later_sender_row_cannot_pass_new_refusal(chat, on_call):  # noqa: F811
+    older, later = [_auto(chat, words, sender='helper') for words in ('First do not change anything', 'Then check the file')]
+    lead = _from_bot(chat, 'selected', sender='someone-else')
+    _send_now(chat, lead)
+    assert _claim(chat).id == lead
+    _accept(chat, lead)
+    assert _claim(chat).id == older
+    _refuse(chat, older)
+    claimed = _claim(chat)
+    assert claimed is None, (claimed.id, later, claimed.target_turn_id)
+    assert chat.deliveries.get(later).status == 'QUEUED'
+
+
+def test_marked_follower_cannot_start_a_new_turn_inside_call(chat, on_call, monkeypatch):  # noqa: F811
+    follower = _auto(chat, 'do not start separately')
+    lead = _from_bot(chat, 'selected', sender='someone-else')
+    _send_now(chat, lead)
+    assert _claim(chat).id == lead
+    _accept(chat, lead)
+    assert chat.deliveries.payload(follower).get(GOES_AFTER_KEY)
+    assert BEFORE_KEY not in chat.deliveries.payload(follower)
+    original = claim_module._Claim.look_at_target
+
+    def end_before_read(self, head):
+        assert head['id'] == follower
+        assert BEFORE_KEY in head['payload_json']
+        _end_turn(chat)
+        return original(self, head)
+
+    monkeypatch.setattr(claim_module._Claim, 'look_at_target', end_before_read)
+    claimed = _claim(chat)
+    assert claimed is None, (claimed.id, follower, claimed.status, claimed.target_turn_id)
+    assert chat.deliveries.get(follower).status == 'QUEUED'
+
+
+def test_composer_does_not_promote_user_message_waiting_behind_retry(chat, on_call):  # noqa: F811
+    older = _typed(chat, 'First do not change anything')
+    later = _typed(chat, 'Then check the file')
+    _composer(chat)
+    assert _claim(chat).id == older
+    _refuse(chat, older)
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET available_at=now()+interval '60 seconds' WHERE id=:id"), {'id': older})
+    assert _steered(chat) == []
+    assert chat.deliveries.get(later).status == 'QUEUED'
