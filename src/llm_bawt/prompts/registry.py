@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -32,6 +29,7 @@ from .template_text import extract_placeholders
 from ..utils.config import Config
 from ..utils.database_store import DatabaseStore
 from ..utils.db import read_session
+from ..utils.read_once import read_once, reading_once
 
 logger = logging.getLogger(__name__)
 
@@ -40,27 +38,6 @@ logger = logging.getLogger(__name__)
 PERSONA_CATEGORY = "persona"
 #: Key prefix for persona rows (e.g. ``persona.grumpy-editor``).
 PERSONA_KEY_PREFIX = "persona."
-
-#: Rows read so far inside ``prompts_read_once``, by (engine, scope type, scope id).
-_read_once: ContextVar[dict[tuple[int, str, str], dict[str, "PromptTemplate"]] | None] = ContextVar(
-    "prompt_rows_read_once", default=None)
-
-
-@contextmanager
-def prompts_read_once() -> Iterator[None]:
-    """Read each scope's prompts in one query while building one prompt.
-
-    Building a prompt looks up many texts; this also keeps an edit saved halfway
-    through from landing in half of it. Works as a decorator, and nests.
-    """
-    if _read_once.get() is not None:
-        yield
-        return
-    token = _read_once.set({})
-    try:
-        yield
-    finally:
-        _read_once.reset(token)
 
 
 def _slugify(text: str) -> str:
@@ -539,19 +516,17 @@ class PromptTemplateStore(DatabaseStore):
         if self.engine is None:
             return None
         scopes = list(dict.fromkeys([_normalize_scope(scope_type, scope_id), ("global", "*")]))
-        loaded = _read_once.get()
-        if loaded is None or connection is not None:
+        if connection is not None or not reading_once():
             with read_session(self.engine, connection) as session:
                 rows = session.exec(select(PromptTemplate).where(PromptTemplate.key == key, or_(*(
                     and_(PromptTemplate.scope_type == kind, PromptTemplate.scope_id == owner)
                     for kind, owner in scopes)))).all()
             return min(rows, key=lambda row: scopes.index((row.scope_type, row.scope_id)), default=None)
         for kind, owner in scopes:
-            scope = (id(self.engine), kind, owner)
-            if scope not in loaded:
-                loaded[scope] = {row.key: row for row in self.list_rows(scope_type=kind, scope_id=owner)}
-            if key in loaded[scope]:
-                return loaded[scope][key]
+            rows = read_once(("prompts", id(self.engine), kind, owner), lambda: {
+                row.key: row for row in self.list_rows(scope_type=kind, scope_id=owner)})
+            if key in rows:
+                return rows[key]
         return None
 
     def list_rows(

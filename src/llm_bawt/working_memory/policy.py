@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from ..bot_tags import BehaviorTag, BotTags
 from ..bot_types import durable_agent_backend, is_chat_bot
+from ..utils.read_once import read_once
 from .contracts import WorkingMemoryError
 
 logger = logging.getLogger(__name__)
@@ -102,13 +103,7 @@ class WorkingMemoryPolicy:
         """The bot's policy from its profile and setting; unreadable means not enabled."""
         slug = bot_id.strip().lower()
         if conn is None:
-            try:
-                own = self.engine.connect()
-            except Exception:
-                logger.warning("working memory policy unreadable for %s; treating it as not enabled", slug)
-                return BotPolicy(slug, False, False, None)
-            with own:
-                return self.describe(slug, own)
+            return read_once(("working memory", id(self.engine), slug), lambda: self._describe_alone(slug))
         profile = conn.execute(text(
             "SELECT agent_backend, harness FROM bot_profiles WHERE slug = :slug"
         ), {"slug": slug}).mappings().first()
@@ -117,6 +112,15 @@ class WorkingMemoryPolicy:
             " WHERE scope_type = 'bot' AND scope_id = :slug AND key = :key"
         ), {"slug": slug, "key": SETTING_KEY}).scalar()
         return BotPolicy(slug, profile is not None, _enabled(raw), _backend(profile))
+
+    def _describe_alone(self, slug: str) -> BotPolicy:
+        try:
+            own = self.engine.connect()
+        except Exception:
+            logger.warning("working memory policy unreadable for %s; treating it as not enabled", slug)
+            return BotPolicy(slug, False, False, None)
+        with own:
+            return self.describe(slug, own)
 
     def require_tools(self, bot_id: str, conn=None) -> BotPolicy:
         """MCP tools: refused for unknown, not opted-in or unsupported-backend bots."""

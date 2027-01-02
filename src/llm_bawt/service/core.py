@@ -17,6 +17,7 @@ from ..clients.agent_backend_client import AgentBackendClient
 from ..clients.openai_client import OpenAIClient
 from ..core.base import BaseLLMBawt, is_operator_turn
 from ..utils.config import Config, has_database_credentials
+from ..utils.read_once import reads_once
 from ..memory.history import Message
 from .logging import get_service_logger
 
@@ -649,6 +650,7 @@ class ServiceLLMBawt(BaseLLMBawt):
     # Service API methods - used by api.py for request handling
     # =========================================================================
     
+    @reads_once()
     def prepare_messages_for_query(
         self,
         prompt: str,

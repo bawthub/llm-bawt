@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable, Iterator, NoReturn
 
 from ...bot_types import is_chat_bot
+from ...utils.read_once import reads_once
 from ..chat_message_text import message_content_text
 from ..logging import get_service_logger
 from ..reply_stream.chat_reply_stream import apply_request, ask_model, chat_reply_stream
@@ -285,6 +286,7 @@ class HeadStarts:
             self._charge(llm_bawt.client.model_definition, unpaid)
 
     @staticmethod
+    @reads_once()
     def _practice(head: HeadStart, llm_bawt: Any, request: ChatCompletionRequest, bot_id: str, text: str) -> None:
         """Build the turn's prompt as ``TurnStreamWorker`` does, and ask."""
         from ...core.base import warm_mcp_catalog

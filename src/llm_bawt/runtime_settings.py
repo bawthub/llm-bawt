@@ -25,6 +25,7 @@ from sqlmodel import Field, Session, SQLModel, select
 from .utils.config import Config, has_database_credentials
 from .utils.database_store import DatabaseStore
 from .utils.db import read_session
+from .utils.read_once import forget_reads, read_once, reading_once
 from .utils.schema import SchemaBootstrapGuard
 from .bot_types import normalize_bot_type
 
@@ -629,6 +630,10 @@ class RuntimeSettingsStore(DatabaseStore):
         """Return all settings for a scope."""
         if self.engine is None:
             return {}
+        return dict(read_once(("settings", id(self.engine), scope_type, scope_id),
+                              lambda: self._read_scope(scope_type, scope_id)))
+
+    def _read_scope(self, scope_type: str, scope_id: str) -> dict[str, Any]:
         with Session(self.engine) as session:
             rows = session.exec(
                 select(RuntimeSetting).where(
@@ -657,6 +662,8 @@ class RuntimeSettingsStore(DatabaseStore):
         """
         if self.engine is None:
             return None
+        if connection is None and reading_once():
+            return self.get_scope_settings(scope_type, scope_id).get(key)
         with read_session(self.engine, connection) as session:
             row = session.exec(
                 select(RuntimeSetting).where(
@@ -738,6 +745,7 @@ class RuntimeSettingsStore(DatabaseStore):
                 # row just added instead of inserting a duplicate.
                 session.flush()
             session.commit()
+            forget_reads()
 
     def set_value_if_unset(self, scope_type: str, scope_id: str, key: str, value: Any) -> Any:
         """Store ``value`` only while the setting is missing or empty; return the value that holds.
@@ -771,13 +779,16 @@ class RuntimeSettingsStore(DatabaseStore):
                 row.updated_at = datetime.now(timezone.utc)
                 session.add(row)
                 session.commit()
+                forget_reads()
                 return value
             try:
                 session.add(RuntimeSetting(scope_type=scope_type, scope_id=scope_id, key=key, value_json=value_json))
                 session.commit()
+                forget_reads()
             except IntegrityError:
                 # Another writer inserted it first; theirs holds.
                 session.rollback()
+                forget_reads()
                 return self.get_value(scope_type, scope_id, key)
             return value
 
@@ -799,6 +810,7 @@ class RuntimeSettingsStore(DatabaseStore):
             if key in AUTO_FILLED_KEYS:
                 self._forget_choice(session, scope_type, scope_id, key)
             session.commit()
+            forget_reads()
             return True
 
     @staticmethod

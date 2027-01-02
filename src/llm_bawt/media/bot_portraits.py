@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import text
 
+from ..utils.read_once import read_once
 from ..utils.timestamps import parse_timestamp
 from .asset_kinds import model_image
 
@@ -80,9 +81,12 @@ class BotPortraitStore:
         return BotPortrait(bytes(row.image), row.sha256) if row else None
 
     def exists(self, bot_id: str) -> bool:
-        with self.engine.connect() as conn:
-            return conn.execute(text("SELECT 1 FROM bot_portraits WHERE bot_id = :bot"),
-                                {"bot": bot_id}).first() is not None
+        def read() -> bool:
+            with self.engine.connect() as conn:
+                return conn.execute(text("SELECT 1 FROM bot_portraits WHERE bot_id = :bot"),
+                                    {"bot": bot_id}).first() is not None
+
+        return read_once(("portrait", id(self.engine), bot_id), read)
 
     def versions(self) -> dict[str, str]:
         """Every bot that has a portrait, with a short tag that changes with the picture."""

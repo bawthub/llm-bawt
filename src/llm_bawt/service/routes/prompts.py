@@ -13,9 +13,9 @@ from ...prompts.registry import (
     PromptResolver,
     PromptTemplate,
     extract_placeholders,
-    prompts_read_once,
 )
 from ...prompts.template_text import render_template
+from ...utils.read_once import reads_once
 from ..dependencies import get_service
 from .instruction_guard import WRITES_INSTRUCTIONS
 from .service_auth import LimitedTo, refuse_non_admin
@@ -139,7 +139,7 @@ def _response_to_summary(item: PromptTemplateResponse) -> PromptTemplateSummary:
     )
 
 
-@prompts_read_once()
+@reads_once()
 def _collect_prompts(
     *,
     category: str | None,

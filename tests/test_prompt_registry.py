@@ -290,14 +290,14 @@ def test_a_prompt_lookup_reads_the_bot_and_global_rows_together(monkeypatch):
 
 
 def test_building_one_prompt_reads_each_scope_once_and_the_next_sees_edits(monkeypatch):
-    from llm_bawt.prompts.registry import prompts_read_once
+    from llm_bawt.utils.read_once import reads_once
     store, reads = _prompt_store(monkeypatch)
     store.upsert(key="chat.x", body="bot", scope_type="bot", scope_id="b")
     store.upsert(key="chat.y", body="old")
     reads.clear()
-    with prompts_read_once():
+    with reads_once():
         for _ in range(3):
-            with prompts_read_once():
+            with reads_once():
                 assert store.get_effective("chat.x", "bot", "b").body == "bot"
                 assert store.get_effective("chat.y", "bot", "b").body == "old"
                 assert store.get_effective("chat.none", "bot", "b") is None

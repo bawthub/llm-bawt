@@ -23,13 +23,13 @@ from ..shared.reasoning_effort import chat_efforts, saved_effort
 from ..clients import LLMClient
 from ..tools import get_tools_list, query_with_tools
 from ..sessions.turn_payload import write_debug_turn_log
-from ..prompts.registry import prompts_read_once
 from ..prompts.text import prompt_text
 from ..persona_markers import PERSONA_MARKER_PREFIX, is_persona_marker
 from ..memory.context_selection import TOOL_RESULT_PREFIXES, is_tool_result_system
 from ..memory.dreams import without_told
 from ..memory.history import HistoryManager, Message, scope_flags
 from ..memory.speaker_attribution import named_label
+from ..utils.read_once import reads_once
 from .prompt_builder import PromptBuilder, SectionPosition
 from .prompt_manifest import PROMPT_MANIFEST, STABLE, PER_TURN
 from .initialization import OrchestratorInitializationMixin
@@ -240,7 +240,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             else "chat"
         )
 
-    @prompts_read_once()
+    @reads_once()
     def _walk_manifest(self, builder: "PromptBuilder", prompt: str, stage: str) -> None:
         """Render the declared PROMPT_MANIFEST sections for `stage` that apply to
         this bot's type. The single assembly driver (TASK-489) — both the stable
@@ -521,7 +521,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
 
         return describe_effective_config(self, prompt)
 
-    @prompts_read_once()
+    @reads_once()
     def _build_context_messages(
         self, prompt: str, context_suffix: str | None = None,
         context_prefix: str | None = None,
