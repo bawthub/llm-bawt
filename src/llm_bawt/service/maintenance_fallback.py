@@ -323,16 +323,20 @@ class RedisExhaustionStore(ExhaustionStore):
         return bool(self._run(lambda: self._expedite(
             keys=[_KEY.format(provider=provider)], args=[now])))
 
+    def _keys(self, pattern: str) -> list[str]:
+        # A scan walks every key in Redis, tens of thousands, on each health poll.
+        # At the default 10 a trip that kept the whole process busy (TASK-5212).
+        return list(self._redis.scan_iter(match=pattern.format(provider="*"), count=1000))
+
     def all(self) -> list[Exhaustion]:
         def scan() -> list[Exhaustion]:
-            keys = [k for k in self._redis.scan_iter(match=_KEY.format(provider="*"))
-                    if k.count(":") == 2]
+            keys = [k for k in self._keys(_KEY) if k.count(":") == 2]
             return [r for r in (self._load(v) for v in (self._redis.mget(keys) if keys else [])) if r]
         return self._run(scan)
 
     def episodes(self) -> list[Episode]:
         def scan() -> list[Episode]:
-            keys = list(self._redis.scan_iter(match=_RECOVERED.format(provider="*")))
+            keys = self._keys(_RECOVERED)
             values = self._redis.mget(keys) if keys else []
             out = []
             for key, raw in zip(keys, values):

@@ -1,6 +1,7 @@
 """FastAPI-based background service wiring for llm-bawt."""
 
 import asyncio
+import sys
 import threading
 from contextlib import asynccontextmanager
 
@@ -696,9 +697,14 @@ def main():
         print("Error: FastAPI not installed. Install with: pip install fastapi uvicorn")
         return 1
     
+    # A turn makes dozens of short database trips, and after each one its thread
+    # waits this long for any busy thread to step aside. At Python's 5 ms that
+    # was most of the time a spoken reply took to start (TASK-5212).
+    sys.setswitchinterval(0.0005)
+
     try:
         import uvicorn
-        
+
         # Configure uvicorn log level
         # When using our rich logging, set uvicorn to warning to reduce noise
         # Off a TTY uvicorn must emit access records at INFO so the standard
