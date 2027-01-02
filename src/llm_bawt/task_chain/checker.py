@@ -59,7 +59,7 @@ from .review_notice import ReviewNotices
 from .rules import card_key, card_refs, coordinator_of, is_checked, missing, next_event, owner, running, waits_on
 from .schema import EPOCH_EVENT
 from .steps import notice_text
-from .wakeup_staleness import fetch_reviews, fetch_task
+from .wakeup_staleness import fetch_reviews, read_task
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +179,7 @@ class ChainChecker:
                  activity: Callable[[str, str, dict], None] = post_activity,
                  block: Callable[[str, str], None] = block_card,
                  patch: Callable[[str, dict[str, Any], dict[str, Any]], bool] = patch_card,
-                 fetch: Callable[[str], dict | None] = fetch_task,
+                 fetch: Callable[[str], dict | None] = read_task,
                  reviews: Callable[[str], list[dict]] = fetch_reviews,
                  protected: Callable[[str], bool] | None = None):
         self.engine = engine

@@ -64,6 +64,34 @@ def test_fetch_failure_fails_open(monkeypatch):
     assert ws.fetch_task("TASK-9") is None
 
 
+def _answers(monkeypatch, response):
+    client = ws.httpx.Client
+
+    def answering(**kwargs):
+        return client(base_url=kwargs["base_url"], transport=ws.httpx.MockTransport(lambda request: response))
+
+    monkeypatch.setattr(ws.httpx, "Client", answering)
+
+
+def test_bawthubs_own_not_found_means_the_task_is_missing(monkeypatch):
+    _answers(monkeypatch, ws.httpx.Response(404, json={"error": "Task not found"}))
+    with pytest.raises(ws.TaskMissing):
+        ws.read_task("TASK-9")
+    assert ws.fetch_task("TASK-9") is None
+    assert ws.fetch_reviews("TASK-9") == []
+
+
+@pytest.mark.parametrize("response", [
+    ws.httpx.Response(404, text="404 page not found"),  # a proxy, while BawtHub restarts
+    ws.httpx.Response(404, json={"error": "Not found"}),
+    ws.httpx.Response(401, json={"error": "Task not found"}),
+    ws.httpx.Response(503, json={"error": "Task not found"}),
+])
+def test_any_other_failure_is_not_a_missing_task(monkeypatch, response):
+    _answers(monkeypatch, response)
+    assert ws.read_task("TASK-9") is None
+
+
 def test_contributor_wakeup_on_someone_elses_task_fires(monkeypatch):
     """An integrator's 'check the gate' on caid's task is not a hand-off."""
     monkeypatch.setattr(ws, "fetch_task", lambda ref: {

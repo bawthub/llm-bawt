@@ -35,6 +35,7 @@ from .event_notices import cancel_untouched, read_facts, untouched_rows
 from .evidence import RESULT_KIND, REVIEW_KIND
 from .rules import card_key, card_refs, coordinator_of, owner
 from .steps import notice_text
+from .wakeup_staleness import TaskMissing
 
 logger = logging.getLogger(__name__)
 
@@ -273,11 +274,16 @@ class ReviewNotices:
         That is the bot the person asked, else the card's coordinator, else (a closed
         card that never had one) the first of ``holders``.
         ``card`` is the open card, None when it has left the board. Raises when the
-        card can't be read, so the caller tries again.
+        card can't be read, so the caller tries again; a card that doesn't exist
+        never will be, so nobody is told.
         """
         if card is not None and (card.get("status") not in FINISHED or card.get("status") == "REVIEW"):
             return None
-        full = self.fetch(ref)
+        try:
+            full = self.fetch(ref)
+        except TaskMissing:
+            logger.info("%s worked on %s, which doesn't exist; nobody to tell", bot, ref)
+            return None
         if full is None:
             raise LookupError(f"{ref} can't be read")
         if full.get("status") not in FINISHED or full.get("status") == "REVIEW" or owner(full) != bot:

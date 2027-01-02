@@ -64,24 +64,43 @@ def stale_reason(snapshot: dict, task: dict | None) -> str | None:
     return None
 
 
-def _read(task_ref: str, part: str = "") -> dict | None:
+class TaskMissing(LookupError):
+    """BawtHub answered that it has no such task: deleted, or never a real reference."""
+
+
+def read_task(task_ref: str, part: str = "") -> dict | None:
+    """The task from BawtHub, or None when it can't be read now. Raises TaskMissing when there is none.
+
+    Only BawtHub's own answer counts as missing: a proxy also says 404 while BawtHub restarts.
+    """
     from ..bawthub_auth.task_api import API_PREFIX
     from ..service_urls import web_url
 
     try:
         with httpx.Client(base_url=web_url(), timeout=_LOOKUP_TIMEOUT_S, auth=service_auth()) as client:
             response = client.get(f"{API_PREFIX}/tasks/{quote(task_ref, safe='')}{part}")
-        if response.status_code != 200:
+        if response.status_code not in (200, 404):
             return None
         body = response.json()
-        return body if isinstance(body, dict) else None
     except Exception:
         logger.warning("Task lookup failed for %s%s", task_ref, part, exc_info=True)
+        return None
+    if response.status_code == 404:
+        if isinstance(body, dict) and body.get("error") == "Task not found":
+            raise TaskMissing(task_ref)
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _read(task_ref: str, part: str = "") -> dict | None:
+    try:
+        return read_task(task_ref, part)
+    except TaskMissing:
         return None
 
 
 def fetch_task(task_ref: str) -> dict | None:
-    """The task from BawtHub, or None when it can't be read (fail open)."""
+    """The task from BawtHub, or None when it is missing or can't be read (fail open)."""
     return _read(task_ref)
 
 

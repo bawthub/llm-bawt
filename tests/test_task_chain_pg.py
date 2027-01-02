@@ -757,6 +757,28 @@ def test_a_finished_card_nobody_could_be_told_of_is_tried_again(chain, monkeypat
     assert pending == 0
 
 
+@pytest.mark.parametrize("missing", [True, False])
+def test_only_a_card_that_doesnt_exist_is_given_up_on(chain, monkeypatch, missing):
+    from llm_bawt.task_chain.wakeup_staleness import TaskMissing
+
+    reads = []
+
+    def fetch(ref):
+        reads.append(ref)
+        if missing:
+            raise TaskMissing(ref)
+
+    handoff = _handed_over(chain)
+    monkeypatch.setattr(chain.checker, "fetch", fetch)
+    assert _finish(chain, handoff, "COMPLETED") == []
+    chain.checker.run_pass(recheck_breaks=False)
+    assert reads.count(chain.short) == (1 if missing else 2)
+    pending = chain.sql("SELECT count(*) FROM task_chain_checks WHERE turn_id = :t AND processed_at IS NULL",
+                        t=f"turn-{handoff.id}").scalar()
+    assert pending == (0 if missing else 1)
+    assert _told(chain) == []
+
+
 def test_a_notice_for_an_earlier_review_entry_is_dropped_and_the_new_one_told(chain):
     from llm_bawt.task_chain.review_notice import drop_stale_reviews
 
