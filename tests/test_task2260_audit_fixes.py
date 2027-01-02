@@ -227,7 +227,7 @@ def test_over_budget_batch_answers_every_tool_call_id():
     handler = SimpleNamespace(format_result=lambda name, result, tool_call_id=None, error=None: {
         "role": "tool", "tool_call_id": tool_call_id, "content": error or result})
     calls = [SimpleNamespace(name="time", arguments={}, raw_text="", tool_call_id=f"c{i}") for i in range(4)]
-    messages, _ = loop._execute_tools(calls, handler)
+    messages = loop._execute_tools(calls, handler, 1)
     assert [getattr(m, "tool_call_id", None) for m in messages] == ["c0", "c1", "c2", "c3"]
 
 

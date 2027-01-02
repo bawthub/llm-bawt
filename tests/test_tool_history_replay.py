@@ -123,3 +123,11 @@ def test_the_saved_note_has_no_dream_told_on_request():
         "tool_context": note, "tools_message_id": "n", "completion": {"bot_id": "b"},
     }, rows)
     assert rows.insert_terminal.call_args.kwargs["content"] == f"[Tool Results]\n{kept}"
+
+
+def test_a_past_result_says_it_came_with_a_picture():
+    """Without it the bot decides it made up what it saw (TASK-5194)."""
+    looked = {**_call(1, "vrchat", "{}", '{"asset_id": "ma_1"}', call_id="v"), "result_media_blocks": 1}
+    out = replay.replay_tool_history(_history(), lambda ids: {"a1": [looked, _call(2, "clock", "{}", "noon")]})
+    assert out[3].content.startswith('{"asset_id": "ma_1"}\n[This result came with 1 picture(s)')
+    assert out[4].content == "noon"

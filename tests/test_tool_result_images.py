@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 from rich.console import Console
 
+from agent_bridge.tool_results import payload_from_event
 from llm_bawt.shared import openrouter_models
 from llm_bawt.clients.anthropic_chat_client import AnthropicChatClient
 from llm_bawt.clients.openai_client import OpenAIClient
@@ -21,7 +22,7 @@ from llm_bawt.tools.formats import ToolFormat
 from llm_bawt.tools.loop import ToolLoop
 from llm_bawt.tools.result_images import drop_refused_images, images_message, stream_showing_images, take_images
 from llm_bawt.tools.streaming import stream_with_tools
-from llm_bawt.tools.tool_round import native_call
+from llm_bawt.tools.tool_round import native_call, run_round
 
 VISION = {"access_vendor": "anthropic"}
 TEXT_ONLY = {"image_input": False}
@@ -186,6 +187,19 @@ def test_non_stream_loop_shows_the_picture_and_records_only_text():
     assert [m.role for m in seen[1]] == ["user", "assistant", "tool", "user"]
     assert seen[1][-1].content_parts
     assert "base64" not in loop.get_tool_context_summary() + str(loop.get_tool_call_details())
+    assert "came with 1 picture(s)" in loop.get_tool_context_summary()
+
+
+def test_a_text_format_turn_remembers_it_was_shown_a_picture():
+    loop = ToolLoop(user_id="test_user", tool_format=ToolFormat.REACT)
+    loop.executor = Mock()
+    loop.executor.execute.side_effect = _fake_execute
+    loop.executor.is_read_only.return_value = True
+    loop.executor.restore_loaded_tools.return_value = []
+    client = Mock(model_definition=VISION)
+    client.query.side_effect = ["Action: playground_read\nAction Input: {}", "Final Answer: a red square"]
+    assert loop.run([Message("user", "look")], client) == "a red square"
+    assert "came with 1 picture(s)" in loop.get_tool_context_summary()
 
 
 def test_react_stream_shows_the_picture_and_events_carry_only_text(monkeypatch):
@@ -231,3 +245,17 @@ def test_unreachable_openrouter_list_is_unknown(monkeypatch):
     monkeypatch.setattr(openrouter_models, "_refresh_at", float("-inf"))
     monkeypatch.setattr(openrouter_models, "_fetch", Mock(side_effect=OSError()))
     assert openrouter_models.openrouter_accepts_images("a/sees") is None
+
+
+def test_the_saved_call_counts_its_pictures_and_keeps_its_text_clean():
+    def execute(call):
+        if call.name == "look":
+            call.images.append("data:image/png;base64,AAAA")
+        return f'<tool_result name="{call.name}">\n{{"id": 1}}\n</tool_result>'
+
+    calls = [native_call({"id": name, "function": {"name": name, "arguments": "{}"}}) for name in ("look", "clock")]
+    looked, clock = [event for event in run_round(SimpleNamespace(execute=execute), calls)
+                     if event["event"] == "tool_result"]
+    saved = payload_from_event(looked["tool_result_payload"], looked["result"])
+    assert saved.media_blocks == 1 and saved.content.strip() == '{"id": 1}' and "base64" not in str(looked)
+    assert "tool_result_payload" not in clock

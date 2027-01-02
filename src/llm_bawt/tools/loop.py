@@ -16,7 +16,7 @@ from . import blank_reply
 from ..clients.usage_hook import last_finish_reason, ran_out_of_room
 from .executor import ToolExecutor
 from .formats import ToolFormat, get_format_handler
-from .result_images import drop_refused_images, images_message
+from .result_images import drop_refused_images, images_message, past_result
 from .tool_round import (  # noqa: F401 - the limits are re-exported for callers
     DEFAULT_MAX_ITERATIONS, HA_MAX_ITERATIONS, TOOL_LIMIT_REPLY, UNLIMITED_ITERATIONS_CAP,
     RoundCall, call_details, drain, native_call, restore_loaded_tools, run_round, text_call,
@@ -204,8 +204,7 @@ class ToolLoop:
                         logger.debug(f"🔧 {tc.name}({tc.arguments})")
 
                     # Execute tools
-                    tool_messages, tool_results = self._execute_tools(tool_calls, handler)
-                    self._record_round(tool_calls, tool_results, iteration)
+                    tool_messages = self._execute_tools(tool_calls, handler, iteration)
 
                     # Build continuation messages
                     assistant_message = self._build_assistant_message(response, tool_calls)
@@ -264,10 +263,9 @@ class ToolLoop:
             # Execute tools
             # Text formats carry no provider call id; give each call one that
             # is unique within this turn so its BawtHub MCP call can be signed.
-            tool_messages, tool_results = self._execute_tools(
-                tool_calls, effective_handler, text_call_prefix=f"react_{run_token}_{iteration}")
+            tool_messages = self._execute_tools(
+                tool_calls, effective_handler, iteration, text_call_prefix=f"react_{run_token}_{iteration}")
             has_executed_tools = True  # Mark that we've executed tools
-            self._record_round(tool_calls, tool_results, iteration)
 
             # Build continuation messages
             # For ReAct format: add assistant's action, then observation as user message
@@ -302,9 +300,9 @@ class ToolLoop:
         """
         return list(self.tool_call_details)
     
-    def _execute_tools(self, tool_calls: list, handler,
-                       text_call_prefix: str | None = None) -> tuple[list["Message"], list[str]]:
-        """Execute a list of tool calls and return formatted results.
+    def _execute_tools(self, tool_calls: list, handler, iteration: int,
+                       text_call_prefix: str | None = None) -> list["Message"]:
+        """Execute a list of tool calls, record the round and return its formatted results.
 
         Native calls keep the provider's id (none means the MCP signer refuses);
         text-format calls without one get ``<text_call_prefix>_<n>``. Every
@@ -317,6 +315,7 @@ class ToolLoop:
             for i, tc in enumerate(tool_calls)
         ]
         results = drain(run_round(self.executor, calls))
+        self._record_round(calls, results, iteration)
 
         tool_messages = [
             self._result_to_message(handler.format_result(
@@ -329,13 +328,14 @@ class ToolLoop:
         pictures = images_message(calls, self._model_definition)
         if pictures is not None:
             tool_messages.append(pictures)
-        return tool_messages, results
+        return tool_messages
 
-    def _record_round(self, calls: list, results: list[str], iteration: int) -> None:
+    def _record_round(self, calls: list[RoundCall], results: list[str], iteration: int) -> None:
         """Keep a round's results for history and its per-call debug detail."""
         self.tool_context.append({
             "tools_called": [tc.name for tc in calls],
-            "results": "\n\n".join(results),
+            "results": "\n\n".join(
+                past_result(raw, len(rc.call.images)) for rc, raw in zip(calls, results)),
         })
         self.tool_call_details.extend(call_details(calls, results, iteration))
 

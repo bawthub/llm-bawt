@@ -83,6 +83,8 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
     "tools.blank_reply_nudge": ("Blank Reply Nudge", "tools", (), "Sent once when a model's reply was empty."),
     "tools.pictures_shown": ("Tool Pictures", "tools", (), "Introduces pictures a tool returned. {more} counts those left out."),
     "tools.pictures_hidden": ("Tool Pictures Not Shown", "tools", (), "Says why a tool's pictures can't be shown."),
+    "tools.pictures_past": ("Tool Pictures From Earlier", "tools", ("count",),
+        "Follows an earlier turn's tool result in a chat bot's history when it came with pictures. {count} is how many."),
     # Messages the system sends a bot
     "inter_bot.inbox_batch": ("Inbox Batch", "agent_execution", (), "Opens one turn that carries several waiting messages."),
     "inter_bot.waiting_with_user": ("Waiting With the User's Message", "agent_execution", (),

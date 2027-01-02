@@ -15,6 +15,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Generator, Iterator, Sequence
 
+from agent_bridge.tool_results import ToolResultPayload
+
 from .call_batch import can_run_in_parallel, run_parallel, timed_call
 from .parser import (
     ToolCall, format_tool_result, missing_required_arguments, parse_tool_arguments,
@@ -143,8 +145,12 @@ def run_round(
     def result_events(rc: RoundCall, raw: str) -> Iterator[dict]:
         pictures = pictures_made(rc.name, raw)
         # Read the status before stripping its wrapper tag.
+        text = strip_tool_result_tags(raw) or ""
+        payload = None
+        if rc.call.images:  # the saved call says how many pictures the text leaves out
+            payload = {**ToolResultPayload.from_producer(text).to_dict(), "media_blocks": len(rc.call.images)}
         yield {"event": "tool_result", "name": rc.name, "arguments": rc.arguments,
-                "result": strip_tool_result_tags(raw) or "",
+                "result": text, **({"tool_result_payload": payload} if payload else {}),
                 "is_error": tool_result_is_error(raw),
                 "tool_use_id": rc.call_id, "trigger_message_id": trigger_message_id,
                 "response_id": response_id, **({"attachments": pictures} if pictures else {})}

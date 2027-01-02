@@ -177,7 +177,7 @@ class NativeToolStream:
                 TOOL_LIMIT_REPLY, native_call, restore_loaded_tools, run_round, tool_round_limit,
             )
 
-            from ..tools.result_images import images_message, stream_showing_images
+            from ..tools.result_images import images_message, past_result, stream_showing_images
 
             current_msgs = _replay_past_tool_calls(list(messages), llm_bawt)
             restore_loaded_tools(executor, current_msgs)
@@ -331,7 +331,7 @@ class NativeToolStream:
 
                         # Retain every round for the persisted tool-results history.
                         round_context = "\n\n".join(
-                            f"[{rc.name}]\n{tr['content']}"
+                            f"[{rc.name}]\n{past_result(tr['content'], len(rc.call.images))}"
                             for rc, tr in zip(prepared, tool_results)
                         )
                         ctx.progress.tool_context = "\n\n".join(

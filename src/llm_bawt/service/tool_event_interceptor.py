@@ -753,4 +753,7 @@ class ToolEventInterceptor:
                     item.get("tool_result_payload"), item.get("result", "")
                 )
                 td["is_error"] = item.get("is_error")
+                pictures = (item.get("tool_result_payload") or {}).get("media_blocks")
+                if pictures:
+                    td["pictures"] = pictures
                 break

@@ -15,6 +15,7 @@ import logging
 from collections.abc import Callable, Sequence
 
 from ..memory.dreams import without_told
+from ..tools.result_images import past_result
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,7 @@ RESULT_CHAR_CAP = 4000
 
 _CALLS_SQL = """
     SELECT t.assistant_message_id, r.id, r.call_id, r.tool_use_id, r.tool_name,
-           r.arguments_json, r.result_text, r.response_id, r.iteration
+           r.arguments_json, r.result_text, r.result_media_blocks, r.response_id, r.iteration
     FROM turn_logs t
     JOIN tool_call_records r ON r.turn_id = t.id AND r.bot_id = t.bot_id
     WHERE t.bot_id = :bot_id AND t.assistant_message_id = ANY(:ids)
@@ -81,7 +82,8 @@ def structured_replay(calls: list[dict], message_cls) -> list:
             ],
         ))
         out.extend(
-            message_cls(role="tool", content=_cap(without_told(c.get("result_text") or "")), tool_call_id=call_id)
+            message_cls(role="tool", tool_call_id=call_id, content=past_result(
+                _cap(without_told(c.get("result_text") or "")), c.get("result_media_blocks")))
             for call_id, c in zip(ids, batch)
         )
     return out

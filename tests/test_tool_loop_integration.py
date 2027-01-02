@@ -245,9 +245,10 @@ class TestUnusableArguments:
         loop.executor.can_execute_more.return_value = True
         call = ToolCallRequest(name="search", arguments={}, tool_call_id="call-1",
                                args_error="Not executed: the arguments are not valid JSON.")
-        _messages, results = loop._execute_tools([call], get_format_handler(ToolFormat.NATIVE_OPENAI))
+        loop._execute_tools([call], get_format_handler(ToolFormat.NATIVE_OPENAI), 1)
         loop.executor.execute.assert_not_called()
-        assert 'status="error"' in results[0] and "not valid JSON" in results[0]
+        result = loop.get_tool_call_details()[0]["result"]
+        assert 'status="error"' in result and "not valid JSON" in result
 
     def test_ha_mode_caps_the_shared_round_limit(self):
         assert ToolLoop(user_id="test_user", ha_mode=True).max_iterations == 3

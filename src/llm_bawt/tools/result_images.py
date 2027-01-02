@@ -5,7 +5,8 @@ beside it on the ``ToolCall`` and reach the model as one user message right
 after the round's results, because chat completions allow only text in a tool
 message. Every client already turns ``image_url`` parts into its own form.
 That message lives only in the running turn, so no base64 is stored and no
-later turn sends it again.
+later turn sends it again. Later turns get :func:`past_result` instead: without
+it a bot decides it made up what it saw (TASK-5194).
 """
 from __future__ import annotations
 
@@ -76,6 +77,11 @@ def take_images(result: Any, images: list[str] | None) -> str:
     images.extend(url for urls in shown for url in urls)
     lost = shown.count([])
     return f"[{lost} picture(s) in this result could not be read]" if lost else ""
+
+
+def past_result(text: str, pictures: int | None) -> str:
+    """A result as later turns keep it: it says when pictures came with it."""
+    return f"{text}\n{prompt_text('tools.pictures_past', variables={'count': pictures})}" if pictures else text
 
 
 def _model_reads_images(definition: dict[str, Any] | None) -> bool | None:

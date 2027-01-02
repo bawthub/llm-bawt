@@ -24,8 +24,10 @@ def prepare_terminal_content(
     extracted = svc._extract_agent_backend_tool_calls(llm_bawt=llm_bawt)
     calls = tool_call_details or extracted
     if not tool_context and calls:
+        from ..tools.result_images import past_result
+
         tool_context = "\n\n".join(
-            f"[{call.get('tool') or call.get('name', 'unknown')}]\n{call.get('result', '')}"
+            f"[{call.get('tool') or call.get('name', 'unknown')}]\n{past_result(call.get('result', ''), call.get('pictures'))}"
             for call in calls
         )
     return {"tool_calls": calls, "terminal": {
