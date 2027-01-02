@@ -14,6 +14,8 @@ from agent_bridge.maintenance import is_new_command
 
 from ..inspection_admission import INSPECTION_QUEUE_FIELD
 from ..delivery.auto import unclaim
+from ..delivery.batch import riders as batch_riders
+from ..delivery.user_batch import is_user_chat, turn_payload
 from ..delivery.store import DeliveryRecord, InterBotDeliveryStore
 from ..delivery.retry import fail_claim_with_restart_retry
 from ..delivery.user import resolve_delivery_user
@@ -112,8 +114,12 @@ def _reattaches(record: DeliveryRecord, payload: dict) -> bool:
             and request_id.startswith("req_delivery_"))
 
 
-def _turn_payload(record: DeliveryRecord, payload: dict) -> tuple[dict, list[str] | None]:
-    """The chat request of the delivery's own turn, and the batch it carries."""
+def _turn_payload(record: DeliveryRecord, payload: dict, riders: list[dict]) -> tuple[dict, list[str] | None]:
+    """The chat request of the delivery's own turn, and the batch it carries.
+
+    ``riders`` are the rows sharing the turn: the user's own add their files and
+    how the reply is heard (TASK-5186).
+    """
     batch = getattr(record, "metadata", None) or {}
     delivery_ids = None
     if isinstance(batch.get("batch_prompt"), str) and payload.get("messages"):
@@ -121,7 +127,7 @@ def _turn_payload(record: DeliveryRecord, payload: dict) -> tuple[dict, list[str
         # stored payload stays the head's own message for any replay.
         messages = list(payload["messages"])
         messages[-1] = {**messages[-1], "content": batch["batch_prompt"]}
-        payload = {**payload, "messages": messages}
+        payload = turn_payload({**payload, "messages": messages}, riders)
         delivery_ids = [record.id, *batch.get("batch_member_ids", [])]
     payload = {**payload, "inter_bot_claim_token": record.claim_token or "", "stream": True}
     # The claim validator restores provenance from the durable row,
@@ -916,10 +922,14 @@ class InterBotDeliveryDispatcher:
             name=f"inter-bot-heartbeat:{record.id}",
         )
         drained = False
-        payload, batch_delivery_ids = _turn_payload(record, payload)
         try:
+            riders = (await self._db(batch_riders, self.store.engine, record.id)
+                      if record.metadata.get("batch_member_ids") else [])
+            payload, batch_delivery_ids = _turn_payload(record, payload, riders)
             request = ChatCompletionRequest.model_validate(payload)
             request._internal_inter_bot_delivery_ids = batch_delivery_ids
+            if riders and record.author_entity_type == "user":
+                request._internal_batch_others = [row for row in riders if not is_user_chat(row)]
             # TASK-2814: store writes run off the event loop.
             if not await self._accept_transport(record, claim_token):
                 return

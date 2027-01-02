@@ -123,7 +123,9 @@ def test_a_reply_that_ended_first_leaves_the_message_its_place(chat):
     _end_turn(chat)
     claimed = _claim(chat)
     assert (claimed.id, claimed.status) == (first, "DISPATCHING")
-    assert chat.deliveries.get(chosen).status == "QUEUED"
+    # It starts no turn ahead of the user's: it rides theirs (TASK-5186).
+    assert chat.deliveries.get(chosen).batch_head_id == first
+    assert claimed.metadata["batch_prompt"] == "first"
 
 
 @pytest.mark.integration

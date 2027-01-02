@@ -95,6 +95,8 @@ class DeliveryRecord:
     prompt_text: str | None = field(default=None, repr=False)
     # TASK-4004: the conversation the sender named; None = chosen at claim.
     pinned_session_id: str | None = None
+    # TASK-5186: the row whose turn this one rides, or last rode (``delivery.batch``).
+    batch_head_id: str | None = None
 
     @classmethod
     def from_mapping(cls, row: Any) -> "DeliveryRecord":
@@ -160,6 +162,7 @@ class DeliveryRecord:
             private_text=PRIVATE_PROMPTS.text(payload),
             prompt_text=_prompt_text(payload),
             pinned_session_id=(payload.get("session_id") or None) if isinstance(payload, dict) else None,
+            batch_head_id=row.get("batch_head_id"),
         )
 
     @property

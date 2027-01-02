@@ -11,6 +11,9 @@ change (any code path): head DELIVERED -> followers DELIVERED; head QUEUED,
 or FAILED pending a restart retry -> followers released to QUEUED; any other
 FAILED or CANCELLED -> followers take the same terminal status.
 
+A user's own message heads a batch of its own kind (:mod:`.user_batch`): their
+waiting messages become one message, and bots' ride along, labelled.
+
 On by default for agent bots (TASK-4172); the ``inbox_batch`` runtime setting
 turns it off per bot or globally. Only plain rows join a batch; a waited send, steer-only, reset, scheduled,
 routed, approval, voice, Send-now or control row ends the batch, as does a
@@ -144,7 +147,20 @@ def take_followers(conn, head: dict[str, Any], *, user_id: str, config) -> list[
     exceed the row or character cap; the head itself is always admitted.
     """
     from ..service.approval_fanout import claim_fence
+    from . import user_batch
 
+    if head.get("delivery_mode") == "turn" and head.get("transport_accepted_at") is not None:
+        # This claim reattaches to a run that already has its prompt. Only the
+        # rows that were in it may be settled by it; a newer one never reached it.
+        return [dict(row) for row in conn.execute(sa_text("""
+            SELECT * FROM inter_bot_deliveries
+            WHERE batch_head_id=:head AND target_bot_id=:target AND status='QUEUED'
+              AND delivery_mode IS NULL AND transport_accepted_at IS NULL
+            ORDER BY (author_entity_type='user' AND metadata_json->'ordinary_chat' IS NOT NULL) DESC, ordinal
+            FOR UPDATE
+        """), {"head": head["id"], "target": head["target_bot_id"]}).mappings()]
+    if user_batch.is_user_chat(head):
+        return user_batch.take_followers(conn, head, user_id=user_id, config=config, fence=claim_fence)
     head_text = last_text(_as_dict(head.get("payload_json")))
     if head_text is None or not plain(head, user_id=user_id, config=config, connection=conn):
         return []
@@ -161,7 +177,7 @@ def take_followers(conn, head: dict[str, Any], *, user_id: str, config) -> list[
     total = len(head_text)
     for row in rows:
         if (row["status"] != "QUEUED" or row.get("delivery_mode") is not None
-                or row.get("next_retry_at") is not None
+                or row.get("next_retry_at") is not None or carries_files(row)
                 or not plain(row, user_id=user_id, config=config, connection=conn)):
             break
         if row["available_at"] > datetime.now(timezone.utc):
@@ -173,6 +189,13 @@ def take_followers(conn, head: dict[str, Any], *, user_id: str, config) -> list[
             break
         taken.append(dict(row))
     return taken
+
+
+def carries_files(row: Any) -> bool:
+    """Whether a row brings files. A shared turn takes only its head's, so it needs its own."""
+    from .images import payload_steer_attachment_ids
+
+    return payload_steer_attachment_ids(_as_dict(row.get("payload_json"))) != []
 
 
 def combined_prompt(conn, head: dict[str, Any], followers: list[dict[str, Any]]) -> str:
@@ -189,8 +212,18 @@ def combined_prompt(conn, head: dict[str, Any], followers: list[dict[str, Any]])
 
 def attach(conn, head: dict[str, Any], followers: list[dict[str, Any]],
            payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    """Mark ``followers`` as riding ``head``'s turn; return the batch payload and prompt."""
-    prompt = combined_prompt(conn, head, followers)
+    """Mark ``followers`` as riding ``head``'s turn; return the batch payload and prompt.
+
+    On the user's own head the prompt is their message alone. Bots' parts are
+    read from their held rows when the turn is prepared.
+    """
+    from . import user_batch
+
+    if user_batch.is_user_chat(head):
+        prompt = user_batch.joined_text(head, followers)
+        payload = user_batch.turn_payload(payload, followers)
+    else:
+        prompt = combined_prompt(conn, head, followers)
     ids = [f["id"] for f in followers]
     updated = conn.execute(sa_text("""
         UPDATE inter_bot_deliveries SET status='DISPATCHING', delivery_mode='batched',
@@ -233,6 +266,18 @@ def followers_of(engine, head_id: str) -> list[DeliveryRecord]:
     return [DeliveryRecord.from_mapping(row) for row in rows]
 
 
+def riders(engine, head_id: str) -> list[dict[str, Any]]:
+    """The rows riding ``head_id``'s turn now, whole, in the order they were sent."""
+    with engine.connect() as conn:
+        return _held_rows(conn, head_id)
+
+
+def _held_rows(conn, head_id: str) -> list[dict[str, Any]]:
+    return [dict(row) for row in conn.execute(sa_text(
+        f"SELECT d.* FROM inter_bot_deliveries d WHERE {_HELD_FOLLOWERS} ORDER BY d.ordinal"
+    ), {"id": head_id}).mappings()]
+
+
 def hold(conn, head_id: str) -> None:
     """Keep ``head_id``'s followers held through its FAILED write in this transaction."""
     conn.execute(sa_text("SELECT set_config('llm_bawt.batch_hold', :id, true)"), {"id": head_id})
@@ -249,6 +294,8 @@ def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> An
     retry was refused or errored releases the followers to QUEUED, so nothing
     is lost; any other failure ends them with their head.
     """
+    from . import user_batch
+
     head = conn.execute(sa_text(
         "SELECT metadata_json, last_error FROM inter_bot_deliveries WHERE id=:id"
     ), {"id": head_id}).mappings().first()
@@ -262,11 +309,17 @@ def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> An
         payload = _as_dict(carried)
         messages = list(payload.get("messages") or [])
         original = conn.execute(sa_text(
-            "SELECT payload_json FROM inter_bot_deliveries WHERE id=:id"), {"id": head_id}).scalar_one()
-        head_text = last_text(_as_dict(original)) or ""
+            "SELECT * FROM inter_bot_deliveries WHERE id=:id"), {"id": head_id}).mappings().one()
+        head_text = last_text(_as_dict(original["payload_json"])) or ""
+        batch = meta.get("batch_prompt") or ""
+        if user_batch.is_user_chat(original):
+            held = _held_rows(conn, head_id)
+            payload = user_batch.turn_payload(payload, held)
+            messages = list(payload.get("messages") or [])
+            batch = "\n\n".join(filter(None, [
+                batch, user_batch.others_section(held, bot_id=original["target_bot_id"], connection=conn)]))
         if messages and isinstance(messages[-1].get("content"), str):
             content = messages[-1]["content"]
-            batch = meta.get("batch_prompt") or ""
             content = content.replace(head_text, batch, 1) if head_text and head_text in content \
                 else f"{content}\n\n{batch}"
             messages[-1] = {**messages[-1], "content": content}
@@ -287,7 +340,6 @@ def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> An
             RETURNING id
         """), {"error": f"carried by restart retry {child.id}", "child": child.id,
               "ids": members}).scalars().all()
-        batch = meta.get("batch_prompt") or ""
         message = child.message or ""
         message = message.replace(head_text, batch, 1) if head_text and head_text in message \
             else f"{message}\n\n{batch}"

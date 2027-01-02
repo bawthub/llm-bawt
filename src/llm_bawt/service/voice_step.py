@@ -355,6 +355,10 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                     if reader is None:
                         return STEER_QUIET if ended_by_user(resolved) else None
                     break
+                speaker = resolved.get("voice_speaker_message_id")
+                if speaker and speaker != receipt["user_message_id"]:
+                    # TASK-5186: they share one reply, and the last one spoken says it.
+                    return STEER_QUIET
                 if (not binding and resolved.get("status") == "DELIVERED"
                         and resolved.get("voice_direct_reply") is True):
                     # A verified fresh turn is the request's OWN answer. Route

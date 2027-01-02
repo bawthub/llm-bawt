@@ -50,20 +50,44 @@ async def lifecycle_event(engine, record: DeliveryRecord, *, default_user: str |
     # The words go only to the user whose conversation the message is in.
     if held and held["user_id"] == event["user_id"]:
         event["held_message"] = held
-    if event.get("ordinary_chat") and record.status == QUEUED and record.metadata.get("joined_message_ids"):
-        # TASK-4901: the waiting message grew, so every window needs its new words.
-        from .attachments.shown import shown_attachments
-
-        view = record.to_api()
-        [attachments] = await asyncio.to_thread(shown_attachments, view["user_attachments"])
-        event["joined"] = {"message_ids": record.metadata["joined_message_ids"],
-                           "text": view["user_text"], "attachments": attachments}
+    if event.get("ordinary_chat") and record.status in (QUEUED, DISPATCHING):
+        try:
+            if joined := await asyncio.to_thread(_joined, engine, record):
+                event["joined"] = joined
+        except Exception:  # noqa: BLE001 - the lifecycle event still goes out
+            logger.warning("could not read what joined a user's message", exc_info=True)
     if record.status == FAILED:
         try:
             event["failed_after_start"] = await asyncio.to_thread(_target_got_message, engine, record)
         except Exception:  # noqa: BLE001 - the lifecycle event still goes out
             logger.warning("could not read whether a failed delivery had started", exc_info=True)
     return event
+
+
+def _joined(engine, record: DeliveryRecord) -> dict[str, Any] | None:
+    """The user's whole message once others joined it, so every window shows its words in one bubble.
+
+    While it waits, those added to its own row (TASK-4901). As its turn starts,
+    also their other waiting messages that share the turn (TASK-5186).
+    """
+    from ..delivery.batch import riders
+    from ..delivery.user_batch import is_user_chat
+    from .attachments.shown import shown_attachments
+
+    view, added = record.to_api(), []
+    if record.status == DISPATCHING and record.metadata.get("batch_member_ids"):
+        added = [DeliveryRecord.from_mapping(row) for row in riders(engine, record.id) if is_user_chat(row)]
+    elif record.status != QUEUED:
+        return None
+    message_ids = [joined for one in (record, *added)
+                   for joined in ((one.user_message_id,) if one is not record else ())
+                   + tuple(one.metadata.get("joined_message_ids") or ())]
+    if not message_ids:
+        return None
+    assets = dict.fromkeys(asset for one in (record, *added) for asset in one.user_attachment_ids)
+    [attachments] = shown_attachments([{"asset_id": asset} for asset in assets])
+    return {"message_ids": message_ids, "attachments": attachments,
+            "text": record.metadata["batch_prompt"] if added else view["user_text"]}
 
 
 def _target_got_message(engine, record: DeliveryRecord) -> bool:

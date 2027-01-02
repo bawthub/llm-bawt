@@ -86,6 +86,8 @@ def resolve_delivery_reply(
 
     No partial output is exposed. A terminal delivery with missing or mismatched
     turn data remains explicitly unresolved instead of manufacturing a reply.
+    A message that joined the user's other one at the start of a turn
+    (TASK-5186) reports that turn, through the delivery that started it.
     A FAILED original that was retried (a restart retry after its host shut
     down, TASK-1231B) reports its verified child's progress and reply instead;
     the child is system-authored, so it is matched to the original by
@@ -104,25 +106,30 @@ def resolve_delivery_reply(
         or not (record.metadata or {}).get("ordinary_chat")
     ):
         raise DeliveryReplyMismatch("delivery receipt does not match the original request")
+    head = _batch_head(deliveries, record)
+    speaker = _speaker(deliveries, record, head) if include_voice_binding else {}
     if record.status == "FAILED":
         from ..delivery.retry import verified_retry_child
 
-        child = verified_retry_child(deliveries, record)
+        child = verified_retry_child(deliveries, head or record)
         if child is not None and child.target_bot_id == bot_id:
             receipt = _receipt(child, turns, bot_id=bot_id, user_id=user_id,
                                user_message_id=child.user_message_id)
             receipt["delivery_id"] = record.id  # the identity the caller waits on
             receipt["retry_delivery_id"] = child.id
             if include_voice_binding:
-                receipt["voice_direct_reply"] = True
+                receipt.update(voice_direct_reply=True, **speaker)
             return receipt
     if record.status == "DELIVERED" and record.delivery_mode == "steer":
         return _merged_reply(deliveries, record, turns, bot_id=bot_id, user_id=user_id,
                              include_binding=include_voice_binding)
     receipt = _receipt(record, turns, bot_id=bot_id, user_id=user_id,
-                       user_message_id=user_message_id)
+                       user_message_id=head.user_message_id if head else user_message_id,
+                       turn_id=head.turn_id if head else None)
+    if head is not None:
+        receipt["merged_into_message_id"] = head.user_message_id
     if include_voice_binding:
-        receipt["voice_direct_reply"] = record.delivery_mode != "steer"
+        receipt.update(voice_direct_reply=record.delivery_mode != "steer", **speaker)
         if record.status in DELIVERY_REPLY_PENDING and record.delivery_mode == "steer" and record.target_turn_id:
             receipt["joining_turn_id"] = record.target_turn_id
         if ((record.metadata.get("ordinary_chat") or {}).get("voice_input")
@@ -134,6 +141,23 @@ def resolve_delivery_reply(
             if turn is not None and turn.bot_id == bot_id and _same_user(turn.user_id, user_id):
                 receipt["voice_binding"] = _voice_binding(record, turn)
     return receipt
+
+
+def _batch_head(deliveries: Any, record: Any) -> Any:
+    """The delivery whose turn carries this message, while it rides one; else None."""
+    if record.delivery_mode != "batched" or not record.batch_head_id:
+        return None
+    return deliveries.get(record.batch_head_id)
+
+
+def _speaker(deliveries: Any, record: Any, head: Any) -> dict[str, Any]:
+    """Which message's call speaks a reply that several spoken ones share."""
+    from ..delivery.user_batch import speaking_message
+
+    if head is None and record.status != "FAILED" and not record.metadata.get("batch_member_ids"):
+        return {}  # it has a turn, or a wait, of its own
+    message_id = speaking_message(getattr(deliveries, "engine", None), (head or record).id)
+    return {"voice_speaker_message_id": message_id} if message_id else {}
 
 
 def _voice_binding(record: Any, turn: Any) -> dict[str, Any]:
@@ -205,12 +229,14 @@ def _merged_session(engine: Any, record: Any, turn: Any, *, bot_id: str, user_id
 
 
 def _receipt(
-    record: Any, turns: Any, *, bot_id: str, user_id: str, user_message_id: str,
+    record: Any, turns: Any, *, bot_id: str, user_id: str, user_message_id: str, turn_id: str | None = None,
 ) -> dict[str, Any]:
+    """``user_message_id`` and ``turn_id`` name the turn that answers; its own unless it rides another's."""
+    turn_id = turn_id or record.turn_id
     receipt: dict[str, Any] = {
         "delivery_id": record.id,
         "status": record.status,
-        "turn_id": record.turn_id,
+        "turn_id": turn_id,
         "user_message_id": record.user_message_id,
     }
     if record.status != "DELIVERED":
@@ -220,7 +246,7 @@ def _receipt(
             receipt.update(stopped=True, response_text="")
         return receipt
 
-    turn = turns.get_turn(record.turn_id)
+    turn = turns.get_turn(turn_id)
     if (
         turn is None
         or turn.bot_id != bot_id

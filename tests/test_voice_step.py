@@ -792,6 +792,22 @@ def test_idle_voice_verified_direct_reply_does_not_require_reader(resolver):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("status", ["DISPATCHING", "DELIVERED"])
+def test_messages_that_share_a_reply_have_it_spoken_once(resolver, status):
+    """TASK-5186: every spoken part waits for the reply; the last one says it."""
+    async def scenario():
+        shared = {"status": status, "voice_direct_reply": True, "turn_id": "turn-fresh",
+                  **({"response_text": "All three."} if status == "DELIVERED" else {})}
+        resolver.return_value = {**shared, "voice_speaker_message_id": "a-later-message"}
+        assert await _observe(_service(), None, receipt={**RECEIPT, "busy": False}) is voice_step.STEER_QUIET
+        resolver.return_value = {**shared, "status": "DELIVERED", "response_text": "All three.",
+                                 "voice_speaker_message_id": RECEIPT["user_message_id"]}
+        assert await _observe(_service(), None, receipt={**RECEIPT, "busy": False}) == voice_step.VoiceReply(
+            "All three.")
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("busy,expected_timeout", [(True, 900.0), (False, 300.0)])
 def test_adapter_deadline_is_900_seconds_for_steered_and_300_for_own_idle_reply(monkeypatch, busy, expected_timeout):
     async def scenario():

@@ -85,6 +85,9 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
     "tools.pictures_hidden": ("Tool Pictures Not Shown", "tools", (), "Says why a tool's pictures can't be shown."),
     # Messages the system sends a bot
     "inter_bot.inbox_batch": ("Inbox Batch", "agent_execution", (), "Opens one turn that carries several waiting messages."),
+    "inter_bot.waiting_with_user": ("Waiting With the User's Message", "agent_execution", (),
+        "Follows the user's own message when other bots' waiting messages share its turn. Each part below it names "
+        "its sender. {count} is how many."),
     "ops.memory_wait_notice": ("Test Run Waiting for Memory", "agent_execution", (),
         "Sent when a test run has waited a while for memory. {minutes}, {message}, {holders} and {shmem} are filled in."),
     "ops.test_host_wait_notice": ("Test Run Waiting for the Test Host", "agent_execution", (),

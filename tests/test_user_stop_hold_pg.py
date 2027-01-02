@@ -327,9 +327,10 @@ def test_a_hold_that_expires_during_the_lock_wait_takes_the_normal_path(gated):
     if claimed is None:  # gate_blocks reads the transaction-start clock, which still saw the gate
         claimed = _claim(deliveries, bot)
     # TASK-3257: the user's ready chat heads the normal path too, ahead of
-    # the bot backlog, so it is claimed either way; the bot head still waits.
+    # the bot backlog, so it is claimed either way. With the hold gone the
+    # backlog rides that turn (TASK-5186) and starts none of its own.
     assert claimed is not None and claimed.id == user.id
-    assert _row(deliveries, head.id)["status"] == "QUEUED"
+    assert _row(deliveries, head.id)["delivery_mode"] == "batched"
 
 
 @pytest.mark.integration

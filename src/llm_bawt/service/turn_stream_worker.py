@@ -16,6 +16,7 @@ from ..calls.handover import with_handover_note
 from ..core.base import uses_tool_loop
 from ..delivery.reply_channel import append_request_reply_channel_note
 from ..delivery.reply_ending import tell_what_was_added, with_reply_ending, written_for
+from ..delivery.user_batch import with_others
 from agent_bridge.stage_clock import StageClock
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
@@ -26,6 +27,7 @@ from .http_errors import client_error_text
 from .logging import get_service_logger
 from .model_failure import explain as explain_model_failure
 from .pending_tool_calls import PendingToolCallCorrelator
+from .steer_persistence import save_batch_others
 from .system_prompt_pin import SessionPinConfirmer, apply_session_pin, pin_backend_kwargs
 from .tool_event_interceptor import ToolEventInterceptor
 from .tool_execution_stamps import ToolExecutionStamps
@@ -52,7 +54,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
         from .first_run import ready_reply
 
         ctx = self.ctx
-        if (ctx.request.voice_input or ctx.attachments_to_persist or ctx.user_attachments or ctx.private_files
+        if (ctx.request.voice_input or getattr(ctx.request, "_internal_batch_others", None)
+                or ctx.attachments_to_persist or ctx.user_attachments or ctx.private_files
                 or ctx.chat_reset is not None or ctx.auto_new is not None or ctx.bridge_reset_action
                 or ctx.bridge_prompt is not None or getattr(ctx.user_author, "entity_type", None) != "user"):
             return None
@@ -188,10 +191,11 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             # same outbound-only suffix and never reaches history or the
             # timeline. A reset follow-up keeps it: bridge_messages swaps only
             # the command span of this outbound message.
+            others = getattr(request, "_internal_batch_others", None)
             if is_agent_backend:
-                agent_context_suffix = append_request_reply_channel_note(
+                agent_context_suffix = with_others(others, bot_id, append_request_reply_channel_note(
                     ctx.svc, request, agent_context_suffix,
-                )
+                ))
             agent_context_suffix = with_handover_note(
                 getattr(request, "call_handover", None), ctx.bot_id, agent_context_suffix)
             # TASK-1281: this turn's working-memory section (set fresh; None
@@ -221,6 +225,7 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 author=ctx.user_author,
                 history_write_session_id=ctx.terminal_history_session_id,
             )
+            save_batch_others(ctx, others)
             prep.mark("messages")
             outbound_task = (
                 ctx.bridge_prompt if ctx.bridge_prompt is not None else

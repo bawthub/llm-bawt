@@ -121,6 +121,8 @@ class ChatCompletionRequest(BaseModel):
     _internal_inter_bot_sender_id: str | None = PrivateAttr(default=None)
     # Dispatcher-stamped audit membership, never accepted from public JSON.
     _internal_inter_bot_delivery_ids: list[str] | None = PrivateAttr(default=None)
+    # Others' messages sharing the user's turn; the model reads them, the user's message never holds them.
+    _internal_batch_others: list[dict[str, Any]] | None = PrivateAttr(default=None)
     # Python-only authority: never accepted from public request JSON.
     _internal_approval_claim: tuple[str, str] | None = PrivateAttr(default=None)
     # Only the verified first-party web chat ingress stamps this proof.
