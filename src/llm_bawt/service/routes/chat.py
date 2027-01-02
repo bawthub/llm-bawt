@@ -958,10 +958,11 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
 async def chat_head_start(request: ChatCompletionRequest) -> dict[str, bool]:
     """Start on the reply to a message that is likely to be sent in a moment.
 
-    Takes the same body as ``/v1/chat/completions``. Nothing is saved or shown.
-    If that request then comes and would ask the model the same thing, its reply
-    begins at once; otherwise this is forgotten. ``started`` is false for a bot
-    that gets none, such as an agent.
+    Takes the same body as ``/v1/chat/completions``, with a ``head_start_id``.
+    Nothing is saved or shown. If that request then comes with the same id and
+    would ask the model the same thing, its reply begins at once; otherwise this
+    is forgotten. ``started`` is false without an id and for a bot that gets
+    none, such as an agent.
     """
     from ..dependencies import get_effective_bot_id
     from ..calls.head_start import head_starts

@@ -15,7 +15,7 @@ from llm_bawt.service.calls import head_start
 from llm_bawt.service.calls.head_start import HeadStarts
 from llm_bawt.service.schemas import ChatCompletionRequest, ChatMessage
 
-KEY = ("chatty", "owner")
+KEY = ("chatty", "owner", "message-1")
 
 
 class Client:
@@ -28,6 +28,9 @@ class Client:
         self.replies, self.asked = list(replies), []
         self.gate = threading.Event()
         self.gate.set()
+
+    def giving_up_after(self, _seconds):
+        return self
 
     def stream_raw(self, messages, **kwargs):
         self.asked.append([m.content for m in messages])
@@ -66,8 +69,9 @@ def rig(monkeypatch):
         llm = SimpleNamespace(client=client, bot_id="chatty", user_id="owner", prepare_messages_for_query=prepare)
         service = SimpleNamespace(
             config=None, is_replying=lambda _bot: replying,
-            _resolve_request_model=lambda *_a: ("model-a", []), _get_llm_bawt=lambda *_a: llm)
-        request = ChatCompletionRequest(messages=[ChatMessage(role="user", content=text)], bot_id="chatty")
+            _resolve_request_model=lambda *_a: ("model-a", []), warm_chat_instance=lambda *_a: llm)
+        request = ChatCompletionRequest(messages=[ChatMessage(role="user", content=text)],
+                                        bot_id="chatty", head_start_id=KEY[2])
         return out.heads.begin(service, request, bot_id="chatty", user_id="owner")
 
     def turn(text="hello there"):
@@ -157,10 +161,19 @@ def test_a_failure_before_any_words_is_asked_again(rig):
     assert list(rig.turn()) == ["fine"]
 
 
-def test_a_failure_after_words_reaches_the_turn(rig):
-    rig.start(Client(["Hi", RuntimeError("cut")]))
+def test_a_failure_known_before_the_turn_is_asked_again(rig):
+    rig.start(Client(["Hi", RuntimeError("cut")], ["Hi", " you"]))
     finished(rig)
+    assert list(rig.turn()) == ["Hi", " you"]
+
+
+def test_a_failure_after_words_reaches_the_turn(rig):
+    client = Client(["Hi", RuntimeError("cut")])
+    client.gate.clear()
+    rig.start(client)
+    until(lambda: client.asked)
     reply = rig.turn()
+    client.gate.set()
     assert next(reply) == "Hi"
     with pytest.raises(RuntimeError):
         next(reply)
@@ -171,6 +184,72 @@ def test_one_no_turn_takes_goes_away(rig, monkeypatch):
     rig.start(Client(["Hi"]))
     until(lambda: KEY not in rig.heads._heads and rig.charged)
     assert rig.charged == [{"id": "r1"}]
+
+
+def test_only_the_message_it_was_made_for_may_use_it(rig):
+    rig.start(Client(["early"], ["typed in another window"]))
+    finished(rig)
+    messages = [Message("system", "be kind"), Message("user", "hello there")]
+    for other in (None, "message-2"):
+        rig.client.replies[:] = [["their own"]]
+        ask = rig.heads.asker("chatty", "owner", other)
+        assert list(ask(rig.client.stream_raw, messages, stop=None)) == ["their own"]
+    assert list(rig.turn()) == ["early"]
+
+
+def test_stop_ends_a_turn_whose_model_is_silent(rig):
+    client = Client(["Hi"], ["never asked"])
+    client.gate.clear()
+    rig.start(client)
+    until(lambda: client.asked)
+    stop = threading.Event()
+    ask = rig.heads.asker(*KEY, stop)
+    reply = ask(client.stream_raw, [Message("system", "be kind"), Message("user", "hello there")], stop=None)
+    got = []
+    turn = threading.Thread(target=lambda: got.extend(reply))
+    turn.start()
+    stop.set()
+    turn.join(5)
+    assert not turn.is_alive()
+    assert got == [] and len(client.asked) == 1
+    client.gate.set()
+
+
+def test_a_long_answer_nobody_takes_is_cut_short(rig, monkeypatch):
+    monkeypatch.setattr(head_start, "KEEP_SECONDS", 0.0)
+    client = Client(["word"] * 50)
+    rig.start(client)
+    until(lambda: KEY not in rig.heads._heads)
+    assert rig.charged == []  # it never got to the end
+
+
+def test_looking_for_the_bot_changes_nothing():
+    from llm_bawt.core.model_lifecycle import ModelLifecycleManager
+    from llm_bawt.service.instance_manager import InstanceManagerMixin
+
+    life = object.__new__(ModelLifecycleManager)
+    life._model_lock, life._pending_model_switches = threading.RLock(), {KEY[:2]: "other"}
+    service = InstanceManagerMixin()
+    service._model_lifecycle, service._bg_client_lock = life, threading.Lock()
+    service._session_model_overrides = {}
+    service._canonical_model_ref = lambda alias, _bot: alias
+    service._llm_bawt_cache = {("other", *KEY[:2], False): SimpleNamespace(for_turn=lambda: "its copy")}
+    assert service.warm_chat_instance("usual", *KEY[:2]) == "its copy"
+    assert life._pending_model_switches == {KEY[:2]: "other"}
+    assert service._session_model_overrides == {}
+    service._llm_bawt_cache.clear()
+    assert service.warm_chat_instance("usual", *KEY[:2]) is None
+
+
+def test_a_silent_provider_is_given_up_on():
+    from llm_bawt.clients.base import LLMClient
+
+    real = SimpleNamespace(client=Mock())
+    bounded = LLMClient.giving_up_after(real, 30)
+    sent = real.client.with_options.call_args.kwargs
+    assert sent["timeout"].read == 30 and sent["max_retries"] == 0
+    assert bounded is not real
+    assert bounded.client is real.client.with_options.return_value
 
 
 def test_agents_and_a_bot_still_replying_get_none(rig):

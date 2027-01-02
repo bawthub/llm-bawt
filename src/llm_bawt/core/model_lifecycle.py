@@ -278,6 +278,12 @@ class ModelLifecycleManager:
                 pending = self._pending_model_switches.pop(None, None)
             return pending
     
+    def pending_switch(self, owner: tuple[str, str] | None = None) -> str | None:
+        """What ``clear_pending_switch`` would return, left in place."""
+        owner = _owner_key(owner)
+        with self._model_lock:
+            return self._pending_model_switches.get(owner) or self._pending_model_switches.get(None)
+
     def on_model_unloaded(self, callback):
         """Register a callback for when a model is unloaded."""
         self._on_model_unloaded.append(callback)

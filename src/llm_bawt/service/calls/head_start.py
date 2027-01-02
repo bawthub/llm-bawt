@@ -35,6 +35,13 @@ log = get_service_logger(__name__)
 # turn is 5 seconds, and cleaning up the words can add a few more.
 KEEP_SECONDS = 15.0
 
+# A provider that sends nothing for this long is given up on. Nothing can wake a
+# read that is waiting for it, so this is how long a dropped one can linger.
+SILENT_SECONDS = 30.0
+
+# How soon a turn waiting here for the model notices that it was stopped.
+STOP_CHECK_SECONDS = 0.1
+
 # An agent's session would keep what it was asked, and a model loaded in this
 # process answers one request at a time.
 NO_HEAD_START = ("agent_backend", "claude-code", "gguf", "vllm", "llamacpp")
@@ -65,6 +72,7 @@ class HeadStart:
         self._taken = False
         self._settled = threading.Event()
         self._asked_at = self._answered_at = 0.0
+        self._keep_until = time.monotonic() + KEEP_SECONDS
 
     # The practice run's side.
 
@@ -91,7 +99,7 @@ class HeadStart:
                 stream = call(messages, **kwargs)
                 try:
                     for item in stream:
-                        if self.stopped.is_set():
+                        if self.stopped.is_set() or self._too_late():
                             break
                         self._answered_at = self._answered_at or time.monotonic()
                         self._put("item", item)
@@ -101,15 +109,24 @@ class HeadStart:
                         close()
                 self._put("finish", last_finish_reason.get())
         except Exception as error:  # noqa: BLE001 - the turn that takes this raises it
-            self._error = error
+            with self._changed:
+                self._error = error
         raise _Asked
+
+    def _too_late(self) -> bool:
+        """Whether no turn took this in time; then none can any more."""
+        with self._changed:
+            if self._taken or time.monotonic() < self._keep_until:
+                return False
+            self.stopped.set()
+            return True
 
     def finish(self) -> list[Any]:
         """Wait to be taken. Returns the usage nobody will count if that never happens."""
         with self._changed:
             self._done = True
             self._changed.notify_all()
-        self._settled.wait(KEEP_SECONDS)
+        self._settled.wait(max(0.0, self._keep_until - time.monotonic()))
         with self._changed:
             if self._taken:
                 return []
@@ -121,19 +138,22 @@ class HeadStart:
     def drop(self) -> None:
         with self._changed:
             self.stopped.set()
+            self._changed.notify_all()
         self._settled.set()
 
     def take(self, key: str) -> bool:
         """Whether this is the answer to ``key``; if so it is the caller's now."""
         with self._changed:
-            if self._key != key or self.stopped.is_set() or (self._error and not self._items):
+            # One known to have failed is asked for again while nothing is shown.
+            if self._key != key or self.stopped.is_set() or self._error is not None:
                 return False
             self._taken = True
         self._settled.set()
         return True
 
-    def answer(self, client: Any, ask_again: Callable[[], Iterator]) -> Iterator:
-        """The model's answer, from its start and then as it comes."""
+    def answer(self, client: Any, ask_again: Callable[[], Iterator],
+               cancel: threading.Event | None = None) -> Iterator:
+        """The model's answer, from its start and then as it comes, until ``cancel``."""
         from ...clients.usage_hook import last_finish_reason, report_usage
 
         taken_at = time.monotonic()
@@ -144,8 +164,17 @@ class HeadStart:
         try:
             while True:
                 with self._changed:
-                    self._changed.wait_for(lambda: len(self._items) > at or self._done)
+                    while not self._changed.wait_for(
+                        lambda: len(self._items) > at or self._done or self.stopped.is_set(),
+                        STOP_CHECK_SECONDS,
+                    ):
+                        if cancel is not None and cancel.is_set():
+                            return
+                    if cancel is not None and cancel.is_set():
+                        return
                     if len(self._items) <= at:
+                        if not self._done:
+                            return  # dropped
                         break
                     kind, value = self._items[at]
                 at += 1
@@ -166,11 +195,11 @@ class HeadStart:
 
 
 class HeadStarts:
-    """The newest head start of each bot and person, until their next turn."""
+    """The newest head start of each message that may be sent, by its id."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._heads: dict[tuple[str, str], HeadStart] = {}
+        self._heads: dict[tuple[str, str, str], HeadStart] = {}
 
     def begin(self, service: BackgroundService, request: ChatCompletionRequest,
               *, bot_id: str, user_id: str) -> bool:
@@ -180,6 +209,8 @@ class HeadStarts:
         """
         from ...bots import BotManager
 
+        if not request.head_start_id:
+            return False
         if not is_chat_bot(BotManager(service.config).get_bot(bot_id)):
             return False
         # A turn about to start would stop the reply being written, and then
@@ -190,9 +221,10 @@ class HeadStarts:
         if not text:
             return False
         head = HeadStart()
+        key = (bot_id, user_id, request.head_start_id)
         with self._lock:
-            replaced = self._heads.get((bot_id, user_id))
-            self._heads[(bot_id, user_id)] = head
+            replaced = self._heads.get(key)
+            self._heads[key] = head
         if replaced is not None:
             replaced.drop()
         threading.Thread(
@@ -201,10 +233,14 @@ class HeadStarts:
         ).start()
         return True
 
-    def asker(self, bot_id: str, user_id: str) -> Callable:
-        """For one turn's requests to the model: the first may have a head start."""
-        with self._lock:
-            waiting = self._heads.pop((bot_id, user_id), None)
+    def asker(self, bot_id: str, user_id: str, head_start_id: str | None = None,
+              cancel: threading.Event | None = None) -> Callable:
+        """For one turn's requests to the model: the first may have a head start,
+        the one made under its message's own id."""
+        waiting = None
+        if head_start_id:
+            with self._lock:
+                waiting = self._heads.pop((bot_id, user_id, head_start_id), None)
 
         def ask(call: Callable, messages: list, **kwargs: Any) -> Iterator:
             nonlocal waiting
@@ -212,7 +248,7 @@ class HeadStarts:
             if head is not None:
                 if head.take(request_key(call, messages, kwargs)):
                     return head.answer(
-                        getattr(call, "__self__", None), lambda: call(messages, **kwargs))
+                        getattr(call, "__self__", None), lambda: call(messages, **kwargs), cancel)
                 head.drop()
                 log.info("Head start not used: the turn asked the model something else")
             return ask_model(call, messages, **kwargs)
@@ -227,9 +263,10 @@ class HeadStarts:
         llm_bawt = None
         try:
             model, _ = service._resolve_request_model(request.model, bot_id, not request.augment_memory)
-            llm_bawt = service._get_llm_bawt(model, bot_id, user_id, not request.augment_memory)
-            if llm_bawt.client.model_definition.get("type") in NO_HEAD_START:
+            llm_bawt = service.warm_chat_instance(model, bot_id, user_id, not request.augment_memory)
+            if llm_bawt is None or llm_bawt.client.model_definition.get("type") in NO_HEAD_START:
                 return
+            llm_bawt.client = llm_bawt.client.giving_up_after(SILENT_SECONDS)
             with usage_counted_by(llm_bawt.client, head):
                 self._practice(head, llm_bawt, request, bot_id, text)
         except _Asked:
@@ -238,9 +275,10 @@ class HeadStarts:
             log.warning("Head start for %s failed: %s", bot_id, type(error).__name__)
         finally:
             head.drop()
+            key = (bot_id, user_id, request.head_start_id)
             with self._lock:
-                if self._heads.get((bot_id, user_id)) is head:
-                    del self._heads[(bot_id, user_id)]
+                if self._heads.get(key) is head:
+                    del self._heads[key]
         if unpaid:
             self._charge(llm_bawt.client.model_definition, unpaid)
 

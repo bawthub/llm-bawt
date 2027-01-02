@@ -306,7 +306,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             elif not is_agent_backend:
                 # TASK-5203: a call may have asked the model this already.
                 stream_iter = chat_reply_stream(
-                    ctx, messages, ask=head_starts.asker(bot_id, user_id))
+                    ctx, messages,
+                    ask=head_starts.asker(bot_id, user_id, request.head_start_id, cancel_event))
             else:
                 # Resolve per-bot generation parameters
                 gen_kwargs = llm_bawt._get_generation_kwargs()

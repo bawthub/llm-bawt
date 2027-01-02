@@ -10,10 +10,13 @@ from ..shared.rich_safe import escape
 from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.align import Align
+import copy
 import logging
 import time
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, List
+
+import httpx
 from ..models.message import Message
 from ..utils.config import Config
 from ..utils.provider_errors import ProviderError
@@ -316,6 +319,14 @@ class LLMClient:
         Called by ModelLifecycleManager when switching models.
         """
         pass
+
+    def giving_up_after(self, seconds: float) -> "LLMClient":
+        """This client, but a provider silent for ``seconds`` fails the request,
+        which is not tried again."""
+        client = copy.copy(self)
+        client.client = self.client.with_options(  # type: ignore[attr-defined]
+            timeout=httpx.Timeout(seconds, connect=5.0), max_retries=0)
+        return client
 
     def stream_raw(self, messages: List[Message], **kwargs: Any) -> Iterator[str]:
         """

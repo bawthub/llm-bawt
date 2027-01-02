@@ -352,6 +352,18 @@ class InstanceManagerMixin:
                 with self._bg_client_lock:
                     self._chat_build_key = None
 
+    def warm_chat_instance(self, model_alias: str, bot_id: str, user_id: str, local_mode: bool = False):
+        """A turn's copy of the instance the next turn would use, if it is already
+        built, else None. Changes nothing: a pending model switch stays pending,
+        and no model is built or unloaded."""
+        owner = (bot_id, user_id)
+        pending = self._model_lifecycle.pending_switch(owner=owner)
+        with self._bg_client_lock:
+            model_alias = pending or self._session_model_overrides.get(owner) or model_alias
+        cached = self._llm_bawt_cache.get(
+            (self._canonical_model_ref(model_alias, bot_id), bot_id, user_id, local_mode))
+        return cached.for_turn() if cached is not None else None
+
     def _canonical_model_ref(self, model_alias: str, bot_id: str) -> str:
         """Return the exact ``model@access_path`` ref for this bot's harness.
 
