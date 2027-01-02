@@ -15,7 +15,6 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text as sa_text
 
-from llm_bawt.delivery import live_call_hold
 from llm_bawt.delivery.batch import MAX_ROWS, carried_others, release, riders
 from llm_bawt.delivery.retry import fail_claim_with_restart_retry
 from llm_bawt.delivery.user_batch import others_section, speaking_message
@@ -157,12 +156,14 @@ def test_a_message_for_another_conversation_keeps_its_own_turn(chat):  # noqa: F
     assert chat.deliveries.get(elsewhere).status == "QUEUED"
 
 
-def test_a_live_call_still_keeps_bots_back(chat, on_call):  # noqa: F811
-    bots = _from_bot(chat, "not now")
+def test_on_a_call_the_users_words_bring_the_bots_waiting_ones_along(chat, on_call):  # noqa: F811
+    bots = _from_bot(chat, "waited for the call")
+    _end_turn(chat)
+    assert _claim(chat) is None  # never by itself
     first, second = _spoken(chat, "one"), _spoken(chat, "two")
-    assert _start(chat).metadata["batch_member_ids"] == [second]
-    assert chat.deliveries.get(bots).status == "QUEUED" and first
-    live_call_hold.hold(chat.bot, "call", 0)
+    claimed = _claim(chat)
+    assert claimed.id == first and claimed.metadata["batch_member_ids"] == [second, bots]
+    assert _dispatched(chat, claimed).messages[-1].content == "one\n\ntwo"
 
 
 def test_what_does_not_fit_waits_for_the_next_turn(chat):  # noqa: F811

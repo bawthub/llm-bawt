@@ -494,6 +494,10 @@ async def _steer_active_turn(
         subscriber=subscriber, persist_anchor=_persist_interrupt_anchor,
         content_offset=request.content_offset, attachment_refs=attachment_refs,
     )
+    if steer_request_id is None:
+        from ..delivery.into_running_turn import follow_composer
+
+        await asyncio.to_thread(follow_composer, service, bot_id=bot_id, user_id=turn.user_id, turn_id=turn.id)
 
     return ChatSteerResponse(
         ok=True,

@@ -201,21 +201,23 @@ _NOTHING_IN_FLIGHT = f"""NOT EXISTS (
 
 
 def load_sent_into_turn(conn, target: str, config):
-    """The row the user's Send now put into the turn still running, locked; else None.
+    """The next row to go into the turn still running, locked; else None.
+
+    One the user's Send now put there, or one going along with another message
+    (TASK-5186, :mod:`.into_running_turn`), the user's own words first.
 
     TASK-4895: so does the user's Interrupt now, into whichever turn is running.
     TASK-4824: the user chose this message, so it passes whatever is queued
     before it, their own earlier messages included. Only for the turn they
     chose it for, and not once that run refused it: then it keeps its place.
-    A live call lets only the user's own words (TASK-4807) and what they sent
-    on during it through.
+    During a live call an interrupt goes only if it is the user's own.
     """
     if conn.dialect.name != "postgresql":
         return None
     from .live_call_hold import held
 
-    users_only = ("AND (d.author_entity_type='user' OR d.metadata_json->'passes_call' IS NOT NULL)"
-                  if held(target) else "")
+    users_only = ("AND (d.author_entity_type='user' OR d.metadata_json->'passes_call' IS NOT NULL"
+                  " OR t.id = d.payload_json->>'sent_into_turn')" if held(target) else "")
     candidate = conn.execute(text(f"""
         SELECT d.* FROM inter_bot_deliveries d
         JOIN turn_logs t ON t.bot_id = d.target_bot_id AND t.ended_at IS NULL
@@ -231,7 +233,7 @@ def load_sent_into_turn(conn, target: str, config):
               WHERE h.target_bot_id=d.target_bot_id AND h.lane='normal'
                 AND h.id <> d.id AND {_HOLDS_OPEN_TURN.replace('d.', 'h.')}
           )
-        ORDER BY d.ordinal ASC LIMIT 1
+        ORDER BY (d.author_entity_type='user') DESC, d.ordinal ASC LIMIT 1
     """), {"target": target}).mappings().first()
     return _lock_queued(conn, candidate, config)
 

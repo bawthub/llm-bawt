@@ -30,13 +30,14 @@ from typing import Any, Mapping
 from fastapi import HTTPException
 from sqlalchemy import text as sa_text
 
+from .into_running_turn import SENT_INTO_TURN_KEY, mark, refusal
+
 KIND_USER_SEND_NOW = "user_send_now"
 KIND_QUIESCE_ESCALATE = "quiesce_escalate"
 # TASK-3045: a holdout still running past the abort grace gets a system Stop.
 KIND_QUIESCE_ABORT = "quiesce_abort"
 ESCALATION_KINDS = frozenset({KIND_USER_SEND_NOW, KIND_QUIESCE_ESCALATE, KIND_QUIESCE_ABORT})
 SEND_NOW_KEY = "send_now"
-SENT_INTO_TURN_KEY = "sent_into_turn"  # payload: the running turn the user's Send now names
 
 
 def record_gate_escalation(
@@ -266,61 +267,15 @@ def _pass_call(conn, row: Mapping[str, Any], bot: str, *, user: str) -> dict[str
 
 
 def _steer_into_running_turn(conn, row: Mapping[str, Any], bot: str, *, user: str, own: bool) -> dict[str, Any]:
-    """Mark a turn-end wait row to steer the running turn (TASK-3718, TASK-4824).
-
-    The next claim takes it ahead of the queue (``preclaim.load_sent_into_turn``)
-    and steers it at ``next``: the user's own words into a ready run in their
-    conversation, exactly like a queued typed send, anyone else's like an
-    explicit steer. The mark names the run, so once that ends the row is an
-    ordinary queued one again. Whatever the claim could not steer is refused
-    here instead of acknowledged: a reset, a pinned steer retry, a scheduled
-    prompt, media the run can't take, a private message.
-    """
-    from agent_bridge.maintenance import is_new_command
-
-    from ..sessions.private_prompts import PROMPT_KEY
-    from .auto import AUTO_KEY
-    from .images import payload_steer_attachment_ids
+    """Send a turn-end wait row into the running turn (TASK-3718, TASK-4824), or say why it can't go."""
     from .turn_admission import classify_target
 
-    payload, metadata = _json(row["payload_json"]), _json(row.get("metadata_json"))
-    state = classify_target(conn, bot, exclude_turn_id=row["turn_id"])
-    active = state.executing
-    refused_by = row.get("target_turn_id") if row.get("delivery_mode") == "steer_rejected" else None
-    if (metadata.get("new_session_intent") or metadata.get("prompt_schedule")
-            or (row.get("session_policy") or "continue") != "continue"
-            or row.get("delivery_mode") not in (None, "turn", "steer_rejected")
-            or row.get("transport_accepted_at") is not None
-            or (active is not None and refused_by == active["id"])
-            or payload.get("voice_input") or PROMPT_KEY in payload
-            or is_new_command(row.get("message") or "")):
-        raise SendNowRefused(409, "steer_not_possible")
-    ids = payload_steer_attachment_ids(payload)
-    if ids is None or (ids and not own):  # a bot delivery's steer carries no media
-        raise SendNowRefused(409, "steer_images_unsupported")
-    # The running run's own pinned caps decide now, so a click the claim would
-    # leave waiting is refused here instead of acknowledged (TASK-3718 review).
-    from ..steer_capabilities import IMAGES, NEXT, run_steer_caps
-    from .steer_session import voice_steer_target_ready
-
-    if active is None:
-        raise SendNowRefused(409, "not_held")  # no run to join; it starts on its own
-    caps = run_steer_caps(backend=active.get("agent_backend"), caps=active.get("agent_steer_caps"))
-    if NEXT not in caps:
-        raise SendNowRefused(409, "steer_unsupported_transport")
-    if ids and IMAGES not in caps:
-        raise SendNowRefused(409, "steer_images_unsupported")
-    if any(str(open_turn.get("user_id") or "") != user for open_turn in state.rows) or (
-            own and not voice_steer_target_ready(conn, active, bot_id=bot, user_id=user,
-                                                 session_id=payload.get("session_id"))):
-        raise SendNowRefused(409, "steer_not_possible")
-    mark = {"prefer_steer": True, SENT_INTO_TURN_KEY: active["id"], **({"user_text_steer": True} if own else {})}
-    conn.execute(sa_text("""
-        UPDATE inter_bot_deliveries SET
-            payload_json = (payload_json - 'after_turn' - CAST(:auto AS text)) || CAST(:mark AS jsonb),
-            available_at=LEAST(available_at, now()), next_retry_at=NULL, updated_at=now()
-        WHERE id=:id
-    """), {"id": row["id"], "auto": AUTO_KEY, "mark": json.dumps(mark)})
+    # A spoken row already asks to join by itself.
+    reason = ("steer_not_possible" if _json(row["payload_json"]).get("voice_input")
+              else refusal(conn, row, bot, user=user, own=own))
+    if reason is not None:
+        raise SendNowRefused(409, reason)
+    mark(conn, row, classify_target(conn, bot, exclude_turn_id=row["turn_id"]).executing["id"], own=own)
     return {"ok": True, "delivery_id": row["id"], "bot_id": bot, "gate_ids": [], "steer": True}
 
 

@@ -191,7 +191,7 @@ def test_on_a_call_the_chosen_message_joins_the_reply_and_the_rest_wait(chat, on
 
 @pytest.mark.integration
 @pytest.mark.parametrize("sender", [None, "system"])
-def test_on_a_call_the_chosen_message_starts_an_idle_bot_alone(chat, on_call, monkeypatch, sender):
+def test_on_a_call_the_chosen_message_starts_an_idle_bot_and_the_rest_ride_along(chat, on_call, monkeypatch, sender):
     monkeypatch.setattr("llm_bawt.delivery.batch.enabled", lambda conn, target: True)
     first, chosen, last = _from_bot(chat, "first"), _from_bot(chat, "chosen", sender=sender), _from_bot(chat, "last")
     _end_turn(chat)
@@ -201,7 +201,7 @@ def test_on_a_call_the_chosen_message_starts_an_idle_bot_alone(chat, on_call, mo
     claimed = _claim(chat)
 
     assert (claimed.id, claimed.status) == (chosen, "DISPATCHING")
-    assert {chat.deliveries.get(row).status for row in (first, last)} == {"QUEUED"}
+    assert claimed.metadata["batch_member_ids"] == [first, last]
 
 
 @pytest.mark.integration
@@ -234,7 +234,7 @@ def test_on_a_call_a_reply_that_ended_first_does_not_lose_the_click(chat, on_cal
     _end_turn(chat)
     claimed = _claim(chat)
     assert (claimed.id, claimed.status) == (chosen, "DISPATCHING")
-    assert chat.deliveries.get(first).status == "QUEUED"
+    assert chat.deliveries.get(first).batch_head_id == chosen
 
 
 @pytest.mark.integration

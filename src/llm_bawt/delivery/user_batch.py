@@ -53,7 +53,7 @@ def is_user_chat(row: Mapping[str, Any]) -> bool:
     return _chat(row) is not None
 
 
-def _shares_turn(conn, row: Mapping[str, Any]) -> bool:
+def shares_turn(conn, row: Mapping[str, Any]) -> bool:
     """Whether this message of the user's may share a turn with their others."""
     from .batch import _as_dict, last_text, runs_alone
 
@@ -69,13 +69,13 @@ def _shares_turn(conn, row: Mapping[str, Any]) -> bool:
     )
 
 
-def _waiting(conn, head: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """Every other row still waiting for this bot, oldest first, locked."""
+def waiting(conn, bot_id: str, head_id: str) -> list[Mapping[str, Any]]:
+    """Every row but ``head_id`` still waiting for this bot, oldest first, locked."""
     return conn.execute(sa_text("""
         SELECT * FROM inter_bot_deliveries
         WHERE target_bot_id=:target AND lane='normal' AND status='QUEUED' AND id<>:head
         ORDER BY ordinal FOR UPDATE
-    """), {"target": head["target_bot_id"], "head": head["id"]}).mappings().all()
+    """), {"target": bot_id, "head": head_id}).mappings().all()
 
 
 def take_followers(conn, head: Mapping[str, Any], *, user_id: str, config, fence) -> list[dict[str, Any]]:
@@ -87,16 +87,16 @@ def take_followers(conn, head: Mapping[str, Any], *, user_id: str, config, fence
     """
     from . import batch
 
-    if not _shares_turn(conn, head):
+    if not shares_turn(conn, head):
         return []
-    author, active = head["author_entity_id"], _active_session(conn, head["target_bot_id"], user_id)
+    author, active = head["author_entity_id"], active_session(conn, head["target_bot_id"], user_id)
     # A message that names no conversation is for the active one.
     session = _chat(head).get("session_id") or active
     head_payload = batch._as_dict(head["payload_json"])
     chars = len(batch.last_text(head_payload) or "")
     images = set(payload_steer_attachment_ids(head_payload) or [])
     now = datetime.now(timezone.utc)
-    rows = _waiting(conn, head)
+    rows = waiting(conn, head["target_bot_id"], head["id"])
     taken: list[dict[str, Any]] = []
 
     def fits(row: Mapping[str, Any]) -> bool:
@@ -117,7 +117,7 @@ def take_followers(conn, head: Mapping[str, Any], *, user_id: str, config, fence
         # accepted (``steer``) is never put in a second turn here.
         if ((chat.get("session_id") or active) != session or row["available_at"] > now
                 or row.get("delivery_mode") not in (None, "steer_rejected")
-                or row.get("transport_accepted_at") is not None or not _shares_turn(conn, row)
+                or row.get("transport_accepted_at") is not None or not shares_turn(conn, row)
                 or len(images | added) > MAX_IMAGES or not fits(row)):
             stopped_at = row["ordinal"]
             break
@@ -134,25 +134,29 @@ def take_followers(conn, head: Mapping[str, Any], *, user_id: str, config, fence
                 or row["available_at"] > now
                 or not batch.plain(dict(row), user_id=user_id, config=config, connection=conn)
                 or batch.carries_files(row) or fence(conn, row) is not None
-                or _held_back(conn, row) or not fits(row)):
+                or held_back(conn, row) or not fits(row)):
             break
         taken.append(dict(row))
     return taken
 
 
-def _active_session(conn, bot_id: str, user_id: str) -> str | None:
+def active_session(conn, bot_id: str, user_id: str) -> str | None:
     return conn.execute(sa_text("""
         SELECT id FROM sessions WHERE bot_id=:bot AND user_id=:user AND status='active' AND ended_at IS NULL
     """), {"bot": bot_id, "user": user_id}).scalar()
 
 
-def _held_back(conn, row: Mapping[str, Any]) -> bool:
-    """A live call or a hold the user's own message may pass still stops a bot's."""
-    from .live_call_hold import waits_for_call
-    from .turn_gates import GateActor, gate_blocks
+def held_back(conn, row: Mapping[str, Any], *, own: bool = False) -> bool:
+    """Whether a Stop or another hold keeps this row back; the user's own words pass their Stop.
 
-    return waits_for_call(row) or gate_blocks(
-        conn, row["target_bot_id"], GateActor("delivery_claim", row["turn_id"])) is not None
+    A live call doesn't: it holds bots' messages only until one message goes.
+    """
+    from .turn_gates import GateActor, gate_blocks
+    from .user_stop_hold import hold_owner
+
+    bot = row["target_bot_id"]
+    return gate_blocks(conn, bot, GateActor("delivery_claim", row["turn_id"]),
+                       exclude_owner_id=hold_owner(bot) if own else None) is not None
 
 
 def joined_text(head: Mapping[str, Any], followers: Iterable[Mapping[str, Any]]) -> str:

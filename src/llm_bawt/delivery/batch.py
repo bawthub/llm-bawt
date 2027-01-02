@@ -30,6 +30,7 @@ from sqlalchemy import text as sa_text
 
 from .settle import FAILED, settle_where
 from .ledger import DeliveryTransitionEvents
+from .live_call_hold import PASSES_CALL_KEY
 from ..bot_types import normalize_bot_type
 from ..prompts.text import prompt_text
 from ..setting_definitions import SETTING_DEFINITIONS
@@ -51,7 +52,7 @@ _SOLO_METADATA = (
     "ordinary_chat", "prompt_schedule", "message_route", "new_session_intent",
     "new_session_seed", "control", "send_now", "approval_request_id",
     "approval_continuation_id", "ops_resume", "original_delivery_id",
-    "failed_delivery_id", "passes_call", "reply_ending", "whole_reply",
+    "failed_delivery_id", "reply_ending", "whole_reply",
 )
 # Payload keys that mark a row as needing its own turn.
 _SOLO_PAYLOAD = (
@@ -144,7 +145,8 @@ def take_followers(conn, head: dict[str, Any], *, user_id: str, config) -> list[
 
     Caller holds the target admission lock and has decided ``head`` starts an
     idle turn. Stops at the first row that is not ready, not plain, or would
-    exceed the row or character cap; the head itself is always admitted.
+    exceed the row or character cap; the head itself is always admitted. One
+    the user sent past their live call takes the rows it overtook as well.
     """
     from ..service.approval_fanout import claim_fence
     from . import user_batch
@@ -166,12 +168,14 @@ def take_followers(conn, head: dict[str, Any], *, user_id: str, config) -> list[
         return []
     rows = conn.execute(sa_text("""
         SELECT * FROM inter_bot_deliveries
-        WHERE target_bot_id=:target AND lane='normal' AND ordinal > :ordinal
+        WHERE target_bot_id=:target AND lane='normal' AND id <> :head
+          AND (ordinal > :ordinal OR :everything)
           AND status IN ('QUEUED','STEERING','DISPATCHING')
         ORDER BY ordinal
         LIMIT :limit
         FOR UPDATE
     """), {"target": head["target_bot_id"], "ordinal": head["ordinal"],
+           "head": head["id"], "everything": bool(_as_dict(head.get("metadata_json")).get(PASSES_CALL_KEY)),
            "limit": MAX_ROWS - 1}).mappings().all()
     taken: list[dict[str, Any]] = []
     total = len(head_text)
