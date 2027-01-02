@@ -81,10 +81,11 @@ def rig(monkeypatch):
 
 
 def until(check):
-    end = time.monotonic() + 5
-    while not check():
-        assert time.monotonic() < end, "timed out"
+    for _ in range(1000):
+        if check():
+            return
         time.sleep(0.005)
+    pytest.fail("never happened")
 
 
 def finished(rig):

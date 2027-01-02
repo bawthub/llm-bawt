@@ -150,6 +150,7 @@ OPEN_WRITES = {
     "POST /v1/chat/questions/answer-spoken",
     "POST /v1/chat/session/reset",
     "POST /v1/chat/completions",
+    "POST /v1/chat/head-start",
     # tasks
     "POST /v1/tasks",
     # task_events
