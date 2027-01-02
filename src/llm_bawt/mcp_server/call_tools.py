@@ -250,7 +250,8 @@ async def _box_hangs_up(caller, user_wrote: bool) -> bool:
 @mcp.tool(
     access=Access.NOT_HISTORY,
     description=(
-        "Act in the user's app when they ask, in chat or on a call. Calls only: stop_playback, hang_up (after your goodbye). "
+        "Act in the user's app when they ask, in chat or on a call. Calls only: stop_playback, hang_up (call it, then "
+        "say goodbye; goodbye alone won't end it). "
         "text: words for open_search or write_message (left unsent), or a bot for pin_chat (default you), add_pane, remove_pane. "
         "Pages: ui_navigate. Claim only what it confirms."
     ),
