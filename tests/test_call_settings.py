@@ -91,6 +91,21 @@ def test_only_the_signed_callers_own_call_is_asked(tool, args, sent):
     assert (event["bot_id"], event["user_id"]) == ("ada", USER) and (event["setting"], event["value"]) == sent
 
 
+def test_asking_to_switch_narrator_is_an_explicit_selection_not_the_read(tool, monkeypatch):
+    async def ask(event):
+        tool.sent.append(event)
+        if event["value"] == "narrator":
+            return {"setting": "voice_mode", "value": "Narrator", "was": "OpenAI Narrator", "changed": True}
+        return {"setting": "voice_mode", "value": "OpenAI Narrator", "changed": False}
+
+    monkeypatch.setattr(call_tools, "_ask_window", ask)
+    read = tool.call(setting="voice_mode")
+    assert not read["changed"] and "Only read; nothing changed" in read["note"]
+    selected = tool.call(setting="voice_mode", value="narrator")
+    assert selected["changed"] and selected["value"] == "Narrator"
+    assert [event["value"] for event in tool.sent] == [None, "narrator"]
+
+
 def test_nothing_is_sent_without_a_call_a_setting_or_a_signed_caller(tool):
     assert "which setting" in tool.call(value="up")["error"]
     assert "at most" in tool.call(setting="x" * 300)["error"]

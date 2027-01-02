@@ -26,6 +26,8 @@ NOTE_PROMPTS: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         "Carries the text of attached files to a chat bot."),
     "chat.on_call_note": ("On a Call Note", "chat", (),
         "Sent with each message the user says on a voice call, unless chat.narrated_prefix is, which says so itself."),
+    "chat.narrator_resume": ("Narrator Playback Checkpoint", "chat", ("heard",),
+        "One-turn playback position when the caller cut off the short version and asked to continue."),
     "chat.read_aloud_note": ("Not a Call Note", "chat", (),
         "Sent with each chat message whose reply is read aloud, so the bot doesn't take the chat for a call."),
     "chat.question_superseded": ("Question Superseded", "chat", (),

@@ -5,6 +5,7 @@ from datetime import date
 from types import SimpleNamespace
 
 from agent_bridge.continuity import render_seed_briefing
+from llm_bawt.calls.live_voice import with_narrator_checkpoint
 from llm_bawt.core.base import BaseLLMBawt
 from llm_bawt.mcp_server.agent_view import for_agent
 from llm_bawt.mcp_server.self_tools import _format_bubbles
@@ -88,3 +89,18 @@ def test_the_short_version_in_the_bots_voice_is_narrators():
     row = {"id": "lv-own-" + "3" * 28, "role": "assistant", "content": "nine it is", "timestamp": 1.0}
     assert for_agent([row])[0]["speaker"] == "narrator"
     assert "[Narrator (the app, not you, on a call: short version of the written reply) @" in _format_bubbles([row])[0]
+
+
+def test_resuming_narration_carries_only_the_played_words_to_the_model():
+    heard, said = 'First, "a calendar".', "Keep going from where you stopped. Don't start over."
+    messages = [Message("user", said)]
+    request = SimpleNamespace(narrator_resume_heard=heard, voice_input=True, own_narrator=True)
+    [prepared] = with_narrator_checkpoint(messages, request, bot_id="sample-bot")
+    assert prepared.content.startswith(said)
+    assert '"First, \\"a calendar\\"."' in prepared.content
+    assert "Do not repeat the opening" in prepared.content
+    assert messages[0].content == said
+    request.voice_input = False
+    assert with_narrator_checkpoint(messages, request, bot_id="sample-bot") is messages
+    request.voice_input, request.own_narrator = True, False
+    assert with_narrator_checkpoint(messages, request, bot_id="sample-bot") is messages

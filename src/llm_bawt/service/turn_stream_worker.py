@@ -283,6 +283,11 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                     messages, svc._turn_log_store.engine, bot_id=bot_id,
                     session_id=(ctx.thread_binding or {}).get("thread_session_id"), user_prompt=user_prompt)
 
+            if request.voice_input and request.own_narrator:
+                from ..calls.live_voice import with_narrator_checkpoint
+
+                messages = with_narrator_checkpoint(messages, request, bot_id=bot_id)
+
             prep.mark("scheduled_and_call_lines")
 
             # TASK-215: the "AVATAR ANIMATION: You MUST call trigger_animation"

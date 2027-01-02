@@ -273,6 +273,19 @@ def told_replies(engine, bot_id: str, message_ids: list[str]) -> dict[str, tuple
             {"partition": sanitize_table_name(bot_id), "ids": lines})}
 
 
+def with_narrator_checkpoint(messages, request, *, bot_id: str):
+    """Model-only context for resuming heard playback, never part of the saved message."""
+    import json
+
+    from ..working_memory.turn import append_to_last_user
+
+    heard = getattr(request, "narrator_resume_heard", None)
+    if not (heard and request.voice_input and request.own_narrator):
+        return messages
+    return append_to_last_user(messages, prompt_text(
+        "chat.narrator_resume", bot_id, {"heard": json.dumps(heard, ensure_ascii=False)}))
+
+
 def add_call_lines(messages, engine, *, bot_id: str, session_id: str | None, user_prompt: str | None):
     """``messages``, with what was said on a call that the agent's own transcript never saw."""
     from ..working_memory.turn import append_to_last_user, is_maintenance_command

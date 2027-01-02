@@ -7,10 +7,12 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any
 
 from ...clients.usage_hook import report_usage
 from ...default_user import request_user_id
+from ...models.message import Message
 from ...narrator.asks import asks
 from ...narrator.core import CUE_GAP_SEC, QUIET, Narrator
 from ...narrator.events import StepStarted, TextDelta, TurnEnded, UserSaid
@@ -186,12 +188,30 @@ def _stream_for(service: Any, bot_id: str, prompt: str = PROMPT_KEY,
                 chat: Sequence[Mapping[str, str]] = ()) -> Stream | None:
     from ...bots import BotManager
     from ...prompts.text import prompt_text
+    from ..usage import utility_usage
 
     bot = BotManager(service.config).get_bot(bot_id)
     ref = _model_for(service, bot_id) if bot is not None else None
     if not ref:
         return None
-    return model_stream(_client(service.config, ref), prompt_text(prompt, bot_id, {"bot_name": bot.name}), chat)
+    client = _client(service.config, ref)
+    system = prompt_text(prompt, bot_id, {"bot_name": bot.name})
+    stream = model_stream(client, system, chat)
+
+    def metered(messages: list[dict[str, str]]) -> Iterable[str]:
+        # Open on the consuming worker, once per model request, so the existing
+        # spend observer sees the job and bot when the final usage arrives.
+        inputs = [Message("system", system), *(Message(m["role"], m["content"]) for m in messages)]
+        with utility_usage.job_call("narrator", ref, inputs, bot_id=bot_id) as box:
+            if getattr(getattr(client, "usage_observer", None), "free", None) is True:
+                utility_usage.note_cost(Decimal(0))
+            pieces = []
+            for piece in stream(messages):
+                pieces.append(piece)
+                yield piece
+            box["reply"] = "".join(pieces)
+
+    return metered
 
 
 async def answer_once(service: Any, bot_id: str, prompt_key: str, message: str, *, seconds: float) -> str | None:

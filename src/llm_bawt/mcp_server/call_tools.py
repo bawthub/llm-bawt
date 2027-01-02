@@ -163,9 +163,11 @@ def _words(value: str | float | None) -> str | None:
     access=Access.NOT_HISTORY,
     description=(
         "Read or change live call settings: volume, voice, speech speed, chimes, effort, "
-        "who speaks (OpenAI Narrator or your own voice). "
-        "No arguments lists all. value: a choice, number, up, down, next or back (undo). "
-        "Claim only what it confirms. Not on a call, change your voice with bots_profile_patch (find_voice)."
+        "and who speaks. For a requested switch, pass setting='voice_mode' and the exact value: "
+        "'narrator' for Narrator (the short version in your voice), 'openai' for OpenAI Narrator, "
+        "or 'bot' for your own full reply. A missing value only reads; never call a read a switch. "
+        "Confirm only the mode the app returns. No arguments lists all. Other values: choice, number, "
+        "up, down, next or back (undo). Not on a call, use bots_profile_patch (find_voice)."
     ),
 )
 async def call_settings(setting: str | None = None, value: str | float | None = None) -> dict:
@@ -184,8 +186,12 @@ async def call_settings(setting: str | None = None, value: str | float | None = 
                 "next": "To change the voice you speak with, use bots_profile_patch on your own slug: "
                         "find_voice='British man' lists voices, then changes={'default_voice': '<id>'}."}
     try:
-        return await _ask_window(call_setting.new_event(
+        answer = await _ask_window(call_setting.new_event(
             bot_id=caller.bot_id, user_id=caller.user_id, setting=name, value=wanted))
+        if answer.get("setting") == "voice_mode" and wanted is None and not answer.get("error"):
+            answer = {**answer, "note": "Only read; nothing changed. If asked to switch, call again with "
+                      "value='narrator', 'openai' or 'bot' for the mode requested."}
+        return answer
     except Exception:
         log.warning("call_settings: the call's window could not be asked", exc_info=True)
         return {"error": "The app could not be reached. Read the setting again before saying it changed."}

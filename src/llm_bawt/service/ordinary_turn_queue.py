@@ -184,9 +184,11 @@ class OrdinaryTurnQueue:
             and not (isinstance(raw_sender, str) and raw_sender.strip())
             and not bool(getattr(request, "send_past_freeze", False))
         )
-        # /new is an ordered reset, not a mid-run message, even when spoken.
+        # /new is ordered. A request to resume playback also waits for the
+        # interrupted reply's written text rather than steering the work again.
+        resume = voice_input and payload.get("own_narrator") and payload.get("narrator_resume_heard")
         payload.update(bot_id=bot_id, user=user_id,
-                       prefer_steer=((voice_input or user_text_steer) and not is_new_command(user_prompt)
+                       prefer_steer=((voice_input or user_text_steer) and not resume and not is_new_command(user_prompt)
                                      and payload_steer_attachment_ids(payload) is not None))
         if payload["prefer_steer"] and user_text_steer:
             payload["user_text_steer"] = True
