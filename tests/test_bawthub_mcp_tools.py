@@ -5,6 +5,7 @@ import re
 
 import asyncio
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -714,12 +715,33 @@ def test_mcp_only_bot_runs_the_tool_loop_streamed_or_not():
     assert not uses_tool_loop(bot(bawthub_mcp=None), is_agent_backend=False)
 
 
-def test_stream_worker_uses_the_shared_tool_loop_eligibility():
-    import inspect
+@pytest.mark.parametrize("has_mcp", [True, False])
+def test_a_streamed_reply_uses_tools_when_mcp_is_the_only_backend(monkeypatch, has_mcp):
+    from llm_bawt.models.message import Message
+    from llm_bawt.service.reply_stream.chat_reply_stream import chat_reply_stream
 
-    from llm_bawt.service import turn_stream_worker
+    client_mcp, capability, executed, _sent = _interceptor_rig(monkeypatch)
+    action = 'Action: memory_search\nAction Input: {"query": "fish"}'
+    replies = iter([action, "All done."])
+    bot = SimpleNamespace(
+        bot=SimpleNamespace(uses_tools=True), tool_format="react", memory=None, ha_native_client=None,
+        bawthub_mcp=client_mcp if has_mcp else None, remote_mcp=None, model_lifecycle=None, config=None,
+        user_id="fixture-owner", bot_id="fixture-bot", _ha_mode=False, adapter=None,
+        _get_generation_kwargs=dict,
+        client=SimpleNamespace(supports_native_tools=lambda: False,
+                               stream_raw=lambda _messages, stop=None: iter([next(replies)])))
+    ctx = SimpleNamespace(
+        llm_bawt=bot, cancel_event=threading.Event(), turn_log_id="turn-1", trigger_message_id="m-1",
+        mcp_turn_capability=capability,
+        progress=SimpleNamespace(tool_calls=[], note_empty_reply=lambda: None))
 
-    assert "uses_tool_loop(" in inspect.getsource(turn_stream_worker)
+    text = "".join(c for c in chat_reply_stream(ctx, [Message(role="user", content="hi")]) if isinstance(c, str))
+    if has_mcp:
+        assert executed == [("fish", None, "fixture-bot", "fixture-owner")]
+        assert "All done." in text
+    else:  # Nothing to run a tool with: the model's words come through as they are.
+        assert executed == []
+        assert text == action
 
 
 def test_native_schema_keeps_structured_mcp_arguments():
