@@ -344,6 +344,8 @@ OPEN_WRITES = {
     # computer_access: not open; require_person takes only the bearer, never a bot
     "PUT /v1/admin/computer-access",
     "POST /v1/admin/computer-access/dismiss",
+    # browser_access: the same, and only the actor's own browser
+    "PUT /v1/admin/browser-access",
     # away_network: the same
     "POST /v1/admin/away-network/changed",
     # page_handoffs: the same, and only for the user the page waits for

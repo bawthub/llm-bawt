@@ -35,6 +35,7 @@ IDLE_SECONDS = 300.0
 #: One step. The signed-in browser may first wait for its screen, or for the user.
 HIDDEN_STEP_SECONDS = 60.0
 SIGNED_IN_STEP_SECONDS = 110.0
+SWITCH_SECONDS = 4.0  # BawtHub's server waits 5
 MAX_ANSWER_BYTES = 32 * 1024 * 1024
 
 _HUMAN_CHECK_TITLE = re.compile(
@@ -663,8 +664,23 @@ class SignedInBrowser:
             self._url = ask["url"]
         return answer
 
+    @property
+    def connected(self) -> bool:
+        return self._socket is not None and self._socket.is_socket()
+
+    async def switch(self, on: bool | None = None) -> bool:
+        """Whether bots may use it, after turning that ``on`` or off. Only for the user's own request."""
+        reader, writer = await self._connect()
+        try:
+            answer = await self._ask(reader, writer, {"action": "switch"} | ({} if on is None else {"on": on}), SWITCH_SECONDS)
+        finally:
+            writer.close()
+        if not isinstance(answer.get("on"), bool):
+            raise BrowseError("The user's browser didn't say whether bots may use it.")
+        return answer["on"]
+
     async def _connect(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        if self._socket is None or not self._socket.is_socket():
+        if not self.connected:
             raise BrowseError("The user's own browser isn't connected here. Leave out signed_in for public pages, "
                               "or tell them this needs their signed-in browser.")
         try:
@@ -673,9 +689,10 @@ class SignedInBrowser:
             log.warning("browse: the signed-in browser failed: %r", error)
             raise BrowseError("The user's browser didn't answer.") from None
 
-    async def _ask(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, ask: dict[str, Any]) -> dict[str, Any]:
+    async def _ask(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, ask: dict[str, Any],
+                   seconds: float = SIGNED_IN_STEP_SECONDS) -> dict[str, Any]:
         try:
-            async with asyncio.timeout(SIGNED_IN_STEP_SECONDS):
+            async with asyncio.timeout(seconds):
                 writer.write(json.dumps(self._who | ask).encode() + b"\n")
                 await writer.drain()
                 answer = json.loads(await reader.readline())
@@ -685,7 +702,7 @@ class SignedInBrowser:
             raise BrowseError("The user's browser didn't answer. Look before you repeat the step.") from None
         if answer.get("error"):
             raise BrowseError(answer["error"])
-        out = {k: answer[k] for k in ("title", "url", "note", "touched") if answer.get(k) is not None}
+        out = {k: answer[k] for k in ("title", "url", "note", "touched", "on") if answer.get(k) is not None}
         if answer.get("text") is not None:
             out["text"] = tidy(answer["text"])
         if answer.get("picture"):
