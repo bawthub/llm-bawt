@@ -25,6 +25,8 @@ MCP_EXTERNAL_TOOLS = frozenset({
     "web_browse",
     # TASK-4786: reports are made of news sites' text.
     "topic_report",
+    # TASK-5194: a game's window shows strangers' names, signs and chat.
+    "vrchat",
 })
 WORKING_MEMORY_MUTATORS = frozenset({"working_memory_create", "working_memory_update"})
 # Bot profile fields that end up in a prompt: its own, its roles' instructions, and the

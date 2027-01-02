@@ -21,7 +21,7 @@ from llm_bawt.sessions.private_attachments import bot_is_private
 log = logging.getLogger(__name__)
 
 #: The tools that start their answer with the picture's id.
-TOOLS = frozenset({"web_browse", "computer_use"})
+TOOLS = frozenset({"web_browse", "computer_use", "vrchat"})
 _ASSET_ID = re.compile(r"ma_[0-9A-Z]{26}")
 
 

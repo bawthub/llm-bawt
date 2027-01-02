@@ -252,6 +252,7 @@ class OrchestratorInitializationMixin:
         self.bawthub_mcp = None
         if not self.bot.uses_tools or self.model_definition.get("type") in ("agent_backend", "claude-code"):
             return
+        from ..calls import game
         from ..integrations.bawthub_mcp.client import BawtHubMcpClient, parse_allowlist
 
         # An absent setting means the full catalog; an empty one allows nothing.
@@ -259,7 +260,8 @@ class OrchestratorInitializationMixin:
             self._resolve_setting("bawthub_mcp_tool_allowlist")
         )
         self.bawthub_mcp = BawtHubMcpClient(config.MCP_SERVER_URL, allowlist,
-                                            hidden=self._tools_switched_off)
+                                            hidden=self._tools_switched_off,
+                                            usable_now=lambda: game.tools_now(self.user_id, self.bot_id))
         logger.info("BawtHub MCP tools enabled for %s (%s)", self.bot_id,
                     "all offered" if allowlist is None else f"{len(allowlist)} allowed")
 

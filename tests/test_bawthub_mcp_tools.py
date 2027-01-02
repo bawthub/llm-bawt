@@ -431,7 +431,7 @@ def test_memory_tools_are_offered_only_with_their_setting_on(setting, gated, mon
         [mcp_types.Tool(name=n, description=n, input_schema=_EMPTY) for n in names]))
     on = [False]
     bot = SimpleNamespace(web_fetch_client=None,
-                          model_lifecycle=None, ha_native_client=None, bot_id="fixture-bot",
+                          model_lifecycle=None, ha_native_client=None, bot_id="fixture-bot", user_id="",
                           model_definition={}, _resolve_setting=settings_reader(),
                           bot=SimpleNamespace(uses_tools=True), tool_format="native",
                           _prompt_bot_type="chat",

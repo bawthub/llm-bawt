@@ -29,6 +29,7 @@ from agent_bridge.mcp_call_context import (
     mint_mcp_call_context,
 )
 
+from ...ready_tools import READY_WHILE_LISTED
 from ...task_turn_context import TASK_TURN_CONTEXT_HEADER
 from ..ha_mcp.client import CallStopped, CallTimedOut, error_text, run_bounded
 
@@ -202,12 +203,16 @@ class BawtHubMcpClient:
     ``allowlist=None`` offers every tool the server lists for the caller;
     a set narrows discovery and calls to those names. ``hidden`` names the
     tools the bot's settings switch off right now; it is asked on every
-    listing, so a setting change applies without a new client.
+    listing, so a setting change applies without a new client. ``usable_now``
+    names which of ``READY_WHILE_LISTED`` the server should offer now; a cached
+    list that disagrees is read again, so those come and go with their call.
     """
 
     def __init__(self, server_url: str | None, allowlist: frozenset[str] | None = None, *,
-                 timeout: float = 20.0, hidden: Callable[[], frozenset[str]] = frozenset):
+                 timeout: float = 20.0, hidden: Callable[[], frozenset[str]] = frozenset,
+                 usable_now: Callable[[], frozenset[str]] = frozenset):
         self._hidden = hidden
+        self._usable_now = usable_now
         base = (server_url or DEFAULT_MCP_BASE_URL).rstrip("/")
         self._url = base if base.endswith("/mcp") else f"{base}/mcp"
         self._allowlist = None if allowlist is None else frozenset(allowlist)
@@ -378,10 +383,17 @@ class BawtHubMcpClient:
         # a turn sent together with a service key as ambiguous.
         return {TASK_TURN_CONTEXT_HEADER: capability}
 
+    def _offers_what_is_usable(self) -> bool:
+        usable = self._usable_now()
+        if self._allowlist is not None:
+            usable &= self._allowlist
+        return usable == READY_WHILE_LISTED & {t.name for t in self._catalog}
+
     def _load_catalog(self, capability: str | None) -> list[McpToolDefinition]:
         headers = self._headers(capability)  # identity first, even on a warm cache
         now = time.monotonic()
-        if self._catalog and self._catalog_at > _forgotten_at and now - self._catalog_at < CATALOG_TTL_SECONDS:
+        if (self._catalog and self._catalog_at > _forgotten_at and now - self._catalog_at < CATALOG_TTL_SECONDS
+                and self._offers_what_is_usable()):
             return self._catalog
         try:
             raw = run_bounded(self._list_async(headers), self._timeout)

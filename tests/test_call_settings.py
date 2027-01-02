@@ -143,6 +143,8 @@ def test_the_route_takes_a_claim_or_an_answer_never_both_or_too_much(monkeypatch
     assert got[0]["bot_id"] == "ada" and got[0]["user_id"] == USER
     assert post({}) == post({"claimed": True, "answer": ANSWER}) == 422
     assert post({"answer": {"x": "y" * settings.MAX_ANSWER_CHARS}}) == 413
+    assert post({"answer": {"picture": "y" * settings.MAX_PICTURE_CHARS}}) == 200
+    assert post({"answer": {"picture": "y" * (settings.MAX_PICTURE_CHARS + 1)}}) == 413
     assert post({"claimed": True}, "0" * 32) == post({"claimed": True}, "nope") == 404
 
 

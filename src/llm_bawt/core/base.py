@@ -901,6 +901,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
             ha_native_tools=ha_native_tools,
         )
         if has_mcp_discovery(self):
+            from ..ready_tools import READY_WHILE_LISTED
             from ..tools.definitions import (
                 mcp_tools_to_tool_definitions, tool_search_tool,
             )
@@ -917,6 +918,7 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
                 ready = (*ready, "generate_image")  # its selfies (TASK-4121)
             if self._web_search_on():
                 ready = (*ready, "web_search")
+            ready = (*ready, *READY_WHILE_LISTED)
             core = sorted((t for t in catalog if t.name in ready), key=lambda t: t.name)
             remote = getattr(self, "remote_mcp", None)
             if remote is not None:

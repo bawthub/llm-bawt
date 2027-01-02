@@ -398,6 +398,7 @@ from . import topic_report_tools as _topic_report_tools  # noqa: F401, E402
 from . import look_at_tools as _look_at_tools  # noqa: F401, E402
 from . import avatar_animation_tools as _avatar_animation_tools  # noqa: F401, E402
 from . import avatar_preset_tools as _avatar_preset_tools  # noqa: F401, E402
+from . import vrchat_tools as _vrchat_tools  # noqa: F401, E402
 
 # ---------------------------------------------------------------------------
 # Self-recap tool (agent continuation briefing via Grok)

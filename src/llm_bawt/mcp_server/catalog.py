@@ -30,6 +30,7 @@ from .tool_access import Access
 from agent_bridge.computer_lock import HELD_MCP_TOOLS, HELD_MESSAGE
 from agent_bridge.content_provenance import external_source, provenance_envelope
 from agent_bridge.mcp_call_context import MCP_CALL_CONTEXT_KEY
+from llm_bawt.ready_tools import READY_WHILE_LISTED
 from llm_bawt.ready_tools.preload import mark_ready, resolve_always_loaded
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ REFERENCE_GROUPS: dict[str, tuple[str, ...]] = {
     "tasks": ("tasks_", "steps_", "projects_", "activity_", "initiative_", "inspect_bawthub_"),
     "memory-history": ("messages_", "context_", "system_", "profile", "working_memory_", "tool_calls", "companion_", "dreams"),
     "sessions-delivery": ("sessions_", "bots_", "agent_", "self_", "schedule_", "topic_", "call_"),
-    "ops-media": ("email_", "calendar_", "youtube_", "ops_", "host_access_", "secret_", "provider_key", "admin_change", "monitors_", "media_", "generate_", "web_", "speech_", "home_audio_", "home_look_at", "avatar_", "notify_", "notifications_", "browser_", "attachment_", "pdf_", "usage_", "playground_", "ui_", "computer_", "bug_report"),
+    "ops-media": ("email_", "calendar_", "youtube_", "ops_", "host_access_", "secret_", "provider_key", "admin_change", "monitors_", "media_", "generate_", "web_", "speech_", "home_audio_", "home_look_at", "avatar_", "vrchat", "notify_", "notifications_", "browser_", "attachment_", "pdf_", "usage_", "playground_", "ui_", "computer_", "bug_report"),
 }
 
 
@@ -228,8 +229,8 @@ def label_external_result(result: Any, source: str | None) -> Any:
     })
 
 
-#: The description and fields to publish now; None leaves the tool out.
-Listing = Callable[[], "tuple[str, dict[str, Any]] | None"]
+#: The description and fields (None: its own) to publish now; None leaves the tool out.
+Listing = Callable[[], "tuple[str, dict[str, Any] | None] | None"]
 
 
 class CatalogFastMCP(ApprovalAwareFastMCP):
@@ -241,7 +242,7 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         self.content_provenance = ToolContentProvenance(content_store_provider)
         self.published_fields: dict[str, frozenset[str]] = {}
         self.listings: dict[str, Listing] = {}
-        self._last_listed: dict[str, tuple[str, dict[str, Any]] | None] = {}
+        self._last_listed: dict[str, tuple[str, dict[str, Any] | None] | None] = {}
 
     def end_listen_streams(self) -> None:
         """End every open ``subscriptions/listen`` stream, for a server stop.
@@ -324,7 +325,7 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
         description, fields = now
         return tool.model_copy(update={
             "description": f"{description} Details: {tool_reference(tool.name)}.",
-            "input_schema": {**tool.input_schema, "properties": fields}})
+            "input_schema": tool.input_schema if fields is None else {**tool.input_schema, "properties": fields}})
 
     async def list_tools(self) -> list[Tool]:
         listed = await asyncio.gather(*(self._listed_now(tool) for tool in await super().list_tools()))
@@ -337,6 +338,6 @@ class CatalogFastMCP(ApprovalAwareFastMCP):
             mark_ready(tool.model_copy(update={
                 "input_schema": published_schema(
                     compact_schema(tool.input_schema), self.published_fields.get(tool.name)),
-            }), tool.name in preload)
+            }), tool.name in preload or tool.name in READY_WHILE_LISTED)
             for tool in tools
         ]

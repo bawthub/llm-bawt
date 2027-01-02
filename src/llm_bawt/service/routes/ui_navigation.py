@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, Body, HTTPException, Query
 
 from ... import ui_navigation as nav
-from ...calls.settings import MAX_ANSWER_CHARS
+from ...calls.settings import MAX_ANSWER_CHARS, MAX_PICTURE_CHARS
 from ..dependencies import get_service
 from .sessions import _resolve_user
 from ...redis_clients import connect_async
@@ -41,12 +41,14 @@ async def answer_call_setting(
 ):
     """The window running a call claims a ``call_settings`` request, then answers it (TASK-4515).
 
-    A window showing a bot's avatar answers ``avatar_animation`` here too, without a claim (TASK-4985).
+    A window showing a bot's avatar answers ``avatar_animation`` here too, without a claim (TASK-4985), and the
+    window on a call in VRChat answers ``vrchat`` with a picture (TASK-5194).
     """
     if claimed == (answer is not None):
         raise HTTPException(status_code=422, detail="send either claimed or answer")
     text = nav.CLAIMED if claimed else json.dumps(answer, ensure_ascii=False)
-    if len(text) > MAX_ANSWER_CHARS:
+    picture = len(str((answer or {}).get("picture") or ""))
+    if picture > MAX_PICTURE_CHARS or len(text) - picture > MAX_ANSWER_CHARS:
         raise HTTPException(status_code=413, detail="answer too long")
     return await _record(request_id, user, bot_id, text)
 

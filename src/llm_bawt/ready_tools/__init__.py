@@ -22,6 +22,8 @@ from typing import Any
 
 SHARED_KEY = "mcp_always_loaded_tools"
 OWN_KEY = "own_ready_tools"
+#: Listed only while they can be used, and then ready for every bot that has them (TASK-5194).
+READY_WHILE_LISTED = frozenset({"vrchat"})
 CHAT, CLAUDE, LOCAL_MODEL = "chat", "default", "local_model"  # keys in the shared lists
 RESERVED = frozenset({CHAT, CLAUDE, LOCAL_MODEL})
 FROM_DEFAULT, FROM_BOT, FROM_TAG = "default", "bot", "tag:"

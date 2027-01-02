@@ -19,10 +19,13 @@ from llm_bawt import ui_navigation as nav
 
 EVENT_TYPE = "call_setting"
 ACTION_EVENT_TYPE = "call_action"
+VRCHAT_EVENT_TYPE = "vrchat"
 MAX_TEXT = 200
 MAX_ACTION_TEXT = 4000
 #: The answer is JSON from the user's own app; this only bounds a bot's turn.
 MAX_ANSWER_CHARS = 20_000
+#: A ``vrchat`` answer's ``picture`` comes on top: a JPEG as base64.
+MAX_PICTURE_CHARS = 2_000_000
 CLAIM_SECONDS = 4.0
 #: After the claim: the window waits up to 3 s for a change to show, plus its saves.
 ANSWER_SECONDS = 10.0
@@ -33,6 +36,7 @@ NO_CHAT_WINDOW = {"error": "The window the user wrote from did not answer, so no
 UNCONFIRMED = {"error": "The device took the request but did not confirm it. Read the setting again before saying it changed."}
 
 UNCONFIRMED_ACTION = {"error": "The window received the request, but did not confirm whether it worked. Say so; don't say it was done."}
+UNCONFIRMED_VRCHAT = {"error": "VRChat was asked, but nothing came back, so you saw nothing. Try once more."}
 
 
 def new_event(*, bot_id: str, user_id: str, setting: str | None, value: str | None) -> dict:
@@ -46,6 +50,10 @@ def action_event(*, bot_id: str, user_id: str, action: str, text: str | None, us
     the window on the call."""
     return _event(ACTION_EVENT_TYPE, bot_id, user_id, action=action, text=text, user_wrote=user_wrote,
                   message_id=message_id)
+
+
+def vrchat_event(*, bot_id: str, user_id: str, action: str) -> dict:
+    return _event(VRCHAT_EVENT_TYPE, bot_id, user_id, action=action)
 
 
 def _event(kind: str, bot_id: str, user_id: str, **asked: object) -> dict:
@@ -84,7 +92,7 @@ async def ask(client, event: dict) -> dict:
     if answer := _answer(got):
         return answer
     if got:
-        return UNCONFIRMED_ACTION if event["_type"] == ACTION_EVENT_TYPE else UNCONFIRMED
+        return {ACTION_EVENT_TYPE: UNCONFIRMED_ACTION, VRCHAT_EVENT_TYPE: UNCONFIRMED_VRCHAT}.get(event["_type"], UNCONFIRMED)
     return NO_CHAT_WINDOW if event.get("message_id") else NO_WINDOW
 
 

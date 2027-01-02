@@ -562,7 +562,8 @@ async def test_mcp_protocol_advertises_compact_catalog(monkeypatch):
         result = await session.list_tools()
     engine_factory.assert_called_once()
     listed = {tool.name for tool in result.tools}
-    assert listed == {tool.name for tool in await FastMCP.list_tools(mcp)}
+    # vrchat is listed only for a bot on a call there (test_vrchat_tool).
+    assert listed == {tool.name for tool in await FastMCP.list_tools(mcp)} - {"vrchat"}
     task = next(t for t in result.tools if t.name == "tasks_create")
     assert "Details: bawthub-mcp/" in task.description
     assert "title" in task.input_schema["properties"]

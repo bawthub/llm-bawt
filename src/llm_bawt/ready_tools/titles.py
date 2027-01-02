@@ -130,6 +130,7 @@ TOOL_TITLES: dict[str, tuple[str, str]] = {
     "topic_report": ("Your news reports", "Read, start or change them"),
     "ui_navigate": ("Open a page for you", "Move the app to a task or setting"),
     "usage_utility_rollup": ("See what was spent", "Chat and background work, by model"),
+    "vrchat": ("See what it sees in VRChat", "Only while it's on a call there"),
     "web_browse": ("Use a web browser", "Open pages, read, click and type, with pictures in chat"),
     "web_fetch": ("Read a web page", "Public pages, as text"),
     "web_search": ("Search the web", "And every other source that is connected"),
