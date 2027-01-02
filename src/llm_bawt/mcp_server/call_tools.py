@@ -162,12 +162,10 @@ def _words(value: str | float | None) -> str | None:
 @mcp.tool(
     access=Access.NOT_HISTORY,
     description=(
-        "Read or change live call settings: volume, voice, speech speed, chimes, effort, "
-        "and who speaks. For a requested switch, pass setting='voice_mode' and the exact value: "
-        "'narrator' for Narrator (the short version in your voice), 'openai' for OpenAI Narrator, "
-        "or 'bot' for your own full reply. A missing value only reads; never call a read a switch. "
-        "Confirm only the mode the app returns. No arguments lists all. Other values: choice, number, "
-        "up, down, next or back (undo). Not on a call, use bots_profile_patch (find_voice)."
+        "Read or change call volume, voice, speed, chimes, effort, or speaker. "
+        "To switch, set voice_mode: narrator (Narrator), openai (OpenAI Narrator), bot (own voice). "
+        "No value reads; confirm only the returned mode. No arguments lists all. "
+        "Values also accept up/down or next/back. Off call: bots_profile_patch."
     ),
 )
 async def call_settings(setting: str | None = None, value: str | float | None = None) -> dict:
