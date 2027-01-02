@@ -12,6 +12,7 @@ from llm_bawt.memory import dreams
 from llm_bawt.models.message import Message
 from llm_bawt.service import tool_history_replay as replay
 from llm_bawt.service.turn_terminal_history import project_terminal_history
+from llm_bawt.tools.result_images import past_picture
 
 
 def _call(row_id, name, args, result, response_id="r1", call_id=None):
@@ -131,3 +132,57 @@ def test_a_past_result_says_it_came_with_a_picture():
     out = replay.replay_tool_history(_history(), lambda ids: {"a1": [looked, _call(2, "clock", "{}", "noon")]})
     assert out[3].content.startswith('{"asset_id": "ma_1"}\n[This result came with 1 picture(s)')
     assert out[4].content == "noon"
+
+
+def _looked(row_id, asset):
+    return {**_call(row_id, "vrchat", "{}", json.dumps({"asset_id": asset}), call_id=f"v{row_id}"),
+            "result_media_blocks": 1}
+
+
+def _replies(count):
+    """A look in the first reply and another in the second, then replies without one."""
+    messages = [Message("system", "You are a bot.")]
+    for n in range(1, count + 1):
+        messages += [Message("user", f"question {n}"), Message("user", "[Tool Results]", replay_assistant_id=f"a{n}"),
+                     Message("assistant", f"answer {n}", db_id=f"a{n}")]
+    return messages
+
+
+def test_only_the_newest_picture_comes_back_right_after_its_results():
+    recorded = {"a1": [_looked(1, "old")], "a2": [_looked(2, "new"), _call(3, "clock", "{}", "noon")]}
+    out = replay.replay_tool_history(
+        _replies(2), lambda ids: recorded, lambda call: Message("user", f"picture {call['id']}"))
+    assert [m.content for m in out if m.content.startswith("picture")] == ["picture 2"]
+    at = next(i for i, m in enumerate(out) if m.content == "picture 2")
+    assert [m.content for m in out[at - 2:at]] == ['{"asset_id": "new"}', "noon"]
+    assert out[at + 1].content == "answer 2"
+    assert "picture(s)" in next(m.content for m in out if '"old"' in m.content)
+
+
+def test_a_picture_leaves_after_a_few_replies():
+    def pictures(replies):
+        out = replay.replay_tool_history(
+            _replies(replies), lambda ids: {"a1": [_looked(1, "only")]}, lambda call: Message("user", "picture"))
+        return [m.content for m in out].count("picture")
+    assert pictures(replay.PICTURE_REPLIES) == 1
+    assert pictures(replay.PICTURE_REPLIES + 1) == 0
+
+
+def _past_picture(monkeypatch, asset, definition=None, read=None):
+    store = MagicMock()
+    store.db.get_by_id.return_value = asset
+    store.read_original_as_data_url.side_effect = read or (lambda asset_id: f"data:image/webp;base64,{asset_id}")
+    monkeypatch.setattr("llm_bawt.media.get_media_store", lambda: store)
+    monkeypatch.setattr("llm_bawt.media.step_pictures.shown_to", lambda asset, user: asset["owner"] == user)
+    return past_picture(_looked(1, "ma_" + "A" * 26), definition, "bot", "user")
+
+
+def test_a_past_picture_is_loaded_only_for_a_model_and_chat_that_may_see_it(monkeypatch):
+    mine = {"owner": "user", "private_bot_id": None}
+    shown = _past_picture(monkeypatch, mine)
+    assert shown.content_parts[0]["image_url"]["url"].endswith("ma_" + "A" * 26)
+    assert _past_picture(monkeypatch, {**mine, "owner": "someone"}) is None
+    assert _past_picture(monkeypatch, {**mine, "private_bot_id": "other"}) is None
+    assert _past_picture(monkeypatch, None) is None
+    assert _past_picture(monkeypatch, mine, {"image_input": False}) is None
+    assert _past_picture(monkeypatch, mine, read=FileNotFoundError("gone")) is None

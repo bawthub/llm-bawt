@@ -26,6 +26,7 @@ _LOOP_NOTE_PREFIX = "[System note]\n"
 
 def _replay_past_tool_calls(messages, llm_bawt):
     """Past turns' tool evidence as structured calls where recorded (TASK-3480)."""
+    from ..tools.result_images import past_picture
     from ..utils.db import get_shared_engine
     from .tool_history_replay import load_recorded_calls, replay_tool_history
 
@@ -35,7 +36,8 @@ def _replay_past_tool_calls(messages, llm_bawt):
             return {}
         return load_recorded_calls(engine, llm_bawt.bot_id, ids)
 
-    return replay_tool_history(messages, loader)
+    return replay_tool_history(messages, loader, lambda call: past_picture(
+        call, getattr(llm_bawt.client, "model_definition", None), llm_bawt.bot_id, llm_bawt.user_id))
 
 
 def retry_empty_reply(open_stream, *, may_retry, on_empty, turn_id=None):

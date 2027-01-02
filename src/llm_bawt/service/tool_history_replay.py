@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 
 #: Characters kept from one past tool result.
 RESULT_CHAR_CAP = 4000
+#: Replies a tool's newest picture stays in view for, its own included. Without
+#: it a bot asked about what it saw takes back a true answer (TASK-5194).
+PICTURE_REPLIES = 3
 
 _CALLS_SQL = """
     SELECT t.assistant_message_id, r.id, r.call_id, r.tool_use_id, r.tool_name,
@@ -61,8 +64,13 @@ def load_recorded_calls(engine, bot_id: str, assistant_ids: Sequence[str]) -> di
     return calls
 
 
-def structured_replay(calls: list[dict], message_cls) -> list:
-    """Assistant tool_calls + tool results, one assistant message per round."""
+def structured_replay(calls: list[dict], message_cls, picture: tuple | None = None) -> list:
+    """Assistant tool_calls + tool results, one assistant message per round.
+
+    ``picture`` is ``(call row id, message)``: that call's picture follows its
+    round, as it did when the tool ran.
+    """
+    picture_id, picture_message = picture or (None, None)
     rounds: list[list[dict]] = []
     last_key = object()
     for call in calls:
@@ -83,14 +91,35 @@ def structured_replay(calls: list[dict], message_cls) -> list:
         ))
         out.extend(
             message_cls(role="tool", tool_call_id=call_id, content=past_result(
-                _cap(without_told(c.get("result_text") or "")), c.get("result_media_blocks")))
+                _cap(without_told(c.get("result_text") or "")),
+                None if c["id"] == picture_id else c.get("result_media_blocks")))
             for call_id, c in zip(ids, batch)
         )
+        if any(c["id"] == picture_id for c in batch):
+            out.append(picture_message)
     return out
 
 
-def replay_tool_history(messages: list, loader: Callable[[list[str]], dict[str, list[dict]]]) -> list:
-    """Swap tagged tool-evidence notes for structured calls where recorded."""
+def _latest_picture(messages: list, recorded: dict[str, list[dict]], show: Callable) -> tuple | None:
+    """The newest picture a tool returned in the last few replies, to send again."""
+    replies = 0
+    for msg in reversed(messages):
+        replies += msg.role == "assistant"
+        if replies > PICTURE_REPLIES:
+            return None
+        for call in reversed(recorded.get(getattr(msg, "replay_assistant_id", None) or "") or []):
+            if call.get("result_media_blocks"):
+                message = show(call)
+                return (call["id"], message) if message else None
+    return None
+
+
+def replay_tool_history(messages: list, loader: Callable[[list[str]], dict[str, list[dict]]],
+                        show: Callable[[dict], object | None] = lambda call: None) -> list:
+    """Swap tagged tool-evidence notes for structured calls where recorded.
+
+    ``show`` makes the message that carries a recorded call's picture.
+    """
     from ..models.message import Message
 
     ids = [m.replay_assistant_id for m in messages if getattr(m, "replay_assistant_id", None)]
@@ -101,8 +130,9 @@ def replay_tool_history(messages: list, loader: Callable[[list[str]], dict[str, 
     except Exception:  # history replay must never fail the turn
         logger.warning("Tool history replay lookup failed; keeping text notes", exc_info=True)
         return messages
+    picture = _latest_picture(messages, recorded, show)
     out: list = []
     for msg in messages:
         calls = recorded.get(getattr(msg, "replay_assistant_id", None) or "")
-        out.extend(structured_replay(calls, Message) if calls else [msg])
+        out.extend(structured_replay(calls, Message, picture) if calls else [msg])
     return out

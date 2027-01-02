@@ -4,9 +4,10 @@ A tool result is text everywhere: events, logs, history. Its pictures travel
 beside it on the ``ToolCall`` and reach the model as one user message right
 after the round's results, because chat completions allow only text in a tool
 message. Every client already turns ``image_url`` parts into its own form.
-That message lives only in the running turn, so no base64 is stored and no
-later turn sends it again. Later turns get :func:`past_result` instead: without
-it a bot decides it made up what it saw (TASK-5194).
+That message lives only in the running turn, so no base64 is stored. The next
+few turns get the newest picture again from the media store
+(:func:`past_picture`); for the rest :func:`past_result` says there was one.
+Without them a bot decides it made up what it saw (TASK-5194).
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import base64
 import binascii
 import logging
 import re
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
 from ..prompts.text import prompt_text
 
@@ -112,6 +114,26 @@ def images_message(calls: Sequence[Any], definition: dict[str, Any] | None) -> "
         {"type": "image_url", "image_url": {"url": url}} for url in shown])
     message.tool_image_names = names
     return message
+
+
+def past_picture(call: dict[str, Any], definition: dict[str, Any] | None, bot_id: str, user_id: str) -> "Message | None":
+    """A recorded call's stored picture, as its own turn showed it; None when it can't be."""
+    from ..media import get_media_store
+    from ..media.step_pictures import may_show, shown_pictures
+
+    refs = shown_pictures(call["tool_name"], call.get("result_text"))
+    if not refs or _model_reads_images(definition) is False:
+        return None
+    try:
+        store = get_media_store()
+        if not may_show(store.db.get_by_id(refs[0]["asset_id"]), bot_id, user_id):
+            return None
+        url = store.read_original_as_data_url(refs[0]["asset_id"])
+    except Exception:  # an old picture must never fail the turn
+        logger.warning("Earlier tool picture not loaded", exc_info=True)
+        return None
+    return images_message(
+        [SimpleNamespace(name=call["tool_name"], call=SimpleNamespace(images=[url]))], definition)
 
 
 def _refuses_images(error: Exception) -> bool:
