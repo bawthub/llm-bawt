@@ -308,3 +308,24 @@ def test_composer_does_not_promote_user_message_waiting_behind_retry(chat, on_ca
         conn.execute(sa_text("UPDATE inter_bot_deliveries SET available_at=now()+interval '60 seconds' WHERE id=:id"), {'id': older})
     assert _steered(chat) == []
     assert chat.deliveries.get(later).status == 'QUEUED'
+
+
+def test_retry_in_other_conversation_does_not_hold_same_sender_follower(chat, on_call):  # noqa: F811
+    other_session = str(uuid.uuid4())
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("INSERT INTO sessions (id, bot_id, user_id, status) VALUES (:id, :bot, :user, 'archived')"),
+                     {'id': other_session, 'bot': chat.bot, 'user': chat.user})
+    elsewhere = _from_bot(chat, 'retry in the other conversation', sender='helper', session_id=other_session, prefer_steer=True)
+    follower = _auto(chat, 'follow up in this conversation', sender='helper')
+    lead = _from_bot(chat, 'selected', sender='another-sender')
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET available_at=now()+interval '60 seconds' WHERE id=:id"), {'id': elsewhere})
+    _send_now(chat, lead)
+    assert _claim(chat).id == lead
+    assert chat.deliveries.payload(follower)[SENT_INTO_TURN_KEY] == chat.turn_id
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text('UPDATE inter_bot_deliveries SET transport_accepted_at=now(), claim_token=NULL WHERE id=:id'), {'id': lead})
+    claimed = _claim(chat)
+    assert claimed is not None
+    assert (claimed.id, claimed.target_turn_id) == (follower, chat.turn_id)
+    assert chat.deliveries.get(elsewhere).status == 'QUEUED'

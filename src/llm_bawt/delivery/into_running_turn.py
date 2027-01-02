@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 SENT_INTO_TURN_KEY = "sent_into_turn"  # payload: the running turn this row goes into
 #: Payload of a row going along: only what was accepted into the turn after this lets it go.
 GOES_AFTER_KEY = "sent_into_after"
+SENT_INTO_SESSION_KEY = "sent_into_session"  # and that turn's conversation
 ALREADY_IN = "-infinity"  # the message it follows is in the turn
 BEFORE_KEY = "before_sent_into_turn"  # payload: what the mark replaced
 _MARKED = ("prefer_steer", "user_text_steer", "after_turn", AUTO_KEY)
@@ -103,14 +104,16 @@ def mark(conn, row: Mapping[str, Any], turn_id: str, *, own: bool) -> Mapping[st
     """), {"id": row["id"], "auto": AUTO_KEY, "mark": json.dumps(values)}).mappings().one()
 
 
-def _tag(conn, row: Mapping[str, Any], turn_id: str, *, already_in: bool) -> None:
+def _tag(conn, row: Mapping[str, Any], turn_id: str, session: str, *, already_in: bool) -> None:
     """Let the row go into ``turn_id`` after the next message that does, or after one already in it."""
     conn.execute(sa_text("""
         UPDATE inter_bot_deliveries SET updated_at=now(), payload_json = payload_json || jsonb_build_object(
             CAST(:turn_key AS text), CAST(:turn AS text),
+            CAST(:session_key AS text), CAST(:session AS text),
             CAST(:after_key AS text), COALESCE(CAST(:after AS text), CAST(now() AS text)))
         WHERE id=:id
     """), {"id": row["id"], "turn_key": SENT_INTO_TURN_KEY, "turn": turn_id, "after_key": GOES_AFTER_KEY,
+           "session_key": SENT_INTO_SESSION_KEY, "session": session,
            "after": ALREADY_IN if already_in else None})
 
 
@@ -132,7 +135,7 @@ def restore(conn, bot: str) -> bool:
                OR NOT EXISTS (SELECT 1 FROM turn_logs t
                               WHERE t.id = d.payload_json->>'sent_into_turn' AND t.ended_at IS NULL))
     """), {"bot": bot, "before": BEFORE_KEY,
-           "keys": [*_MARKED, SENT_INTO_TURN_KEY, GOES_AFTER_KEY, BEFORE_KEY]}).rowcount > 0
+           "keys": [*_MARKED, SENT_INTO_TURN_KEY, SENT_INTO_SESSION_KEY, GOES_AFTER_KEY, BEFORE_KEY]}).rowcount > 0
 
 
 def asked_to_wait(row: Mapping[str, Any]) -> bool:
@@ -210,11 +213,11 @@ def take_along(conn, bot: str, *, turn_id: str, user_id: str, config, lead: Mapp
         sender = (row.get("author_entity_type"), row.get("author_entity_id"), row.get("sender_bot_id"))
         if payload.get(SENT_INTO_TURN_KEY) == turn_id:
             if lead is None and GOES_AFTER_KEY in payload:
-                _tag(conn, row, turn_id, already_in=True)
+                _tag(conn, row, turn_id, session, already_in=True)
         elif sender in behind:
             continue
         elif goes(row, own):
-            _tag(conn, row, turn_id, already_in=lead is None)
+            _tag(conn, row, turn_id, session, already_in=lead is None)
             taken.append(row["id"])
             users_wait = users_wait or own
         elif not (asked_to_wait(row) or elsewhere(row) or row.get("sender_bot_id") == SYSTEM_BOT_ID):

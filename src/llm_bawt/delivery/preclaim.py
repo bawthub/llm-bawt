@@ -202,13 +202,16 @@ _NOTHING_IN_FLIGHT = f"""NOT EXISTS (
 
 
 # An older message of the same sender waits for its retry, or turn ``t`` refused
-# it: one going along stays behind it (TASK-5186). BawtHub's notices are unrelated.
+# it: one going along stays behind it (TASK-5186). BawtHub's notices are
+# unrelated, and so is one for another conversation (none named: this one).
 _BEHIND_ITS_SENDER = f"""EXISTS (
     SELECT 1 FROM inter_bot_deliveries e
     WHERE e.target_bot_id=d.target_bot_id AND e.lane='normal' AND e.status='QUEUED' AND e.ordinal < d.ordinal
       AND e.sender_bot_id IS NOT DISTINCT FROM d.sender_bot_id AND e.sender_bot_id <> '{SYSTEM_BOT_ID}'
       AND e.author_entity_type IS NOT DISTINCT FROM d.author_entity_type
       AND e.author_entity_id IS NOT DISTINCT FROM d.author_entity_id
+      AND COALESCE(e.payload_json->>'session_id', d.payload_json->>'sent_into_session')
+          IS NOT DISTINCT FROM d.payload_json->>'sent_into_session'
       AND (e.available_at > CURRENT_TIMESTAMP OR (e.delivery_mode='steer_rejected' AND e.target_turn_id=t.id)))"""
 
 
