@@ -16,7 +16,6 @@ import time
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, List
 
-import httpx
 from ..models.message import Message
 from ..utils.config import Config
 from ..utils.provider_errors import ProviderError
@@ -325,7 +324,7 @@ class LLMClient:
         which is not tried again."""
         client = copy.copy(self)
         client.client = self.client.with_options(  # type: ignore[attr-defined]
-            timeout=httpx.Timeout(seconds, connect=5.0), max_retries=0)
+            timeout=seconds, max_retries=0)
         return client
 
     def stream_raw(self, messages: List[Message], **kwargs: Any) -> Iterator[str]:

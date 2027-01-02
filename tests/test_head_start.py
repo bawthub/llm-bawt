@@ -252,17 +252,6 @@ def test_looking_for_the_bot_changes_nothing():
     assert service.warm_chat_instance("usual", *KEY[:2]) is None
 
 
-def test_a_silent_provider_is_given_up_on():
-    from llm_bawt.clients.base import LLMClient
-
-    real = SimpleNamespace(client=Mock())
-    bounded = LLMClient.giving_up_after(real, 30)
-    sent = real.client.with_options.call_args.kwargs
-    assert sent["timeout"].read == 30 and sent["max_retries"] == 0
-    assert bounded is not real
-    assert bounded.client is real.client.with_options.return_value
-
-
 def test_agents_and_a_bot_still_replying_get_none(rig):
     client = Client(["Hi"])
     assert not rig.start(client, replying=True)
@@ -304,3 +293,21 @@ def test_practice_saves_nothing():
         patch.setattr("llm_bawt.utils.db.get_shared_engine", engine)
         bot._mark_follow_ups_sent()
     engine.assert_not_called()
+
+
+@pytest.mark.parametrize("module, name", [
+    ("anthropic_chat_client", "AnthropicChatClient"),
+    ("openai_client", "OpenAIClient"),
+    ("responses_client", "ResponsesClient"),
+])
+def test_a_silent_provider_is_given_up_on(module, name):
+    """Each provider's library takes its own kind of timeout; a real client has to accept ours."""
+    from importlib import import_module
+
+    from llm_bawt.utils.config import Config
+
+    client = getattr(import_module(f"llm_bawt.clients.{module}"), name)(
+        "m", config=Config(), base_url="http://model.invalid/v1", api_key="x", model_definition={})
+    limited = client.giving_up_after(3.0)
+    assert (limited.client.timeout, limited.client.max_retries) == (3.0, 0)
+    assert client.client.timeout != 3.0

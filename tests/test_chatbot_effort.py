@@ -96,6 +96,28 @@ def test_openrouter_turn_carries_the_level(saved, sent):
     assert payload.get("extra_body") == sent
 
 
+@pytest.mark.parametrize(("model", "saved", "ceiling", "sent"), [
+    # Nobody chose one: silence on the line is the only thing thinking would add.
+    ("deepseek/deepseek-v4.1-flash", "", "medium", "none"),
+    ("z-ai/glm-5.4", "", "medium", "low"),
+    ("maker/unlisted", "", "medium", None),
+    # One chosen for the bot is only ever lowered to the most a call allows.
+    ("deepseek/deepseek-v4.1-flash", "low", "medium", "low"),
+    ("deepseek/deepseek-v4.1-flash", "none", "medium", "none"),
+    ("deepseek/deepseek-v4.1-flash", "max", "high", "high"),
+    ("deepseek/deepseek-v4.1-flash", "max", "medium", "low"),
+    ("deepseek/deepseek-v4.1-flash", "", "off", None),
+    ("deepseek/deepseek-v4.1-flash", "max", "off", "max"),
+])
+def test_a_chat_bot_thinks_less_about_what_is_said_in_a_call(model, saved, ceiling, sent):
+    client = _bare(OpenAIClient)
+    client.model_definition = route("openrouter", model)
+    bot = _bot(client)
+    bot.bot, bot._in_call = NS(agent_backend_config={"effort": saved}), True
+    bot._resolve_setting = {"call_max_effort": ceiling}.get
+    assert BaseLLMBawt._chat_request_options(bot).get("reasoning") == (sent and {"effort": sent})
+
+
 def test_a_level_the_new_model_lacks_falls_back_to_its_default():
     client = _bare(OpenAIClient)
     assert "reasoning" in options(client, DEEPSEEK, "none")

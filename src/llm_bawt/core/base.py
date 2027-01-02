@@ -334,13 +334,17 @@ class BaseLLMBawt(OrchestratorInitializationMixin, PromptSectionsMixin, ABC):
 
     def _chat_request_options(self) -> dict[str, Any]:
         """This chat's provider options: the same prompt-cache route every turn,
-        and the bot's thinking level when its model accepts it."""
+        and the bot's thinking level when its model accepts it, lighter on a call."""
         hook = getattr(self.client, "chat_request_options", None)
         if not callable(hook):
             return {}
+        accepted = chat_efforts(getattr(self.client, "model_definition", None) or {})
         effort = saved_effort(
-            getattr(getattr(self, "bot", None), "agent_backend_config", None),
-            chat_efforts(getattr(self.client, "model_definition", None) or {}))
+            getattr(getattr(self, "bot", None), "agent_backend_config", None), accepted)
+        if getattr(self, "_in_call", False) is True:
+            from ..agent_backends.call_effort import chat_effort_in_call
+
+            effort = chat_effort_in_call(effort, self._resolve_setting("call_max_effort"), accepted)
         options = hook(f"{self.bot_id}\n{self.user_id}", reasoning_effort=effort)
         return options if isinstance(options, dict) else {}
 

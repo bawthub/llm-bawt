@@ -274,7 +274,7 @@ class HeadStarts:
         except _Asked:
             unpaid = head.finish()
         except Exception as error:  # noqa: BLE001 - the turn itself reports what is wrong
-            log.warning("Head start for %s failed: %s", bot_id, type(error).__name__)
+            log.warning("Head start for %s failed: %s", bot_id, type(error).__name__, exc_info=True)
         finally:
             head.drop()
             key = (bot_id, user_id, request.head_start_id)
