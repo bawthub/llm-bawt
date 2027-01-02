@@ -17,6 +17,8 @@ from agent_bridge.steer_contract import (
     INTERRUPT_FRAME_FIELD,
     INTERRUPT_ITEM_FIELD,
     JOIN_FIELD,
+    NEXT_FRAME_FIELD,
+    SPOKEN_FIELD,
     READMIT_FIELD,
     TAKEN_BACK_FIELD,
     USER_AUTHORED_FIELD,
@@ -165,6 +167,8 @@ class ClaudeCommandMixin(BridgeShell):
                     **({"readmit": readmit} if readmit else {}),
                     **({"user_authored": True} if fields.get(USER_AUTHORED_FIELD) == "1" else {}),
                     **({"join": fields[JOIN_FIELD]} if fields.get(JOIN_FIELD) else {}),
+                    **({"next_frame": fields[NEXT_FRAME_FIELD]} if fields.get(NEXT_FRAME_FIELD) else {}),
+                    **({"spoken": True} if fields.get(SPOKEN_FIELD) == "1" else {}),
                 ) or {}
                 detail = "steered"
             # A steer adds a separate user message to this run; it does not

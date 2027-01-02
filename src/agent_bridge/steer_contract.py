@@ -15,6 +15,12 @@ results on ``chat.steer``. The bridge adds no wording of its own.
     interruption. If an escalation later sweeps the command, the bridge replays
     this string. It is rendered when the steer is sent because only the app
     knows the sender's label.
+``next_frame``
+    ``priority=next`` only: the frame of ``framed_message`` with
+    :data:`STEER_ITEMS_SLOT` in the place of the message. Messages that wait
+    together reach the model as one (TASK-5186): the bridge fills this with
+    their interrupt items, in send order (:func:`render_together`). ``spoken``
+    is ``"1"`` when the user said the message on a call; its frame then wins.
 ``interrupt_frame``
     Escalation only: the ``chat.steer.interrupt_replacement`` frame, rendered
     with :data:`STEER_ITEMS_SLOT` in the place of its item list. The bridge
@@ -35,8 +41,13 @@ before anything reaches the CLI.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import Protocol
+
 FRAMED_MESSAGE_FIELD = "framed_message"
 INTERRUPT_ITEM_FIELD = "interrupt_item"
+NEXT_FRAME_FIELD = "next_frame"
+SPOKEN_FIELD = "spoken"
 INTERRUPT_FRAME_FIELD = "interrupt_frame"
 ATTACHMENTS_FIELD = "attachments"
 # TASK-3406: app-owned JSON ({content, session_id, attachment_ids}) for a user
@@ -118,6 +129,28 @@ def render_interrupt(frame: str, items: list[str]) -> str:
     if STEER_ITEMS_SLOT not in frame:
         raise RuntimeError(STEER_UNFRAMED)
     return frame.replace(STEER_ITEMS_SLOT, STEER_ITEMS_SEPARATOR.join(items))
+
+
+class WaitingMessage(Protocol):
+    """What :func:`render_together` needs of a message a bridge still holds."""
+
+    framed: str
+    item: str
+    frame: str
+    spoken: bool
+
+
+def render_together(waiting: Sequence[WaitingMessage]) -> str:
+    """The one text for every message waiting for the model (TASK-5186).
+
+    A message by itself goes exactly as the app framed it. Several share one
+    frame, each naming its sender; a spoken one's frame wins, because the
+    caller hears nothing until the bot answers.
+    """
+    if len(waiting) == 1:
+        return waiting[0].framed
+    framed_by = next((one for one in reversed(waiting) if one.spoken), waiting[-1])
+    return render_interrupt(framed_by.frame, [one.item for one in waiting])
 
 
 def parse_steer_attachments(raw: str | None) -> list[dict]:

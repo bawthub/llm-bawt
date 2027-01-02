@@ -67,6 +67,11 @@ def render_next(message: str, *, bot_id: str | None, spoken: bool = False) -> st
     return _render(NEXT_ASIDE_SPOKEN_KEY if spoken else NEXT_ASIDE_KEY, bot_id, slot="message", value=message)
 
 
+def render_next_frame(bot_id: str | None, *, spoken: bool = False) -> str:
+    """:func:`render_next` with the bridge's slot, for messages that wait together."""
+    return render_next(STEER_ITEMS_SLOT, bot_id=bot_id, spoken=spoken)
+
+
 def render_interrupt_frame(bot_id: str | None) -> str:
     """The escalation frame, with the bridge's item slot left in place."""
     return _render(INTERRUPT_REPLACEMENT_KEY, bot_id, slot="messages", value=STEER_ITEMS_SLOT)
@@ -79,6 +84,6 @@ def render_now(item: str, *, bot_id: str | None) -> str:
 
 __all__ = [
     "INTERRUPT_REPLACEMENT_KEY",
-    "NEXT_ASIDE_KEY", "NEXT_ASIDE_SPOKEN_KEY", "SteerPromptUnavailable", "interrupt_item", "render_interrupt_frame", "render_next",
+    "NEXT_ASIDE_KEY", "NEXT_ASIDE_SPOKEN_KEY", "SteerPromptUnavailable", "interrupt_item", "render_interrupt_frame", "render_next", "render_next_frame",
     "render_now",
 ]

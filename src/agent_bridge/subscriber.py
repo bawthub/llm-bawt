@@ -29,6 +29,8 @@ from .steer_contract import (
     INTERRUPT_FRAME_FIELD,
     INTERRUPT_ITEM_FIELD,
     JOIN_FIELD,
+    NEXT_FRAME_FIELD,
+    SPOKEN_FIELD,
     READMIT_FIELD,
     USER_AUTHORED_FIELD,
 )
@@ -175,6 +177,8 @@ class RedisSubscriber(CommandPublisherMixin):
         readmit: dict | None = None,
         join: str = "",
         user_authored: bool = False,
+        next_frame: str | None = None,
+        spoken: str | None = None,
     ) -> dict:
         """Steer, escalate, or cancel an active run message and await its RPC result.
 
@@ -209,6 +213,8 @@ class RedisSubscriber(CommandPublisherMixin):
             (FRAMED_MESSAGE_FIELD, framed_message),
             (INTERRUPT_ITEM_FIELD, interrupt_item),
             (INTERRUPT_FRAME_FIELD, interrupt_frame),
+            (NEXT_FRAME_FIELD, next_frame),
+            (SPOKEN_FIELD, spoken),
         ):
             if value:
                 fields[name] = value

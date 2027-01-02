@@ -483,15 +483,18 @@ def test_steer_framing_by_origin_and_priority(registry):
     kw = {"bot_id": "byte", "user_id": "operator"}
     assert _steer_framing("quiesce", origin="system", priority="now", **kw) == {}
     assert _steer_framing("hi", origin="user", priority="next", **kw) == {
-        "framed_message": "<next>hi</next>", "interrupt_item": "Message from user 'operator': hi"}
+        "framed_message": "<next>hi</next>", "interrupt_item": "Message from user 'operator': hi",
+        "next_frame": f"<next>{STEER_ITEMS_SLOT}</next>"}
     assert _steer_framing("hi", origin="user", priority="now", **kw) == {
         "framed_message": "<now>Message from user 'operator': hi</now>"}
     bot = "Message from bot 'snark': hi"
     assert _steer_framing(bot, origin="bot", priority="next", **kw) == {
-        "framed_message": f"<next>{bot}</next>", "interrupt_item": bot}
+        "framed_message": f"<next>{bot}</next>", "interrupt_item": bot,
+        "next_frame": f"<next>{STEER_ITEMS_SLOT}</next>"}
     registry.bodies[steer_prompts.NEXT_ASIDE_SPOKEN_KEY] = "<call>{message}</call>"
     assert _steer_framing("hi", origin="user", priority="next", spoken=True, **kw) == {
-        "framed_message": "<call>hi</call>", "interrupt_item": "Message from user 'operator': hi"}
+        "framed_message": "<call>hi</call>", "interrupt_item": "Message from user 'operator': hi",
+        "next_frame": f"<call>{STEER_ITEMS_SLOT}</call>", "spoken": "1"}
 
 
 @pytest.mark.parametrize("live", ["", "[live] {message}"])

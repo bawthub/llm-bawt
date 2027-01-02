@@ -198,11 +198,12 @@ def _steer_framing(
     """
     if origin == "system":
         return {}
-    from ..steer_prompts import interrupt_item, render_next, render_now
+    from ..steer_prompts import interrupt_item, render_next, render_next_frame, render_now
 
     item = interrupt_item(message, origin=origin, user_id=user_id)
     if priority == "next":
-        return {"framed_message": render_next(message, bot_id=bot_id, spoken=spoken), "interrupt_item": item}
+        return {"framed_message": render_next(message, bot_id=bot_id, spoken=spoken), "interrupt_item": item,
+                "next_frame": render_next_frame(bot_id, spoken=spoken), **({"spoken": "1"} if spoken else {})}
     return {"framed_message": render_now(item, bot_id=bot_id)}
 
 

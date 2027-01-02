@@ -12,6 +12,14 @@ Two delivery priorities map onto the Claude Code CLI's command queue:
     CLI runs it as a follow-up turn instead. Nothing is interrupted. Used for
     bot-originated deliveries (TASK-934).
 
+Waiting messages (TASK-5186). Everything the CLI has not read yet, whoever
+sent it and by whatever route, is one CLI command: a new ``next`` message takes
+the unread command back (``cancel_async_message``, whose receipt is false once
+the CLI read it) and one command with every message in order is written in its
+place. The command is the messages' *carrier*. All state here is kept per
+message; only the carrier maps know which command a message is in, and a
+carrier's lifecycle frame is applied to each of its messages in order.
+
 The CLI reports each uuid-tagged command's fate via ``command_lifecycle``
 frames (queued -> started -> completed|cancelled|discarded|refused). The
 Python SDK's parser drops that frame type, so :meth:`ClaudeActiveRun.messages`
@@ -73,6 +81,7 @@ from agent_bridge.steer_contract import (
     STEER_RUN_FINISHING,
     STEER_UNFRAMED,
     render_interrupt,
+    render_together,
 )
 
 from .mcp_reconnect import McpReconnectMonitor
@@ -89,6 +98,9 @@ from .turn_watchdog import MAX_OVERRUN_SECONDS
 logger = logging.getLogger(__name__)
 
 STEER_PRIORITIES = frozenset({"now", "next"})
+# TASK-5186: how long a new message waits to be put together with the unread
+# ones. The app gives the whole steer 10 s, so this leaves room for the write.
+JOIN_TAKE_BACK_S = 2.0
 
 # Lifecycle states (Claude Code CLI ``command_lifecycle`` frames).
 _UNSTARTED = frozenset({"sent", "queued"})
@@ -211,9 +223,11 @@ class HeldCommand:
     readmit: str | None = None
     # TASK-3806: a ``bot``-origin delivery of the user's own message.
     user_authored: bool = False
-    # TASK-4901: the exact text written, to write it again if a cancel of the
-    # message it belongs to only half succeeds.
+    # The exact text when it goes in by itself, and the frame it shares with
+    # others that wait ("" keeps it by itself), TASK-5186.
     framed: str = ""
+    frame: str = ""
+    spoken: bool = False
     # The user's own message may share a bubble with their next one.
     joinable: bool = False
     # The waiting message this one was added to. Its id names them both.
@@ -303,6 +317,15 @@ class ClaudeActiveRun:
     # Commands the bridge itself settled (cancelled/uncertain); later CLI
     # frames for them are not republished.
     _settled: dict[str, str] = field(default_factory=dict)
+    # TASK-5186: CLI command uuid -> the messages in it, in send order, and back.
+    _carriers: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    _carrier_of: dict[str, str] = field(default_factory=dict)
+    # Carriers taken back from the CLI: nothing it says about them matters now.
+    _gone: set[str] = field(default_factory=set)
+    # Carriers whose take-back got no receipt. They are left alone.
+    _stuck: set[str] = field(default_factory=set)
+    # A take-back in progress -> messages whose rejection frame came before its receipt.
+    _taking_back: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     _sweep: _SweepWindow | None = None
     _frames_taken: int = 0
     _frame_progress: asyncio.Event = field(default_factory=asyncio.Event)
@@ -346,6 +369,8 @@ class ClaudeActiveRun:
         readmit: str | None = None,
         user_authored: bool = False,
         join: str = "",
+        next_frame: str | None = None,
+        spoken: bool = False,
     ) -> dict[str, Any]:
         """Deliver ``message`` into the live run at ``priority``.
 
@@ -353,6 +378,8 @@ class ClaudeActiveRun:
         one they still have waiting (TASK-4901). The result's ``joined_to`` names that
         message, and ``duplicate`` says this id was already accepted.
 
+        ``next_frame`` is the frame a ``next`` message shares with others still
+        waiting (TASK-5186); ``spoken`` says the user said it on a call.
         ``framed_message`` is the exact model-facing text and
         ``interrupt_item`` is this message's replay item. Both are rendered by
         the app (:mod:`agent_bridge.steer_contract`). A ``system`` steer is
@@ -390,7 +417,8 @@ class ClaudeActiveRun:
                 return await self._steer_next(
                     framed, item, message_id, origin=origin, steer_rpc_id=steer_rpc_id,
                     images=tuple(images or ()), readmit=readmit, user_authored=user_authored,
-                    join=join if origin == "user" else "",
+                    join=join if origin == "user" or user_authored else "",
+                    frame="" if origin == "system" else next_frame or "", spoken=spoken,
                 )
             await self._steer_now(framed, images=tuple(images or ()))
             return {}
@@ -410,6 +438,8 @@ class ClaudeActiveRun:
         readmit: str | None = None,
         user_authored: bool = False,
         join: str = "",
+        frame: str = "",
+        spoken: bool = False,
     ) -> dict[str, Any]:
         """Queue ``framed`` for the next tool boundary without interrupting."""
         if not self.lifecycle_supported:
@@ -423,7 +453,7 @@ class ClaudeActiveRun:
             event = await self._write_next_locked(
                 framed, item, command_uuid, origin=origin,
                 steer_rpc_id=steer_rpc_id, images=images, readmit=readmit,
-                user_authored=user_authored, join=join,
+                user_authored=user_authored, join=join, frame=frame, spoken=spoken,
             )
             admission = {"joined_to": self._held[command_uuid].joined_to, "duplicate": duplicate}
             try:
@@ -444,26 +474,113 @@ class ClaudeActiveRun:
                 raise RuntimeError(f"steer_{final}")
             return admission
 
-    def _join_head(self) -> str | None:
+    def _join_head(self, waiting: tuple[str, ...]) -> str | None:
         """The user's waiting message a new one of theirs is added to, if any."""
-        waiting = {
-            uuid for uuid in self._sweep_eligible()
-            if uuid not in self._cancellations and uuid not in self._escalations
-        }
-        for uuid, held in reversed(self._held.items()):
-            if held.origin == "user" and held.joined_to is None:
-                return uuid if held.joinable and uuid in waiting else None
+        for uuid in reversed(waiting):
+            held = self._held[uuid]
+            if held.users_own and held.joined_to is None:
+                return uuid if held.joinable else None
         return None
 
     def _followers(self, head: str) -> list[str]:
         """The still-waiting messages added to ``head``, in send order."""
         return [uuid for uuid in self._sweep_eligible() if self._held[uuid].joined_to == head]
 
+    def _open_carrier(self) -> str | None:
+        """The unread command a new message can be put together with, if any."""
+        for uuid in reversed(self._sweep_eligible()):
+            if self._held[uuid].origin == "system":
+                continue  # a control row stays by itself
+            carrier = self._carrier_of.get(uuid)
+            if carrier is None or carrier in self._stuck or any(
+                not self._held[member].frame or member in self._cancellations or member in self._escalations
+                for member in self._carriers[carrier]
+            ):
+                return None
+            return carrier
+        return None
+
+    async def _take_back(self, carrier: str, timeout: float) -> bool:
+        """Withdraw one unread command from the CLI; the caller holds ``_steer_lock``.
+
+        True only on the CLI's positive receipt: its messages are then in
+        nothing and the caller owns them. False means the CLI already took it,
+        and its frames tell the rest. Raises when there is no answer.
+        """
+        handle = query_handle(self.client)
+        if handle is None:
+            raise RuntimeError("cancel_unsupported_sdk")
+        early = self._taking_back[carrier] = []
+        taken = False
+        try:
+            receipt = await asyncio.wait_for(
+                send_control_request(
+                    handle, {"subtype": "cancel_async_message", "message_uuid": carrier},
+                    timeout=timeout,
+                ),
+                timeout=timeout,
+            )
+            taken = receipt.get("cancelled") is True
+        except BaseException:
+            self._stuck.add(carrier)
+            raise
+        finally:
+            del self._taking_back[carrier]
+            if taken:
+                self._gone.add(carrier)
+                del self._carriers[carrier]
+            elif early:
+                self._note_members([uuid for uuid, _ in early], early[0][1], carrier)
+        return taken
+
+    async def _take_back_waiting(self) -> tuple[str, ...]:
+        """Withdraw the unread command so a new message can share it (TASK-5186).
+
+        Its messages in send order; empty when there is none or it can't be had,
+        and the new message then goes by itself.
+        """
+        carrier = self._open_carrier()
+        if carrier is None:
+            return ()
+        members = self._carriers[carrier]
+        try:
+            taken = await self._take_back(carrier, min(JOIN_TAKE_BACK_S, self._steer_timeout_s))
+            return members if taken else ()
+        except Exception as exc:
+            logger.warning(
+                "waiting messages not joined: request=%s command=%s error=%r", self.request_id, carrier, exc,
+            )
+            return ()
+
+    async def _write_carrier(self, members: tuple[str, ...], carrier: str) -> None:
+        """Write ``members`` to the CLI as one ``next`` command."""
+        held = [self._held[uuid] for uuid in members]
+        self._carriers[carrier] = members
+        self._carrier_of.update(dict.fromkeys(members, carrier))
+        self._gone.discard(carrier)
+        self._stuck.discard(carrier)
+        content = _user_content(render_together(held), [image for one in held for image in one.images])
+        if len(members) > 1:
+            logger.info("waiting messages joined: request=%s command=%s messages=%s",
+                        self.request_id, carrier, self._describe(list(members)))
+
+        async def _frames():
+            yield {
+                "type": "user",
+                "message": {"role": "user", "content": content},
+                "parent_tool_use_id": None,
+                "uuid": carrier,
+                "priority": "next",
+            }
+
+        self.steering_attempted = True
+        await asyncio.wait_for(self.client.query(_frames()), timeout=self._steer_timeout_s)
+
     async def _write_next_locked(
         self, framed: str, item: str, command_uuid: str, *,
         origin: str, steer_rpc_id: str | None, images: tuple = (),
         readmit: str | None = None, user_authored: bool = False,
-        join: str = "", joined_to: str | None = None,
+        join: str = "", frame: str = "", spoken: bool = False,
     ) -> asyncio.Event:
         """Write/register a next command; the caller must hold ``_steer_lock``.
 
@@ -480,108 +597,100 @@ class ClaudeActiveRun:
         if state is not None and state not in _REJECTED:
             return self._command_events[command_uuid]
         self._refuse_new_command()
-        if join and joined_to is None:
-            head = self._join_head()
-            joined_to = head if join in (JOIN_ANY, head) else None
+        waiting = await self._take_back_waiting() if frame else ()
+        try:
+            self._refuse_new_command()
+        except RuntimeError:
+            self._release_unrun(list(waiting), rerun=True)
+            raise
+        head = self._join_head(waiting) if join else None
         self._commands[command_uuid] = "sent"
         event = self._command_events[command_uuid] = asyncio.Event()
         # A legacy re-send is a new CLI command: drop the old send's evidence.
         self._held.pop(command_uuid, None)
         self._held[command_uuid] = HeldCommand(
             uuid=command_uuid, origin=origin, item=item, steer_rpc_id=steer_rpc_id,
-            images=images, readmit=readmit if origin == "user" else None,
-            user_authored=user_authored, framed=framed, joinable=bool(join), joined_to=joined_to,
+            images=images, readmit=readmit,
+            user_authored=user_authored, framed=framed, frame=frame, spoken=spoken,
+            joinable=bool(join), joined_to=head if join in (JOIN_ANY, head) else None,
         )
         self._started_ever.discard(command_uuid)
         self._replayed.discard(command_uuid)
         self._settled.pop(command_uuid, None)
         if self._held[command_uuid].users_own:
             self._user_commands.add(command_uuid)
-
-        async def _frames():
-            yield {
-                "type": "user",
-                "message": {"role": "user", "content": _user_content(framed, images)},
-                "parent_tool_use_id": None,
-                "uuid": command_uuid,
-                "priority": "next",
-            }
-
-        self.steering_attempted = True
-        await asyncio.wait_for(self.client.query(_frames()), timeout=self._steer_timeout_s)
+        await self._write_carrier(
+            (*waiting, command_uuid), str(uuid_mod.uuid4()) if waiting else command_uuid,
+        )
         return event
 
     async def cancel_queued(self, message_id: str) -> str:
         """Withdraw one user message without interrupting the running tool.
 
-        ``cancel_async_message`` is per UUID and returns false if the CLI has
-        already folded the message into a turn. Never report success without
-        its positive receipt, and never turn a timeout into a speculative retry.
+        What was added to it goes with it (TASK-4901); other messages waiting
+        in the same command are written again without it. ``cancel_async_message``
+        returns false if the CLI has already folded the command into a turn.
+        Never report success without its positive receipt, and never turn a
+        timeout into a speculative retry.
         """
         async with self._steer_lock:
             held = self._held.get(message_id)
             head = (held.joined_to if held else None) or message_id
-            # TASK-4901: withdraw what was added first. While the message
-            # itself still waits, everything added to it does too.
-            withdrawn: list[HeldCommand] = []
+            prior = self._cancellations.get(head)
+            if prior == "cancelled":
+                return prior
+            if prior is not None:
+                raise RuntimeError(prior)
+            if self._completed.is_set():
+                raise RuntimeError("no_active_run")
+            if head not in self._user_commands:
+                raise RuntimeError("unknown_user_steer")
+            if head in self._escalations:
+                raise RuntimeError("steer_already_escalated")
+            if self._commands.get(head) not in _UNSTARTED:
+                raise RuntimeError("steer_already_started")
+            group = [head, *self._followers(head)]
+            carrier = self._carrier_of[head]
+            rest = tuple(uuid for uuid in self._carriers[carrier] if uuid not in group)
+            self._cancellations.update(dict.fromkeys(group, "cancellation_uncertain"))
             try:
-                for uuid in reversed(self._followers(head)):
-                    await self._cancel_one_locked(uuid)
-                    withdrawn.append(self._held[uuid])
-                state = await self._cancel_one_locked(head)
-                if head not in self._taken_back:
-                    readmits = [command.readmit for command in (self._held[head], *reversed(withdrawn))]
-                    self._taken_back[head] = _join_readmits(readmits) if all(readmits) else None
-                return state
-            except BaseException:
-                # The bot may have the rest, so it must get these too.
-                for lost in reversed(withdrawn):
-                    await self._write_next_locked(
-                        lost.framed, lost.item, str(uuid_mod.uuid4()), origin=lost.origin,
-                        steer_rpc_id=lost.steer_rpc_id, images=lost.images,
-                        readmit=lost.readmit, joined_to=head,
-                    )
+                taken = await self._take_back(carrier, self._steer_timeout_s)
+            except RuntimeError as exc:
+                if str(exc) == "cancel_unsupported_sdk":  # nothing was asked
+                    self._forget_cancellation(group)
+                    self._stuck.discard(carrier)
                 raise
+            if not taken:
+                # It was no longer removable. Its lifecycle frame will reveal
+                # whether it started or ended.
+                self._forget_cancellation(group)
+                raise RuntimeError("steer_already_started")
+            readmits = [self._held[uuid].readmit for uuid in group]
+            self._taken_back[head] = _join_readmits(readmits) if all(readmits) else None
+            self._cancellations.update(dict.fromkeys(group, "cancelled"))
+            self._note_members(list(reversed(group)), "cancelled", carrier)
+            if rest:
+                try:
+                    self._refuse_new_command()
+                except RuntimeError:
+                    self._release_unrun(list(rest), rerun=True)
+                    return "cancelled"
+                try:
+                    await self._write_carrier(rest, str(uuid_mod.uuid4()))
+                except Exception:
+                    # The CLI may have them: its frames, or teardown, settle them.
+                    logger.exception("waiting messages not confirmed rewritten: request=%s messages=%s",
+                                     self.request_id, self._describe(list(rest)))
+            return "cancelled"
+
+    def _forget_cancellation(self, uuids: list[str]) -> None:
+        for uuid in uuids:
+            self._cancellations.pop(uuid, None)
 
     def taken_back(self, message_id: str) -> str | None:
         """The whole message a cancel of ``message_id`` withdrew, as its re-admission."""
         held = self._held.get(message_id)
         return self._taken_back.get((held.joined_to if held else None) or message_id)
-
-    async def _cancel_one_locked(self, message_id: str) -> str:
-        """Withdraw one CLI command; the caller must hold ``_steer_lock``."""
-        prior = self._cancellations.get(message_id)
-        if prior == "cancelled":
-            return prior
-        if prior is not None:
-            raise RuntimeError(prior)
-        if self._completed.is_set():
-            raise RuntimeError("no_active_run")
-        if message_id not in self._user_commands:
-            raise RuntimeError("unknown_user_steer")
-        if message_id in self._escalations:
-            raise RuntimeError("steer_already_escalated")
-        if self._commands.get(message_id) not in _UNSTARTED:
-            raise RuntimeError("steer_already_started")
-        handle = query_handle(self.client)
-        if handle is None:
-            raise RuntimeError("cancel_unsupported_sdk")
-        self._cancellations[message_id] = "cancellation_uncertain"
-        receipt = await asyncio.wait_for(
-            send_control_request(
-                handle, {"subtype": "cancel_async_message", "message_uuid": message_id},
-                timeout=self._steer_timeout_s,
-            ),
-            timeout=self._steer_timeout_s,
-        )
-        if receipt.get("cancelled") is not True:
-            # A false receipt means it was no longer removable. Its
-            # lifecycle frame will reveal whether it started or ended.
-            self._cancellations.pop(message_id)
-            raise RuntimeError("steer_already_started")
-        self._cancellations[message_id] = "cancelled"
-        self.note_lifecycle(message_id, "cancelled")
-        return "cancelled"
 
     async def escalate(self, message_id: str, *, interrupt_frame: str | None = None) -> str:
         """Interrupt now, replaying every queued command the sweep removed.
@@ -750,7 +859,9 @@ class ClaudeActiveRun:
         if not isinstance(cancelled, list) or not isinstance(survivors, list):
             raise RuntimeError("escalation_missing_receipt")
         progress.receipt_valid = True
-        progress.swept_ids = {str(uuid) for uuid in cancelled}
+        progress.swept_ids = {
+            uuid for command in cancelled for uuid in self._carriers.get(str(command), (str(command),))
+        }
         progress.swept = [uuid for uuid in eligible if uuid in progress.swept_ids]
         progress.survivors = [str(uuid) for uuid in survivors]
         foreign = sorted(progress.swept_ids - set(self._held))
@@ -861,25 +972,38 @@ class ClaudeActiveRun:
             "%s after interrupt: request=%s error=%s %s=%s proof=%s",
             "stop sweep settled" if stop else "escalation failed", self.request_id, exc, state, self._describe(targets), proof,
         )
+        if state == "cancelled":
+            self._release_unrun(targets, rerun=stop)
+            return targets
         for uuid in targets:
             self._settled[uuid] = state
-            held = self._held.get(uuid)
-            published, extra = proof, {}
-            if stop and state == "cancelled" and held is not None and held.origin == "user":
-                # TASK-4901: joined messages run again as the one they became.
-                # One whose message already started runs again by itself.
-                if held.joined_to not in targets:
-                    published, extra = PROOF_STOP_SWEEP, {"joined_to": None}
-                    added = [u for u in targets if self._held[u].joined_to == uuid]
-                    if added:
-                        extra["readmit"] = _join_readmits([held.readmit, *(self._held[u].readmit for u in added)])
-            self._publish(uuid, state, proof=published, **extra)
-        return targets if state == "cancelled" else []
+            self._publish(uuid, state, proof=proof)
+        return []
+
+    def _release_unrun(self, targets: list[str], *, rerun: bool) -> None:
+        """Publish messages proven never to have started, so the app can run them again.
+
+        A delivery's row goes back to the queue. ``rerun`` also hands back what
+        the user typed, for the next turn; joined ones run again as the message
+        they became (TASK-4901).
+        """
+        typed = {uuid for uuid in targets if self._held[uuid].origin == "user"}
+        for uuid in targets:
+            self._settled[uuid] = "cancelled"
+            held = self._held[uuid]
+            published, extra = PROOF_SWEEP_RECEIPT, {}
+            if rerun and uuid in typed and held.joined_to not in typed:
+                published, extra = PROOF_STOP_SWEEP, {"joined_to": None}
+                added = [u for u in targets if u in typed and self._held[u].joined_to == uuid]
+                if added:
+                    extra["readmit"] = _join_readmits([held.readmit, *(self._held[u].readmit for u in added)])
+            self._publish(uuid, "cancelled", proof=published, **extra)
 
     def _close_sweep(self, window: _SweepWindow) -> None:
         """Publish the frames held during the escalation, in arrival order."""
         if self._sweep is window:
             self._sweep = None
+        self._release_lost([uuid for uuid, state in window.buffered if state == "cancelled"])
         for uuid, state in window.buffered:
             self._publish_frame(uuid, state)
 
@@ -1005,13 +1129,41 @@ class ClaudeActiveRun:
         )
 
     def note_lifecycle(self, command_uuid: str, state: str) -> None:
-        """Record a CLI ``command_lifecycle`` frame for our injected commands."""
-        if command_uuid not in self._commands:
+        """Record a CLI ``command_lifecycle`` frame for each message in the command."""
+        if command_uuid in self._gone:
+            return
+        members = self._carriers.get(command_uuid)
+        if members is None:
             logger.debug(
                 "command_lifecycle for unknown uuid: request=%s uuid=%s state=%s",
                 self.request_id, command_uuid, state,
             )
             return
+        self._note_members(list(members), state, command_uuid)
+
+    def _note_members(self, members: list[str], state: str, carrier: str) -> None:
+        early = self._taking_back.get(carrier)
+        if early is not None and state in _REJECTED:
+            # The take-back's own frame, ahead of its receipt: these messages
+            # are about to be written again. One the user cancelled is not.
+            early.extend((uuid, state) for uuid in members if uuid not in self._cancellations)
+            members = [uuid for uuid in members if uuid in self._cancellations]
+        if state == "cancelled" and self._sweep is None:
+            self._release_lost(members)
+        for uuid in members:
+            self._note_member(uuid, state)
+
+    def _release_lost(self, uuids: list[str]) -> None:
+        """A take-back without a receipt did work after all, so nobody has these
+        messages: the app runs them again."""
+        lost = [
+            uuid for uuid in uuids
+            if self._carrier_of.get(uuid) in self._stuck and uuid not in self._cancellations
+            and uuid not in self._started_ever and uuid not in self._settled and uuid not in self._replayed
+        ]
+        self._release_unrun(lost, rerun=True)
+
+    def _note_member(self, command_uuid: str, state: str) -> None:
         previous = self._commands[command_uuid]
         if previous == state:
             return
@@ -1334,8 +1486,10 @@ class ClaudeActiveRun:
                     # A message is being answered inside the held turn.
                     self._report_background_wait(False)
                 if self._withheld_result is not None:
-                    if (command in self._held and state in _STARTED
-                            and self._withheld_started_commands.get(command) is not self._held[command]):
+                    if state in _STARTED and any(
+                        self._withheld_started_commands.get(uuid) is not self._held[uuid]
+                        for uuid in self._carriers.get(command, ())
+                    ):
                         # This answer predates a new follow-up. Its later result,
                         # not the old candidate, must finish the run. Invalidation
                         # is never evidence of an interrupt boundary.

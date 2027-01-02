@@ -25,10 +25,12 @@ from agent_bridge.events import AgentEventKind
 from agent_bridge.steer_contract import (
     ATTACHMENTS_FIELD,
     FRAMED_MESSAGE_FIELD,
+    INTERRUPT_ITEM_FIELD,
     JOIN_FIELD,
     LIFECYCLE_UNCERTAIN,
     STEER_PRIORITY_UNSUPPORTED,
     STEER_UNFRAMED,
+    SPOKEN_FIELD,
     USER_AUTHORED_FIELD,
     parse_steer_attachments,
 )
@@ -353,6 +355,9 @@ class CodexAppServerMixin:
                 origin=origin, steer_rpc_id=rpc_id or None,
                 **({"join": fields[JOIN_FIELD]} if origin == "user" and fields.get(JOIN_FIELD) else {}),
                 **({"images": images} if images else {}),
+                **({"item": fields[INTERRUPT_ITEM_FIELD]}
+                   if origin != "system" and fields.get(INTERRUPT_ITEM_FIELD) else {}),
+                **({"spoken": True} if fields.get(SPOKEN_FIELD) == "1" else {}),
             )
             logger.info("chat.steer %s: session=%s active_request=%s chars=%d",
                         detail, session_key, active_request_id or "?", len(text))
