@@ -17,6 +17,7 @@ from ..delivery.reply_channel import append_request_reply_channel_note
 from ..delivery.reply_ending import tell_what_was_added, with_reply_ending, written_for
 from ..delivery.user_batch import with_others
 from agent_bridge.stage_clock import StageClock
+from ..agent_backends.local_answer_mode import names_workspace_input
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
 from .reply_stream.chat_reply_stream import apply_request, chat_reply_stream
@@ -315,6 +316,12 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 adapter = getattr(llm_bawt, 'adapter', None)
                 adapter_stops = adapter.get_stop_sequences() if adapter else []
                 extra_kwargs = {"turn_execution": ctx.execution, "ordered_steer_events": True}
+                # Use the operator's text, not filenames from injected notes or history.
+                extra_kwargs["local_answer_only"] = (
+                    outbound_task is None and not bridge_attachments
+                    and getattr(ctx.user_author, "entity_type", None) == "user"
+                    and not names_workspace_input(user_prompt)
+                )
                 if bridge_attachments:
                     extra_kwargs["attachments"] = bridge_attachments
                 if trigger_message_id:

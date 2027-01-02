@@ -242,7 +242,7 @@ QUOTED_STEP = ("Help me get your reports on my phone. The Phone app page says my
     (QUOTED_STEP, True),
     (f"How do I get BawtHub on my phone?\nThe phone app page tells me to run `{PAGE_COMMAND}` first.", True),
     (f"I want BawtHub on my iPhone. Phone app page says I need to run this: {PAGE_COMMAND}", True),
-    (f"{QUOTED_STEP} It failed with permission denied", False),
+    (f"{QUOTED_STEP} It failed with permission denied. Can you fix my permissions?", False),
     (f"{QUOTED_STEP}. I ran it, what next?", False),
     (f"{QUOTED_STEP} and then reboot", False),
     (f"{QUOTED_STEP} && rm -rf ~/old", False),
@@ -257,6 +257,15 @@ QUOTED_STEP = ("Help me get your reports on my phone. The Phone app page says my
 def test_the_phone_pages_own_first_step_is_answered_only_when_nothing_else_is_said(env, on_small_model, message, ready):
     first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
     assert first_run.ready_reply(env.config, BOT, USER, message) == (first_run.PHONE_STEP_REPLY if ready else None)
+
+
+def test_phone_setup_permission_error_gets_help_without_the_model(env, on_small_model):
+    first_run.start(env.service, BOT, user_id=USER, job=first_run.FirstJob())
+    message = f"{QUOTED_STEP} It failed with permission denied."
+    reply = first_run.ready_reply(env.config, BOT, USER, message)
+    assert reply is not None
+    assert "permission denied" in reply.lower() and "/settings/phone-app" in reply
+    assert "full error line" in reply
 
 
 @pytest.mark.parametrize(("message", "ready"), [

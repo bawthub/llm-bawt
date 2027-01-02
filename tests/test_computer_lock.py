@@ -332,6 +332,17 @@ def turns(engine):
 BEFORE, AFTER = "2025-12-31 23:00:00", "2026-01-01 01:00:00"
 
 
+def test_locked_local_answer_notice_has_no_workspace_instructions():
+    prompt = "Can you check my computer?"
+    notice = access.with_access_notice(
+        prompt, lock.LOCKED, engine=None, backend="claude-code", bot_id=None,
+        session_key="sample:operator", local_answer_only=True,
+    )
+    assert "cannot see the user's computer" in notice
+    assert "workspace" not in notice
+    assert notice.endswith(f"\n\n{prompt}")
+
+
 def test_a_chat_from_before_access_came_on_is_told_until_a_turn_ends_normally(engine, turns):
     set_row(engine, True)
     told = f"{prompt_text(access.UNLOCKED_NOTICE_KEY, None, FOLDER)}\n\nhi"

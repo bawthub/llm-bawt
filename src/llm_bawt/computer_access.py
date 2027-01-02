@@ -150,7 +150,8 @@ def _just_unlocked(engine, bot_id: str | None, session_key: str) -> bool:
 
 
 def with_access_notice(prompt: str, state: str | None, *, engine, backend: str, bot_id: str | None,
-                       session_key: str, reset_action: str | None = None, private: bool = False) -> str:
+                       session_key: str, reset_action: str | None = None, private: bool = False,
+                       local_answer_only: bool = False) -> str:
     """``prompt``, prefixed with where the bot works while locked, or that it is on the computer again.
 
     The locked notices stay in the chat's history, so without the second a bot
@@ -162,6 +163,8 @@ def with_access_notice(prompt: str, state: str | None, *, engine, backend: str, 
 
     if backend == "local" or is_session_command(prompt, reset_action):
         return prompt  # a local model has no tools either way
+    if state == LOCKED and local_answer_only:
+        return f"{prompt_text('agents.computer_locked_answer_notice', bot_id)}\n\n{prompt}"
     if state == LOCKED:
         key = NOTICE_KEY
     elif state is None and _just_unlocked(engine, bot_id, session_key):

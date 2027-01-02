@@ -54,6 +54,12 @@ class TurnPass:
     #: The providers a model may name on the empty route.
     providers: frozenset[str] = frozenset()
     headers: Mapping[str, str] = field(default_factory=dict)
+    local_answer_only: bool = False
+
+
+def local_answer_only(request: Request) -> bool:
+    given: TurnPass | None = getattr(request, "scope", {}).get(_SCOPE_KEY)
+    return given is not None and given.local_answer_only
 
 
 def allows_provider(request: Request, provider: str) -> bool:
@@ -80,7 +86,7 @@ class TurnPasses:
             del self._passes[token]
 
     @contextmanager
-    def turn(self, options: ClaudeAgentOptions, base_url: str) -> Iterator[ClaudeAgentOptions]:
+    def turn(self, options: ClaudeAgentOptions, base_url: str, *, local_answer_only: bool = False) -> Iterator[ClaudeAgentOptions]:
         """``options`` with a pass in the address, for a CLI that calls the proxy at ``base_url``."""
         address = options.env.get("ANTHROPIC_BASE_URL") or ""
         if not address.startswith(base_url):
@@ -91,6 +97,7 @@ class TurnPasses:
             route,
             frozenset() if route else frozenset(model.partition("/")[0] for model in turn_models(options)),
             turn_headers(options.env),
+            local_answer_only=local_answer_only,
         )
         with self.issue(given) as path:
             yield replace(options, env={**options.env, "ANTHROPIC_BASE_URL": f"{base_url}{path}{route}"})
