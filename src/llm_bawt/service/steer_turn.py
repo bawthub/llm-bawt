@@ -496,8 +496,10 @@ async def _steer_active_turn(
     )
     if steer_request_id is None:
         from ..delivery.into_running_turn import follow_composer
+        from .approval_fanout import claim_fence
 
-        await asyncio.to_thread(follow_composer, service, bot_id=bot_id, user_id=turn.user_id, turn_id=turn.id)
+        await asyncio.to_thread(follow_composer, service, bot_id=bot_id, user_id=turn.user_id, turn_id=turn.id,
+                                fence=claim_fence)
 
     return ChatSteerResponse(
         ok=True,

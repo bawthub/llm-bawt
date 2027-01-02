@@ -26,6 +26,9 @@ from ..utils.db import is_postgresql
 
 log = logging.getLogger(__name__)
 
+#: A follow-up the bot's second model runs after its first ran out of quota.
+QUOTA_FALLBACK_KIND = "QUOTA_FALLBACK"
+
 #: ``(record, duplicate)``: tell the dispatcher about a committed notice.
 Announce = Callable[[DeliveryRecord, bool], None]
 

@@ -17,13 +17,12 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ..delivery.notice import announcer, send_system_notice
+from ..delivery.notice import QUOTA_FALLBACK_KIND, announcer, send_system_notice
 from ..prompts.text import prompt_text
 
 log = logging.getLogger(__name__)
 
 USAGE_EXHAUSTED = "usage_exhausted"
-MESSAGE_KIND = "QUOTA_FALLBACK"
 METADATA_KEY = "quota_fallback_of"
 _MAX_TOOLS = 20
 _MAX_ARG_CHARS = 200
@@ -174,7 +173,7 @@ def enqueue_for_turn(row: Any, *, dispatcher: Any, config: Any, tool_details: An
                           tool_details=details)
     record, _ = send_system_notice(
         dispatcher.store, row.bot_id, prompt,
-        key=fallback_key(turn_id), kind=MESSAGE_KIND, user=row.user_id,
+        key=fallback_key(turn_id), kind=QUOTA_FALLBACK_KIND, user=row.user_id,
         # Pinned to the failed turn's canonical thread, not whichever
         # thread is active when the delivery runs.
         session_id=getattr(row, "history_session_id", None) or None, augment_memory=True,

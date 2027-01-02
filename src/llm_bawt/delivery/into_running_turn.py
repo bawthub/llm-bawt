@@ -147,11 +147,11 @@ def asked_to_wait(row: Mapping[str, Any]) -> bool:
     over, a notice of BawtHub's own and mail from another install only wait by
     default.
     """
-    from ..service.quota_fallback import MESSAGE_KIND as QUOTA_FALLBACK
     from .house_continuation import MESSAGE_KIND as HOUSE_MOVE
+    from .notice import QUOTA_FALLBACK_KIND
 
     payload, meta = _json(row["payload_json"]), _json(row.get("metadata_json"))
-    if row.get("message_kind") in (HOUSE_MOVE, QUOTA_FALLBACK):
+    if row.get("message_kind") in (HOUSE_MOVE, QUOTA_FALLBACK_KIND):
         return True
     if payload.get("after_turn") or payload.get("reply_mode") == "waited":
         return True
@@ -161,7 +161,8 @@ def asked_to_wait(row: Mapping[str, Any]) -> bool:
             and payload.get("prefer_steer", True) is False and not requested_auto(payload))
 
 
-def take_along(conn, bot: str, *, turn_id: str, user_id: str, config, lead: Mapping[str, Any] | None = None) -> bool:
+def take_along(conn, bot: str, *, turn_id: str, user_id: str, config, fence,
+               lead: Mapping[str, Any] | None = None) -> bool:
     """Send everything else waiting for ``bot`` into ``turn_id`` too.
 
     Caller holds the target lock and is putting ``lead`` in (None: the user's
@@ -173,8 +174,8 @@ def take_along(conn, bot: str, *, turn_id: str, user_id: str, config, lead: Mapp
     Stop or another hold keeps back, one waiting out a failed attempt, and
     anything the run can't take. Its sender's later messages stay behind it,
     unless it only asked to wait or is for another conversation.
+    ``fence(conn, row)`` names what else holds a row back.
     """
-    from ..service.approval_fanout import claim_fence
     from . import batch, user_batch
     from .session_choice import routes_to_card
     from .steer_session import owned_turn_destination
@@ -199,7 +200,7 @@ def take_along(conn, bot: str, *, turn_id: str, user_id: str, config, lead: Mapp
               or routes_to_card(row.get("task_id"), row.get("message_kind"), meta)
               or not (payload.get("prefer_steer", True)
                       or batch.plain(dict(row), user_id=user_id, config=config, connection=conn))
-              or not _for_user(conn, payload, user_id, config) or claim_fence(conn, row) is not None):
+              or not _for_user(conn, payload, user_id, config) or fence(conn, row) is not None):
             return False
         return (not user_batch.held_back(conn, row, own=own)
                 and turn_for(conn, row, bot, user=user_id, own=own)[0] == turn_id)
@@ -243,7 +244,7 @@ def _for_user(conn, payload: Mapping[str, Any], user_id: str, config) -> bool:
         return False
 
 
-def follow_composer(service, *, bot_id: str, user_id: str, turn_id: str) -> None:
+def follow_composer(service, *, bot_id: str, user_id: str, turn_id: str, fence) -> None:
     """The user's typed message just went into ``turn_id``: everything waiting follows it.
 
     It is already delivered, so a failure here only leaves the rest waiting.
@@ -257,7 +258,8 @@ def follow_composer(service, *, bot_id: str, user_id: str, turn_id: str) -> None
     try:
         with engine.begin() as conn:
             lock_target(conn, bot_id)
-            take_along(conn, bot_id, turn_id=turn_id, user_id=user_id, config=service.config)
+            take_along(conn, bot_id, turn_id=turn_id, user_id=user_id, config=service.config,
+                       fence=fence)
         service.dispatcher.wake(bot_id)
     except Exception:
         log.exception("waiting messages could not follow the user's into turn %s", turn_id)

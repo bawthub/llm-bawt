@@ -332,9 +332,11 @@ class _Claim:
             return _PASS_HEAD if can_steer and not jumped else None
         interrupt = is_interrupt(message.payload)
         if can_steer and prefer_steer:
+            from ..service.approval_fanout import claim_fence
+
             # TASK-5186: everything else waiting goes into that turn with it.
             if take_along(conn, self.target, turn_id=target.active["id"], user_id=user_id,
-                          config=self.store.config, lead=head):
+                          config=self.store.config, fence=claim_fence, lead=head):
                 return _FROM_THE_TOP
             return self.steer(head, target.active["id"],
                               interrupts=NOW in target.caps if interrupt else None)

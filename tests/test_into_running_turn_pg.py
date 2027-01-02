@@ -14,6 +14,7 @@ from llm_bawt.delivery.into_running_turn import BEFORE_KEY, GOES_AFTER_KEY, SENT
 from llm_bawt.delivery.notice import send_system_notice
 from llm_bawt.delivery.turn_gates import GateScope
 from llm_bawt.delivery.user_stop_hold import hold_owner
+from llm_bawt.service.approval_fanout import claim_fence
 from tests.support.gates import _activate, _spec
 from tests.test_send_now_any_message_pg import _claim, _end_turn, _from_bot, _own, _send_now, chat, on_call  # noqa: F401
 from tests.test_user_batch_pg import _patch_payload, _spoken, _typed
@@ -48,7 +49,7 @@ def _composer(chat):  # noqa: F811
     woken = []
     service = SimpleNamespace(_turn_log_store=SimpleNamespace(engine=chat.engine), config=chat.deliveries.config,
                               dispatcher=SimpleNamespace(wake=woken.append))
-    follow_composer(service, bot_id=chat.bot, user_id=chat.user, turn_id=chat.turn_id)
+    follow_composer(service, bot_id=chat.bot, user_id=chat.user, turn_id=chat.turn_id, fence=claim_fence)
     return woken
 
 
