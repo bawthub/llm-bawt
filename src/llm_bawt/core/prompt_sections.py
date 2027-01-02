@@ -43,6 +43,9 @@ def call_note_key(bot: Any) -> str | None:
 class PromptSectionsMixin:
     """Section renderers; mixed into ``BaseLLMBawt``, which supplies state."""
 
+    #: Set while building a prompt for a turn that may not come (TASK-5203).
+    _practice = False
+
     # --- stable section renderers (walked by _walk_manifest, STABLE) --------
     def _sec_user_context(self, builder: PromptBuilder, prompt: str) -> None:
         """Section 1: User profile context."""
@@ -236,7 +239,7 @@ class PromptSectionsMixin:
 
     def _mark_follow_ups_sent(self) -> None:
         """Record that this turn carried them, so the bot asks once."""
-        if not getattr(self, "_turn_follow_up", None):
+        if self._practice or not getattr(self, "_turn_follow_up", None):
             return
         try:
             from ..memory import companion_memories

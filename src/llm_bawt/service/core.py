@@ -659,6 +659,7 @@ class ServiceLLMBawt(BaseLLMBawt):
         author=None,
         history_write_session_id: str | None = None,
         context_prefix: str | None = None,
+        practice: bool = False,
     ) -> list[Message]:
         """Prepare messages for query including history and memory context.
 
@@ -689,6 +690,8 @@ class ServiceLLMBawt(BaseLLMBawt):
             history_write_session_id: Internal canonical destination for the
                 user write only. Does not select or narrow the history read
                 pool; explicit thread selection still uses its own override.
+            practice: Build what this prompt would get and save nothing: a
+                head start on a turn that may not come (TASK-5203).
 
         Returns:
             List of messages ready for LLM query
@@ -721,14 +724,18 @@ class ServiceLLMBawt(BaseLLMBawt):
             # Set HISTORY_RELOAD_TTL_SECONDS=0 to force legacy "reload every request".
             self._refresh_history_if_stale()
 
-        # Add user message to history first (with optional attachment refs).
-        self._persistence().add_history_message(
-            self.history_manager, "user", prompt, message_id=message_id, attachments=attachments,
-            session_id=history_write_session_id if history_write_session_id is not None else _thread_override,
-            author=author,
-        )
-        # The cached copy lacks this turn's messages, so the next turn reloads.
-        self._cached._last_history_load_at = 0.0
+        self._practice = practice
+        if practice:
+            self.history_manager.messages.append(Message("user", prompt))
+        else:
+            # Add user message to history first (with optional attachment refs).
+            self._persistence().add_history_message(
+                self.history_manager, "user", prompt, message_id=message_id, attachments=attachments,
+                session_id=history_write_session_id if history_write_session_id is not None else _thread_override,
+                author=author,
+            )
+            # The cached copy lacks this turn's messages, so the next turn reloads.
+            self._cached._last_history_load_at = 0.0
 
         # Build context with system prompt, memory, and history. context_suffix
         # (e.g. the TASK-391 attachment manifest) rides the OUTBOUND user

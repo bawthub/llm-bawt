@@ -13,14 +13,15 @@ from functools import partial
 
 from ..avatar.moves import played_in_turn
 from ..calls.handover import with_handover_note
-from ..core.base import uses_tool_loop
 from ..delivery.reply_channel import append_request_reply_channel_note
 from ..delivery.reply_ending import tell_what_was_added, with_reply_ending, written_for
 from ..delivery.user_batch import with_others
 from agent_bridge.stage_clock import StageClock
 from ..assigned_cards_notice import apply_assigned_cards
 from ..model_switch_notice import apply_model_switch_notice
+from .chat_reply_stream import apply_request, chat_reply_stream
 from .chat_turn_files import chat_file_note
+from .head_start import head_starts
 from .turn_attachments import agent_attachments
 from .chat_stream_worker import consume_stream_chunks, put_queue_item_threadsafe
 from .http_errors import client_error_text
@@ -111,40 +112,9 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 progress.cancelled = True
                 return
 
-            # Inject client-supplied system context (e.g. HA device list)
-            llm_bawt._client_system_context = request.client_system_context
-            llm_bawt._ha_mode = request.ha_mode
-            # Bot's include_summaries=false overrides request default
-            if hasattr(llm_bawt.bot, 'include_summaries') and not llm_bawt.bot.include_summaries:
-                llm_bawt._include_summaries = False
-            else:
-                llm_bawt._include_summaries = request.include_summaries
-            # Agent backends use a per-turn user-message prefix for
-            # voice mode (chat.agent_voice_prefix), so tts_mode must
-            # reflect the UI toggle only — bot.tts_mode is a profile
-            # default for chatbots whose system prompt carries the TTS
-            # instructions. Mixing both double-doses the constraint and
-            # cripples agent tool chaining.
-            _is_agent = llm_bawt.client.model_definition.get("type") in (
-                "agent_backend", "claude-code",
-            )
-            if _is_agent:
-                llm_bawt._tts_mode = request.tts_mode
-            else:
-                llm_bawt._tts_mode = request.tts_mode or llm_bawt.bot.tts_mode
-            llm_bawt._narrated = request.narrated or request.own_narrator
-            llm_bawt._in_call = request.voice_input
-            llm_bawt._inject_user_prefix = bool(request.inject_user_prefix)
-            llm_bawt._assistant_mode = bool(getattr(request, "assistant_mode", False))
-            # TASK-251: explicit thread selection — set FRESH every turn so a
-            # cached instance never leaks a prior turn's thread override into
-            # a continuous (no-session_id) request.
-            _sid = getattr(request, "session_id", None)
             if not ctx.terminal_history_session_id:
                 raise ValueError("the worker requires its bound history session")
-            llm_bawt._session_id_override = (
-                _sid.strip() if isinstance(_sid, str) and _sid.strip() else None
-            )
+            apply_request(llm_bawt, request)
             # TASK-3394: a reset's successor pins writes; reads stay continuous.
             llm_bawt._session_override_seeds = ctx.chat_reset is not None
 
@@ -163,9 +133,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             # TASK-533: typed replies animate too — a visible avatar and a
             # catalog are enough; TTS mode only changes how the reply sounds.
             _animations: list = list(request.animations or [])
-            _avatar_visible: bool = bool(request.avatar_visible) if request.avatar_visible is not None else False
+            _avatar_visible: bool = llm_bawt._avatar_visible
             _run_classifier = bool(_avatar_visible and _animations)
-            llm_bawt._avatar_visible = _avatar_visible
             log.debug(
                 "🎬 tts_mode=%s (req=%s bot=%s) avatar_visible=%s %d animations classifier=%s",
                 llm_bawt._tts_mode, request.tts_mode, llm_bawt.bot.tts_mode,
@@ -328,134 +297,56 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 return
             terminal_follower.check()
 
-            # Choose streaming method based on whether bot uses tools.
-            # Agent-backend models (e.g. claude-code/codex) already handle
-            # tool execution in their own bridge/runtime and may report
-            # tool_format="none" at the llm-bawt model layer, so they must not
-            # be forced through llm-bawt's text/native tool loop here.
-            # Same eligibility as non-streaming, so a bot whose only tool
-            # backend is BawtHub MCP still gets its tools (TASK-2807).
-            should_use_llm_bawt_tool_streaming = uses_tool_loop(
-                llm_bawt, is_agent_backend=is_agent_backend)
             if ctx.chat_reset is not None and ctx.chat_reset.follow_up is None:
                 # Bare chat commands are app-authored; the normal stream worker
                 # still persists their canonical user/assistant/turn rows.
                 stream_iter = iter((ctx.chat_reset.confirmation,))
             elif ctx.progress.ready_reply is not None:
                 stream_iter = iter((ctx.progress.ready_reply,))
-            elif should_use_llm_bawt_tool_streaming:
-                # Check if client supports native streaming with tools (OpenAI)
-                use_native_streaming = (
-                    llm_bawt.client.supports_native_tools()
-                    and llm_bawt.tool_format in ("native", "NATIVE_OPENAI")
-                    and hasattr(llm_bawt.client, "stream_with_tools")
-                )
-
-                # Resolve per-bot generation parameters
-                gen_kwargs = llm_bawt._get_generation_kwargs()
-
-                if use_native_streaming:
-                    # Native streaming with tools - streams content AND handles tool calls
-                    from .native_tool_stream import NativeToolStream
-
-                    stream_iter = NativeToolStream(ctx).stream(messages, gen_kwargs)
-                else:
-                    # Fall back to text-based streaming for non-native models (GGUF, etc.)
-                    from ..core.base import mcp_tool_kwargs
-                    from ..tools import stream_with_tools
-                    from ..tools.tool_round import tool_round_limit
-                    log.debug(f"Using stream_with_tools for tool format: {llm_bawt.tool_format}")
-
-                    adapter = getattr(llm_bawt, 'adapter', None)
-                    if adapter:
-                        log.debug(f"Passing adapter '{adapter.name}' to stream_with_tools")
-                    else:
-                        log.warning("No adapter found on llm_bawt instance")
-
-                    def stream_fn(msgs, stop_sequences=None):
-                        return llm_bawt.client.stream_raw(msgs, stop=stop_sequences, **gen_kwargs)
-
-                    stream_iter = stream_with_tools(
-                        messages=messages,
-                        stream_fn=stream_fn,
-                        ha_native_client=llm_bawt.ha_native_client,
-                        model_lifecycle=llm_bawt.model_lifecycle,
-                        config=llm_bawt.config,
-                        user_id=llm_bawt.user_id,
-                        bot_id=llm_bawt.bot_id,
-                        max_iterations=tool_round_limit(llm_bawt.config, llm_bawt._ha_mode),
-                        tool_format=llm_bawt.tool_format,
-                        adapter=adapter,
-                        tool_call_details=progress.tool_calls,
-                        emit_tool_events=True,
-                        model_definition=getattr(llm_bawt.client, "model_definition", None),
-                        trigger_message_id=trigger_message_id,
-                        turn_id=turn_log_id,
-                        cancel_event=cancel_event,
-                        on_empty=progress.note_empty_reply,
-                        **mcp_tool_kwargs(llm_bawt, ctx.mcp_turn_capability),
-                    )
+            elif not is_agent_backend:
+                # TASK-5203: a call may have asked the model this already.
+                stream_iter = chat_reply_stream(
+                    ctx, messages, ask=head_starts.asker(bot_id, user_id))
             else:
                 # Resolve per-bot generation parameters
                 gen_kwargs = llm_bawt._get_generation_kwargs()
                 # Pass adapter stop sequences even without tools
                 adapter = getattr(llm_bawt, 'adapter', None)
                 adapter_stops = adapter.get_stop_sequences() if adapter else []
-                extra_kwargs = {}
-                if is_agent_backend:
-                    extra_kwargs["turn_execution"] = ctx.execution
-                if is_agent_backend and bridge_attachments:
+                extra_kwargs = {"turn_execution": ctx.execution, "ordered_steer_events": True}
+                if bridge_attachments:
                     extra_kwargs["attachments"] = bridge_attachments
-                if is_agent_backend:
-                    extra_kwargs["ordered_steer_events"] = True
-                if is_agent_backend and trigger_message_id:
+                if trigger_message_id:
                     # Forward the frontend user-message UUID to the bridge
                     # so every emitted tool event carries it (frontend
                     # buckets tool activity by trigger_message_id).
                     extra_kwargs["trigger_message_id"] = trigger_message_id
-                if is_agent_backend and inject_seed_messages is not None:
+                if inject_seed_messages is not None:
                     # [] is an explicit clean reset, distinct from an absent seed.
                     extra_kwargs["inject_messages"] = inject_seed_messages
-                if is_agent_backend and ctx.thread_binding:
+                if ctx.thread_binding:
                     # TASK-252: request-local explicit-thread binding — rides
                     # the kwarg channel so it can never leak between turns.
                     extra_kwargs["thread_binding"] = ctx.thread_binding
-                if is_agent_backend and ctx.bridge_reset_action:
+                if ctx.bridge_reset_action:
                     extra_kwargs["bridge_reset_action"] = ctx.bridge_reset_action
-                extra_kwargs.update(pin_backend_kwargs(ctx, system_prompt_pin, agent=is_agent_backend))
-                if is_agent_backend and task_turn_capability:
+                extra_kwargs.update(pin_backend_kwargs(ctx, system_prompt_pin, agent=True))
+                if task_turn_capability:
                     # TASK-701: opaque current-turn authority. The client/backend
                     # forwards this request-locally; it is never model-visible.
                     extra_kwargs["task_turn_capability"] = task_turn_capability
-                if is_agent_backend and request.voice_input:
+                if request.voice_input:
                     extra_kwargs["spoken_in_call"] = True
-                if is_agent_backend and request.inter_bot_bridge_request_id:
+                if request.inter_bot_bridge_request_id:
                     # Validated server-owned continuation identity. Dropping it
                     # creates a random bridge request that cannot consume the
                     # exact approval grant bound to this continuation.
                     extra_kwargs["bridge_request_id"] = request.inter_bot_bridge_request_id
-                if is_agent_backend and request.inter_bot_timeout_seconds:
+                if request.inter_bot_timeout_seconds:
                     extra_kwargs["inactivity_timeout_s"] = request.inter_bot_timeout_seconds
-                def _open_plain_stream():
-                    return llm_bawt.client.stream_raw(
-                        messages, stop=adapter_stops or None, **gen_kwargs, **extra_kwargs
-                    )
-
-                if is_agent_backend:
-                    stream_iter = _open_plain_stream()
-                else:
-                    # A tool-less chat reply that is reasoning only (no text)
-                    # gets the tool path's one silent retry and is recorded as
-                    # an empty reply with its reason, not a bare "timeout"
-                    # (TASK-3471).
-                    from .native_tool_stream import retry_empty_reply
-
-                    stream_iter = retry_empty_reply(
-                        _open_plain_stream,
-                        may_retry=lambda: not cancel_event.is_set(),
-                        on_empty=progress.note_empty_reply,
-                        turn_id=turn_log_id,
-                    )
+                stream_iter = llm_bawt.client.stream_raw(
+                    messages, stop=adapter_stops or None, **gen_kwargs, **extra_kwargs
+                )
             if ending:
                 stream_iter = with_reply_ending(
                     stream_iter, ending, lambda: progress.cancelled or cancel_event.is_set())

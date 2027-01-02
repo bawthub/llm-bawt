@@ -22,6 +22,16 @@ def direct_turn_usage_scope():
         _active_turn.reset(token)
 
 
+@contextmanager
+def usage_counted_by(client: Any, counter: Any):
+    """Hand what ``client`` uses in here to ``counter.record`` instead of a turn."""
+    token = _active_turn.set((client, counter))
+    try:
+        yield
+    finally:
+        _active_turn.reset(token)
+
+
 def begin_direct_turn_usage(client: Any) -> None:
     _active_turn.set((client, DirectTurnUsage(
         client.model_definition, context_window=client.effective_context_window,

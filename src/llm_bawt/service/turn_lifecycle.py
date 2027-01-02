@@ -144,6 +144,10 @@ class TurnLifecycleMixin:
             self._gen_dones[key] = done_event
             return cancel_event, done_event
 
+    def is_replying(self, bot_id: str) -> bool:
+        """Whether a turn of this bot is being written now."""
+        return bot_id in getattr(self, "_gen_cancels", {})
+
     def _end_generation(self, cancel_event: threading.Event, done_event: threading.Event, bot_id: str | None = None):
         """Mark a generation as complete."""
         done_event.set()

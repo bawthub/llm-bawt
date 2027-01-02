@@ -952,6 +952,36 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     except Exception as e:
         raise internal_error(e, "Chat completion failed") from e
 
+
+
+@router.post("/v1/chat/head-start", tags=["OpenAI Compatible"])
+async def chat_head_start(request: ChatCompletionRequest) -> dict[str, bool]:
+    """Start on the reply to a message that is likely to be sent in a moment.
+
+    Takes the same body as ``/v1/chat/completions``. Nothing is saved or shown.
+    If that request then comes and would ask the model the same thing, its reply
+    begins at once; otherwise this is forgotten. ``started`` is false for a bot
+    that gets none, such as an agent. With no messages it forgets the last one.
+    """
+    from ..dependencies import get_effective_bot_id
+    from ..head_start import head_starts
+
+    request.drop_server_fields()
+    service = get_service()
+    _reject_unknown_bot(service, request)
+    bot_id = get_effective_bot_id(request.bot_id)
+    user_id = await request_user_id(service.config, request.user)
+    if request.session_id:
+        from .sessions import _owned_session_or_404
+
+        await _owned_session_or_404(request.session_id.strip(), bot_id, user_id)
+    if not request.messages:
+        head_starts.drop(bot_id, user_id)
+        return {"started": False}
+    return {"started": await asyncio.to_thread(
+        head_starts.begin, service, request, bot_id=bot_id, user_id=user_id)}
+
+
 # -------------------------------------------------------------------------
 # Task Management Endpoints
 # -------------------------------------------------------------------------

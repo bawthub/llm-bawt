@@ -127,8 +127,10 @@ def _usage_requests(client) -> int:
 class NativeToolStream:
     """Per-turn native-tool iteration using the worker's shared context."""
 
-    def __init__(self, ctx: TurnStreamContext):
+    def __init__(self, ctx: TurnStreamContext, ask=lambda call, *args, **kwargs: call(*args, **kwargs)):
         self.ctx = ctx
+        # Makes each request to the model (see chat_reply_stream).
+        self.ask = ask
 
     def stream(self, messages, gen_kwargs):
         # Preserve eager tool setup and lazy provider execution from the worker.
@@ -240,7 +242,8 @@ class NativeToolStream:
                 first_item_at = None
                 for item in retry_empty_reply(
                     lambda: stream_showing_images(
-                        lambda: llm_bawt.client.stream_with_tools(
+                        lambda: self.ask(
+                            llm_bawt.client.stream_with_tools,
                             current_msgs,
                             tools_schema=current_tools,
                             tool_choice=current_tool_choice,
