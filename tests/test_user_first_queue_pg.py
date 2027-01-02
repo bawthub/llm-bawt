@@ -151,12 +151,18 @@ def test_a_newer_message_waits_for_the_older_ones_retry(gated):
     _set(deliveries.engine, older, _RETRY_DUE)
     first = deliveries.claim_next(bot, claim_owner="worker", steer_capable=True)
     assert first.id == older and first.status == "DISPATCHING"
+    # Both wait by now, so the newer one shares the older one's turn, after it.
+    joined = deliveries.get(newer)
+    assert (joined.status, joined.batch_head_id) == ("DISPATCHING", older)
+    content = deliveries.get(older).metadata["batch_prompt"]
+    assert content.index("sent just as the reply ended") < content.index("sent right after it")
+
     _set(deliveries.engine, older, "status='DELIVERED', claim_token=NULL")
     with deliveries.engine.begin() as conn:
         conn.execute(sa_text("UPDATE turn_logs SET status='ok', ended_at=now() WHERE id=:id"),
                      {"id": first.turn_id})
-    second = deliveries.claim_next(bot, claim_owner="worker", steer_capable=True)
-    assert second.id == newer  # once each, in the order sent
+    assert deliveries.get(newer).status == "DELIVERED"
+    assert deliveries.claim_next(bot, claim_owner="worker", steer_capable=True) is None  # once each
 
 
 def test_a_retry_holds_only_its_own_authors_messages(gated):
