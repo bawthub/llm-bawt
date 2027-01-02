@@ -131,7 +131,7 @@ async def test_archived_source_dispatch_binds_original_thread_without_activation
         target_bot_id="fixture", user_id="user")
     conn.execute.assert_not_called()
     assert old_session is new_session is None
-    record = SimpleNamespace(id="one", turn_id="successor", claim_token="claim")
+    record = SimpleNamespace(id="one", turn_id="successor", claim_token="claim", metadata={})
     dispatcher.store.payload = Mock(return_value=payload)
     dispatcher.store.mark_transport_accepted = Mock(return_value=True)
     dispatcher.store.mark_delivered = Mock(return_value=None)

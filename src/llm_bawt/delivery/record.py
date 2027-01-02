@@ -226,7 +226,8 @@ class DeliveryRecord:
             "target_turn_id": self.target_turn_id,
             "sender_turn_id": self.sender_turn_id,
             "delivery_mode": self.delivery_mode,
-            "batch_head_id": self.batch_head_id,
+            # Only on a row that shared a turn: bots read this view too.
+            **({"batch_head_id": self.batch_head_id} if self.batch_head_id else {}),
             "reply_mode": self.reply_mode,
             "session_policy": self.session_policy,
             "reset_status": self.reset_status,
