@@ -36,7 +36,7 @@ from .retry import (
 )
 from .heartbeat import _PING_FRAME, DEFAULT_INTERVAL, with_heartbeat
 from .tool_recovery import ToolArgumentGenerationError, carrier_allowed, recovery_frames
-from .turn_pass import allows_provider, local_answer_only
+from .turn_pass import allows_provider
 from .observability import OBSERVABILITY
 from .request_context import (
     ACCESS_PATH_HEADER,
@@ -661,13 +661,6 @@ async def messages(request: Request) -> JSONResponse | StreamingResponse:
             f"{sorted((lookup.__globals__.get('REGISTRY') or {}).keys())}",
             error_type="invalid_request_error",
         )
-
-    if provider == "local" and local_answer_only(request):
-        # Withhold the schema before local inference. Denying a tool after the
-        # model picked it still spends a round and teaches it the wrong task.
-        if body.pop("tools", None):
-            logger.info("Local: withheld tool schemas for an answer-only turn")
-        body.pop("tool_choice", None)
 
     # The SDK CLI sends stream=true on the first init call but can omit the
     # field (stream=None) or set stream=false on internal calls (title gen,

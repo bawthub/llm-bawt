@@ -358,8 +358,6 @@ class AgentBridgeBackend(AgentBackend):
         room_freeze = None
         computer_state = None
         workspace_bot = None
-        answer_only = (config.get("local_answer_only") is True and resume is None and not attachments
-                       and not config.get("bridge_reset_action"))
         if resume is None:
             prompt = with_cutoff_notice(
                 prompt, engine=_turn_log_engine(),
@@ -387,8 +385,6 @@ class AgentBridgeBackend(AgentBackend):
                 bot_id=str(config.get("bot_id") or "").strip() or None,
                 session_key=session_key, reset_action=config.get("bridge_reset_action"),
                 private=bool(_private_session(config.get("thread_session_id"))),
-                local_answer_only=(answer_only and self.name == "claude-code"
-                                   and str(config.get("model") or "").startswith("local/")),
             )
             # TASK-4511: a model without tools can't open files, so it gets their text.
             if self.name == "local" and attachments and not is_session_command(
@@ -415,7 +411,7 @@ class AgentBridgeBackend(AgentBackend):
         def command() -> dict[str, Any]:
             from ..houses.fallback import house_fallback_for
 
-            fields = bridge_command(
+            return bridge_command(
                 config, backend=self.name, prompt=prompt, session_key=session_key,
                 request_id=request_id, attachments=attachments,
                 trigger_message_id=trigger_message_id, room_freeze=room_freeze,
@@ -424,9 +420,6 @@ class AgentBridgeBackend(AgentBackend):
                 private_session=_private_session(config.get("thread_session_id")),
                 on_house_fallback=house_fallback_for(config),
             )
-            if answer_only:
-                fields["local_answer_only"] = "1"
-            return fields
 
         translator = RunEventTranslator(self.name, request_id, stamp_tools=resume is not None)
         run = _BridgeRun(

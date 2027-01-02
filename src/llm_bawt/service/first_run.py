@@ -62,8 +62,7 @@ _BAWTHUB_ON_PHONE = re.compile(
     r"(?:(?:the\s+)?bawthub(?:\s+app)?|your\s+reports?)\s+(?:(?:up|working|running)\s+)?"
     r"(?:on|onto|to|from|with)\s+(?:my|our|the|a|an)\s+(?:\w+\s+)?(?:(?:smart|cell)?phone|iphone|android)"
     r"(?:\s+too|\s+as\s+well)?(?:[\s,]+(?:please|thanks|thank\s+you))?[\s.!?]*"
-    rf"(?P<step>{_PAGE_STEP}(?P<denied>\s*(?:it|the command) (?:failed with|says|said|returned) "
-    r"[`'\"]?permission denied[`'\"]?[.!\s]*)?)?", re.IGNORECASE)
+    rf"(?P<step>{_PAGE_STEP})?", re.IGNORECASE)
 PHONE_REPLY = (
     "The steps for your phone and the address to use are on [the Phone app page](/settings/phone-app)."
     " If you get stuck on one, tell me which step and what you see.")
@@ -72,11 +71,6 @@ PHONE_STEP_REPLY = (
     "Yes, that command comes first. [The Phone app page](/settings/phone-app) says where to run it and what it makes"
     " public. When it finishes, press \"Check for my address\" on that page, then open the address it shows in your"
     " phone's browser. If it stops with an error, tell me what it says.")
-PHONE_PERMISSION_REPLY = (
-    "‘Permission denied’ means the command was blocked from accessing something. Run the command shown on"
-    " [the Phone app page](/settings/phone-app) on the computer running BawtHub, from the account that installed it."
-    " If that’s what you did, share the full error line (leave out passwords or keys) so we can see what was denied."
-    " Don’t add `sudo` or change permissions just to get past the error.")
 #: What people add after asking for the tour: where, when, how fast, and manners. Phrases, not any words, so
 #: "the tour dates" and "the tour of Rome" stay ordinary messages.
 _TOUR_EXTRAS = (
@@ -409,16 +403,16 @@ def _first_week_now(config, bot_id: str, user_id: str) -> bool | None:
 def ready_reply(config, bot_id: str, user_id: str, message: str, *, session_id: str | None = None) -> str | None:
     """The whole reply BawtHub sends itself, in place of a first-week bot on a local model.
 
-    Only for a message that asks for BawtHub on a phone, optionally quoting the page's own first step and
-    reporting a recognized error. Other problems stay the bot's to answer, with ``phone_note``.
+    Only for a message that asks for BawtHub on a phone and nothing else but the page's own first step. Told to
+    send this same text, a small model still refused, or made up steps, an address or a report, in about half of
+    its replies, and in all of them when the step was quoted (TASK-5043). Any other mention of a phone, a problem
+    with the page included, stays the bot's to answer, with ``phone_note``.
     """
     asks = _BAWTHUB_ON_PHONE.fullmatch(message)
     if not asks or not _first_week_now(config, bot_id, user_id):
         return None
     if _phone_case(config, bot_id, user_id, message, session_id) != PHONE_PROMPT_KEY:
         return None
-    if asks["denied"]:
-        return PHONE_PERMISSION_REPLY
     return PHONE_STEP_REPLY if asks["step"] else PHONE_REPLY
 
 

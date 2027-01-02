@@ -278,7 +278,6 @@ class AgentBackendClient(LLMClient):
             dict(self._bot_config), spoken_in_call=bool(kwargs.pop("spoken_in_call", False)),
         )
         config["ordered_steer_events"] = bool(kwargs.pop("ordered_steer_events", False))
-        config["local_answer_only"] = kwargs.pop("local_answer_only", False) is True
         config.update(self._system_prompt_config(messages, system_prompt_pin))
         config.update(self._history_config(messages))
         if inject_messages is not None:

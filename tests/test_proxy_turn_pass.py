@@ -9,7 +9,6 @@ import httpx
 import pytest
 from claude_agent_sdk import ClaudeAgentOptions
 
-from agent_bridge.chat_command import ChatSendCommand
 from claude_code_bridge.proxy import claude_oauth, routes
 from claude_code_bridge.proxy.app import ProxyServer
 from claude_code_bridge.proxy.request_context import ACCESS_PATH_HEADER, BOT_HEADER
@@ -101,30 +100,6 @@ def test_a_model_by_name_stays_on_the_turns_providers_and_key(paid):
     assert paid == [("openrouter", "openrouter-chat-2", "alpha"), ("zai", "openrouter-chat-2", "alpha")]
 
 
-def test_answer_only_turn_withholds_tools_without_affecting_workspace_turn(paid, monkeypatch):
-    received = []
-
-    async def answer(adapter, body, model, **_):
-        received.append(body)
-        yield b"event: message_stop\ndata: {}\n\n"
-
-    monkeypatch.setattr(routes, "_proxy_iter", answer)
-
-    async def check(proxy, call):
-        async with httpx.AsyncClient(trust_env=False) as client:
-            for answer_only in (True, False):
-                with proxy.passes.turn(turn(proxy, model="local/test"), proxy.base_url,
-                                       local_answer_only=answer_only) as options:
-                    url = f"{options.env['ANTHROPIC_BASE_URL']}{MESSAGES}"
-                    reply = await client.post(url, json={"model": "local/test", "stream": True,
-                        "tools": [{"name": "Read", "input_schema": {"type": "object"}}],
-                        "tool_choice": {"type": "auto"}})
-                    assert reply.status_code == 200
-                    assert ("tools" in received[-1]) is not answer_only
-                    assert ("tool_choice" in received[-1]) is not answer_only
-    serve(check)
-
-
 def test_a_workspace_turn_goes_through_the_door_with_its_pass():
     async def check(proxy, call):
         with proxy.passes.turn(turn(proxy, ACCOUNT_2), proxy.base_url) as options:
@@ -147,7 +122,6 @@ def attempt(proxy, options, workspace=None):
     made = SendAttempt.__new__(SendAttempt)
     made.bridge = SimpleNamespace(proxy=runs, workspace=workspace)
     made.options = options
-    made.req = ChatSendCommand(session_key="test:user", message="hello", request_id="request")
     return made
 
 

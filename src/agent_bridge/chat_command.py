@@ -131,8 +131,6 @@ class ChatSendCommand:
     # TASK-4073: only computer_lock.OPEN lets this turn use the computer; unset
     # or any other value keeps it off. Read it through computer_locked.
     computer_access: str | None = None
-    # The app recognized a self-service question before adding system notices.
-    local_answer_only: bool = False
     # TASK-5002: the name of the bot's files in the workspace, where a locked turn runs.
     workspace_bot: str | None = None
     #: Names of fields that arrived with a value this reader had to drop.
@@ -202,8 +200,6 @@ class ChatSendCommand:
                 raise ValueError(f"unknown room_freeze state {self.room_freeze!r}")
             fields[ROOM_FREEZE_FIELD] = self.room_freeze
         fields.update(state_fields(self.computer_access))
-        if self.local_answer_only:
-            fields["local_answer_only"] = "1"
         if self.system_prompt_delivery is not None:
             if self.system_prompt_delivery not in SYSTEM_PROMPT_DELIVERY_MODES:
                 raise ValueError("Unsupported system prompt delivery mode")
@@ -357,7 +353,6 @@ class ChatSendCommand:
             injected_skills=fields.get(INJECTED_FIELD),
             room_freeze=fields.get(ROOM_FREEZE_FIELD),
             computer_access=state_from_fields(fields),
-            local_answer_only=fields.get("local_answer_only") == "1",
             workspace_bot=fields.get("workspace_bot"),
             invalid=frozenset(invalid),
         )
