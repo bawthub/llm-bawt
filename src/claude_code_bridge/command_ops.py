@@ -151,7 +151,10 @@ class ClaudeCommandMixin(BridgeShell):
                     )
                 else:
                     detail = await active_run.cancel_queued(message_id)
-                    admission = {TAKEN_BACK_FIELD: active_run.taken_back(message_id)}
+                    admission = {
+                        TAKEN_BACK_FIELD: active_run.taken_back(message_id),
+                        "joined_to": active_run.joined_to(message_id),
+                    }
             else:
                 # TASK-1300: app-rendered registry text, plus this RPC's id so
                 # a lifecycle event names the delivery generation it settles.

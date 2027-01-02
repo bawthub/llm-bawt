@@ -222,15 +222,26 @@ async def chat_steer_cancel(request: ChatSteerEscalateRequest) -> dict:
 
     ``user_text`` and ``user_attachments`` are the whole message taken back,
     with what was added to it from any window (TASK-4901); null when unknown.
+    ``joined_to`` is the message this one was added to. Once the turn is over,
+    only an answer the bridge gave before that can be returned.
     """
     service = get_service()
     turn = await asyncio.to_thread(service._turn_log_store.get_turn, request.turn_id)
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
-    if (turn.ended_at is not None or turn.status not in TURN_RUNNING
-            or turn.bot_id != request.bot_id.strip().lower()
+    over = HTTPException(status_code=409, detail="Turn is no longer active or ownership mismatch")
+    if (turn.bot_id != request.bot_id.strip().lower()
             or (turn.user_id or "").lower() != request.user_id.strip().lower()):
-        raise HTTPException(status_code=409, detail="Turn is no longer active or ownership mismatch")
+        raise over
+    request_id = f"cancel_{request.turn_id}_{request.message_id}"
+    if turn.ended_at is not None or turn.status not in TURN_RUNNING:
+        from ...agent_backends.agent_bridge import get_agent_subscriber
+
+        subscriber = get_agent_subscriber()
+        result = await subscriber.steer_result(request_id) if subscriber is not None else None
+        if result is None:
+            raise over
+        return await _cancel_reply(request.message_id, result)
     if not turn.agent_session_key or not turn.agent_request_id:
         raise HTTPException(status_code=409, detail="Active bridge run is not ready")
     from ...agent_backends.agent_bridge import get_agent_subscriber
@@ -249,15 +260,20 @@ async def chat_steer_cancel(request: ChatSteerEscalateRequest) -> dict:
             result = await subscriber.send_steer(
                 session_key=turn.agent_session_key, message="", message_id=request.message_id,
                 backend=backend, target_request_id=turn.agent_request_id,
-                request_id=f"cancel_{request.turn_id}_{request.message_id}",
+                request_id=request_id,
                 origin="user", cancel=True,
             )
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail=str(exc)) from exc
+    return await _cancel_reply(request.message_id, result)
+
+
+async def _cancel_reply(message_id: str, result: dict) -> dict:
+    """The client's answer from the bridge's."""
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=str(result.get("error") or "cancellation rejected"))
-    reply = {"ok": True, "detail": result.get("detail", "cancelled"), "message_id": request.message_id,
-             "user_text": None, "user_attachments": None}
+    reply = {"ok": True, "detail": result.get("detail", "cancelled"), "message_id": message_id,
+             "user_text": None, "user_attachments": None, "joined_to": result.get("joined_to")}
     if taken_back := result.get(TAKEN_BACK_FIELD):
         from ..attachments.shown import shown_attachments
 

@@ -202,6 +202,63 @@ async def test_interrupt_takes_along_what_a_late_take_back_removed_first():
     await _finish(client, task)
 
 
+async def _uncertain_cancel(events: list, late: bool):
+    """"one" and "two" wait together, and the cancel of "two" gets no answer.
+
+    ``late``: the CLI had removed both, and its frame comes during the sweep.
+    """
+    client, run, task = await _rig(events)
+    await _say(run, "one", CMD)
+    await _say(run, "two", CMD2, JOIN_NONE)
+    client.cli.mode = "silent"
+    with pytest.raises(TimeoutError):
+        await run.cancel_queued(CMD2)
+    [carrier] = client.cli.unread()
+
+    async def sweep(request, timeout=60):
+        await client._query.frames.put(_lifecycle(carrier, "cancelled"))
+        return {"cancelled": [] if late else [carrier], "still_queued": []}
+
+    client._query._send_control_request = sweep
+    events.clear()
+    return client, run, task
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("late", [True, False])
+async def test_stop_never_runs_again_what_the_user_took_back(late):
+    events: list[dict] = []
+    client, run, task = await _uncertain_cancel(events, late)
+    assert await run.sweep_for_stop() == [CMD]
+    assert [(e["message_id"], e["state"], e["proof"]) for e in events] == [
+        (CMD, "cancelled", "stop_sweep"), (CMD2, "cancelled", "cli_terminal")]
+    assert json.loads(events[0]["readmit"])["content"] == "one"
+    assert "readmit" not in events[1]
+    run.mark_completed()
+    assert run.release_unstarted() == []  # both are settled
+    await _finish(client, task)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("late", [True, False])
+async def test_interrupt_never_runs_again_what_the_user_took_back(late):
+    events: list[dict] = []
+    client, run, task = await _uncertain_cancel(events, late)
+    assert await run.escalate(CMD, interrupt_frame=FRAME) == "escalated"
+    assert client.replacements == ["INTERRUPT[ITEM[one]]END"]
+    assert _states(events) == [(CMD, "started"), (CMD2, "cancelled")]
+    await _finish(client, task)
+
+
+@pytest.mark.anyio
+async def test_interrupt_on_a_message_whose_cancel_got_no_answer_sends_it():
+    events: list[dict] = []
+    client, run, task = await _uncertain_cancel(events, True)
+    assert await run.escalate(CMD2, interrupt_frame=FRAME) == "escalated"
+    assert client.replacements == ["INTERRUPT[ITEM[one]\n\nITEM[two]]END"]
+    await _finish(client, task)
+
+
 def _refuse(client) -> None:
     async def query(prompt):
         async for frame in prompt:

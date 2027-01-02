@@ -121,6 +121,33 @@ async def test_cancel_hands_back_the_whole_message(monkeypatch):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("change, answer, want", [
+    ({}, {"ok": True, "taken_back": None, "joined_to": "message-0"}, "message-0"),
+    ({}, {"ok": False, "error": "steer_already_started"}, "steer_already_started"),
+    ({}, None, "Turn is no longer active or ownership mismatch"),
+    ({"user_id": "other"}, {"ok": True}, "Turn is no longer active or ownership mismatch"),
+])
+async def test_cancel_after_the_turn_returns_only_what_the_bridge_answered_before(monkeypatch, change, answer, want):
+    """TASK-5186: a page that reloaded before the answer asks again."""
+    turn = SimpleNamespace(**{"id": "turn-1", "bot_id": "sample-bot", "user_id": "operator", "status": "ok",
+                              "ended_at": "now", **change})
+    subscriber = SimpleNamespace(steer_result=AsyncMock(return_value=answer), send_steer=AsyncMock())
+    monkeypatch.setattr(chat, "get_service", lambda: SimpleNamespace(
+        _turn_log_store=SimpleNamespace(get_turn=lambda _id: turn)))
+    monkeypatch.setattr("llm_bawt.agent_backends.agent_bridge.get_agent_subscriber", lambda: subscriber)
+    request = chat.ChatSteerEscalateRequest(
+        turn_id="turn-1", message_id="message-1", bot_id="sample-bot", user_id="operator")
+    if answer and answer["ok"] and not change:
+        assert (await chat.chat_steer_cancel(request))["joined_to"] == want
+        subscriber.steer_result.assert_awaited_once_with("cancel_turn-1_message-1")
+    else:
+        with pytest.raises(HTTPException) as caught:
+            await chat.chat_steer_cancel(request)
+        assert (caught.value.status_code, caught.value.detail) == (409, want)
+    subscriber.send_steer.assert_not_awaited()
+
+
+@pytest.mark.anyio
 async def test_cancel_rejects_other_owner_before_bridge(monkeypatch):
     turn = SimpleNamespace(id="turn-1", bot_id="caid", user_id="other", status="streaming",
                            ended_at=None, agent_session_key="caid:other", agent_request_id="req-1")

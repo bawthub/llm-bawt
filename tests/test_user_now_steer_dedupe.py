@@ -40,3 +40,15 @@ def test_user_now_reuses_rpc_across_lost_ack_and_distinguishes_target():
         await subscriber.send_steer(**args, request_id="caller-owned-id")
         assert "agent:steer:request:caller-owned-id" in queued
     asyncio.run(run())
+
+
+def test_an_earlier_answer_is_read_without_asking_the_bridge():
+    async def run(rows):
+        subscriber = object.__new__(RedisSubscriber)
+        subscriber._pub_redis = SimpleNamespace(xrange=AsyncMock(return_value=rows))
+        answer = await subscriber.steer_result("cancel_t_m")
+        assert subscriber._pub_redis.xrange.await_args.args == ("agent:rpc:cancel_t_m",)
+        return answer
+
+    assert asyncio.run(run([("1-0", {"payload": json.dumps({"ok": True})})])) == {"ok": True}
+    assert asyncio.run(run([])) is None

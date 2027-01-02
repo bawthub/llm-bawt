@@ -694,8 +694,12 @@ class ClaudeActiveRun:
 
     def taken_back(self, message_id: str) -> str | None:
         """The whole message a cancel of ``message_id`` withdrew, as its re-admission."""
+        return self._taken_back.get(self.joined_to(message_id) or message_id)
+
+    def joined_to(self, message_id: str) -> str | None:
+        """The message that ``message_id`` was added to, if any."""
         held = self._held.get(message_id)
-        return self._taken_back.get((held.joined_to if held else None) or message_id)
+        return held.joined_to if held else None
 
     async def escalate(self, message_id: str, *, interrupt_frame: str | None = None) -> str:
         """Interrupt now, replaying every queued command the sweep removed.
@@ -741,6 +745,9 @@ class ClaudeActiveRun:
                 # started; a quiesce that then ends the turn would drop them.
                 # Refuse before the interrupt, so nothing is swept.
                 raise RuntimeError("escalation_other_queued")
+            # They want it sent after all: an unanswered take-back no longer counts.
+            head = held.joined_to or message_id
+            self._forget_cancellation([head, *self._followers(head)])
             window = _SweepWindow(eligible=frozenset(eligible))
             self._sweep = window
             # The old turn's result must not end the send handler while the
@@ -887,6 +894,12 @@ class ClaudeActiveRun:
             uuid for uuid in eligible
             if self._carrier_of.get(uuid) in self._stuck and self._commands[uuid] == "cancelled"
         }
+        # Nothing the user took back runs again, though that got no receipt.
+        withdrawn = progress.swept_ids & (self._cancellations.keys() - self._started_ever)
+        self._note_members(
+            [uuid for uuid in eligible if uuid in withdrawn and self._commands[uuid] in _UNSTARTED], "cancelled", "",
+        )
+        progress.swept_ids -= withdrawn
         progress.swept = [uuid for uuid in eligible if uuid in progress.swept_ids]
         progress.barrier_done = True
 

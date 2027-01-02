@@ -83,6 +83,10 @@ RUN_STREAM_TTL_SECONDS = 900
 # quiesce control). Every other RPC result is read once, within seconds.
 DURABLE_RPC_RESULT_PREFIXES = ("steer_delivery_", "steer_quiesce_")
 DURABLE_RPC_RESULT_TTL_S = 604800
+# A page that reloads while it takes a message back asks again, perhaps after the
+# turn ended (TASK-5186). Short, because this answer holds the user's words.
+CANCEL_RPC_RESULT_PREFIX = "cancel_"
+CANCEL_RPC_RESULT_TTL_S = 3600
 
 
 #: How long a Redis client waits on a silent socket (TASK-3997). redis-py's own
@@ -161,7 +165,11 @@ class RedisPublisher:
                 fields["backend"] = self._default_provider
                 fields["boot_id"] = process_boot_id()
             self._redis.xadd(stream_key, fields, maxlen=10)
-            ttl = DURABLE_RPC_RESULT_TTL_S if request_id.startswith(DURABLE_RPC_RESULT_PREFIXES) else 60
+            ttl = 60
+            if request_id.startswith(DURABLE_RPC_RESULT_PREFIXES):
+                ttl = DURABLE_RPC_RESULT_TTL_S
+            elif request_id.startswith(CANCEL_RPC_RESULT_PREFIX):
+                ttl = CANCEL_RPC_RESULT_TTL_S
             self._redis.expire(stream_key, ttl)
         except Exception:
             logger.exception("Failed to publish RPC result to %s", stream_key)

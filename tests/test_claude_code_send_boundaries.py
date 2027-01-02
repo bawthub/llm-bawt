@@ -572,7 +572,7 @@ def test_cancel_queued_targets_one_active_message_without_interrupting():
         harness = _SendHarness()
         active = SimpleNamespace(request_id="target-run", steer=AsyncMock(),
                                  cancel_queued=AsyncMock(return_value="cancelled"),
-                                 taken_back={"id-1": "the whole message"}.get)
+                                 taken_back={"id-1": "the whole message"}.get, joined_to={"id-1": "id-0"}.get)
         harness._session_queue.set_active_client(SESSION, active)
         await harness._handle_steer({
             "session_key": SESSION, "request_id": "cancel-1", "steer_action": "cancel",
@@ -582,7 +582,7 @@ def test_cancel_queued_targets_one_active_message_without_interrupting():
         active.steer.assert_not_awaited()
         harness._publisher.publish_rpc_result.assert_called_once_with(
             "cancel-1", {"ok": True, "detail": "cancelled", "active_request_id": "target-run", "can_escalate": False,
-                         "can_cancel": False, "taken_back": "the whole message"},
+                         "can_cancel": False, "taken_back": "the whole message", "joined_to": "id-0"},
         )
     asyncio.run(run())
 

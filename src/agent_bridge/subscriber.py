@@ -273,6 +273,12 @@ class RedisSubscriber(CommandPublisherMixin):
                         return json.loads(payload_raw)
         raise TimeoutError(f"chat.steer timed out after {timeout_s}s")
 
+    async def steer_result(self, request_id: str) -> dict | None:
+        """What the bridge answered to an earlier ``send_steer``, while that is kept."""
+        for _id, fields in await self._pub_redis.xrange(f"agent:rpc:{request_id}", count=1):
+            return json.loads(fields.get("payload", "{}"))
+        return None
+
     async def send_tool_result(
         self,
         session_key: str,
