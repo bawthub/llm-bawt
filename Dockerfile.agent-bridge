@@ -74,7 +74,7 @@ RUN mkdir -p -m 755 /etc/apt/keyrings \
 # Bitwarden CLI (OSS build — Vaultwarden-friendly). Used by agents to read
 # secrets from vault.ferreri.us at runtime. Server URL is set per-user below
 # (lands in /home/bridge/.config/Bitwarden CLI/data.json).
-ARG BW_CLI_VERSION=2026.4.1
+ARG BW_CLI_VERSION=2026.11.2
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
