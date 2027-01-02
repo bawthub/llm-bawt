@@ -68,7 +68,7 @@ async def observe_receipt(service: Any, request: ChatCompletionRequest, receipt:
         deliveries, service._turn_log_store, receipt,
         bot_id=receipt.get("bot_id") or request.bot_id or service._default_bot,
         user_id=await request_user_id(service.config, receipt.get("user_id"), request.user),
-        timeout_seconds=REPLY_TIMEOUT_SECONDS,
+        timeout_seconds=REPLY_TIMEOUT_SECONDS, voice=bool(request.voice_input),
     )
 
 
@@ -157,9 +157,9 @@ async def _wait_stream_reply(
         if not task.done():
             task.cancel()
     if request.voice_input:
-        from .voice_step import ended_by_user
+        from .voice_step import ended_by_user, spoken_elsewhere
 
-        if ended_by_user(reply):
+        if ended_by_user(reply) or spoken_elsewhere(reply, receipt.get("user_message_id")):
             # TASK-3865: a call stays quiet; an empty reply would read as lost.
             for frame in _quiet_frames(extensions):
                 yield frame

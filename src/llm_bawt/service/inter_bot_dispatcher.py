@@ -14,7 +14,7 @@ from agent_bridge.maintenance import is_new_command
 
 from ..inspection_admission import INSPECTION_QUEUE_FIELD
 from ..delivery.auto import unclaim
-from ..delivery.batch import riders as batch_riders
+from ..delivery.batch import carried_others, riders as batch_riders
 from ..delivery.user_batch import is_user_chat, turn_payload
 from ..delivery.store import DeliveryRecord, InterBotDeliveryStore
 from ..delivery.retry import fail_claim_with_restart_retry
@@ -928,8 +928,11 @@ class InterBotDeliveryDispatcher:
             payload, batch_delivery_ids = _turn_payload(record, payload, riders)
             request = ChatCompletionRequest.model_validate(payload)
             request._internal_inter_bot_delivery_ids = batch_delivery_ids
+            request._internal_batch_carrier_id = record.id
             if riders and record.author_entity_type == "user":
                 request._internal_batch_others = [row for row in riders if not is_user_chat(row)]
+            elif record.metadata.get("batch_other_ids"):
+                request._internal_batch_others = await self._db(carried_others, self.store.engine, record.id)
             # TASK-2814: store writes run off the event loop.
             if not await self._accept_transport(record, claim_token):
                 return

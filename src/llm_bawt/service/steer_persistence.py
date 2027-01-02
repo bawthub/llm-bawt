@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,7 +15,9 @@ from ..message_authorship import AuthorReference, normalize_author
 
 log = logging.getLogger(__name__)
 
-BATCH_SAVE_TIMEOUT_SECONDS = 20.0
+BATCH_SAVE_TIMEOUT_SECONDS = 10.0
+BATCH_SAVE_ATTEMPTS = 2
+BATCH_SAVE_RETRY_SECONDS = 0.5
 
 
 @dataclass(frozen=True)
@@ -129,32 +132,52 @@ async def persist_accepted_input(
     return persisted
 
 
-def save_batch_others(ctx: Any, rows: list[dict[str, Any]] | None) -> None:
+def save_batch_others(ctx: Any) -> list[dict[str, Any]]:
     """Save the bots' messages that share the turn of the user's own (TASK-5186).
 
     In the chat each is its sender's own message, like one that joined the turn
-    at its start. Blocking; called from the turn's worker thread. The model gets
-    them either way, so a failed save is logged and the turn goes on.
+    at its start. Returns the saved ones, for the prompt. One that can't be
+    saved goes back to waiting before the bot is told of it, so it is neither
+    missing from the chat nor told twice. Blocking; called from the turn's worker thread.
     """
-    if not rows:
-        return
-    try:
-        asyncio.run_coroutine_threadsafe(
-            _save_batch_others(ctx, rows), ctx.loop).result(BATCH_SAVE_TIMEOUT_SECONDS)
-    except Exception:
-        log.exception("Could not save the other messages of turn %s", ctx.turn_log_id)
+    from ..delivery.batch import release
+
+    rows = getattr(ctx.request, "_internal_batch_others", None) or []
+    saved = []
+    for row in rows:
+        if _save_batch_other(ctx, row):
+            saved.append(row)
+            continue
+        log.warning("Message %s could not be saved for turn %s; it waits again", row["id"], ctx.turn_log_id)
+        dispatcher = ctx.svc.dispatcher
+        waiting = release(dispatcher.store.engine, ctx.request._internal_batch_carrier_id, row["id"])
+        asyncio.run_coroutine_threadsafe(dispatcher._emit_one(waiting), ctx.loop)  # its bubble waits again
+    return saved
 
 
-async def _save_batch_others(ctx: Any, rows: list[dict[str, Any]]) -> None:
+def _save_batch_other(ctx: Any, row: dict[str, Any]) -> bool:
+    for attempt in range(BATCH_SAVE_ATTEMPTS):
+        if attempt:
+            time.sleep(BATCH_SAVE_RETRY_SECONDS)
+        saving = asyncio.run_coroutine_threadsafe(_persist_batch_other(ctx, row), ctx.loop)
+        try:
+            if saving.result(BATCH_SAVE_TIMEOUT_SECONDS):
+                return True
+        except Exception:
+            saving.cancel()
+            log.exception("Could not save message %s of turn %s", row["id"], ctx.turn_log_id)
+    return False
+
+
+async def _persist_batch_other(ctx: Any, row: dict[str, Any]) -> bool:
     from ..delivery.batch import last_text
     from .steer_turn import _persist_interrupt_anchor
 
     destination = SteerDestination(
         bot_id=ctx.bot_id, user_id=ctx.user_id, turn_id=ctx.turn_log_id,
         source_message_id=ctx.trigger_message_id, session_id=ctx.terminal_history_session_id)
-    for row in rows:
-        await persist_accepted_input(
-            ctx.svc, destination=destination, message_id=row["user_message_id"],
-            message=last_text(row["payload_json"]) or "",
-            author=normalize_author(row["author_entity_type"], row["author_entity_id"]),
-            subscriber=ctx.svc._redis_subscriber, persist_anchor=_persist_interrupt_anchor, content_offset=0)
+    return await persist_accepted_input(
+        ctx.svc, destination=destination, message_id=row["user_message_id"],
+        message=last_text(row["payload_json"]) or "",
+        author=normalize_author(row["author_entity_type"], row["author_entity_id"]),
+        subscriber=ctx.svc._redis_subscriber, persist_anchor=_persist_interrupt_anchor, content_offset=0)

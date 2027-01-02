@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import text as sa_text
 
 from llm_bawt.delivery import live_call_hold
-from llm_bawt.delivery.batch import MAX_ROWS, riders
+from llm_bawt.delivery.batch import MAX_ROWS, carried_others, release, riders
 from llm_bawt.delivery.retry import fail_claim_with_restart_retry
 from llm_bawt.delivery.user_batch import others_section, speaking_message
 from llm_bawt.service.delivery_reply import resolve_delivery_reply
@@ -199,9 +199,10 @@ def test_a_run_that_has_its_prompt_settles_only_what_was_in_it(chat):  # noqa: F
     assert chat.deliveries.get(newer).status == "QUEUED"
 
 
-def test_a_restart_retry_carries_every_part_with_its_sender(chat, monkeypatch):  # noqa: F811
-    monkeypatch.setattr("llm_bawt.delivery.retry.resolve_restart_retry_text", lambda *_: "Resume")
-    _typed(chat, "mine")
+@pytest.mark.parametrize("words", ["mine", "your turn"])  # the second is also in the retry's own note
+def test_a_restart_retry_carries_every_part_with_its_sender(chat, monkeypatch, words):  # noqa: F811
+    monkeypatch.setattr("llm_bawt.delivery.retry.resolve_restart_retry_text", lambda *_: "Resume your turn")
+    _typed(chat, words)
     spoken, bots = _spoken(chat, "mine too"), _from_bot(chat, "theirs", sender="helper-one")
     claimed = _start(chat)
     _shutdown(chat.deliveries, claimed)
@@ -210,13 +211,31 @@ def test_a_restart_retry_carries_every_part_with_its_sender(chat, monkeypatch): 
 
     carried = chat.deliveries.payload(child.id)
     content = carried["messages"][-1]["content"]
-    assert content.index("mine\n\nmine too") < content.index("from bot helper-one") < content.index("theirs")
+    assert content.startswith("Resume your turn") and content.endswith(f"{words}\n\nmine too"), content
+    assert "theirs" not in content, "the user's message never holds a bot's words"
+    assert child.metadata["batch_other_ids"] == [bots]
+    assert [row["id"] for row in carried_others(chat.engine, child.id)] == [bots]
     assert carried["voice_input"] is True
     assert {chat.deliveries.get(row).metadata["batch_carried_by"] for row in (spoken, bots)} == {child.id}
     # A spoken part still waits on the call for the answer: it follows the retry.
     receipt = _receipt(chat, spoken)
     assert receipt["retry_delivery_id"] == child.id and receipt["status"] == "QUEUED"
     assert receipt["voice_speaker_message_id"] == chat.deliveries.get(spoken).user_message_id
+
+
+def test_one_that_could_not_be_saved_waits_again_and_the_turn_goes_on_without_it(chat):  # noqa: F811
+    _typed(chat, "mine")
+    lost, kept = _from_bot(chat, "lost"), _from_bot(chat, "kept")
+    claimed = _start(chat)
+
+    assert release(chat.engine, claimed.id, lost).status == "QUEUED"
+
+    assert chat.deliveries.get(claimed.id).metadata["batch_member_ids"] == [kept]
+    with chat.engine.begin() as conn:
+        conn.execute(sa_text("UPDATE inter_bot_deliveries SET status='DELIVERED' WHERE id=:id"), {"id": claimed.id})
+    assert [chat.deliveries.get(row).status for row in (lost, kept)] == ["QUEUED", "DELIVERED"]
+    with pytest.raises(RuntimeError):
+        release(chat.engine, claimed.id, kept)
 
 
 def _receipt(chat, delivery_id, turn=None):  # noqa: F811

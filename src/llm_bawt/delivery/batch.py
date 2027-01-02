@@ -272,6 +272,43 @@ def riders(engine, head_id: str) -> list[dict[str, Any]]:
         return _held_rows(conn, head_id)
 
 
+def carried_others(engine, retry_id: str) -> list[dict[str, Any]]:
+    """Bots' rows that ``retry_id`` repeats as their senders' own messages (:func:`settle_retry`)."""
+    with engine.connect() as conn:
+        return [dict(row) for row in conn.execute(sa_text("""
+            SELECT d.* FROM inter_bot_deliveries k
+            JOIN inter_bot_deliveries d ON k.metadata_json->'batch_other_ids' ? d.id
+                AND d.metadata_json->>'batch_carried_by'=k.id AND d.target_bot_id=k.target_bot_id
+            WHERE k.id=:id ORDER BY d.ordinal
+        """), {"id": retry_id}).mappings()]
+
+
+def release(engine, head_id: str, delivery_id: str) -> DeliveryRecord:
+    """Put one rider of ``head_id``'s turn back in the queue: the turn goes on without it."""
+    values = {"head": head_id, "id": delivery_id}
+    with engine.begin() as conn:
+        row = conn.execute(sa_text("""
+            UPDATE inter_bot_deliveries SET status='QUEUED', delivery_mode=NULL, batch_head_id=NULL,
+                target_turn_id=NULL, available_at=now(), next_retry_at=NULL,
+                metadata_json=metadata_json - 'batch_carried_by',
+                last_error='released: its message could not be saved', updated_at=now()
+            WHERE id=:id AND ((batch_head_id=:head AND status='DISPATCHING' AND delivery_mode='batched')
+                              OR (status='FAILED' AND metadata_json->>'batch_carried_by'=:head))
+            RETURNING *
+        """), values).mappings().first()
+        if row is None:
+            raise RuntimeError(f"delivery {delivery_id} no longer rides {head_id}")
+        DeliveryTransitionEvents.stage(conn, row, reason_code="inbox_batch_settled")
+        for key in ("batch_member_ids", "batch_carried_ids", "batch_other_ids"):
+            conn.execute(sa_text("""
+                UPDATE inter_bot_deliveries
+                SET metadata_json=jsonb_set(metadata_json, ARRAY[:key], (metadata_json->:key) - CAST(:id AS text))
+                WHERE id=:head AND jsonb_typeof(metadata_json->:key)='array'
+            """), {**values, "key": key})
+    from .record import DeliveryRecord
+    return DeliveryRecord.from_mapping(row)
+
+
 def _held_rows(conn, head_id: str) -> list[dict[str, Any]]:
     return [dict(row) for row in conn.execute(sa_text(
         f"SELECT d.* FROM inter_bot_deliveries d WHERE {_HELD_FOLLOWERS} ORDER BY d.ordinal"
@@ -286,11 +323,17 @@ def hold(conn, head_id: str) -> None:
 _HELD_FOLLOWERS = "d.batch_head_id=:id AND d.status='DISPATCHING' AND d.delivery_mode='batched'"
 
 
+def _with_batch(text: str, head_text: str, batch: str) -> str:
+    """The retry's ``text``, which ends with the head's own, carrying the whole ``batch`` there instead."""
+    return f"{text[:len(text) - len(head_text)]}{batch}" if text.endswith(head_text) else f"{text}\n\n{batch}"
+
+
 def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> Any | None:
     """Settle a FAILED head's held followers once its restart retry is decided.
 
     A retry child carries the whole ordered batch prompt, and the followers end
-    FAILED pointing at it (one owner, original order). A host shutdown whose
+    FAILED pointing at it (one owner, original order). Bots' parts of a user's
+    turn stay their own rows, which the child names (:func:`carried_others`). A host shutdown whose
     retry was refused or errored releases the followers to QUEUED, so nothing
     is lost; any other failure ends them with their head.
     """
@@ -312,17 +355,14 @@ def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> An
             "SELECT * FROM inter_bot_deliveries WHERE id=:id"), {"id": head_id}).mappings().one()
         head_text = last_text(_as_dict(original["payload_json"])) or ""
         batch = meta.get("batch_prompt") or ""
+        others: list[str] = []
         if user_batch.is_user_chat(original):
             held = _held_rows(conn, head_id)
             payload = user_batch.turn_payload(payload, held)
             messages = list(payload.get("messages") or [])
-            batch = "\n\n".join(filter(None, [
-                batch, user_batch.others_section(held, bot_id=original["target_bot_id"], connection=conn)]))
+            others = [row["id"] for row in held if not user_batch.is_user_chat(row)]
         if messages and isinstance(messages[-1].get("content"), str):
-            content = messages[-1]["content"]
-            content = content.replace(head_text, batch, 1) if head_text and head_text in content \
-                else f"{content}\n\n{batch}"
-            messages[-1] = {**messages[-1], "content": content}
+            messages[-1] = {**messages[-1], "content": _with_batch(messages[-1]["content"], head_text, batch)}
             payload["messages"] = messages
         from .record import DeliveryRecord
         members = list(meta["batch_member_ids"])
@@ -340,19 +380,18 @@ def settle_retry(conn, head_id: str, *, shutdown: bool, child: Any | None) -> An
             RETURNING id
         """), {"error": f"carried by restart retry {child.id}", "child": child.id,
               "ids": members}).scalars().all()
-        message = child.message or ""
-        message = message.replace(head_text, batch, 1) if head_text and head_text in message \
-            else f"{message}\n\n{batch}"
+        message = _with_batch(child.message or "", head_text, batch)
         updated_child = conn.execute(sa_text("""
             UPDATE inter_bot_deliveries SET payload_json=CAST(:payload AS jsonb), message=:message,
                 -- The head's batch keys were copied with its metadata; the child
                 -- is not a batch head and its own payload is the prompt to send.
                 metadata_json=(COALESCE(metadata_json, '{}'::jsonb)
                     - 'batch_member_ids' - 'batch_prompt')
-                    || jsonb_build_object('batch_carried_ids', CAST(:ids AS jsonb))
+                    || jsonb_build_object('batch_carried_ids', CAST(:ids AS jsonb),
+                                          'batch_other_ids', CAST(:others AS jsonb))
             WHERE id=:id RETURNING *
         """), {"id": child.id, "payload": json.dumps(payload), "message": message,
-              "ids": json.dumps(members)}).mappings().one()
+              "ids": json.dumps(members), "others": json.dumps(others)}).mappings().one()
         child = DeliveryRecord.from_mapping(updated_child)
         settle_where(conn, FAILED, _HELD_FOLLOWERS, {"id": head_id},
                      error=f"carried by restart retry {child.id}",

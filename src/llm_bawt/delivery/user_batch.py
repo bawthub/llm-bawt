@@ -13,6 +13,7 @@ which rows join a user's head and what their turn then carries.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from copy import copy
 from datetime import datetime, timezone
 from typing import Any
 
@@ -178,9 +179,15 @@ def others_section(rows: Iterable[Mapping[str, Any]], *, bot_id: str | None, con
     return "\n\n".join([*parts, "--- end of messages from others ---"])
 
 
-def with_others(rows: Iterable[Mapping[str, Any]] | None, bot_id: str, suffix: str | None) -> str | None:
-    """Put the others' section in front of an outbound-only ``context_suffix``."""
-    return "\n\n".join(filter(None, [others_section(rows or (), bot_id=bot_id), suffix])) or None
+def with_others(messages: list, rows: Iterable[Mapping[str, Any]] | None, bot_id: str) -> list:
+    """``messages`` with the others' section after the user's words, on the outbound copy only."""
+    section = others_section(rows or (), bot_id=bot_id)
+    if section is None:
+        return messages
+    index = next(i for i in range(len(messages) - 1, -1, -1) if messages[i].role == "user")
+    told = copy(messages[index])
+    told.content = f"{told.content or ''}\n\n{section}".lstrip()
+    return [*messages[:index], told, *messages[index + 1:]]
 
 
 def turn_payload(payload: dict[str, Any], followers: Iterable[Mapping[str, Any]]) -> dict[str, Any]:

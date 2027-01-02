@@ -38,6 +38,16 @@ class VoiceReply:
 STEER_QUIET = VoiceReply("")
 
 
+def spoken_elsewhere(reply: dict, user_message_id: str | None) -> bool:
+    """Another spoken message shares this reply, and its call says it (TASK-5186).
+
+    Final only once the reply is: until then the turn can still be handed back
+    and each message get a reply of its own.
+    """
+    speaker = reply.get("voice_speaker_message_id")
+    return bool(speaker) and speaker != user_message_id
+
+
 def ended_by_user(reply: dict) -> bool:
     """The user cancelled the message or stopped its turn: nothing was lost."""
     return reply.get("stopped") is True or (
@@ -340,6 +350,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
 
     fresh: FreshTurnText | None = None
     step: VoiceStep | None = None
+    elsewhere = False  # another message's call is to speak the reply
     try:
         async with asyncio.timeout_at(deadline):
             while True:
@@ -355,9 +366,8 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                     if reader is None:
                         return STEER_QUIET if ended_by_user(resolved) else None
                     break
-                speaker = resolved.get("voice_speaker_message_id")
-                if speaker and speaker != receipt["user_message_id"]:
-                    # TASK-5186: they share one reply, and the last one spoken says it.
+                elsewhere = spoken_elsewhere(resolved, receipt["user_message_id"])
+                if elsewhere and resolved.get("status") not in DELIVERY_REPLY_PENDING:
                     return STEER_QUIET
                 if (not binding and resolved.get("status") == "DELIVERED"
                         and resolved.get("voice_direct_reply") is True):
@@ -375,7 +385,9 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                     return STEER_QUIET
                 if resolved.get("status") not in DELIVERY_REPLY_PENDING:
                     return None
-                if (fresh is None and on_text is not None and reader is not None and not binding
+                if (not elsewhere and on_text is not None and reader is not None and not binding
+                        # Handed back and started again, it can be another turn.
+                        and (fresh is None or (not fresh.spoken and fresh.turn_id != resolved.get("turn_id")))
                         and resolved.get("voice_direct_reply") is True
                         and resolved.get("status") in {"DISPATCHING", "IN_FLIGHT"}
                         and isinstance(resolved.get("turn_id"), str) and resolved["turn_id"]):
@@ -388,7 +400,9 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
                             receipt["delivery_id"], bot_id=bot, user_id=user,
                             user_message_id=receipt["user_message_id"], include_voice_binding=True,
                         )
-                        return bool(current) and current.get("status") in DELIVERY_REPLY_PENDING
+                        return (bool(current) and current.get("status") in DELIVERY_REPLY_PENDING
+                                and current.get("turn_id") == fresh.turn_id
+                                and not spoken_elsewhere(current, receipt["user_message_id"]))
 
                     await _stream_fresh_turn(reader, fresh, on_text, on_event=on_event, deadline=deadline,
                                              still_running=still_running,
@@ -416,7 +430,7 @@ async def observe_voice_step(service: Any, request: Any, receipt: dict, reader: 
             return STEER_QUIET  # Turn still running at the deadline.
     except TimeoutError:
         # Bound to a steered step whose turn is still running: not a failure.
-        return STEER_QUIET if step is not None else None
+        return STEER_QUIET if step is not None or elsewhere else None
     except Exception:
         # Database/reader failures are observation failures, not failed work.
         # CancelledError still propagates; never swallow call cancellation.

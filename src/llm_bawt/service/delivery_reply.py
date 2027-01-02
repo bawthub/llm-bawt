@@ -7,6 +7,7 @@ that delivery's finished turn and original message identity agree.
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from typing import Any, Callable
 
 from ..delivery.steer_fence import USER_CANCELLED
@@ -337,10 +338,11 @@ async def wait_for_delivery_reply(
     user_id: str,
     user_message_id: str,
     timeout_seconds: float,
+    voice: bool = False,
 ) -> dict[str, Any]:
     """Bounded reattachment to one exact receipt; never start a second turn."""
     return await _wait_exact_reply(
-        resolve_delivery_reply, (deliveries, turns, delivery_id),
+        partial(resolve_delivery_reply, include_voice_binding=True) if voice else resolve_delivery_reply, (deliveries, turns, delivery_id),
         bot_id=bot_id, user_id=user_id, user_message_id=user_message_id,
         timeout_seconds=timeout_seconds,
         pending=DELIVERY_REPLY_PENDING,
@@ -349,7 +351,7 @@ async def wait_for_delivery_reply(
 
 async def wait_for_receipt_reply(
     deliveries: Any, turns: Any, receipt: dict[str, Any], *,
-    bot_id: str, user_id: str, timeout_seconds: float,
+    bot_id: str, user_id: str, timeout_seconds: float, voice: bool = False,
 ) -> dict[str, Any]:
     """Wait on whichever exact identity an accepted receipt names."""
     user_message_id = str(receipt.get("user_message_id") or "")
@@ -357,7 +359,7 @@ async def wait_for_receipt_reply(
         return await wait_for_delivery_reply(
             deliveries, turns, str(receipt["delivery_id"]), bot_id=bot_id,
             user_id=user_id, user_message_id=user_message_id,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=timeout_seconds, voice=voice,
         )
     if receipt.get("object") == IN_FLIGHT_RECEIPT and receipt.get("turn_id"):
         return await wait_for_direct_turn_reply(

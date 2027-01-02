@@ -191,11 +191,10 @@ class TurnStreamWorker(TurnStreamPublishMixin):
             # same outbound-only suffix and never reaches history or the
             # timeline. A reset follow-up keeps it: bridge_messages swaps only
             # the command span of this outbound message.
-            others = getattr(request, "_internal_batch_others", None)
             if is_agent_backend:
-                agent_context_suffix = with_others(others, bot_id, append_request_reply_channel_note(
+                agent_context_suffix = append_request_reply_channel_note(
                     ctx.svc, request, agent_context_suffix,
-                ))
+                )
             agent_context_suffix = with_handover_note(
                 getattr(request, "call_handover", None), ctx.bot_id, agent_context_suffix)
             # TASK-1281: this turn's working-memory section (set fresh; None
@@ -225,7 +224,8 @@ class TurnStreamWorker(TurnStreamPublishMixin):
                 author=ctx.user_author,
                 history_write_session_id=ctx.terminal_history_session_id,
             )
-            save_batch_others(ctx, others)
+            # Only a message that is in the chat is told to the bot with this turn.
+            messages = with_others(messages, save_batch_others(ctx), bot_id)
             prep.mark("messages")
             outbound_task = (
                 ctx.bridge_prompt if ctx.bridge_prompt is not None else

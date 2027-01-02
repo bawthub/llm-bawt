@@ -792,20 +792,40 @@ def test_idle_voice_verified_direct_reply_does_not_require_reader(resolver):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("status", ["DISPATCHING", "DELIVERED"])
-def test_messages_that_share_a_reply_have_it_spoken_once(resolver, status):
+@pytest.mark.parametrize("handed_back", [False, True])
+def test_messages_that_share_a_reply_have_it_spoken_once(resolver, handed_back):
     """TASK-5186: every spoken part waits for the reply; the last one says it."""
     async def scenario():
-        shared = {"status": status, "voice_direct_reply": True, "turn_id": "turn-fresh",
-                  **({"response_text": "All three."} if status == "DELIVERED" else {})}
-        resolver.return_value = {**shared, "voice_speaker_message_id": "a-later-message"}
-        assert await _observe(_service(), None, receipt={**RECEIPT, "busy": False}) is voice_step.STEER_QUIET
+        shared = {"status": "DISPATCHING", "voice_direct_reply": True, "turn_id": "turn-fresh"}
+        riding = {**shared, "voice_speaker_message_id": "a-later-message"}
+        own = {**shared, "status": "DELIVERED", "response_text": "Just mine.", "turn_id": "turn-own",
+               "voice_speaker_message_id": RECEIPT["user_message_id"]}
+        # Until the shared reply is final, this one can still get its own.
+        answers = [riding, own if handed_back else {**riding, "status": "DELIVERED", "response_text": "All three."}]
+        resolver.side_effect = lambda *_a, **_k: answers.pop(0) if len(answers) > 1 else answers[0]
+        said = await _observe(_service(), None, receipt={**RECEIPT, "busy": False})
+        assert said == (voice_step.VoiceReply("Just mine.") if handed_back else voice_step.STEER_QUIET)
+        resolver.side_effect = None
         resolver.return_value = {**shared, "status": "DELIVERED", "response_text": "All three.",
                                  "voice_speaker_message_id": RECEIPT["user_message_id"]}
         assert await _observe(_service(), None, receipt={**RECEIPT, "busy": False}) == voice_step.VoiceReply(
             "All three.")
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("speaker,spoken", [("a-later-message", ""), (RECEIPT["user_message_id"], "All three.")])
+def test_a_held_call_line_leaves_a_shared_reply_to_the_one_that_speaks_it(monkeypatch, speaker, spoken):
+    """TASK-5186: a call line that only waits for the whole reply speaks by the same rule."""
+    monkeypatch.setattr(adapter, "observe_receipt", AsyncMock(return_value={
+        "status": "DELIVERED", "response_text": "All three.", "voice_speaker_message_id": speaker}))
+
+    async def scenario():
+        return [frame async for frame in adapter._wait_stream_reply(None, _request(), {**RECEIPT, "busy": False})]
+
+    frames = asyncio.run(scenario())
+    said = "".join(chunk["choices"][0]["delta"].get("content") or "" for chunk in _chunks(frames) if chunk.get("choices"))
+    assert said == spoken
 
 
 @pytest.mark.parametrize("busy,expected_timeout", [(True, 900.0), (False, 300.0)])
