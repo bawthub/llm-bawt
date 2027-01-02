@@ -256,6 +256,7 @@ def test_the_turns_start_tells_every_window_the_one_bubble(chat):  # noqa: F811
                                "text": "one\n\ntwo", "attachments": []}
     alone = asyncio.run(lifecycle_event(chat.engine, chat.deliveries.get(second), default_user=chat.user))
     assert "joined" not in alone and first
+    assert alone["spoken"] and "spoken" not in event
 
 
 def test_bots_alone_start_a_turn_that_joins_no_user_text(chat):  # noqa: F811

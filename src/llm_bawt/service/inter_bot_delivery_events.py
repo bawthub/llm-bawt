@@ -159,6 +159,8 @@ def delivery_event(record: DeliveryRecord, *, default_user: str | None,
         event.update(
             ordinary_chat=True, user_message_id=record.user_message_id,
             session_id=record.metadata["ordinary_chat"].get("session_id"),
+            # Later sends never become part of a spoken message's own row (TASK-5186).
+            **({"spoken": True} if record.metadata["ordinary_chat"].get("voice_input") else {}),
         )
     event.update(bot_id=audience.bot_id, user_id=audience.user_id)
     return event
