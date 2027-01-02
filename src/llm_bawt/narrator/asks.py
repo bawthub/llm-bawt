@@ -24,6 +24,29 @@ _DOING = re.compile(
     r"|\bstill\s+(working|going|on it)\b|\b(any\s+)?(progress|update|status)\b", re.IGNORECASE)
 
 
+#: "Stop, please.", however it is put. BawtHub's ``call_lines.asks_to_stop`` has the same words.
+_POLITE = r"(?:no|ok|okay|hey|oh|now|please|just|can you|could you|will you|would you|you can|thanks|thank you)"
+_STOP = re.compile(
+    rf"(?:{_POLITE} )*(?:stop(?: (?:it|that|now|there|right there|talking|reading|speaking))*|(?:be )?quiet|silence|shut up|hush"
+    rf"|shush|(?:that s |that is )?enough)(?: {_POLITE}| for (?:now|a (?:second|moment|minute)))*")
+#: These only stop it when nothing comes after: "Wait, what did she say?" doesn't.
+_HOLD = re.compile(rf"(?:{_POLITE} )*(?:wait|hold on|hang on|hold it|pause)(?: {_POLITE}| a (?:second|sec|moment|minute))*")
+_PART = re.compile(r"[^.,!?;:…—–\n]+")
+
+
+def after_stop(said: str) -> str | None:
+    """What they said after telling the voice to stop, empty when that was all; None when they
+    didn't. Its own last words may stand in front: "the light back on. Stop, please." """
+    parts = [" ".join(re.findall(r"\w+", part.lower())) for part in _PART.findall(said)]
+    parts = [part for part in parts if part]
+    while parts and re.fullmatch(_POLITE, parts[-1]):
+        parts.pop()
+    if parts and _HOLD.fullmatch(parts[-1]):
+        return ""
+    last = max((i for i, part in enumerate(parts) if _STOP.fullmatch(part)), default=None)
+    return None if last is None else ". ".join(parts[last + 1:])
+
+
 def asks(said: str) -> str:
     """One of the above, or nothing."""
     said = said.strip()

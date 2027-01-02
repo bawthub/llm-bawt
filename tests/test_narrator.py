@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import pytest
 
-from llm_bawt.narrator.asks import DOING, FAILED, THERE, asks
+from llm_bawt.narrator.asks import DOING, FAILED, THERE, after_stop, asks
 from llm_bawt.narrator.core import (
     BUSY_CUES, CUE_GAP_SEC, FAILED_CUES, HEARD, HEARD_WAIT_SEC, PROGRESS, QUIET, REPLY, SPEECH_CPS, Narrator, own_words, plain, spoken_line,
 )
 from llm_bawt.narrator.events import StepEnded, StepStarted, StepWriting, TextDelta, TurnEnded, UserSaid
+from llm_bawt.narrator.memory import ChatMemory
 from llm_bawt.narrator.replay import replay
 from llm_bawt.narrator.steps import Step
 
@@ -529,3 +530,50 @@ def test_a_failure_between_two_steps_comes_with_no_guess_at_the_next() -> None:
     n.feed(StepEnded("0", "failed"), 10.0)
     told = _until_ask(n, 10.2, 30.0)[1].messages[-1]["content"]
     assert "failed: Bash" in told and "Between two steps now" in told
+
+
+@pytest.mark.parametrize("said, rest", [
+    ("Stop, please.", ""), ("the light back on. Stop, please.", ""), ("was throwing down... Stop please.", ""),
+    ("Okay, that's enough.", ""), ("Can you stop talking, please?", ""), ("Be quiet for a minute.", ""), ("Hold on.", ""),
+    ("Wait a second.", ""), ("Stop it. Stop!", ""), ("Stop. What's the weather?", "what s the weather"),
+    ("Wait, what did she say?", None), ("Stop calling him they.", None), ("Stop the server.", None), ("No, don't stop.", None),
+    ("When does the bus stop?", None), ("Is that quiet enough?", None), ("Thanks", None), ("", None),
+])
+def test_which_words_tell_it_to_stop(said, rest) -> None:
+    assert after_stop(said) == rest
+
+
+def test_told_to_stop_it_never_goes_back_to_what_they_talked_over() -> None:
+    """TASK-5199: "Stop, please" was answered with the rest of the story."""
+    memory = ChatMemory()
+    story = "Elias lit the lamp. The storm came in from the west. "
+    n = Narrator("Sam", "he", answers=memory.answers)
+    n.feed(TextDelta(story, earlier=True), 10.0)
+    n.feed(UserSaid("the lamp. Stop, please.", busy=True), 10.0)
+    n.feed(StepStarted("1", "Bash", {"description": "Write the next part"}), 10.0)
+    more = "The boat was saved. "
+    n.feed(TextDelta(more, earlier=True), 14.0)  # written before the bot had the words
+    assert _until_ask(n, 10.0, 40.0) == (None, None) and n.told == len(story + more)
+    n.feed(TextDelta("Stopped."), 40.0)
+    n.feed(TurnEnded(), 40.0)
+    ask = n.poll(40.1)
+    assert ask.kind == REPLY and "<reply>\nStopped.\n</reply>" in ask.messages[-1]["content"]
+    # Nor does their next message, while the bot is still in that turn, bring it back.
+    memory.split("turn", 0.0, "")
+    assert memory.split("turn", 0.0, story + more)[1].strip() == ""
+
+
+def test_told_to_stop_and_do_something_else_the_steps_are_told() -> None:
+    n = Narrator("Sam", "he")
+    n.feed(TextDelta("The storm came in. ", earlier=True), 10.0)
+    n.feed(UserSaid("Stop. Look at the login page.", busy=True), 10.0)
+    n.feed(StepStarted("1", "Bash", {"description": "Open the login page"}), 10.0)
+    _, ask = _until_ask(n, 10.0, 30.0)
+    assert ask.kind == PROGRESS and "storm" not in ask.messages[-1]["content"]
+
+
+def test_any_other_interruption_still_gets_what_they_missed() -> None:
+    n = Narrator("Sam", "he")
+    n.feed(TextDelta("The storm came in. ", earlier=True), 10.0)
+    n.feed(UserSaid("What was her name?", busy=True), 10.0)
+    assert n.poll(10.0).kind == REPLY

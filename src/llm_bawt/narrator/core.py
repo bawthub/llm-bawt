@@ -28,7 +28,7 @@ from dataclasses import dataclass, field, replace
 
 from agent_bridge.secret_scrub import MASK, scrub_log, scrub_text
 
-from .asks import DOING, FAILED, THERE
+from .asks import DOING, FAILED, THERE, after_stop
 from .events import Event, StepEnded, TextDelta, TurnEnded, UserSaid
 from .steps import MAX_STEPS, Step, describe, follow, lines, unnumbered
 
@@ -138,6 +138,8 @@ class Narrator:
     _asks_again: bool = False  # they said much the same earlier in the chat
     _asks: str = ""  # what of the bot's work they want to know (see .asks), and weren't told yet
     _busy: bool = False  # the bot was in a turn when they spoke
+    _stopped: bool = False  # they told us to stop: only what the bot writes knowing that is said
+    _silent: bool = False  # and said nothing else, so no stock line and no steps either
     _reply: str = ""
     _earlier: int = 0  # characters of it, at the start, from before the bot had the last message
     _steps: dict[str, Step] = field(default_factory=dict)
@@ -165,7 +167,16 @@ class Narrator:
             self._retold = self._over = self._moved_on = False
             self._heard_due, self._heard_at = True, now
             self._quiet_from = min(self._quiet_from, now)  # the user talks: we stop
+            rest = after_stop(event.text)
+            self._stopped, self._silent = rest is not None, rest in ("", self.bot.lower())
+            if self._stopped:
+                self._leave_untold(self._reply, now)
+                self._reply, self._earlier = "", 0
+                self._heard_due = not self._silent
         elif isinstance(event, TextDelta):
+            if event.earlier and self._stopped:
+                self._leave_untold(event.text, now)
+                return
             self._reply += event.text
             self._earlier += len(event.text) if event.earlier else 0
             if event.text.strip():
@@ -291,6 +302,13 @@ class Narrator:
         self._steps.update({id_: replace(step, reported=True) for id_, step in steps.items()})
 
     # -- internals -----------------------------------------------------------
+    def _leave_untold(self, text: str, now: float) -> None:
+        """They told us to stop: what the bot wrote before it had that isn't taken up again, now or
+        in a later message (TASK-5199)."""
+        self.told += len(text)
+        if text.strip():
+            self.answers.append((now, QUIET, text))
+
     def _settle(self, line: str) -> Ask:
         ask, self._out = self._out, None
         assert ask is not None
@@ -361,7 +379,7 @@ class Narrator:
 
     def _steps_due(self, now: float) -> bool:
         silent = now - self._quiet_from
-        if now - self._steps_asked < STEP_ASK_SEC:
+        if self._silent or now - self._steps_asked < STEP_ASK_SEC:
             return False
         if self._asked_due():
             return True
