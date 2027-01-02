@@ -37,12 +37,20 @@ class SteerTimeline:
             ).mappings().first()
         return dict(row) if row is not None else None
 
+    def is_saved(self) -> bool:
+        """Whether the message is in the conversation. Blocking."""
+        return self._message() is not None
+
+    def saved_offset(self) -> int | None:
+        """Where in the turn's text the saved message already is. Blocking."""
+        return (self._message() or {}).get("interrupt_content_offset")
+
     async def content_offset(self, subscriber, requested: int | None) -> int | None:
-        existing = await asyncio.to_thread(self._message)
-        if existing and existing.get("interrupt_content_offset") is not None:
+        saved = await asyncio.to_thread(self.saved_offset)
+        if saved is not None:
             # The deterministic steer RPC can be retried after the bot has said
             # more. Never move an already-persisted message further down its turn.
-            return existing["interrupt_content_offset"]
+            return saved
         if requested is not None:
             return requested
         # Read this turn's own newest text position. A full snapshot needs the

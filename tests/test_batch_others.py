@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -53,55 +54,116 @@ def test_a_turn_without_others_is_unchanged():
     assert steer_persistence.save_batch_others(_context(None)) == []  # touches nothing
 
 
+class _Chat:
+    """The bot's conversation: what is saved, and how each write goes."""
+
+    def __init__(self, monkeypatch, write=None, readable=True):
+        self.saved, self.released, self.published = [], [], []
+        chat = self
+
+        class Timeline:
+            def __init__(self, _service, *, message_id, **_fields):
+                self.message_id = message_id
+
+            def is_saved(self):
+                if not readable:
+                    raise RuntimeError("database away")
+                return any(row[0] == self.message_id for row in chat.saved)
+
+            def saved_offset(self):
+                return None
+
+            async def publish(self, _subscriber):
+                chat.published.append(self.message_id)
+
+        def persist(_service, *, destination, message_id, message, author, content_offset, **_fields):
+            row = (message_id, message, author.entity_type, author.entity_id,
+                   destination.turn_id, destination.source_message_id, content_offset)
+            if write is not None:
+                write(row, self.saved)
+            self.saved.append(row)
+            return True
+
+        def release(*args):
+            if not readable:
+                raise RuntimeError("database away")
+            self.released.append(args)
+            return "waiting"
+
+        TOLD.clear()
+        monkeypatch.setattr("llm_bawt.service.steer_timeline.SteerTimeline", Timeline)
+        monkeypatch.setattr(steer_persistence, "persist_input_history", persist)
+        monkeypatch.setattr(steer_persistence, "BATCH_SAVE_RETRY_SECONDS", 0)
+        monkeypatch.setattr("llm_bawt.delivery.batch.release", release)
+
+    def save(self, *rows):
+        async def run():
+            kept = await asyncio.to_thread(
+                steer_persistence.save_batch_others, _context(asyncio.get_running_loop(), rows))
+            await asyncio.sleep(0.01)
+            return [row["author_entity_id"] for row in kept]
+        return asyncio.run(run())
+
+
 @pytest.mark.parametrize("failures,kept", [(0, ["one", "two"]), (1, ["one", "two"]), (9, ["two"])])
 def test_each_is_saved_as_its_senders_own_message_or_waits_again_before_the_bot_is_told(monkeypatch, failures, kept):
     """One that can't be saved is neither missing from the chat nor told twice."""
-    saved, released, broke = [], [], []
+    broke = []
 
-    async def persist(service, *, destination, message_id, message, author, **fields):
-        if message_id == "message-one" and len(broke) < failures:
-            broke.append(message_id)
+    def write(row, _saved):
+        if row[0] == "message-one" and len(broke) < failures:
+            broke.append(row)
             raise RuntimeError("database away")
-        saved.append((message_id, message, author.entity_type, author.entity_id,
-                      destination.turn_id, destination.source_message_id, fields["content_offset"]))
-        return True
 
-    def release(*args):
-        released.append(args)
-        return "waiting"
-
-    TOLD.clear()
-    monkeypatch.setattr(steer_persistence, "persist_accepted_input", persist)
-    monkeypatch.setattr(steer_persistence, "BATCH_SAVE_RETRY_SECONDS", 0)
-    monkeypatch.setattr("llm_bawt.delivery.batch.release", release)
-
-    async def run():
-        context = _context(asyncio.get_running_loop(), [_row("one", "a"), _row("two", "b")])
-        rows = await asyncio.to_thread(steer_persistence.save_batch_others, context)
-        await asyncio.sleep(0)
-        return rows
-
-    assert [row["author_entity_id"] for row in asyncio.run(run())] == kept
+    chat = _Chat(monkeypatch, write)
+    assert chat.save(_row("one", "a"), _row("two", "b")) == kept
     texts = {"one": "a", "two": "b"}
-    assert saved == [(f"message-{name}", texts[name], "bot", name, "turn", "mine", 0) for name in kept]
-    assert released == ([] if "one" in kept else [("db", "head", "delivery-one")])
-    assert TOLD == ["waiting"] * len(released)
+    assert chat.saved == [(f"message-{name}", texts[name], "bot", name, "turn", "mine", 0) for name in kept]
+    assert chat.published == [f"message-{name}" for name in kept]
+    assert chat.released == ([] if "one" in kept else [("db", "head", "delivery-one")])
+    assert TOLD == ["waiting"] * len(chat.released)
+
+
+def test_one_whose_write_raised_after_it_was_saved_stays_in_this_turn(monkeypatch):
+    def write(row, saved):
+        saved.append(row)
+        raise RuntimeError("connection lost after the commit")
+
+    chat = _Chat(monkeypatch, write)
+    assert chat.save(_row("one", "a")) == ["one"]
+    assert chat.released == []
+
+
+def test_a_slow_write_is_waited_for_and_never_handed_back(monkeypatch):
+    """Nothing is decided while a write is still running: it could be saved after the message was released."""
+    running = []
+
+    def write(_row, _saved):
+        running.append(True)
+        time.sleep(0.2)
+        running.pop()
+
+    chat = _Chat(monkeypatch, write)
+    assert chat.save(_row("one", "a")) == ["one"]
+    assert (running, chat.released, len(chat.saved)) == ([], [], 1)
+
+
+def test_a_slow_or_broken_publish_does_not_hold_or_undo_the_turn(monkeypatch):
+    chat = _Chat(monkeypatch)
+    release = asyncio.Event()
+
+    async def publish(_ctx, _rows):
+        await release.wait()
+
+    monkeypatch.setattr(steer_persistence, "_publish_batch_others", publish)
+    assert chat.save(_row("one", "a")) == ["one"]
+    assert chat.released == []
 
 
 def test_the_turn_never_starts_with_one_it_could_neither_save_nor_hand_back(monkeypatch):
-    async def persist(*_args, **_fields):
+    def write(_row, _saved):
         raise RuntimeError("database away")
 
-    def release(*_args):
-        raise RuntimeError("database away")
-
-    monkeypatch.setattr(steer_persistence, "persist_accepted_input", persist)
-    monkeypatch.setattr(steer_persistence, "BATCH_SAVE_RETRY_SECONDS", 0)
-    monkeypatch.setattr("llm_bawt.delivery.batch.release", release)
-
-    async def run():
-        await asyncio.to_thread(
-            steer_persistence.save_batch_others, _context(asyncio.get_running_loop(), [_row("one", "a")]))
-
+    chat = _Chat(monkeypatch, write, readable=False)
     with pytest.raises(RuntimeError, match="database away"):
-        asyncio.run(run())
+        chat.save(_row("one", "a"))

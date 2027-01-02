@@ -15,7 +15,6 @@ from ..message_authorship import AuthorReference, normalize_author
 
 log = logging.getLogger(__name__)
 
-BATCH_SAVE_TIMEOUT_SECONDS = 10.0
 BATCH_SAVE_ATTEMPTS = 2
 BATCH_SAVE_RETRY_SECONDS = 0.5
 
@@ -136,9 +135,9 @@ def save_batch_others(ctx: Any) -> list[dict[str, Any]]:
     """Save the bots' messages that share the turn of the user's own (TASK-5186).
 
     In the chat each is its sender's own message, like one that joined the turn
-    at its start. Returns the saved ones, for the prompt. One that can't be
-    saved goes back to waiting before the bot is told of it, so it is neither
-    missing from the chat nor told twice. Blocking; called from the turn's worker thread.
+    at its start. Returns the saved ones, for the prompt. One that isn't in the
+    chat goes back to waiting before the bot is told of it, so it is neither
+    missing nor told twice. Blocking; called from the turn's worker thread.
     """
     from ..delivery.batch import release
 
@@ -152,32 +151,50 @@ def save_batch_others(ctx: Any) -> list[dict[str, Any]]:
         dispatcher = ctx.svc.dispatcher
         waiting = release(dispatcher.store.engine, ctx.request._internal_batch_carrier_id, row["id"])
         asyncio.run_coroutine_threadsafe(dispatcher._emit_one(waiting), ctx.loop)  # its bubble waits again
+    if saved:
+        # Nothing waits for this: a slow publish says nothing about what is saved.
+        asyncio.run_coroutine_threadsafe(_publish_batch_others(ctx, saved), ctx.loop)
     return saved
 
 
 def _save_batch_other(ctx: Any, row: dict[str, Any]) -> bool:
-    for attempt in range(BATCH_SAVE_ATTEMPTS):
-        if attempt:
-            time.sleep(BATCH_SAVE_RETRY_SECONDS)
-        saving = asyncio.run_coroutine_threadsafe(_persist_batch_other(ctx, row), ctx.loop)
-        try:
-            if saving.result(BATCH_SAVE_TIMEOUT_SECONDS):
-                return True
-        except Exception:
-            saving.cancel()
-            log.exception("Could not save message %s of turn %s", row["id"], ctx.turn_log_id)
-    return False
+    """Whether the message is in the chat, as the database has it.
 
-
-async def _persist_batch_other(ctx: Any, row: dict[str, Any]) -> bool:
+    Written on this thread, so no write is still running when it answers; the
+    database's own timeouts bound it. A write that raised may have been
+    committed, so the row decides. Raises when that can't be read either: the
+    message is then neither told to the bot nor handed back.
+    """
     from ..delivery.batch import last_text
     from .steer_turn import _persist_interrupt_anchor
 
+    timeline = _batch_timeline(ctx, row)
     destination = SteerDestination(
         bot_id=ctx.bot_id, user_id=ctx.user_id, turn_id=ctx.turn_log_id,
         source_message_id=ctx.trigger_message_id, session_id=ctx.terminal_history_session_id)
-    return await persist_accepted_input(
-        ctx.svc, destination=destination, message_id=row["user_message_id"],
-        message=last_text(row["payload_json"]) or "",
-        author=normalize_author(row["author_entity_type"], row["author_entity_id"]),
-        subscriber=ctx.svc._redis_subscriber, persist_anchor=_persist_interrupt_anchor, content_offset=0)
+    for attempt in range(BATCH_SAVE_ATTEMPTS):
+        if attempt:
+            time.sleep(BATCH_SAVE_RETRY_SECONDS)
+        try:
+            return persist_input_history(
+                ctx.svc, destination=destination, message_id=row["user_message_id"],
+                message=last_text(row["payload_json"]) or "",
+                author=normalize_author(row["author_entity_type"], row["author_entity_id"]),
+                persist_anchor=_persist_interrupt_anchor,
+                content_offset=timeline.saved_offset() or 0, attachment_refs=None)
+        except Exception:
+            log.exception("Could not save message %s of turn %s", row["id"], ctx.turn_log_id)
+    # Saved without its place in the turn, it is still in the chat.
+    return timeline.is_saved()
+
+
+def _batch_timeline(ctx: Any, row: dict[str, Any]) -> Any:
+    from .steer_timeline import SteerTimeline
+
+    return SteerTimeline(ctx.svc, bot_id=ctx.bot_id, user_id=ctx.user_id,
+                         turn_id=ctx.turn_log_id, message_id=row["user_message_id"])
+
+
+async def _publish_batch_others(ctx: Any, rows: list[dict[str, Any]]) -> None:
+    for row in rows:
+        await _batch_timeline(ctx, row).publish(ctx.svc._redis_subscriber)
